@@ -630,11 +630,11 @@
         "dogfood"
       ],
       "title": "Refresh seeded live Codex sessions",
-      "expected": "After the live rollouts are refreshed, the observer counts the seeded GPT-6.1 Sol turn and records its medium effort.",
+      "expected": "After the live rollouts are refreshed, the observer counts the selected seed session and records its medium effort.",
       "actions": [
         {
           "op": "freshenSessions",
-          "model": "gpt-6.1-sol",
+          "model": "gpt-6.2-sol",
           "effort": "medium"
         }
       ],
@@ -671,6 +671,22 @@
         "window": "window:ModelPlan"
       },
       "checks": [
+        {
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-page-quota"
+          }
+        },
+        {
+          "parts": {
+            "ids": [
+              "key-all",
+              "key-page-quota",
+              "key-close"
+            ],
+            "enabled": false
+          }
+        },
         {
           "opened": "label:Enter Start"
         },
@@ -890,7 +906,7 @@
         },
         {
           "op": "await",
-          "target": "label:Quota",
+          "target": "ax:key-page-quota",
           "timeout": 12
         },
         {
@@ -903,13 +919,154 @@
       },
       "checks": [
         {
-          "opened": "label:Quota"
+          "opened": "ax:key-page-quota"
         },
         {
           "absent": "label:Enter Finish"
+        },
+        {
+          "parts": {
+            "ids": [
+              "key-all",
+              "key-page-quota",
+              "key-close"
+            ],
+            "enabled": true
+          }
         }
       ],
       "requirement": "D641"
+    },
+    {
+      "id": "native-deck-tree",
+      "title": "Native Deck accessibility order",
+      "expected": "The unlocked controls expose their layout order, roles, labels and enabled states.",
+      "profiles": [
+        "synthetic"
+      ],
+      "requires": [
+        "tour-done"
+      ],
+      "actions": [],
+      "shot": {},
+      "checks": [
+        {
+          "deckTree": [
+            {
+              "id": "key-close",
+              "role": "AXButton",
+              "label": "Close",
+              "enabled": true
+            },
+            {
+              "id": "key-all",
+              "role": "AXButton",
+              "label": "All",
+              "enabled": true
+            },
+            {
+              "id": "key-sub-1",
+              "role": "AXButton",
+              "label": "1",
+              "enabled": true,
+              "labelPrefix": true
+            },
+            {
+              "id": "key-sub-2",
+              "role": "AXButton",
+              "label": "2",
+              "enabled": true,
+              "labelPrefix": true
+            },
+            {
+              "id": "key-sub-3",
+              "role": "AXButton",
+              "label": "3",
+              "enabled": true,
+              "labelPrefix": true
+            },
+            {
+              "id": "key-sub-4",
+              "role": "AXButton",
+              "label": "4",
+              "enabled": true,
+              "labelPrefix": true
+            },
+            {
+              "id": "key-next",
+              "role": "AXButton",
+              "label": "Page",
+              "enabled": true
+            },
+            {
+              "id": "key-alert",
+              "role": "AXButton",
+              "label": "Alerts",
+              "enabled": true
+            },
+            {
+              "id": "key-page-quota",
+              "role": "AXButton",
+              "label": "Quota",
+              "enabled": true
+            },
+            {
+              "id": "key-page-usage",
+              "role": "AXButton",
+              "label": "Usage",
+              "enabled": true
+            },
+            {
+              "id": "key-page-where",
+              "role": "AXButton",
+              "label": "Projects",
+              "enabled": true
+            },
+            {
+              "id": "key-page-models",
+              "role": "AXButton",
+              "label": "Models",
+              "enabled": true
+            },
+            {
+              "id": "key-model-1",
+              "role": "AXButton",
+              "label": "Models 1",
+              "enabled": false
+            },
+            {
+              "id": "key-model-2",
+              "role": "AXButton",
+              "label": "Models 2",
+              "enabled": false
+            },
+            {
+              "id": "key-model-3",
+              "role": "AXButton",
+              "label": "Models 3",
+              "enabled": false
+            },
+            {
+              "id": "key-model-more",
+              "role": "AXButton",
+              "label": "More models",
+              "enabled": false
+            },
+            {
+              "id": "knob",
+              "role": "AXIncrementor",
+              "label": "Tier knob",
+              "enabled": false
+            },
+            {
+              "id": "range-lever",
+              "role": "AXSlider",
+              "label": "Time range",
+              "enabled": true
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "cockpit-widget-visible",
@@ -1047,18 +1204,16 @@
       "expected": "The settled quota home and the TE plate are ready for the palette and selection comparison.",
       "actions": [
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:Quota"
-          }
+          "op": "press",
+          "by": "id",
+          "value": "key-page-quota",
+          "within": "key-page-quota"
         },
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:All"
-          }
+          "op": "press",
+          "by": "id",
+          "value": "key-all",
+          "within": "key-page-quota"
         },
         {
           "op": "clickIn",
@@ -1089,7 +1244,7 @@
         {
           "on": {
             "within": "window:ModelPlan",
-            "match": "label:Quota"
+            "match": "ax:key-page-quota"
           }
         },
         {
@@ -1141,11 +1296,8 @@
       "expected": "The Deck selects Today and shows its time strip.",
       "actions": [
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:Today"
-          }
+          "op": "setRange",
+          "index": 0
         },
         {
           "op": "wait",
@@ -1166,16 +1318,28 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:Today"
+          "partValue": {
+            "id": "range-lever",
+            "range": 0
           }
         },
         {
-          "opened": "label^:Quota · "
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
         },
         {
-          "nonblank": "label^:Quota · "
+          "nonblank": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
         }
       ]
     },
@@ -1185,11 +1349,8 @@
       "expected": "The Deck selects 7 days and shows its time strip.",
       "actions": [
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:7 days"
-          }
+          "op": "setRange",
+          "index": 1
         },
         {
           "op": "wait",
@@ -1210,16 +1371,28 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:7 days"
+          "partValue": {
+            "id": "range-lever",
+            "range": 1
           }
         },
         {
-          "opened": "label^:Quota · "
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
         },
         {
-          "nonblank": "label^:Quota · "
+          "nonblank": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
         }
       ]
     },
@@ -1229,11 +1402,8 @@
       "expected": "The Deck selects 30 days and shows its time strip.",
       "actions": [
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:30 days"
-          }
+          "op": "setRange",
+          "index": 2
         },
         {
           "op": "wait",
@@ -1254,16 +1424,28 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:30 days"
+          "partValue": {
+            "id": "range-lever",
+            "range": 2
           }
         },
         {
-          "opened": "label^:Quota · "
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
         },
         {
-          "nonblank": "label^:Quota · "
+          "nonblank": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
         }
       ]
     },
@@ -1277,8 +1459,10 @@
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label^:1 · "
+          "op": "press",
+          "by": "id",
+          "value": "key-sub-1",
+          "within": "key-page-quota"
         },
         {
           "op": "wait",
@@ -1294,13 +1478,45 @@
       },
       "checks": [
         {
-          "on": "label^:1 · "
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-sub-1"
+          }
         },
         {
-          "opened": "label^:Quota · "
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
         },
         {
-          "nonblank": "label^:Quota · "
+          "nonblank": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · "
+          }
+        },
+        {
+          "absent": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · All"
+          }
+        },
+        {
+          "parts": {
+            "ids": [
+              "key-all"
+            ],
+            "on": false
+          }
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1315,8 +1531,10 @@
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label:All"
+          "op": "press",
+          "by": "id",
+          "value": "key-all",
+          "within": "key-page-quota"
         },
         {
           "op": "wait",
@@ -1332,13 +1550,36 @@
       },
       "checks": [
         {
-          "on": "label:All"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-all"
+          }
         },
         {
-          "opened": "label^:Quota · All"
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · All"
+          }
         },
         {
-          "nonblank": "label^:Quota · All"
+          "nonblank": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Quota · All"
+          }
+        },
+        {
+          "parts": {
+            "ids": [
+              "key-sub-1"
+            ],
+            "on": false
+          }
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1353,15 +1594,14 @@
       ],
       "actions": [
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:7 days"
-          }
+          "op": "setRange",
+          "index": 1
         },
         {
-          "op": "click",
-          "target": "label:Usage"
+          "op": "press",
+          "by": "id",
+          "value": "key-page-usage",
+          "within": "key-page-quota"
         },
         {
           "op": "wait",
@@ -1377,17 +1617,38 @@
       },
       "checks": [
         {
-          "on": "label:Usage"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-page-usage"
+          }
         },
         {
-          "opened": "label^:Usage · "
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Usage · "
+          }
         },
         {
-          "nonblank": "label^:Usage · "
+          "nonblank": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Usage · "
+          }
         },
         {
           "rows": {
-            "target": "label^:Usage · ",
+            "target": {
+              "within": {
+                "within": "window:ModelPlan",
+                "match": "role:AXWebArea"
+              },
+              "match": "label^:Usage · "
+            },
             "min": 3
           }
         },
@@ -1411,8 +1672,10 @@
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label:Models"
+          "op": "press",
+          "by": "id",
+          "value": "key-page-models",
+          "within": "key-page-quota"
         },
         {
           "op": "wait",
@@ -1428,13 +1691,28 @@
       },
       "checks": [
         {
-          "on": "label:Models"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-page-models"
+          }
         },
         {
-          "opened": "label^:Models · "
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Models · "
+          }
         },
         {
-          "nonblank": "label^:Models · "
+          "nonblank": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Models · "
+          }
         },
         {
           "anyOf": [
@@ -1445,7 +1723,13 @@
               }
             },
             {
-              "emptyBody": "label^:Models · "
+              "emptyBody": {
+                "within": {
+                  "within": "window:ModelPlan",
+                  "match": "role:AXWebArea"
+                },
+                "match": "label^:Models · "
+              }
             }
           ]
         },
@@ -1465,40 +1749,12 @@
     {
       "id": "deck-knob",
       "title": "Turn the model effort knob",
-      "expected": "A real scroll detent changes GPT-6.1 Sol from its observed medium effort to a different published effort preview.",
+      "expected": "One scroll detent previews Low for the selected seed model and the knob reports Low against its Medium baseline.",
       "actions": [
         {
-          "op": "click",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:GPT-6.1 Sol M"
-          }
-        },
-        {
-          "op": "assertAbsent",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label^:Preview "
-          }
-        },
-        {
-          "op": "turnKnob",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label:Effort preview"
-          },
-          "direction": "down"
-        },
-        {
-          "op": "await",
-          "target": {
-            "within": "window:ModelPlan",
-            "match": "label^:Preview GPT-6.1 Sol "
-          },
-          "timeout": 5
-        },
-        {
-          "op": "park"
+          "op": "previewModel",
+          "model": "gpt-6.2-sol",
+          "effort": "medium"
         }
       ],
       "shot": {
@@ -1508,6 +1764,7 @@
       "prototype": "TE Deck",
       "d766State": "knob-preview",
       "requires": [
+        "d-freshen",
         "j-page-effort"
       ],
       "profiles": [
@@ -1517,15 +1774,10 @@
         {
           "on": {
             "within": "window:ModelPlan",
-            "match": "label:Models"
+            "match": "ax:key-page-models"
           }
         },
-        {
-          "opened": {
-            "within": "window:ModelPlan",
-            "match": "label^:Preview GPT-6.1 Sol "
-          }
-        },
+        {"knobPreview": true},
         {
           "differsFrom": {
             "step": "j-page-effort",
@@ -1544,8 +1796,10 @@
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label:Where"
+          "op": "press",
+          "by": "id",
+          "value": "key-page-where",
+          "within": "key-page-quota"
         },
         {
           "op": "wait",
@@ -1561,14 +1815,29 @@
       },
       "checks": [
         {
-          "on": "label:Where"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-page-where"
+          }
         },
         {
-          "opened": "label^:Where · "
+          "opened": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXWebArea"
+            },
+            "match": "label^:Where · "
+          }
         },
         {
           "nonblank": {
-            "target": "label^:Where · ",
+            "target": {
+              "within": {
+                "within": "window:ModelPlan",
+                "match": "role:AXWebArea"
+              },
+              "match": "label^:Where · "
+            },
             "orText": {
               "within": "window:ModelPlan",
               "match": "value:No projects recorded"
@@ -1595,8 +1864,10 @@
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label^:Alerts"
+          "op": "press",
+          "by": "id",
+          "value": "key-alert",
+          "within": "key-page-quota"
         },
         {
           "op": "wait",
@@ -1612,7 +1883,10 @@
       },
       "checks": [
         {
-          "on": "label^:Alerts"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-alert"
+          }
         },
         {
           "opened": "value~:unread"
@@ -1845,7 +2119,7 @@
     {
       "id": "cockpit-reopen",
       "title": "Cockpit opens again",
-      "expected": "Opened again (closed by the icon or, if that fails, by Close), the second open is quicker than the first; compare secondsTo with cockpit-open (G3-42).",
+      "expected": "The native Close key shuts the Deck. Open it again through the normal entry and compare its open time.",
       "requires": [
         "cockpit-open"
       ],
@@ -1866,7 +2140,7 @@
         },
         {
           "op": "await",
-          "target": "label:Quota",
+          "target": "ax:key-page-quota",
           "timeout": 20
         },
         {
@@ -1879,7 +2153,13 @@
       },
       "checks": [
         {
-          "opened": "label:Quota"
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-page-quota"
+          }
+        },
+        {
+          "opened": "ax:key-page-quota"
         },
         {
           "nonblank": "window:ModelPlan"
@@ -1966,7 +2246,7 @@
           "sameFrame": "window:ModelPlan"
         },
         {
-          "opened": "label:Quota"
+          "opened": "ax:key-page-quota"
         }
       ]
     },
@@ -2148,6 +2428,12 @@
       },
       "checks": [
         {
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-page-quota"
+          }
+        },
+        {
           "fits": "window:ModelPlan"
         },
         {
@@ -2200,6 +2486,12 @@
         "window": "window:ModelPlan"
       },
       "checks": [
+        {
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "ax:key-page-quota"
+          }
+        },
         {
           "fits": "window:ModelPlan"
         },

@@ -167,6 +167,15 @@ jobs:
           # The selected ref's own packager names the app (pre-rename refs: "ModelPlan Community.app").
           app=$(bash "$GITHUB_WORKSPACE/desktop/native/verification/walkthrough/one-app.sh" "$RUNNER_TEMP/subject-build")
           echo "APP=$app" >> "$GITHUB_ENV"
+      # Bundle.module falls back to the absolute build path, so beside its build folder an app with a missing resource bundle
+      # still starts. An artifact was built on another runner; an app packaged here is walked without its build and source.
+      - name: Keep only the packaged app
+        if: ${{ needs.resolve.outputs.run == '' }}
+        run: |
+          mkdir "$RUNNER_TEMP/subject-app"
+          mv "$APP" "$RUNNER_TEMP/subject-app/"
+          echo "APP=$RUNNER_TEMP/subject-app/$(basename "$APP")" >> "$GITHUB_ENV"
+          rm -rf "$RUNNER_TEMP/subject-build" "$GITHUB_WORKSPACE/subject"
       - name: Build the input helper
         run: swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
       - name: Walk the app
@@ -183,9 +192,30 @@ jobs:
           python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough" --home "$RUNNER_TEMP/profile" \
             --helper "$RUNNER_TEMP/walkthrough_input" --steps "$dir/steps.json" --seed "$dir/$SEED" \
             --language "$LANGUAGE" "${finish[@]}" --source-sha "$SHA" --artifact "$ARTIFACT"
+      # Short empty-state captures reuse the relocated app and helper, on the synthetic runner.
+      - name: Walk both empty Deck states
+        if: ${{ !cancelled() && matrix.leg == 'synthetic' && env.APP != '' }}
+        timeout-minutes: 6
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+          ARTIFACT: ${{ needs.resolve.outputs.artifact }}
+        run: |
+          dir=desktop/native/verification/walkthrough
+          result=0
+          for state in readers-off no-subscription; do
+            python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough/$state" \
+              --home "$RUNNER_TEMP/profile-$state" --helper "$RUNNER_TEMP/walkthrough_input" \
+              --steps "$dir/steps-empty.json" --seed "$dir/seed.json" --empty-state "$state" \
+              --source-sha "$SHA" --artifact "$ARTIFACT" || result=1
+          done
+          exit "$result"
       - name: Summarise
         if: always()
-        run: cat "$RUNNER_TEMP/walkthrough/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          cat "$RUNNER_TEMP/walkthrough/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
+          for state in readers-off no-subscription; do
+            cat "$RUNNER_TEMP/walkthrough/$state/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

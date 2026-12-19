@@ -18,7 +18,7 @@ The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml`
 `owner_test=true`. It checks that the run is `desktop.yml` at that commit and checks the inner zip against
 `BUILD.txt`. With no live artifact it packages the ref with `--owner-test` itself; since #1594 / D665
 `desktop.yml` no longer uploads the owner test app, so new runs always package it here.
-The synthetic artifact is `walkthrough-<sha>`. The four finish and language artifacts below are the
+The synthetic artifact is `walkthrough-<sha>`. The app executes with its working directory alongside the relocated package. The four finish and language artifacts below are the
 packaged macOS capture input for batch D766 comparisons. Artifacts are kept seven days and upload even when
 an assertion fails. To test a change to the walkthrough itself, also specify `--ref <walkthrough-branch>`.
 
@@ -31,10 +31,6 @@ checking the control itself. A result from the full web shell does not establish
 native input or accessibility coverage. When the app falls back, its log records
 `native-deck unavailable reason=… shell=web`.
 
-The existing `steps.json` targets the older web controls. The packaged TE
-walkthrough and its native control steps are tracked in the linked changes.
-[Packaged TE walkthrough](https://github.com/modelplan/modelplan/pull/1841)
-[Native control steps](https://github.com/modelplan/modelplan/pull/1877)
 
 ## Why a separate hosted workflow
 
@@ -59,8 +55,9 @@ reads, in a fresh `HOME` (`CFFIXED_USER_HOME` too):
 `seed.json` holds the invented values. No credential exists in the profile, so no reader can reach a provider,
 and the runner's Keychain is empty. Never put real readings here.
 
-Before the walk the tool runs `modelplan sync`, because the app's normal entry does not fetch public data by
-itself (see `publication-fresh-profile` below). That is the only network use, and it is public data.
+The synthetic and empty-state legs run `modelplan sync` for public data. The dogfood legs install the checked-in
+`cli/internal/publication/testdata/b8-owner-62` client and manifest in the disposable profile. The app's scheduled
+publication refresh is deferred until after the walk and the bundled CLI verifies the fixture with `models --offline`.
 
 ## Files
 
@@ -161,16 +158,17 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   their earlier rollouts, so its live inputs are still within the five-minute activity window. The rewrite is one short
   turn per session. It waits for the app's recording ledger, records its `since` timestamp in the manifest and
   waits until every rewritten turn can start after that boundary and finish before the rewrite. Before opening the
-  Deck, the runner watches for a counted GPT-6.1 Sol session and its matching live medium effort with the completion
-  time of the rewritten turn. The knob step selects that model and sends a scroll event across the Deck's detent
-  threshold. It requires that model's localized Preview label and a changed Deck capture.
+  Deck, the runner watches for the selected seed session's counted turn and live medium effort at the rewritten
+  completion time. The knob step resolves the session's model ID through the pinned publication, presses its native
+  key by AX identifier, and scrolls down one detent. It checks the selected key, the localized Low preview and knob
+  value, and a changed Deck capture. The knob must report Medium as current or, with #1889 and an unknown current
+  tier, as recommended.
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
-- Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the synced public data after
-  `modelplan sync` (`add_reset_events`: the client object, manifest and state are re-addressed exactly as the CLI
-  verifies them; when the manifest's identity cannot be reproduced nothing is changed and the check
-  `dogfood-reset-events` says why).
+- Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the pinned client before launch.
+  `add_reset_events` re-addresses the client object, manifest and state as the CLI verifies them. `dogfood-reset-events`
+  fails if the patch cannot be applied.
 - `walk.brightDesktop` sets the light desktop picture before the first step, so every shot shows seams and halos as
   the owner sees them. `walk.skipFreshProfile` skips the 120-second fresh-profile probe (the synthetic leg keeps it).
 
@@ -209,3 +207,29 @@ Models also needs the other bodies' headings absent. Quota's body under the righ
 `nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
 a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
+
+## The app never runs beside its build
+
+An artifact from desktop.yml was built on another runner. When the workflow has to package the ref itself, it moves the app out
+and deletes the build folder and the source checkout before the walk. `Bundle.module` falls back to the absolute build path,
+so an app with a missing resource bundle starts on the Mac that built it and crashes on every other one.
+
+## Native controls and empty profiles
+
+Every walkthrough leg requires native part IDs. Keys use AXPress, the range lever uses AXIncrement and AXDecrement,
+and the dogfood knob still uses a scroll detent. The English synthetic leg checks the full control list in accessibility
+order, with roles, labels, enabled states and the help text of disabled controls. The displayed LCD page is also checked.
+
+The synthetic job then walks `steps-empty.json` twice using the same relocated app and helper with new disposable
+profiles. The readers-off profile explicitly denies all detected scopes and requires consent for any default reader.
+The process-wide `MODELPLAN_READERS=off` override would prevent granting a reader while the Deck is open.
+The no-subscription profile allows the empty local history scope and has no quota provider or saved reading.
+Each walk holds the empty Deck open through the recovery
+alert grace period, checks the actual ink in each static key legend, uses All to dismiss Alerts, changes through all four
+pages, then closes and reopens the Deck. With the reopened Deck on screen, the bundled CLI grants Codex runtime
+permission and the harness publishes the invented quota through the normal observed cache file with the new consent
+stamp. The Deck must show the Codex reading while retaining the same WindowServer window ID. The profile homes and
+consent stores are disposable. Each subfolder in the synthetic artifact holds its own summary and captures.
+
+The extra step has a six-minute cap for both profiles and does no build, package download, long publication probe,
+or restart pass. Hosted displays have 1x resolution. Real VoiceOver, Retina, haptics and sound require a Mac session.

@@ -40,6 +40,16 @@ WIDGET_WINDOW = "window-of:" + WIDGET_KEY
 WIDGET_TILES = "ax^:dock.subscription."
 CARD_NAME = "ax:dock.card.text.name"
 DECK_WINDOW = "window:ModelPlan"
+RECOVERY_ALERT = [prefix + message for message in ("The Full Panel can’t open right now", "完整面板暂时打不开")
+                  for prefix in ("value:", "label:", "title^:")]
+RANGE_VALUES = {"en": ("Today", "7d", "30d"), "zh-Hans": ("今天", "7天", "30天")}
+EMPTY_QUOTA = {"within": DECK_WINDOW, "match": ["value:No subscriptions yet", "label:No subscriptions yet",
+                                             "title^:No subscriptions yet"]}
+RUNTIME_SCOPE = "codex.runtime_usage"
+LOCAL_SCOPE = "codex.local_history"
+SAVED_LOGIN_SCOPE = "codex.account_usage.saved_login"
+
+
 SURFACE_TITLES = {
     "settings-window": ("ModelPlan Settings", "Settings", "设置"),
     "subscriptions-window": ("ModelPlan Subscriptions", "Subscriptions", "订阅"),
@@ -52,6 +62,10 @@ MIN_TEXT_COLOURS = 8
 QUIT_SECONDS = 15
 HINT_SECONDS = 15
 FRESH_SECONDS = 120  # How long a fresh profile gets to fetch public data by itself.
+
+
+def deck_part(part):
+    return {"within": DECK_WINDOW, "match": "ax:" + part}
 
 
 class WalkthroughError(Exception):
@@ -86,6 +100,8 @@ def matcher(target):
     tests = {
         "ax": lambda n: n.get("id") == value,
         "ax^": lambda n: str(n.get("id", "")).startswith(value),
+        "model-key": lambda n: n.get("id") in ("key-model-1", "key-model-2", "key-model-3")
+                               and " ".join((n.get("label") or "").split()[:-1]) == value,
         "label": lambda n: value in (n.get("label"), n.get("title")),
         "label^": lambda n: any(str(n.get(k) or "").startswith(value) for k in ("label", "title")),
         "label~": lambda n: any(value in str(n.get(k) or "") for k in ("label", "title")),
@@ -110,6 +126,11 @@ def resolve_all(tree, target):
     if isinstance(target, dict):
         test = matcher(target["match"])
         return [node for parent in resolve_all(tree, target["within"]) for node, _ in walk(parent) if test(node)]
+    if target == "empty-quota":
+        return resolve_all(tree, EMPTY_QUOTA)
+    if target == "recovery-alert":
+        test = matcher(RECOVERY_ALERT)
+        return [node for node, _ in nodes(tree) if test(node)]
     if target == "status-item":
         bar = (tree.get("extras") or {}).get("children") or []
         return [bar[0]] if bar else []
@@ -241,7 +262,7 @@ class Host:
         return subprocess.run(command, env=env, input=stdin, capture_output=True, text=True, timeout=timeout)
 
     def launch(self, command, env, log):
-        return subprocess.Popen(command, env=env, stdout=log, stderr=log)
+        return subprocess.Popen(command, cwd=Path(command[0]).resolve().parents[3], env=env, stdout=log, stderr=log)
 
     def stream_log(self, command, log):
         """Start a background log reader; a host without the tool (or a refusal) just has no log."""
@@ -263,6 +284,7 @@ class Walkthrough:
     def __init__(self, host, app, out, steps, seed, screen):
         self.host, self.app, self.out = host, Path(app), Path(out)
         self.steps, self.seed, self.screen = steps, seed, screen
+        self.language = "en"
         self.pid = None
         self.remembered = None
         self.window_baseline = set()
@@ -485,6 +507,82 @@ class Walkthrough:
         if not self.host.helper("press", self.pid, action["by"], action["value"], *scope).get("pressed"):
             raise WalkthroughError("could not press " + action["value"])
 
+    def op_setRange(self, action):
+        values = RANGE_VALUES[self.language]
+        target = action["index"]
+        part = deck_part("range-lever")
+        current = self.need(part).get("value")
+        if current not in values:
+            raise WalkthroughError("unknown native time range %r" % current)
+        index = values.index(current)
+        direction = 1 if index < target else -1
+        verb = "increment" if direction > 0 else "decrement"
+        for stop in range(index + direction, target + direction, direction):
+            if not self.host.helper(verb, self.pid, "range-lever", "key-page-quota").get("pressed"):
+                raise WalkthroughError("could not " + verb + " the native range lever")
+            self.wait_for_deck_value("range-lever", values[stop])
+        self.wait_for_deck_value("range-lever", values[target])
+
+    def op_waitPartValue(self, action):
+        self.wait_for_deck_value(action["id"], action["value"])
+
+    def wait_for_deck_value(self, part, value):
+        deadline = self.host.now() + 5
+        while (resolve(self.full_tree(), deck_part(part)) or {}).get("value") != value:
+            if self.host.now() >= deadline:
+                raise WalkthroughError("%s did not report %s" % (part, value))
+            self.host.sleep(0.2)
+
+    def deck_window_id(self, tree):
+        deck = resolve(tree, DECK_WINDOW)
+        if not deck:
+            raise WalkthroughError("Deck closed before the first reading")
+        window = self.window_holding(deck["frame"], match_frame=True)
+        if not window or any(abs(a - b) > 1 for a, b in zip(window["bounds"], deck["frame"])):
+            raise WalkthroughError("could not identify the visible Deck window")
+        return window["id"]
+
+    def op_waitEmptyDeck(self, _):
+        # Watch through the recovery grace period, including before the empty LCD settles.
+        started = self.host.now()
+        while True:
+            tree = self.full_tree()
+            self.prove_absent("recovery-alert", tree)
+            if self.host.now() >= started + 5 and resolve(tree, EMPTY_QUOTA):
+                return
+            if self.host.now() >= started + 15:
+                raise WalkthroughError("Deck did not show the empty Quota page")
+            self.host.sleep(0.5)
+
+    def op_firstDeckReading(self, _):
+        tree = self.full_tree()
+        window_id = self.deck_window_id(tree)
+        self.prove_absent("recovery-alert", tree)
+        self.prove_absent(WIDGET_TILES, tree)
+        self.need(EMPTY_QUOTA)
+        started = self.host.now()
+        self.admit_empty_reader()
+        deadline = started + 40
+        percent = self.seed["codex"]["windows"][0]["remainingPercent"]
+        lcd = {"within": DECK_WINDOW, "match": "role:AXWebArea"}
+        quota = {"within": lcd, "match": ["value:%s" % percent, "value:%s%%" % percent]}
+        codex = {"within": lcd, "match": ["value:Codex", "label:Codex"]}
+        while True:
+            tree = self.full_tree()
+            self.prove_absent("recovery-alert", tree)
+            if self.deck_window_id(tree) != window_id:
+                raise WalkthroughError("Deck window changed before the first reading")
+            slot = resolve(tree, deck_part("key-sub-1"))
+            if (resolve(tree, WIDGET_TILES) and slot and slot.get("label") == "1 openai"
+                    and slot.get("enabled") is True and resolve(tree, codex) and resolve(tree, quota)
+                    and self.is_absent(EMPTY_QUOTA, tree)):
+                self.measures["firstReadingSeconds"] = round(self.host.now() - started, 2)
+                self.measures["deckWindowID"] = window_id
+                return
+            if self.host.now() >= deadline:
+                raise WalkthroughError("no first Codex reading in the open Deck")
+            self.host.sleep(0.5)
+
     def op_click(self, action):
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, *centre(self.need(action["target"])["frame"]))
@@ -587,7 +685,7 @@ class Walkthrough:
                 self.op_press({"by": "id", "value": menu_item})
             self.await_target(target, action.get("timeout", 25))
             return
-        self.op_click({"target": {"within": target, "match": self.localized("label:Close")}})
+        self.op_press({"by": "id", "value": "key-close", "within": "key-page-quota"})
         self.op_awaitAbsent({"target": target, "timeout": action.get("timeout", 15)})
 
     def op_clickIn(self, action):
@@ -624,9 +722,48 @@ class Walkthrough:
     def op_key(self, action):
         self.host.helper("key", action["name"])
 
-    def op_turnKnob(self, action):
-        self.op_hover({"target": action["target"], "seconds": 0})
-        self.host.helper("scroll", action["direction"])
+    def op_previewModel(self, action):
+        model, effort = action["model"], action["effort"]
+        if not any(s.get("live") and s["model"] == model and s.get("effort") == effort for s in self.seed.get("sessions", [])):
+            raise WalkthroughError("no seeded turn for %s at %s" % (model, effort))
+        published = next((m for m in dogfood_seed.publication_models()
+                          if model in m.get("harnessIds", {}).get("codex", [])), None)
+        if published is None:
+            raise WalkthroughError("no pinned publication model for " + model)
+        name = published["name"]
+        target = {"within": DECK_WINDOW, "match": "model-key:" + name}
+        _, node = self.await_observation(target, 5, complete=True)
+        self.op_press({"by": "id", "value": node["id"], "within": "key-page-models"})
+        selected = deck_part(node["id"])
+        tree, key = self.await_observation({"within": selected, "match": "value:1"}, 5, complete=True)
+        preview_prefix = self.localized("label^:Preview ").partition(":")[2]
+        self.prove_absent({"within": DECK_WINDOW, "match": "label^:" + preview_prefix}, tree)
+
+        # The seeded model has medium and low detents and a published medium recommendation.
+        # Only a model key with no observed tier may use the recommendation introduced by #1889.
+        tier = key["label"].split()[-1].lstrip("★")
+        if tier == "M":
+            before, after = "Current M", "Preview L, current M"
+            caption = ("now M", "当前 M")
+        elif tier == "—" and published.get("recommended") == "medium":
+            before, after = "Recommended ★M", "Preview L, recommended ★M"
+            caption = ("Recommended M", "推荐档 M")
+        else:
+            raise WalkthroughError("unexpected model effort on %s: %s" % (name, tier))
+        knob = deck_part("knob")
+        start = self.await_target({"within": knob, "match": self.localized("value:" + before)}, 5)
+        if start.get("role") != "AXIncrementor" or start.get("enabled") is not True:
+            raise WalkthroughError("effort knob is not an enabled incrementor")
+
+        label = preview_prefix + name + " L · " + caption[self.language == "zh-Hans"]
+        preview = {"within": DECK_WINDOW, "match": "label:" + label}
+        value = {"within": knob, "match": self.localized("value:" + after)}
+        self.op_hover({"target": knob, "seconds": 0})
+        self.host.helper("scroll", "down")
+        self.await_observation(preview, 5, complete=True)
+        self.await_observation(value, 5, complete=True)
+        self.op_park(None)
+        self.measures["knobPreview"] = {"model": model, "key": selected, "label": preview, "value": value}
 
     def op_awaitNewWindow(self, action):
         deadline = self.host.now() + action.get("timeout", 15)
@@ -686,21 +823,39 @@ class Walkthrough:
         record.setdefault("measures", {})["changedShareFrom:" + step] = round(share, 5)
         return share
 
-    def check(self, check, shot_dir, record, observed_tree=None):
+    def check(self, check, shot_dir, record, tree=None):
         kind, value = next(iter(check.items()))
-        tree = None
-        if kind not in WINDOW_ONLY_CHECKS:
-            tree = self.tree() if observed_tree is None else observed_tree
+        if kind in WINDOW_ONLY_CHECKS:
+            tree = None
+        elif tree is None:
+            tree = self.tree()
         if tree is not None and tree.get("truncated"):
             # exists, opened, absent, checked, on, moved, changed, cardNamed, collapsed, allOnScreen, fits, nonblank,
             # differsFrom and matches all read the tree: an incomplete one proves none of them.
             raise WalkthroughError("incomplete tree proves nothing for check " + kind)
+        if kind == "deckTree":
+            self.check_deck_tree(value, tree)
+        if kind == "partValue":
+            values = RANGE_VALUES[self.language]
+            self.check_parts({"ids": [value["id"]], "enabled": True}, tree)
+            actual = resolve(tree, deck_part(value["id"])).get("value")
+            if actual != values[value["range"]]:
+                raise WalkthroughError("native range is %r, expected %r" % (actual, values[value["range"]]))
+        if kind == "legendInk":
+            self.check_parts({"ids": value, "enabled": True}, tree)
+            for part in value:
+                x, y, width, height = resolve(tree, deck_part(part))["frame"]
+                # The center band holds the legend. It excludes the key edge and the top-corner lamp.
+                stats = self.measure(shot_dir, [x + width * .16, y + height * .32, width * .68, height * .36])
+                record.setdefault("measures", {})["legendInk:" + part] = stats["inkShare"]
+                if stats["inkShare"] < .02:
+                    raise WalkthroughError("native legend has no visible ink: " + part)
         if kind == "differsFrom" and self.compare(value["step"], record) < value["min"]:
             raise WalkthroughError("too close to " + value["step"])
         if kind == "matches" and self.compare(value["step"], record) > value["max"]:
             raise WalkthroughError("differs from " + value["step"])
         if kind == "exists" and resolve(tree, value) is None and not resolve_all(tree, value):
-            raise WalkthroughError("missing " + value)
+            raise WalkthroughError("missing %s" % value)
         if kind == "opened" and resolve(tree, value) is None:
             raise WalkthroughError("not on screen: %s" % value)
         if kind == "anyOf":
@@ -708,7 +863,7 @@ class Walkthrough:
             failures = []
             for alternative in value:
                 try:
-                    self.check(alternative, shot_dir, record, observed_tree)
+                    self.check(alternative, shot_dir, record, tree)
                     break
                 except WalkthroughError as error:
                     failures.append(str(error))
@@ -731,6 +886,13 @@ class Walkthrough:
             raise WalkthroughError("not open: " + value)
         if kind == "on" and str((resolve(tree, value) or {}).get("value")) != "1":
             raise WalkthroughError("not on: %s" % value)
+        if kind == "knobPreview":
+            preview = record.get("measures", {}).get("knobPreview")
+            if not preview:
+                raise WalkthroughError("no verified knob preview")
+            self.check({"on": preview["key"]}, shot_dir, record, tree)
+            self.check({"opened": preview["label"]}, shot_dir, record, tree)
+            self.check({"opened": preview["value"]}, shot_dir, record, tree)
         if kind == "noSelection":
             window = resolve(tree, value)
             areas = [node for node, _ in walk(window) if node.get("role") == "AXWebArea" and visible(node)]
@@ -788,6 +950,8 @@ class Walkthrough:
                 raise WalkthroughError("tile measures %s, expected %s" % (frame[2:], value["size"]))
             if kind == "leftEdge" and abs(frame[0]) > 1:
                 raise WalkthroughError("the widget did not dock to the left edge: %s" % frame)
+        if kind == "parts":
+            self.check_parts(value, tree)
         if kind == "valueIs":
             node = resolve(tree, value["target"])
             if node is None or node.get("value") != value["value"]:
@@ -819,20 +983,56 @@ class Walkthrough:
         if kind == "nonblank":
             # A string measures that element. {"target", "orText"} lets a page whose empty state is sparse (a black
             # desktop, nothing recorded) pass only when the empty state's own text is on screen and drawn.
-            target, empty_text = (value, None) if isinstance(value, str) else (value["target"], value.get("orText"))
+            target, empty_text = (value["target"], value.get("orText")) if isinstance(value, dict) and "target" in value else (value, None)
             node = resolve(tree, target)
             if node is None:
-                raise WalkthroughError("nothing to measure: " + target)
+                raise WalkthroughError("nothing to measure: %s" % target)
             stats = self.measure(shot_dir, node["frame"])
             if stats["colours"] < MIN_COLOURS or stats["dominantShare"] > MAX_DOMINANT:
                 text = resolve(tree, empty_text) if empty_text else None
                 if text is None:
                     raise WalkthroughError("blank render: %d colours, %.2f dominant" % (stats["colours"], stats["dominantShare"]))
                 ink = self.measure(shot_dir, text["frame"])
-                record.setdefault("measures", {})["emptyState:" + target] = {"colours": stats["colours"], "textColours": ink["colours"]}
+                record.setdefault("measures", {})["emptyState:" + (target["match"] if isinstance(target, dict) else target)] = {"colours": stats["colours"], "textColours": ink["colours"]}
                 if ink["colours"] < MIN_TEXT_COLOURS or ink["dominantShare"] > MAX_DOMINANT:
                     raise WalkthroughError("blank render: %d colours, %.2f dominant, and the empty state's text is not drawn (%d colours, %.2f dominant)"
                                            % (stats["colours"], stats["dominantShare"], ink["colours"], ink["dominantShare"]))
+
+    def check_deck_tree(self, expected, tree):
+        deck = resolve(tree, DECK_WINDOW)
+        expected_ids = [part["id"] for part in expected]
+        actual = [node for node, _ in walk(deck)
+                  if node.get("id", "").startswith("key-") or node.get("id") in ("knob", "range-lever")]
+        ids = [node["id"] for node in actual]
+        if ids != expected_ids:
+            raise WalkthroughError("native Deck part order: %s, expected %s" % (ids, expected_ids))
+        for want, node in zip(expected, actual):
+            self.check_parts({"ids": [want["id"]], "enabled": want["enabled"]}, tree)
+            label = node.get("label") or ""
+            if node.get("role") != want["role"] or (label != want["label"] and not
+                    (want.get("labelPrefix") and label.startswith(want["label"] + " "))):
+                raise WalkthroughError("%s has role %r and label %r" % (want["id"], node.get("role"), label))
+
+    def check_parts(self, expected, tree):
+        """Native Deck controls by part id (deck.layout.json): each exactly once on screen inside the Deck. A disabled one
+        speaks its reason as accessibility help and an enabled one has none; a lit key reads 1 and a dark one 0."""
+        problems = []
+        for part in expected["ids"]:
+            found = [node for node in resolve_all(tree, {"within": DECK_WINDOW, "match": "ax:" + part}) if visible(node)]
+            if len(found) != 1:
+                problems.append("%s: %d on screen" % (part, len(found)))
+                continue
+            node = found[0]
+            if expected.get("enabled") is True and not str(node.get("label") or "").strip():
+                problems.append("%s: no label" % part)
+            if "enabled" in expected and (node.get("enabled") is not expected["enabled"] or
+                                          bool(node.get("help")) == expected["enabled"]):
+                problems.append("%s: enabled %r, help %r, expected enabled %s" %
+                                (part, node.get("enabled"), node.get("help"), expected["enabled"]))
+            if "on" in expected and str(node.get("value")) != ("1" if expected["on"] else "0"):
+                problems.append("%s: value %r" % (part, node.get("value")))
+        if problems:
+            raise WalkthroughError("native parts: " + "; ".join(problems))
 
     def measure(self, shot_dir, frame):
         path = shot_dir / "measure.png"
@@ -924,7 +1124,7 @@ class Walkthrough:
         if not reasons:
             for check in step.get("checks", []):
                 try:
-                    self.check(check, self.out, record, self.hover_tree)
+                    self.check(check, self.out, record, tree)
                 except WalkthroughError as error:
                     reasons.append(str(error))
                 except Exception as error:
@@ -981,6 +1181,11 @@ def child_environment(home):
             "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"}
 
 
+def te_preferences(appearance, **overrides):
+    # TESurfacePreferences decodes the whole nested value when present, including its non-optional defaults.
+    return {"appearance": appearance, "contrast": False, "keySounds": False, "haptics": True, "selfTest": True, **overrides}
+
+
 def seed_capture_preferences(home, finish, language):
     """Start a capture leg with a saved finish using the app's normal Foundation preferences."""
     style = {"silver": ("teSilver", "day"), "black": ("teBlack", "night")}[finish]
@@ -991,15 +1196,52 @@ def seed_capture_preferences(home, finish, language):
             "skin": style[0], "theme": style[1], "language": "zh-CN" if language == "zh-Hans" else "en",
             "followsSystemLanguage": False,
             # The official Deck and its auxiliary panels read the nested TE appearance setting.
-            "te": {"appearance": style[1], "contrast": False, "keySounds": False, "haptics": True, "selfTest": True},
+            "te": te_preferences(style[1]),
         }}, stream)
 
 
 def consent_call(host, cli, env, arguments, body=None):
     result = host.run([str(cli), "consent", *arguments, "--json"], env, stdin=None if body is None else json.dumps(body))
     if result.returncode != 0:
-        raise WalkthroughError("consent %s failed" % " ".join(arguments))
+        stderr = result.stderr or ""
+        for home in sorted({str(Path.home()), env.get("HOME", "")}, key=len, reverse=True):
+            if home and home != "/":
+                stderr = stderr.replace(home, "<home>")
+        stderr = " ".join(scrub_text(stderr).split())[:400]
+        details = []
+        try:
+            response = json.loads(result.stdout)
+        except ValueError:
+            response = None
+        if isinstance(response, dict):
+            for key in ("error", "state"):
+                code = response.get(key)
+                if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code):
+                    details.append(code)
+        if stderr:
+            details.append("stderr: " + stderr)
+        command = " ".join(["consent", *arguments, "--json"])
+        suffix = ": " + ", ".join(details) if details else ""
+        raise WalkthroughError("%s failed (exit %d)%s" % (command, result.returncode, suffix))
     return json.loads(result.stdout)
+
+
+def grant_scope(host, cli, env, allow, deny=(), request=1):
+    before = consent_call(host, cli, env, [])
+    consent_call(host, cli, env, ["grant"], {
+        "requestId": "00000000-0000-4000-8000-%012d" % request,
+        "expectStoreEpoch": before["storeEpoch"], "expectGeneration": before["generation"],
+        "consentTextVersion": before["consentTextVersion"], "allow": list(allow), "deny": list(deny)})
+    return consent_call(host, cli, env, [])
+
+
+def write_codex_reading(home, seed, now, consent):
+    observed = home / "Library/Caches/modelplan/observed"
+    observed.mkdir(parents=True, exist_ok=True)
+    path = observed / "codex-account.json"
+    pending = path.with_suffix(".new")
+    pending.write_text(json.dumps(codex_reading(seed, now, consent)), encoding="utf-8")
+    pending.replace(path)
 
 
 def seed_profile(host, cli, home, seed, now):
@@ -1010,21 +1252,68 @@ def seed_profile(host, cli, home, seed, now):
     # The tool files first: the grant only accepts a scope whose tool the detector finds (unknown_tool otherwise).
     dogfood_seed.write_files(home, seed.get("files", []), now)
     consent_call(host, cli, env, ["init"])
-    before = consent_call(host, cli, env, [])
-    consent_call(host, cli, env, ["grant"], {
-        "requestId": "00000000-0000-4000-8000-000000000001", "expectStoreEpoch": before["storeEpoch"],
-        "expectGeneration": before["generation"], "consentTextVersion": before["consentTextVersion"],
-        "allow": ["codex.runtime_usage"] + list(seed.get("consent", {}).get("allow", [])), "deny": []})
-    after = consent_call(host, cli, env, [])
+    after = grant_scope(host, cli, env, [RUNTIME_SCOPE, *seed.get("consent", {}).get("allow", [])])
     config = home / ".config/modelplan"
     config.mkdir(parents=True, exist_ok=True)
     (config / "local.json").write_text(json.dumps(declared_quota(seed, now)), encoding="utf-8")
-    observed = home / "Library/Caches/modelplan/observed"
-    observed.mkdir(parents=True, exist_ok=True)
-    (observed / "codex-account.json").write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
+    write_codex_reading(home, seed, now, after)
     # Dogfood seed (seed-dogfood.json): Codex sessions and a 30-day history (imported after the sync).
     dogfood_seed.write_sessions(home, seed, now)
     return env
+
+
+def require_reader_grants(home):
+    # Suppress default grants in the disposable store. Global off is an environment override
+    # and would also stop the later runtime grant while the same app is running.
+    path = home / ".config/modelplan/consent.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["requireConsent"] = True
+    pending = path.with_suffix(".walkthrough")
+    with os.fdopen(os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
+        json.dump(state, stream)
+    pending.replace(path)
+
+
+def seed_empty_profile(host, cli, home, state):
+    (home / "tmp").mkdir()
+    (home / ".codex").mkdir()
+    env = child_environment(home)
+    consent_call(host, cli, env, ["init"])
+    require_reader_grants(home)
+    if state == "no-subscription":
+        # Admit local history (there are no rollouts), a scope that can never produce quota.
+        policy = grant_scope(host, cli, env, [LOCAL_SCOPE])
+    else:
+        policy = consent_call(host, cli, env, [])
+        denied = [fact["scope"] for fact in policy["scopes"]]
+        if not {RUNTIME_SCOPE, LOCAL_SCOPE}.issubset(denied):
+            raise WalkthroughError("Codex scopes were missing from the readers-off profile")
+        policy = grant_scope(host, cli, env, [], denied)
+        persisted = {fact["scope"] for fact in policy["scopes"] if fact["state"] == "denied"}
+        if not persisted.issuperset(denied):
+            raise WalkthroughError("the readers-off profile did not persist every denial")
+    allowed = {fact["scope"] for fact in policy["scopes"] if fact["state"] == "allowed"}
+    expected = {LOCAL_SCOPE} if state == "no-subscription" else set()
+    if policy["mode"] != "automatic" or allowed != expected:
+        raise WalkthroughError("failed to establish " + state + " consent")
+    # Represent an existing installation so setup does not choose readers before we open the Deck.
+    prefs = home / "Library/Application Support/ModelPlan/settings.json"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schemaVersion": 1, "sparse": True, "core": {"favouriteModelIDs": []},
+                                 "settings": {"onboarding": {"step": "setup65", "completed": True,
+                                                             "definitionSignature": ["7:setup65:0"]},
+                                              "language": "en", "followsSystemLanguage": False,
+                                              "te": te_preferences("system", tourSeen=True)}}), encoding="utf-8")
+    return env
+
+
+def admit_empty_reader(host, cli, home, env, seed, state):
+    policy = grant_scope(host, cli, env, [RUNTIME_SCOPE], [SAVED_LOGIN_SCOPE], request=2)
+    allowed = {fact["scope"] for fact in policy["scopes"] if fact["state"] == "allowed"}
+    expected = {RUNTIME_SCOPE, LOCAL_SCOPE} if state == "no-subscription" else {RUNTIME_SCOPE}
+    if allowed != expected:
+        raise WalkthroughError("runtime permission did not add exactly one reader")
+    write_codex_reading(home, seed, datetime.datetime.fromtimestamp(host.now(), datetime.timezone.utc), policy)
 
 
 def read_bundle(app):
@@ -1307,21 +1596,28 @@ def reader_rows(report):
     return {row.get("provider"): row for row in report.get("readers", [])}
 
 
+def load_steps(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))["steps"]
+
+
+def launch_arguments(language):
+    return () if language == "en" else ("-AppleLanguages", "(%s)" % language)
+
+
 def run(args, host):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("refusing to post input here: this tool is for GitHub-hosted runners only")
     out, home = Path(args.out), Path(args.home)
     out.mkdir(parents=True, exist_ok=True)
     home.mkdir(parents=True, exist_ok=False)
-    Path(str(home) + "-fresh").mkdir(parents=True, exist_ok=False)
-    app = Path(args.app)
+    app = Path(args.app).resolve()
     info = read_bundle(app)
     problems = check_bundle(info, args.source_sha)
     if problems:
         raise SystemExit("; ".join(problems))
     seed = json.loads(Path(args.seed).read_text(encoding="utf-8"))
     walk_config = seed.get("walk", {})
-    steps = dogfood_seed.select_steps(json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"], seed, args.language)
+    steps = dogfood_seed.select_steps(load_steps(args.steps), seed, args.language)
     facts = set_display(host)
     frame = facts["screens"][0]["frame"]
     cli, exe = app / "Contents/Helpers/modelplan", app / "Contents/MacOS" / info["CFBundleExecutable"]
@@ -1330,16 +1626,34 @@ def run(args, host):
     walkthrough.home = home
     walkthrough.finish = args.finish
     walkthrough.targets = dogfood_seed.targets_for(seed, args.language)
-    if args.language != "en":
-        walkthrough.launch_args = ("-AppleLanguages", "(%s)" % args.language)
-    fresh = ({"check": "publication-fresh-profile", "status": "info", "detail": {"skipped": "walk.skipFreshProfile"}}
-             if walk_config.get("skipFreshProfile") else fresh_profile_probe(host, walkthrough, exe, cli, Path(str(home) + "-fresh"), seed, out))
-    # Public data only. Without it the cockpit has no faders, no HUD and no enlarged view.
-    env = seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
-    if args.finish:
-        seed_capture_preferences(home, args.finish, args.language)
-    synced = host.run([str(cli), "sync"], env, timeout=130)
-    checks = [fresh, outcome("publication-sync", synced.returncode == 0, {"exit": synced.returncode})]
+    walkthrough.language = args.language
+    walkthrough.launch_args = launch_arguments(args.language)
+    empty_state = args.empty_state
+    if empty_state:
+        env = seed_empty_profile(host, cli, home, empty_state)
+        walkthrough.admit_empty_reader = lambda: admit_empty_reader(host, cli, home, env, seed, empty_state)
+        checks = []
+    else:
+        fresh_home = home.with_name(home.name + "-fresh")
+        fresh_home.mkdir()
+        fresh = ({"check": "publication-fresh-profile", "status": "info", "detail": {"skipped": "walk.skipFreshProfile"}}
+                 if walk_config.get("skipFreshProfile") else fresh_profile_probe(host, walkthrough, exe, cli, fresh_home, seed, out))
+        env = seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
+        if args.finish:
+            seed_capture_preferences(home, args.finish, args.language)
+        checks = [fresh]
+    if not empty_state and walk_config.get("profile") == "dogfood":
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cache = home / "Library/Caches/modelplan"
+        revision = dogfood_seed.install_publication(cache, now)
+        if seed.get("resetEvents"):
+            detail = dogfood_seed.add_reset_events(cache, seed["resetEvents"], now)
+            checks.append(outcome("dogfood-reset-events", detail["patched"], detail))
+        verified = host.run([str(cli), "models", "--json", "--offline"], env, timeout=60)
+        checks.append(outcome("publication-fixture", verified.returncode == 0, {"revision": revision, "exit": verified.returncode}))
+    else:
+        synced = host.run([str(cli), "sync"], env, timeout=60 if empty_state else 130)
+        checks.append(outcome("publication-sync", synced.returncode == 0, {"exit": synced.returncode}))
     if seed.get("history"):
         # A successful exit can still mean zero turns. Record what the actual bundled reader imported.
         imported = host.run([str(cli), "history", "--import", "--first-run", "--json", "--offline"], env, timeout=180)
@@ -1351,14 +1665,11 @@ def run(args, host):
         turns = codex.get("turns", 0)
         checks.append(outcome("dogfood-history-import", imported.returncode == 0 and turns > 0,
                               {"exit": imported.returncode, "status": codex.get("status"), "codexTurns": turns}))
-    if seed.get("resetEvents"):
-        # Announced and confirmed reset news on top of the real public data (info: a changed publication format skips it).
-        detail = dogfood_seed.add_reset_events(home / "Library/Caches/modelplan", seed["resetEvents"], datetime.datetime.now(datetime.timezone.utc))
-        checks.append({"check": "dogfood-reset-events", "status": "info", "detail": detail})
     if walk_config.get("brightDesktop"):
         walkthrough.op_brightDesktop({})  # the whole walk on a light desktop, like the owner's
     try:
-        checks.extend(walk_app(host, walkthrough, exe, cli, env, out))
+        checks.extend(walk_empty_app(host, walkthrough, exe, env, out) if empty_state else
+                      walk_app(host, walkthrough, exe, cli, env, out))
     except Exception as error:  # Still write the manifest: the pictures so far are the evidence.
         checks.append(outcome("harness", False, {"error": "%s: %s" % (type(error).__name__, error)}))
     crashes = crash_reports(Path.home())
@@ -1366,7 +1677,7 @@ def run(args, host):
     keep_crash_reports(Path.home(), crashes, out)
     # The session user name stays out of a public artifact even when it is only "runner".
     host_facts = {k: v for k, v in facts.items() if k != "sessionUser"}
-    manifest = {"schemaVersion": 1, "profile": walk_config.get("profile", "synthetic"), "language": args.language,
+    manifest = {"schemaVersion": 1, "profile": empty_state or walk_config.get("profile", "synthetic"), "language": args.language,
                 "finish": args.finish or "default", "sourceSHA": info.get("ModelPlanPublicSource"),
                 "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
@@ -1403,6 +1714,19 @@ def stop_stream(stream):
         stream.wait(timeout=5)
     except subprocess.TimeoutExpired:
         stream.kill()
+
+
+def walk_empty_app(host, walkthrough, exe, env, out):
+    with (out / "app.log").open("w", encoding="utf-8") as log:
+        process = host.launch([str(exe), *walkthrough.launch_args], env, log)
+        walkthrough.pid = process.pid
+        try:
+            walkthrough.walk_steps()
+            alive = process.poll() is None
+        finally:
+            code, forced = quit_app(host, walkthrough, process)
+    return [outcome("alive-after-walk", alive, {"alive": alive}),
+            outcome("quit", code == 0 and not forced, {"exit": code, "forced": forced})]
 
 
 def walk_app(host, walkthrough, exe, cli, env, out):
@@ -1447,6 +1771,7 @@ def walk_app_logged(host, walkthrough, exe, cli, env, out):
 def summary(manifest):
     lines = ["# Test build walkthrough", "", "Source `%s`, %s profile, %s." % (manifest["sourceSHA"], manifest.get("profile", "synthetic"), manifest.get("language", "en")), "",
              "| Step | Status | Reason |", "|---|---|---|"]
+    lines[3:3] = ["", "Native Deck on a 1x display. The run measures accessibility actions and rendered pixels."]
     lines += ["| %s | %s | %s |" % (r["step"], r["status"] + (" (report-only, D681)" if r.get("reportOnly") else ""), (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
     lines += ["", "| Check | Status | Detail |", "|---|---|---|"]
     lines += ["| %s | %s | `%s` |" % (c["check"], c["status"], json.dumps(c["detail"], sort_keys=True)[:300]) for c in manifest["checks"]]
@@ -1461,6 +1786,7 @@ def main():
     parser.add_argument("--artifact")
     parser.add_argument("--language", default="en", choices=("en", "zh-Hans"))
     parser.add_argument("--finish", choices=("silver", "black"))
+    parser.add_argument("--empty-state", choices=("readers-off", "no-subscription"))
     args = parser.parse_args()
     sys.exit(run(args, Host(args.helper)))
 
