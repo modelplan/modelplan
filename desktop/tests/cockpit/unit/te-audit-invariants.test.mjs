@@ -141,7 +141,7 @@ test('provider comparison keeps cache-inclusive ranking and the ninth selected m
 
 test('ZCode saved-login payload keeps the original reading and never makes a failed refresh current', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
-  const { quotaRows, glanceReadingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const fixtures = engineProviders();
   const now = Date.parse('2026-11-04T12:00:00Z');
   const [fresh] = quotaRows(fixtures['zcode-login-fresh'].display, now);
@@ -151,8 +151,8 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(retained.observed, fresh.observed);
   assert.equal(fresh.windows[0].remaining, 60);
   assert.equal(retained.windows[0].remaining, 60);
-  assert.equal(glanceReadingCurrent(fresh, now), true);
-  assert.equal(glanceReadingCurrent(retained, now + 5 * 60_000), false);
+  assert.equal(readingCurrent(fresh), true);
+  assert.equal(readingCurrent(retained), false);
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.
@@ -279,7 +279,7 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
 // Replay the Go mixed-account classification through the TE rendering path.
 test('mixed Codex accounts preserve current and retained quota independently', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
-  const { quotaRows, glanceReadingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const { quotaRowsHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
   const data = engineProviders()['codex-mixed-accounts'].display;
   const now = Date.parse('2026-11-04T12:00:00Z');
@@ -294,15 +294,15 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   assert.match(html, /data-reading-value="75"/);
   assert.match(html, /data-remaining="35"/);
   assert.doesNotMatch(html, /data-reading-value="35"/);
-  assert.equal(glanceReadingCurrent(current, now), true);
-  assert.equal(glanceReadingCurrent(retained, now), false);
+  assert.equal(readingCurrent(current), true);
+  assert.equal(readingCurrent(retained), false);
   assert.match(quotaRowsHTML(c, current, rows, now, true), /data-reading-value="75"/);
   const legacy = structuredClone(data);
   for (const account of legacy.projection.rows[0].accounts) delete account.quotaDisplay;
   const legacyRows = quotaRows(legacy, now);
   assert.equal(legacyRows[0].windows[0].remaining, 75);
   assert.equal(legacyRows[1].windows[0].remaining, 35);
-  assert.equal(glanceReadingCurrent(legacyRows[0], now), true);
+  assert.equal(readingCurrent(legacyRows[0]), false, 'legacy values are displayed without a current quota verdict');
   const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
   const afterRetained = quotaRows(data, retainedExpiry);
   assert.equal(afterRetained[0].windows[0].remaining, 75);
@@ -311,7 +311,7 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const staleAt = Date.parse(current.account.quotaDisplay.find(entry => entry.state === 'stale').from);
   const aged = quotaRows(data, staleAt);
   assert.equal(aged[0].stale, true);
-  assert.equal(glanceReadingCurrent(aged[0], staleAt), false);
+  assert.equal(readingCurrent(aged[0]), false);
   const agedHTML = quotaRowsHTML({ ...c, rows: aged }, undefined, aged, staleAt, true);
   assert.match(agedHTML, /data-remaining="75"/);
   assert.doesNotMatch(agedHTML, /data-reading-value="75"/);

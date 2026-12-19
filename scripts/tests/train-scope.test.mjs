@@ -6,7 +6,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { planScope, gitDiff, executionScope, readDailyFull, TRAIN_GITHUB_PATHS } from '../train/scope.mjs';
-import { compare, comparisonSummary } from '../train/scope-report.mjs';
+import { compare, comparisonSummary, skippedMacMilliseconds } from '../train/scope-report.mjs';
+import { FAMILY_PATHS } from '../train/scope-paths.mjs';
+import { TRAIN_FAMILIES } from '../train/scope-policy.mjs';
+import { SHARED_MAC_LEGS } from '../train/shared-mac.mjs';
 
 import { parseWorkflowYaml } from '../workflow-policy.mjs';
 
@@ -19,14 +22,49 @@ test('enumerated documentation and one family', () => {
   assert.equal(plan('README.md', 'docs/install-beta.md').scope, 'inert');
   assert.equal(plan('cli/README.md').scope, 'inert');
   assert.equal(plan('cli/internal/README.md').scope, 'full');
-  assert.equal(plan('cli/README.md', 'cli/cmd/modelplan/cockpit_comparison.go').scope, 'full');
+  assert.equal(plan('cli/README.md', 'cli/cmd/modelplan/cockpit_comparison.go').scope, 'affected');
   const affected = plan('claude-code/hooks/example.sh');
   assert.equal(affected.scope, 'affected');
   assert.deepEqual(affected.families, ['ci:claude-code-macos', 'desktop:app-smoke', 'desktop:cockpit-spi-tests', 'native-headless']);
 });
 
+const productPaths = {
+  native: 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitPlacementText.swift',
+  'native-headless': 'desktop/native/ShellTests/PulseAppServicesTests.swift',
+  perf: 'desktop/cockpit/src/skins/rocket/view.ts',
+  sequences: 'clients/swift/ModelPlanEngineStoreCore/Sources/ModelPlanEngineStoreCore/EngineStoreCore.swift',
+  transport: 'cli/cmd/modelplan/cockpit_comparison.go',
+  'ci:claude-code-macos': 'claude-code/.claude-plugin/plugin.json',
+  'desktop:app-smoke': 'desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NativeDeckMountTests.swift',
+  'desktop:cockpit-spi-tests': 'desktop/cockpit/src/bridge.ts',
+  'dock-host-port:contracts': 'desktop/native/ModelPlanDock/Native/DockInteractionController.swift',
+  'macos-distribution:neutral-build': 'desktop/shared/te/layout/deck.layout.json',
+  'official-dock:geometry': 'desktop/official-visuals/dock/QuotaWidgetCardGeometry.swift',
+  'repo-checks:notices-macos': 'cli/THIRD-PARTY-NOTICES.md',
+  'u10-candidate:candidate': 'codex/lib/client-reader.mjs',
+  'u11-native:native': 'desktop/tests/cockpit/unit/te-audit-invariants.test.mjs',
+  'u14-engine-drive:engine-drive': 'cli/internal/appserver/server.go',
+  'u14-macos:macos-skeleton': 'tools/u14/candidate.py',
+  'u4-swift-wire:swift-decoder': 'clients/swift/ModelPlanWire/Tests/ModelPlanWireTests/CaptureTypes.swift',
+  'u7-credential-agent:fake-contract': 'desktop/native/ModelPlanCredentialAgent/Sources/ModelPlanCredentialAgent/NativeCredentialAgent.swift',
+  'u7-helper-producer:universal-helper': 'desktop/native/ModelPlanCredentialAgent/tools/tests/test_real_helper.py',
+  'verification-pointer-helper:pointer-helper': 'desktop/native/verification/StatusMenu/Sources/ModelPlanMenuVerification/MenuLocator.swift',
+};
+const sensitiveFamilies = new Set(['sequences', 'u4-swift-wire:swift-decoder', 'u7-credential-agent:fake-contract', 'u7-helper-producer:universal-helper']);
+for (const key of TRAIN_FAMILIES) {
+  test('maps product paths to ' + key, () => {
+    const path = productPaths[key];
+    assert.ok(path, key);
+    assert.ok(readFileSync(new URL('../../' + path, import.meta.url)).length, path);
+    assert.ok(FAMILY_PATHS.some((entry) => entry.path.test(path) && entry.keys.includes(key)), path);
+    const planned = plan(path);
+    assert.equal(planned.scope, sensitiveFamilies.has(key) ? 'full' : 'affected', path);
+    assert.ok(planned.families.includes(key), key);
+  });
+}
+
 test('uncertain and sensitive changes require full', () => {
-  for (const path of ['.github/workflows/train.yml', 'claude-code/package-lock.json', 'cli/go.mod',
+  for (const path of ['.github/workflows/train.yml', 'claude-code/package-lock.json', 'claude-code/cli-pin.json', 'cli/go.mod',
     'desktop/native/ModelPlanEngineStore/Sources/Store.swift', 'schema/wire.json',
     'desktop/native/ModelPlanCredentialAgent/Sources/Agent.swift', 'docs/unknown.md', 'desktop/cockpit/build.mjs']) {
     assert.equal(plan(path).scope, 'full', path);
@@ -104,7 +142,26 @@ test('report counts failures in skipped families, including shared steps', () =>
 
 test('a shared Mac failure outside named checks stays visible in scoped replay', () => {
   const jobs = [{ id: 1, name: 'hosted-mac-checks', conclusion: 'failure', runner_name: 'fixture', steps: [] }];
-  assert.deepEqual(compare(plan('README.md'), jobs), { misses: [], unknown: ['hosted-mac-checks'] });
+  assert.deepEqual(compare(plan('README.md'), jobs), { misses: [], unknown: ['hosted-mac-checks'], failedFamilies: [] });
+});
+
+test('replay compares skipped called-workflow failures and counts only omitted Mac time', () => {
+  const scoped = plan('claude-code/.claude-plugin/plugin.json');
+  const completed = {
+    status: 'completed', conclusion: 'success', runner_name: 'fixture', labels: ['macos-15'],
+    started_at: '2026-12-18T12:00:00Z', completed_at: '2026-12-18T12:10:00Z',
+  };
+  const jobs = [
+    { ...completed, name: 'train-perf / perf (macos-latest)' },
+    { ...completed, name: 'hosted-mac-checks', steps: [
+      { ...completed, name: 'claude-code-macos' },
+      { ...completed, name: 'engine-drive', completed_at: '2026-12-18T12:02:00Z' },
+    ] },
+    { ...completed, name: 'hosted-u14-engine-drive / engine-drive (ubuntu-latest)', labels: ['ubuntu-latest'], conclusion: 'failure' },
+  ];
+  assert.deepEqual(compare(scoped, jobs).misses, ['u14-engine-drive:engine-drive']);
+  assert.equal(skippedMacMilliseconds(scoped, jobs), 12 * 60 * 1000);
+  assert.deepEqual(compare(plan('cli/cmd/modelplan/main.go'), jobs).misses, []);
 });
 
 test('activation is exact, forced-full families and a new UTC day stay full', () => {
@@ -138,14 +195,30 @@ test('workflow gates retain the full job inventory off and choose the expected j
     if (local) assert.ok(TRAIN_GITHUB_PATHS.has(local.endsWith('.yml') ? local : local + '/action.yml'), local);
   }
   const ordinary = Object.keys(jobs).filter((key) => !['select-fallback', 'fallback'].includes(key));
-  const allows = (condition, scope) => [...(condition ?? '').matchAll(/needs\.plan\.outputs\.scope != '([^']+)'/g)].every((match) => scope !== match[1]);
-  const selected = (scope) => ordinary.filter((key) => allows(jobs[key].if, scope));
+  const allows = (condition = '', scope, families = []) => {
+    if (scope === 'inert') return !condition.includes("scope != 'inert'");
+    if (scope !== 'affected') return true;
+    if (condition.endsWith("scope != 'affected' }}")) return false;
+    const key = /contains\(needs\.plan\.outputs\.families, ',([^,]+),'\)/.exec(condition)?.[1];
+    if (key) return families.includes(key);
+    const sharedJob = condition.includes('outputs.mac_checks') ? 'hosted-mac-checks'
+      : condition.includes('outputs.mac_evidence') ? 'hosted-mac-evidence' : null;
+    return !sharedJob || families.some((key) => SHARED_MAC_LEGS[key]?.job === sharedJob);
+  };
+  const selected = (scope, families) => ordinary.filter((key) => allows(jobs[key].if, scope, families));
   assert.deepEqual(selected(executionScope(plan('README.md'), 'off')), ordinary);
   assert.deepEqual(selected(executionScope(plan('README.md'), 'on')), ['plan', 'hosted-repo-checks']);
-  assert.deepEqual(selected(executionScope(plan('claude-code/hooks/example.sh'), 'on')), ['plan', 'native-headless', 'hosted-ci', 'hosted-desktop', 'hosted-repo-checks', 'hosted-mac-checks']);
+  const claude = plan('claude-code/hooks/example.sh');
+  assert.deepEqual(selected(executionScope(claude, 'on'), claude.families), ['plan', 'native-headless', 'hosted-ci', 'hosted-desktop', 'hosted-repo-checks', 'hosted-mac-checks']);
+  const go = plan('cli/cmd/modelplan/cockpit_comparison.go');
+  assert.ok(selected(go.scope, go.families).includes('perf'));
+  assert.ok(selected(go.scope, go.families).includes('hosted-u14-engine-drive'));
+  assert.ok(selected(go.scope, go.families).includes('hosted-mac-evidence'));
   assert.deepEqual(selected(executionScope(plan('.github/workflows/train.yml'), 'on')), ordinary);
   const shared = jobs['hosted-mac-checks'].steps.slice(1);
-  assert.deepEqual(shared.filter((step) => allows(step.if, 'affected')).map((step) => step.name), ['claude-code-macos']);
+  assert.deepEqual(shared.filter((step) => allows(step.if, 'affected', claude.families)).map((step) => step.name), ['claude-code-macos']);
+  assert.deepEqual(shared.filter((step) => allows(step.if, 'affected', go.families)).map((step) => step.name),
+    ['transport', 'engine-drive', 'dock-contracts']);
   assert.equal(shared.filter((step) => allows(step.if, 'full')).length, shared.length);
   assert.equal(allows(jobs['select-fallback'].if, 'inert'), false);
 });

@@ -21,7 +21,8 @@ import ModelPlanWire
         XCTAssertEqual(quota(.weekly, "claude_gpt", false, "C/GPT", false), "C/GPT", "b8-owner-1: Antigravity's Claude/GPT group names itself")
         XCTAssertEqual(quota(.weekly, "gemini_argon", false, "Argon", true), "Argon")
         XCTAssertEqual(quota(.weekly, "main", false, "Weekly", false), "每周", "Antigravity's Gemini pool is the general weekly window")
-        XCTAssertEqual(quota(.session, "five_hour", false, "会话", true), "5h")
+        XCTAssertEqual(quota(.session, "five_hour", false, "5 hours", true), "5h")
+        XCTAssertEqual(quota(.session, "five_hour", false, "5 小时", false), "5小时")
         XCTAssertEqual(quota(.other, "other", false, "其他限额", false), "额外", "only a truly unknown window stays generic")
         XCTAssertEqual(quota(.other, "other", false, "Other limit", true), "Extra")
     }

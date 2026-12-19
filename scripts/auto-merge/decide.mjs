@@ -34,6 +34,7 @@ export function inScope(sw, number) {
   return sw.mode === "on" || (sw.mode === "canary" && sw.prs.has(Number(number)));
 }
 
+const prLabels = pr => (pr.labels?.nodes ?? []).map(l => l?.name);
 // GET /repos/{repo}/rules/branches/main -> the contexts the active rulesets require. Empty means unknown: never arm.
 export function requiredContexts(rules) {
   return [...new Set(requiredChecks(rules).map((c) => c.context))].sort();
@@ -93,8 +94,31 @@ export function queueHold(removals, headCommittedAt, now, force = false, head = 
   return null;
 }
 
+// Queue-unblock and pipeline precede P0/P1; P2/P3 may fill otherwise free places.
+export function priority(pr) {
+  const labels = (pr.labels?.nodes ?? []).map(l => l?.name);
+  if (labels.includes("queue-unblock")) return -2;
+  if (labels.includes("pipeline") || labels.includes("fix-main")) return -1;
+  return Math.min(4, ...labels.map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
+}
+
+export function releaseFrozen(raw) {
+  return !['', 'off', 'false'].includes(String(raw ?? ''));
+}
+
+// A ready higher-priority PR still waits until it actually enters the queue, even if already armed.
+export function higherPriorityWaiting(prs, ctx) {
+  return prs.some(pr => {
+    if (priority(pr) > 1 || pr.isInMergeQueue) return false;
+    const candidate = decide({ ...pr, autoMergeRequest: null }, { ...ctx, sw: parseSwitch("on"), force: false });
+    if (candidate.action === "arm") return true;
+    // An unreadable rollup can hide ready higher-tier work.
+    return candidate.why === "incomplete status rollup evidence";
+  });
+}
+
 // pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
-export function decide(pr, { sw, required, now = Date.now(), force = false, repo }) {
+export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);
   if (pr.state !== "OPEN") return none(`PR is ${String(pr.state).toLowerCase()}`);
@@ -107,7 +131,8 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
     && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo;
   if (pr.baseRefName !== "main") return none(`base is ${pr.baseRefName}`);
   if (!trusted) return none("not a trusted same-repository PR");
-  const labels = (pr.labels?.nodes ?? []).map((l) => l?.name);
+  if (releaseFreeze !== false) return armed ? { action: "disarm", why: "armed but freeze" } : none("freeze");
+  const labels = prLabels(pr);
   const commit = pr.commits?.nodes?.[0]?.commit;
   // Reasons that withdraw an existing arm: the PR is held, a draft, or its current head is not approved and green
   // (after a push the new head has no passing gate yet, so this is "disarm on push").
@@ -116,75 +141,18 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   else if (labels.includes(HOLD_LABEL)) notReady = `label ${HOLD_LABEL}`;
   else if (!SHA.test(head) || commit?.oid !== head) notReady = "head unreadable";
   else if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.reviewDecision === "REVIEW_REQUIRED") notReady = `review decision ${pr.reviewDecision.toLowerCase()}`;
+  else if (pr.statusRollupIncomplete) return none("incomplete status rollup evidence");
   else notReady = requiredNotGreen(commit?.statusCheckRollup?.contexts?.nodes, required);
+  const rank = priority(pr);
+  if (!notReady && rank > 3) notReady = "priority-unset";
+  if (!notReady && rank >= 2 && rank <= 3) {
+    if (pr.mergeStateStatus !== "CLEAN") notReady = "not clean";
+    else if (higherWaiting !== false) notReady = "waits-for-higher-priority";
+  }
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
   const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
   if (held) return none(held);
   return { action: "arm", why: `approved and green at ${head.slice(0, 12)}` };
-}
-
-const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
-export const fix = pr => labels(pr).includes('queue-unblock');
-export const priority = pr => fix(pr) ? -1 : Math.min(4, ...labels(pr).map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
-const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
-const gateGreen = statuses => {
-  // REST status history is newest first. Never fall back to an older success or to another publisher.
-  const gate = statuses?.find(s => s.context === 'modelplan-gates');
-  return gate?.state === 'success' && gate.creator?.login === 'modelplan-gates[bot]' && gate.creator?.id === 364911924;
-};
-
-export function repeatedFailure(failures, head) {
-  const seen = new Map();
-  for (const f of failures ?? []) {
-    if (f.head !== head || !SHA.test(f.group) || !f.workflow || !f.job || !f.step) continue;
-    const key = JSON.stringify([f.workflow, f.job, f.step]);
-    const groups = seen.get(key) ?? new Set();
-    groups.add(f.group);
-    if (groups.size >= 2) return { workflow: safe(f.workflow), job: safe(f.job), step: safe(f.step), groups: [...groups] };
-    seen.set(key, groups);
-  }
-  return null;
-}
-
-export function admission(pr, ctx) {
-  // Reuse the legacy readiness and trust decision with the scope enabled for observation only.
-  const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, { ...ctx, sw: parseSwitch('on') });
-  const trusted = pr.state === 'OPEN' && pr.baseRefName === 'main' && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === ctx.repo
-    && pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
-  const block = (why, extra = {}) => ({ action: trusted && pr.autoMergeRequest && !pr.isInMergeQueue ? 'disarm' : 'none', why, ...extra });
-  // The legacy function also checks identity, head, review, conflict, hold and required rules.
-  // Never propose withdrawal for an untrusted PR or an already queued entry.
-  const existing = decide(pr, { ...ctx, sw: parseSwitch('on') });
-  const failure = repeatedFailure(ctx.failures, pr.headRefOid);
-  if (failure && trusted) return block('repeated queue failure; changed head required', { failure });
-  if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
-  if (!gateGreen(ctx.statuses)) return block('modelplan-gates missing trusted success');
-  if (ctx.releaseFreeze !== false) return block('release freeze or unknown freeze state');
-  if (labels(pr).includes('overlap')) return block('overlap label');
-  if (ctx.mainRed !== false && !fix(pr)) return block('main red or unknown main state');
-  if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
-  if (ctx.higherPriority !== false) return block('higher priority eligible head first');
-  return base;
-}
-
-export function asyncDecision(pr, ctx) {
-  const none = why => ({ action: "none", why });
-  if (pr.state !== "OPEN") return none("PR is closed");
-  if (pr.stack || pr.stackEntry) return none("stacked PR waits for #2304");
-  if (pr.stack !== null || pr.stackEntry !== null) return none("GitHub stack membership unavailable");
-  const trusted = pr.baseRefName === "main" && pr.author?.login === TRUSTED.login
-    && Number(pr.author?.databaseId) === TRUSTED.id && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === ctx.repo;
-  if (trusted && pr.isInMergeQueue && pr.mergeQueueEntry?.enqueuer?.login === TRUSTED.login
-      && Number(pr.mergeQueueEntry.enqueuer.databaseId) === TRUSTED.id
-      && SHA.test(pr.headRefOid) && SHA.test(pr.mergeQueueEntry.headCommit?.oid)
-      && pr.mergeQueueEntry.headCommit.oid !== pr.headRefOid) {
-    return { action: "dequeue", why: "queued head changed" };
-  }
-  if (pr.isInMergeQueue) return none("in the merge queue");
-  const decision = admission(pr, ctx);
-  // A legacy arm must be drained before async takes ownership of this PR.
-  if (decision.action === "arm" && pr.autoMergeRequest) return none("legacy auto-merge already active");
-  return decision;
 }

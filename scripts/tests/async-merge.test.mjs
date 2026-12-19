@@ -1,57 +1,54 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { run } from "../auto-merge/arm.mjs";
 import { DEQUEUE } from "../auto-merge/async.mjs";
-import { QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 
 const repo = "modelplan/modelplan";
 const head = "a".repeat(40);
 const changed = "b".repeat(40);
-const main = "c".repeat(40);
 const now = Date.parse("2026-12-19T00:00:00Z");
 const timestamp = new Date(now - 60000).toISOString();
 const gate = { context: "modelplan-gates", state: "success", creator: { login: "modelplan-gates[bot]", id: 364911924 } };
 function pr(overrides = {}) {
   return {
+    labels: { nodes: [{ name: "priority:P1" }] },
     id: "PR_7", number: 7, state: "OPEN", baseRefName: "main", headRefOid: head, stack: null, stackEntry: null,
     author: { login: "guanbear", databaseId: 11829005 }, headRepository: { nameWithOwner: repo },
     commits: { nodes: [{ commit: { oid: head, committedDate: timestamp,
-      statusCheckRollup: { contexts: { nodes: [{ __typename: "StatusContext", context: gate.context, state: "SUCCESS" }] } },
+      statusCheckRollup: { contexts: { nodes: [{ __typename: "StatusContext", context: gate.context, state: "SUCCESS" }], pageInfo: { hasNextPage: false } } },
     } }] },
     ...overrides,
   };
 }
-async function land(initial, { reads = [], closed = [], submitError, statuses = [gate], env = {} } = {}) {
+async function land(initial, { reads = [], closed = [], candidates = [initial], submitError, statuses = [gate], env = {} } = {}) {
   const writes = [], lines = [];
   const gh = {
     async get(path) {
-      if (path === "/branches/main") return { commit: { sha: main } };
       assert.equal(path, "/rules/branches/main");
       return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: gate.context }] } }];
     },
     async pages(path) {
-      if (path === `/commits/${head}/statuses`) return { items: statuses, complete: true };
-      assert.equal(path, `/actions/runs?head_sha=${main}&branch=main&event=push`);
-      return { complete: true, items: QUEUE_WORKFLOWS.map((path, id) => ({
-        id, path, status: "completed", conclusion: "success",
-        head_sha: main, head_branch: "main", event: "push", head_repository: { full_name: repo },
-      })) };
+      assert.equal(path, `/commits/${head}/statuses`);
+      return { items: statuses, complete: true };
     },
     async graphql(query, args) {
+      if (query.includes("disablePullRequestAutoMerge")) { writes.push(["disarm", args]); return {}; }
       if (query === DEQUEUE) { writes.push(["dequeue", args]); return {}; }
       assert.match(query, /stack \{ id \} stackEntry \{ id \}/);
-      if (args.number) return { repository: { pullRequest: reads.length ? reads.shift() : initial } };
-      return { repository: { pullRequests: { nodes: query.includes("states: [CLOSED, MERGED]") ? closed : [initial], pageInfo: { hasNextPage: false } } } };
+      if (args.number) return { repository: { pullRequest: reads.length ? reads.shift() : candidates.find(p => p.number === args.number) } };
+      return { repository: { pullRequests: { nodes: query.includes("states: [CLOSED, MERGED]") ? closed : candidates, pageInfo: { hasNextPage: false } } } };
     },
     async put(path, body, options) {
       writes.push(["put", path, body, options]);
-      if (submitError) throw new Error(submitError);
+      if (submitError && path === "/pulls/7/merge-async") throw new Error(submitError);
       // Even an immediate terminal-looking response cannot establish an outcome.
       return { status: "merged" };
     },
   };
-  const result = await run({ GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: "on", AUTO_MERGE_ASYNC: "on", ...env },
+  const result = await run({ GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: "canary:7,8", RELEASE_FREEZE: "", ...env },
     { gh, now, out: line => lines.push(line) });
   return { result, writes, lines };
 }
@@ -78,11 +75,19 @@ test("stacked and unconfirmed PRs fail closed, including a stack attached before
   assert.match(moved.lines.join("\n"), /stacked PR waits for #2304/);
 });
 
-test("a rejected submit is a failure and produces no landing outcome", async () => {
-  const { result, lines } = await land(pr(), { submitError: "PUT: HTTP 422 rejected" });
-  assert.deepEqual(result, { acted: [], failed: 1 });
-  assert.match(lines.join("\n"), /http_422/);
-  assert.ok(!lines.some(line => line.includes("observed")));
+test("a rejected REST submission is logged, then the next PR is submitted before exit 1", async () => {
+  const initial = pr();
+  const { result, lines, writes } = await land(initial, {
+    candidates: [initial, pr({ number: 8, id: "PR_8" }), pr({ number: 9, id: "PR_9" })],
+    submitError: "HTTP 422 Queue refused fixture-secret authorization: private-value",
+    env: { GH_TOKEN: "fixture-secret" },
+  });
+  assert.deepEqual(writes.map(write => write[1]), ["/pulls/7/merge-async", "/pulls/8/merge-async"]);
+  assert.deepEqual(result.acted.map(a => a.number), [8]);
+  assert.equal(result.failed, 1);
+  assert.match(lines.join("\n"), /#7: submit failed \(http_422\).*Queue refused/);
+  assert.doesNotMatch(lines.join("\n"), /fixture-secret|private-value|authorization:/);
+  assert.equal(lines.at(-1), "::error::auto-merge failed for #7");
 });
 
 test("reconciliation records a manual dequeue without resubmitting and observes a missed close", async () => {
@@ -111,4 +116,52 @@ test("a changed head drops submission and reconciliation withdraws a stale queue
 test("the async submit still requires the right gate publisher and respects release freeze", async () => {
   assert.deepEqual((await land(pr(), { statuses: [{ ...gate, creator: { ...gate.creator, id: 1 } }] })).writes, []);
   assert.deepEqual((await land(pr(), { env: { RELEASE_FREEZE: "true" } })).writes, []);
+});
+
+test("freeze withdraws legacy arms and skips readiness and new submissions", async () => {
+  const pending = pr({ autoMergeRequest: { enabledAt: timestamp } });
+  const candidate = pr({ id: "PR_8", number: 8 });
+  const { writes, result } = await land(pending, { candidates: [pending, candidate], env: { RELEASE_FREEZE: "only:8" } });
+  assert.deepEqual(writes, [["disarm", { id: "PR_7" }]]);
+  assert.equal(result.failed, 0);
+});
+
+test("the workflow entry point reports REST failure after submitting the second candidate and exits 1", () => {
+  const candidates = [pr(), pr({ number: 8, id: "PR_8" })];
+  const preload = `
+    import assert from "node:assert/strict";
+    const candidates = ${JSON.stringify(candidates)};
+    const gate = ${JSON.stringify(gate)};
+    const json = (body, status = 200) => Response.json(body, { status });
+    globalThis.fetch = async (url, options) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith("/rules/branches/main"))
+        return json([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: gate.context }] } }]);
+      if (pathname.endsWith("/graphql")) {
+        const { query, variables } = JSON.parse(options.body);
+        const repo = variables.number
+          ? { pullRequest: candidates.find(pr => pr.number === variables.number) }
+          : { pullRequests: { nodes: query.includes("states: [CLOSED, MERGED]") ? [] : candidates, pageInfo: { hasNextPage: false } } };
+        return json({ data: { repository: repo } });
+      }
+      if (pathname.endsWith("/statuses")) return json([gate]);
+      const match = pathname.match(new RegExp("pulls/(7|8)/merge-async$"));
+      assert.ok(match, url);
+      assert.equal(options.method, "PUT");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.headers.authorization, "Bearer fixture-secret");
+      assert.equal(options.headers["x-github-api-version"], "2026-03-10");
+      assert.deepEqual(JSON.parse(options.body), { sha: candidates[0].headRefOid, merge_action: "merge_queue", bypass_rules: false });
+      return match[1] === "7"
+        ? json({ message: "Queue rejected fixture-secret", headers: { authorization: "header-secret" } }, 422)
+        : json({ status: "pending" }, 202);
+    };
+  `;
+  const script = fileURLToPath(new URL("../auto-merge/arm.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, script], {
+    encoding: "utf8", env: { GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: "canary:7,8", RELEASE_FREEZE: "", GH_TOKEN: "fixture-secret" },
+  });
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.match(result.stdout, /#7: submit failed \(http_422\).*Queue rejected[^]*#8: merge request submitted[^]*auto-merge failed for #7/);
+  assert.doesNotMatch(result.stdout, /fixture-secret|header-secret/);
 });

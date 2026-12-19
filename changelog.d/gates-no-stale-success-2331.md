@@ -1,0 +1,1 @@
+Merge-gates serializes scheduled and event PR evaluations and rechecks review evidence before publishing a successful status. Legacy shared queue scope requires a successful macOS distribution build or verified covering evidence when distribution is in scope.

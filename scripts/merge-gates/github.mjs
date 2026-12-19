@@ -15,7 +15,23 @@ export function rateLimitNote(headers) {
 
 export const firstCompletedAttempt = (run) => run?.run_attempt === 1 && run.status === "completed";
 
-export function client({ token, repo, api = "https://api.github.com" }) {
+// Use fixed labels so IDs, queries and externally supplied URLs never enter the summary.
+const ENDPOINT_FAMILIES = [
+  ["rate-limit", /^\/rate_limit$/],
+  ["graphql", /^\/graphql$/],
+  ["actions-jobs", /^\/actions\/runs\/\d+\/(?:attempts\/\d+\/)?jobs$/],
+  ["actions", /^\/actions\//],
+  ["checks", /^(?:\/check-runs\/|\/commits\/[^/]+\/check-runs$)/],
+  ["pr-reviews", /^\/pulls\/\d+\/(?:reviews|comments)$/],
+  ["issue-comments", /^\/issues\/\d+\/comments$/],
+  ["pulls", /^\/pulls(?:\/|$)/],
+  ["issues", /^\/issues(?:\/|$)/],
+  ["statuses", /^(?:\/statuses\/|\/commits\/[^/]+\/status(?:es)?$)/],
+  ["contents", /^\/(?:contents|git\/blobs)(?:\/|$)/],
+  ["git-evidence", /^\/(?:git|commits|compare)(?:\/|$)/],
+];
+
+export function client({ token, repo, api = "https://api.github.com", observe, requestCounts }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
   const stats = { requests: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
@@ -23,12 +39,18 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   const jobMemo = new Map();
   const jobFlight = new Map();
   const jobUses = new Map();
-  async function req(method, path, body, retry = true) {
+  async function request(method, path, body, retry, etag) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
+    const endpoint = requestCounts && new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+    const family = requestCounts && (ENDPOINT_FAMILIES.find(([, match]) => match.test(endpoint))?.[0] ?? "other");
     for (let attempt = 0, waited = false; ; attempt++) {
+      const requestHeaders = etag ? { ...headers, "if-none-match": etag } : headers;
+      const requestBody = body ? JSON.stringify(body) : undefined;
       stats.requests++;
-      const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+      if (family) requestCounts.set(family, (requestCounts.get(family) ?? 0) + 1);
+      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody });
       if (retry && r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
+      if (r.status === 304 && etag) return { unchanged: true };
       if (!r.ok) {
         const text = (await r.text()).slice(0, 200);
         if (isRateLimit(r.status, r.headers, text)) {
@@ -41,9 +63,16 @@ export function client({ token, repo, api = "https://api.github.com" }) {
       }
       // An empty body (a 201/202 with no content) is accepted, as 204 is; a non-empty one must be JSON.
       const text = r.status === 204 ? "" : await r.text();
-      return { json: text.trim() ? JSON.parse(text) : null, link: r.headers.get("link") ?? "" };
+      return { json: text.trim() ? JSON.parse(text) : null, link: r.headers.get("link") ?? "", etag: r.headers.get("etag") };
     }
   }
+  async function req(method, path, body, retry = true) {
+    let response;
+    try { response = await request(method, path, body, retry); }
+    finally { observe?.({ method, path, body, response }); }
+    return response;
+  }
+  const revalidate = (path, etag) => request("GET", path, undefined, false, etag);
   // Immutable reads (a commit by sha, a file at a sha, annotations) are fetched once per process.
   const get = async (path) => {
     if (!isImmutable(path)) return (await req("GET", path)).json;
@@ -129,7 +158,6 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     return moved;
   }
   const post = async (path, body, { retry = true } = {}) => (await req("POST", path, body, retry)).json;
-  const put = async (path, body, { retry = true } = {}) => (await req("PUT", path, body, retry)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
   // GraphQL (D488 reads the merge queue); a response with errors throws, like a failed REST call.
   async function graphql(query, variables = {}) {
@@ -137,5 +165,5 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     if (json?.errors?.length) throw new Error(`graphql: ${JSON.stringify(json.errors).slice(0, 200)}`);
     return json?.data;
   }
-  return { get, pages, all, runJobs, confirmJobAttempts, post, put, patch, graphql, rateLimit, stats };
+  return { get, revalidate, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
 }
