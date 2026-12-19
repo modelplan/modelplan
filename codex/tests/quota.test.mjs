@@ -6,15 +6,17 @@ import { renderQuota, renderMeasured } from '../render.mjs';
 
 const expected = JSON.parse(await readFile(new URL('../../cli/internal/quota/testdata/expected.json', import.meta.url), 'utf8'));
 
-test('prefers the CLI, falls back to the Skill reader, and keeps only the Codex account', async () => {
+test('uses the engine summary with no local re-reading', async () => {
   const calls = [];
-  const q = await readQuota({ cli: 'modelplan', exec: async (cmd, args) => { calls.push(cmd); if (cmd === 'modelplan') throw Object.assign(Error('ENOENT'), { code: 'ENOENT' }); return JSON.stringify(expected); } });
-  assert.deepEqual(calls, ['modelplan', 'python3']);
+  const report = { schemaVersion: 1, status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [] }] };
+  const q = await readQuota({ cli: 'modelplan', exec: async (cmd, args) => { calls.push([cmd, ...args]); return JSON.stringify(report); } });
+  assert.deepEqual(calls, [['modelplan', 'agent-quota', '--json']]);
   assert.equal(q.status, 'ok');
-  assert.equal(q.reader, 'python');
-  assert.equal(q.account.source, 'codex');
-  // The week is on pace, so the tight five-hour window is a short wait, not conserve.
-  assert.equal(q.account.headroom, 'normal');
+  assert.equal(q.reader, 'cli');
+  assert.deepEqual(q.summary, report);
+  const missing = await readQuota({ cli: 'modelplan', exec: async () => { throw Object.assign(Error('ENOENT'), { code: 'ENOENT' }); } });
+  assert.equal(missing.status, 'unavailable');
+  assert.deepEqual(missing.summary.rows, []);
 });
 
 // PRIV-04: an installed CLI is the consent authority; when it fails, times out or answers badly the
@@ -27,13 +29,15 @@ test('a failing CLI never falls back to the Python reader', async () => {
     assert.equal(q.status, 'unavailable');
     assert.equal(q.reader, null);
     assert.equal(q.account, null);
+    assert.deepEqual(q.summary.rows, []);
   }
 });
 
 test('no reader means unavailable, never an invented quota', async () => {
   const q = await readQuota({ cli: null, exec: async () => { throw Object.assign(Error('ENOENT'), { code: 'ENOENT' }); } });
   assert.equal(q.status, 'unavailable');
-  assert.match(q.reason, /modelplan missing, python3 missing, python missing/);
+  assert.equal(q.reason, 'engine_unavailable');
+  assert.deepEqual(q.summary.rows, []);
   assert.equal(q.account, null);
   assert.equal(pickCodex({ schemaVersion: 1, accounts: [], sources: [{ source: 'codex', status: 'empty', reason: 'api key' }] }).status, 'empty');
 });
