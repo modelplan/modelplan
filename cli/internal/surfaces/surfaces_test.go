@@ -349,6 +349,36 @@ func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
 	}
 }
 
+func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
+	for _, tc := range []struct {
+		age       time.Duration
+		available bool
+		sentence  string
+		lane      string
+	}{
+		{45 * time.Minute, true, "No known changes in the next 7 days", "+ | 26"},
+		{70 * time.Minute, false, "Nothing usable right now", "- | 26"},
+	} {
+		t.Run(tc.age.String(), func(t *testing.T) {
+			p := project(sub{tool: "codex", plan: "prolite", age: tc.age, windows: []rows.WindowInput{week(70, 26*hour)}})
+			verdict := p.Rows[0].Accounts[0].QuotaDisplay[0]
+			if verdict.State != rows.QuotaStateStale || verdict.ReadingUsable != tc.available || verdict.Available != tc.available {
+				t.Fatalf("unexpected engine verdict: %+v", verdict)
+			}
+			glance := at(p, now).Glance
+			if glance.Rows[0].Value.EN != "70" {
+				t.Errorf("kept percentage = %q, want 70", glance.Rows[0].Value.EN)
+			}
+			if got := glance.Sentence.EN; got != tc.sentence {
+				t.Errorf("sentence = %q, want %q", got, tc.sentence)
+			}
+			if got := drawn(glance.Rows[0].Lane); got != tc.lane {
+				t.Errorf("lane = %q, want %q", got, tc.lane)
+			}
+		})
+	}
+}
+
 // D26 7.4: an unknown reset is written as unknown, never as "0".
 func TestAnUnknownResetIsNeverZero(t *testing.T) {
 	for _, left := range []float64{0, 40} {

@@ -408,7 +408,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 		if m.risk() && within(m.runsOutAt) && (runOut == nil || m.runsOutAt.Before(*runOut.runsOutAt)) {
 			runOut = m
 		}
-		if !m.known() || m.returnsAt == nil {
+		if !m.ReadingUsable || m.returnsAt == nil {
 			continue
 		}
 		if within(m.returnsAt) && (back == nil || m.returnsAt.Before(*back.returnsAt)) {
@@ -420,9 +420,9 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	}
 	long := func(w *rows.Window) rows.Text { _, words := windowWords(*w); return words }
 	waiting := slices.IndexFunc(list, func(m member) bool { return m.State == rows.QuotaStateConsent })
-	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.known() || !m.room() })
-	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.known() && m.room() })
-	spent := slices.ContainsFunc(list, func(m member) bool { return m.known() && m.blocker != nil })
+	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
+	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.Available })
+	spent := slices.ContainsFunc(list, func(m member) bool { return m.ReadingUsable && m.blocker != nil })
 	earliest := func() rows.Text {
 		if farBack == nil {
 			return rows.Text{}

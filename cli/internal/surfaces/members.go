@@ -75,14 +75,6 @@ func (m member) known() bool {
 	return m.State != rows.QuotaStateConsent && m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateNone
 }
 
-// room: something of it is left to use now.
-func (m member) room() bool {
-	if m.api() {
-		return m.PayAsYouGo
-	}
-	return m.known() && m.left != nil && m.blocker == nil
-}
-
 // risk is a trusted early run-out of the limiting window. A failed, old or waiting subscription never has one.
 func (m member) risk() bool { return m.State == rows.QuotaStateRunsOut && m.runsOutAt != nil }
 

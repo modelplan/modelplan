@@ -58,7 +58,7 @@ func (b *builder) lane(m member) *wire.SurfaceLane {
 // return of what is used up, then each projected run-out until that window's reset. What cannot be read, or waits for
 // consent, is not known to be usable at any time.
 func (b *builder) outages(m member) []outage {
-	if !m.known() || !m.api() && m.left == nil || m.api() && !m.room() {
+	if !m.ReadingUsable || !m.api() && m.left == nil || m.api() && !m.Available {
 		return []outage{{}}
 	}
 	if m.api() {
