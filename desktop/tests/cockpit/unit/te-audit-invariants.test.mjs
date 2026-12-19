@@ -175,7 +175,8 @@ for (const [scenario, fixture, variant, model] of [
     const before = usage('7d', []);
     assert.ok(!before.includes('data-reading-value="9300"'));
     const violations = [];
-    const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope: 0, range: '30d' } });
+    const scope = 0;
+    const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope, range: '30d' } });
     const keys = modelKeys(data, rows, '30d', now, false);
     const renderedUsage = usage('30d', keys);
     if (variant === 'older-session' && engineProviders()[fixture].readerModel !== model) finding(1, 'Antigravity reader model attribution');
@@ -194,7 +195,8 @@ for (const [scenario, fixture, variant, model] of [
       const name = data.details.publication.models[0].name;
       if (!chart.includes(name + ' · ')) finding(3, 'Historic Models chart');
     } finally { globalThis.document = originalDocument; }
-    const result = classify(violations, new Set([scenario]), { full: true });
+    const known = KNOWN.filter(entry => !entry.scopes || entry.scopes.includes(scope));
+    const result = classify(violations, new Set([scenario]), { full: true, known });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired historic provider defects');
   });
@@ -273,3 +275,49 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     assert.deepEqual(result.flipped, [], 'remove retired short-name defects');
   });
 }
+
+// Replay the Go mixed-account classification through the TE rendering path.
+test('mixed Codex accounts preserve current and retained quota independently', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, glanceReadingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRowsHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+  const data = engineProviders()['codex-mixed-accounts'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now);
+  assert.equal(rows.length, 2);
+  const [current, retained] = rows;
+  assert.equal(current.row.state, 'stale');
+  assert.equal(current.account.valueState, 'current');
+  assert.equal(retained.account.valueState, 'retained');
+  const c = { appearance: { locale: 'en' }, range: 'today', shortTime: () => '', rows, local: value => value.en, tapeOffset: 0, since: () => '', text: () => '', glance: false };
+  const html = quotaRowsHTML(c, undefined, rows, now, true);
+  assert.match(html, /data-reading-value="75"/);
+  assert.match(html, /data-remaining="35"/);
+  assert.doesNotMatch(html, /data-reading-value="35"/);
+  assert.equal(glanceReadingCurrent(current, now), true);
+  assert.equal(glanceReadingCurrent(retained, now), false);
+  assert.match(quotaRowsHTML(c, current, rows, now, true), /data-reading-value="75"/);
+  const legacy = structuredClone(data);
+  for (const account of legacy.projection.rows[0].accounts) delete account.quotaDisplay;
+  const legacyRows = quotaRows(legacy, now);
+  assert.equal(legacyRows[0].windows[0].remaining, 75);
+  assert.equal(legacyRows[1].windows[0].remaining, 35);
+  assert.equal(glanceReadingCurrent(legacyRows[0], now), true);
+  const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
+  const afterRetained = quotaRows(data, retainedExpiry);
+  assert.equal(afterRetained[0].windows[0].remaining, 75);
+  assert.equal(afterRetained[1].windows[0].remaining, null);
+  assert.match(quotaRowsHTML({ ...c, rows: afterRetained }, undefined, afterRetained, retainedExpiry, true), /data-reading-value="75"/);
+  const staleAt = Date.parse(current.account.quotaDisplay.find(entry => entry.state === 'stale').from);
+  const aged = quotaRows(data, staleAt);
+  assert.equal(aged[0].stale, true);
+  assert.equal(glanceReadingCurrent(aged[0], staleAt), false);
+  const agedHTML = quotaRowsHTML({ ...c, rows: aged }, undefined, aged, staleAt, true);
+  assert.match(agedHTML, /data-remaining="75"/);
+  assert.doesNotMatch(agedHTML, /data-reading-value="75"/);
+  const expiry = Date.parse(current.windows[0].wire.displayUntil);
+  const expired = quotaRows(data, expiry);
+  assert.equal(expired[0].windows[0].remaining, null);
+  assert.equal(expired[1].windows[0].remaining, null);
+  assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
+});
