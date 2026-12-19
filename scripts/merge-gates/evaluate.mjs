@@ -610,19 +610,23 @@ async function evaluatePrBatch(record) {
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
       env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS]) : null;
-  const entries = saved?.policy === policy ? saved?.entries : null;
-  const last = Object.fromEntries(pulls.map(({ head: { sha } }) => [sha,
-    entries?.[sha]?.at ?? saved?.entries?.[sha]?.at ?? (Number.isFinite(saved?.[sha]) ? saved[sha] : 0)]));
+  const candidates = pulls.filter(ready);
+  const last = {};
   const current = {};
-  for (const pr of pulls.filter(ready)) {
-    const entry = entries?.[pr.head.sha];
-    if (entry?.number === pr.number) current[pr.head.sha] = entry;
+  for (const { number, head: { sha } } of candidates) {
+    const entry = saved?.entries?.[sha];
+    const at = entry?.number === number ? entry.at : saved?.[sha];
+    if (!Number.isFinite(at)) continue;
+    last[sha] = at;
+    // Keep each head's place in the batch even if its evidence cannot be reused or
+    // the budget runs out before this evaluation reaches it.
+    current[sha] = entry?.number === number && saved?.policy === policy ? entry : { number, at };
   }
   const save = () => {
     writeFileSync(`${file}.tmp`, JSON.stringify({ policy, entries: current }));
     renameSync(`${file}.tmp`, file);
   };
-  for (const pr of orderPrBatch(pulls.filter(ready), last)) {
+  for (const pr of orderPrBatch(candidates, last)) {
     const head = pr.head.sha;
     const prior = current[head];
     try {
