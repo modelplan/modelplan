@@ -1397,17 +1397,18 @@ test("macrev2-1941-2: batches serve missing and oldest PR heads across limited b
   });
 });
 
-test("2311: batch reuses only validated green evidence and falls back on changed or unreadable inputs", async () => {
+test("2338: burst coalesces after the first evaluation, then changed or unreadable evidence evaluates", async () => {
   await gateReplay(async ({ replay, headRun, statuses, requests, conditional, pulls, first, setRefs, intercept, evaluationFile, summary }) => {
     setRefs([]);
     pulls.splice(1);
-    let checkRuns = [], comments = [comment(v("merge", first))], failConditional = false;
+    let checkRuns = [], comments = [comment(v("merge", first))], failConditional = false, deferred = false;
     intercept((path, _query, req) => {
       if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
         totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
       } } } } };
       if (path === "/pulls/7/comments") return [];
       if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
+      if (path === "/compare/" + pulls[0].base.sha + "..." + pulls[0].head.sha && deferred) return "rate limit";
       if (path === "/issues/7/comments") {
         if (failConditional && req.headers["if-none-match"]) return "rate limit";
         return comments;
@@ -1427,22 +1428,41 @@ test("2311: batch reuses only validated green evidence and falls back on changed
       assert.deepEqual(apiRequests.hostedRetryIssues, { token: "GitHub App token", requests: "unknown" });
       return result.out;
     };
-    const skipped = /validated unchanged green PR evidence/;
+    const skipped = /validated unchanged PR evidence inside event window/;
     assert.doesNotMatch(await batch(), skipped, "cold cache evaluates");
-    assert.match(await batch(), /"unchanged":true/, "establish a baseline that includes the published status");
-    assert.match(await batch(), skipped);
+    for (let i = 0; i < 5; i++) {
+      const output = await batch();
+      assert.match(output, skipped, "burst reuses the first completed evaluation");
+      assert.doesNotMatch(output, /"sha":.*"state":/, "no real evaluation or publication");
+    }
     assert.ok(conditional.some((r) => r.path === "/issues/7/comments" && r.matched));
+    const saved = JSON.parse(readFileSync(evaluationFile, "utf8"));
+    saved.entries[first].at -= 3 * 60_000;
+    writeFileSync(evaluationFile, JSON.stringify(saved));
+    assert.doesNotMatch(await batch(), skipped, "expired window evaluates");
     assert.match(readFileSync(summary, "utf8"), /"apiBudget":\{"remaining":5000/);
 
     checkRuns = [{ id: 10, conclusion: "success" }];
     assert.doesNotMatch(await batch(), skipped, "changed checks require evaluation");
     assert.ok(requests.filter((path) => path === "/pulls/7").length >= 2);
-    comments = [...comments, comment("new comment")];
-    assert.doesNotMatch(await batch(), skipped, "changed comments require evaluation");
+    comments = [...comments, comment(v("block", first))];
+    assert.doesNotMatch(await batch(), skipped, "changed verdict requires evaluation");
+    assert.equal(statuses.get(first).state, R.FAILURE);
     failConditional = true;
     assert.doesNotMatch(await batch(), skipped, "failed validation requires evaluation");
     assert.ok(requests.filter((path) => path === "/issues/7/comments").length >= 2);
     failConditional = false;
+
+    comments = [comment(v("merge", first))];
+    deferred = true;
+    const interrupted = await replay(headRun, "workflow_run", undefined, evaluationFile);
+    assert.equal(interrupted.code, 1, interrupted.out);
+    assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[first].reads, undefined);
+    deferred = false;
+    const sweep = await replay(headRun, "schedule", undefined, evaluationFile);
+    assert.equal(sweep.code, 0, sweep.out);
+    assert.doesNotMatch(sweep.out, skipped);
+    assert.equal(statuses.get(first).state, R.SUCCESS);
 
     pulls[0].head.sha = "a".repeat(40);
     assert.doesNotMatch(await batch(), skipped, "a new head cannot use an old entry");
@@ -1504,11 +1524,10 @@ test("2311: repo checks validates the current head and a skipped run cannot pres
     };
     await wake();
     assert.equal(posts.get(first), R.SUCCESS);
-    assert.match(await wake(), /"unchanged":true/);
-    assert.match(await wake(), /validated unchanged green PR evidence/);
+    assert.match(await wake(), /validated unchanged PR evidence inside event window/);
     assert.equal(posts.size, 0);
     repoChecks = { ...repoChecksRun, id: 22, conclusion: "skipped" };
-    assert.doesNotMatch(await wake(), /validated unchanged green PR evidence/);
+    assert.doesNotMatch(await wake(), /validated unchanged PR evidence inside event window/);
     assert.equal(posts.get(first), R.PENDING);
     assert.match(statuses.get(first).description, /workflow skipped/);
     assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[second].at, 500);
@@ -1590,7 +1609,7 @@ test("2323: an unreadable carry proof withdraws green and recovery counts the ca
       await batch();
       assert.equal(posts.get(head), R.SUCCESS);
       await batch();
-      assert.match(await batch(), /validated unchanged green PR evidence/, "the replay starts with reusable green evidence");
+      assert.match(await batch(), /validated unchanged PR evidence inside event window/, "the replay starts with reusable green evidence");
 
       const object = join(dir, ".git", "objects", old.slice(0, 2), old.slice(2));
       const offline = join(dir, "unavailable-commit");
@@ -1604,7 +1623,7 @@ test("2323: an unreadable carry proof withdraws green and recovery counts the ca
 
       renameSync(offline, object);
       const recovered = await batch();
-      assert.doesNotMatch(recovered, /validated unchanged green PR evidence/);
+      assert.doesNotMatch(recovered, /validated unchanged PR evidence inside event window/);
       assert.equal(posts.get(head), R.FAILURE, recovered);
       assert.match(statuses.get(head).description, /VERDICT block \(macrevb\)/);
     });

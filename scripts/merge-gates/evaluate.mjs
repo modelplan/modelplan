@@ -12,7 +12,7 @@ import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
-import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote } from "./budget.mjs";
+import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { isTestFile } from "./decision-tests.mjs";
@@ -23,7 +23,7 @@ import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, visualRequiredFromDiff } from "
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, DATA_SYNC } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, rerunPending, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, DATA_SYNC } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -385,6 +385,7 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
   // REVIEW_GLM_TIERS (repository variable, default empty): the tiers the (ghglm) workflow lane may decide.
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
+  if (current.some((run) => rerunPending(run, now))) invalidateEvidence?.();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
   const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
@@ -667,11 +668,11 @@ async function fromEvent() {
     else if (queueHead) await refreshGroupsForPrHead(queueHead);
     wake = batchWake;
   } catch (e) { record(e); }
-  await evaluatePrHeads(record, prHead);
+  await evaluatePrHeads(record, prHead, name);
   if (error) throw error;
 }
 
-async function evaluatePrHeads(record, prHead) {
+async function evaluatePrHeads(record, prHead, name) {
   const pulls = prHead ? (await gh.all(`/commits/${prHead}/pulls`)).filter((pr) => pr.head.sha === prHead)
     : await gh.all("/pulls?state=open");
   const file = env.GATE_PR_EVALUATIONS_FILE;
@@ -718,8 +719,8 @@ async function evaluatePrHeads(record, prHead) {
     const head = pr.head.sha;
     const prior = current[head];
     try {
-      if (policy && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
-        log({ pr: pr.number, head, skipped: "validated unchanged green PR evidence" });
+      if (policy && withinEventWindow(name, prior?.at) && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
+        log({ pr: pr.number, head, skipped: "validated unchanged PR evidence inside event window" });
         continue;
       }
       // Invalidate before evaluating so errors and interruptions cannot bless a prior entry.
@@ -736,7 +737,8 @@ async function evaluatePrHeads(record, prHead) {
       const result = await evaluatePrAndPost(pr.number, head);
       if (!result || !file) continue;
       let reads;
-      if (evidence && result.state === SUCCESS && result.unchanged && !result.autoCarried) {
+      if (evidence && !result.autoCarried) {
+        if (!result.unchanged) await gh.get(`/commits/${head}/status`).catch(() => null);
         // Check runs can change independently of the combined commit status.
         await gh.pages(`/commits/${head}/check-runs`, "check_runs", 100).catch(() => null);
         reads = evidence.reads();

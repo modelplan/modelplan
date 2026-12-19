@@ -44,6 +44,14 @@ export const SWEEP_TICK_MS = 600_000;
 // Ordinary evaluations stop below this many remaining requests, so a sweep (needs SWEEP_MIN_REMAINING) always has room.
 export const EVENT_RESERVE = 200;
 
+// Event runs can reuse a completed evaluation only while its evidence still matches.
+// The schedule and explicit dispatches always retry, including budget-deferred heads.
+export const EVENT_COALESCE_MS = 3 * 60_000;
+export function withinEventWindow(name, at, now = Date.now()) {
+  return (name === "workflow_run" || name === "issue_comment") && Number.isFinite(at)
+    && now >= at && now - at < EVENT_COALESCE_MS;
+}
+
 // Completed evaluations keep their saved order. Rotate equal times once per API budget window
 // so that runs missing the cache can make progress past the same few PRs after each reset.
 export function orderPrBatch(pulls, last, now = Date.now()) {
