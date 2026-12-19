@@ -356,8 +356,11 @@ every other job, and a PR or the merge queue never runs it. It builds the offici
 timing lines into `perf-summary.json` and `perf-summary.md` with `desktop/native/tools/perf/perf_report.py` (median, p90 and n
 per section, printed against the budgets in the step summary, uploaded as the `wp17-perf-<sha>` artifact). Since D653 it enforces
 the budgets (CKP-SHELL-19/53/54, values unchanged): an over-budget median or p90 (visible 200 ms, animation 400 ms) or idle CPU mean (10%)
-prints one `PERF OVER BUDGET` line per metric and fails the step, as does fewer than 10 samples (60 idle seconds); `--report-only` keeps
-the old report-only behaviour for a local run. The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
+prints one `PERF OVER BUDGET` line per metric and fails the step. Detached timing uses four batches of ten valid cycles, with
+a warm-up excluded from each batch. The summary shows each batch's animation samples and computes one median and nearest-rank
+p90 across all 40. Any incomplete detached batch fails the measurement, as do fewer than ten required samples elsewhere or
+fewer than 60 idle seconds. `--report-only` skips budget enforcement while still failing incomplete measurements.
+The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
 are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
