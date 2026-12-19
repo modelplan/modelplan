@@ -63,7 +63,12 @@ import ModelPlanWire
             ("opencodego.account_usage.api_key", "opencodego", "api_key_api", "allowed", false, true),
         ]))
         XCTAssertEqual(controller.firstRunTools.first { $0.tool == "opencodego" }?.scopes, ["opencodego.local_history"], "the key path is undetected now")
+        let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+        XCTAssertEqual(views(view).compactMap { ($0 as? NSTextField)?.stringValue }.filter { $0 == "OpenCode Go" }.count, 1)
         XCTAssertEqual(try denyIDs(controller, off: "opencodego"), ["opencodego.account_usage.api_key", "opencodego.local_history"], "deny ids are sorted (ScopeConsentIntent.denyIDs)")
+        let texts = views(view).compactMap { ($0 as? NSTextField)?.stringValue }
+        XCTAssertEqual(texts.filter { $0 == "OpenCode Go" }.count, 2, "one row name and one confirmation label")
+        XCTAssertTrue(texts.contains("Revoke reading permission for the entire tool?"))
     }
 
     /// Finding 2, every tool: a saved allow or a default-on path that is undetected now is refused with the tool;
