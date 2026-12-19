@@ -1091,22 +1091,15 @@ test("gate batch re-reads every PR head after a coalesced wake or partial failur
   });
 });
 
-test("gate batch retries a cancelled final wake but leaves a pending replacement in place", async () => {
+test("gate wake ignores a cancelled batch", async () => {
   const { main: wake } = await import("../merge-gates-wake.mjs");
   const event = { id: 9, path: ".github/workflows/merge-gates.yml", head_branch: "main", conclusion: "cancelled",
     display_title: "merge-gates batch", run_number: 10, run_attempt: 1, head_repository: { full_name: R.REPO } };
-  const dispatches = [];
-  let next = { run_number: 11, display_title: event.display_title, status: "pending" };
   const gh = {
-    get: async (path) => path.includes("?branch=main") ? { workflow_runs: [next] } : { jobs: [] },
-    post: async (path, body) => dispatches.push({ path, body }),
+    get: async () => assert.fail("cancelled batches require no API reads"),
+    post: async () => assert.fail("cancelled batches do not trigger a retry"),
   };
-  const runWake = () => wake({ RUN_ID: "9", GITHUB_REPOSITORY: R.REPO }, { gh, event });
-  await runWake();
-  assert.deepEqual(dispatches, []);
-  next = { ...next, status: "completed", conclusion: "skipped" };
-  await runWake();
-  assert.deepEqual(dispatches, [{ path: "/actions/workflows/merge-gates.yml/dispatches", body: { ref: "main", inputs: { wake: "1" } } }]);
+  assert.deepEqual(await wake({ RUN_ID: "9", GITHUB_REPOSITORY: R.REPO }, { gh, event }), []);
 });
 
 test("gate batch never publishes PR evidence for a head that moved", async () => {
