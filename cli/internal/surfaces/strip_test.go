@@ -73,8 +73,8 @@ func TestTheStripAgreesWithTheRow(t *testing.T) {
 			first := lane.Bands[0]
 			switch {
 			case m.risk() && b.inRange(m.runsOutAt) && (!first.Usable || !first.Until.Equal(*m.runsOutAt)),
-				m.usedUp && b.inRange(m.returnsAt) && (first.Usable || !first.Until.Equal(*m.returnsAt)),
-				m.usedUp && first.Usable, !m.usedUp && m.room() && !first.Usable:
+				m.blocker != nil && b.inRange(m.returnsAt) && (first.Usable || !first.Until.Equal(*m.returnsAt)),
+				m.blocker != nil && first.Usable, m.room() && !first.Usable:
 				t.Errorf("%s: %s is drawn %s", s.Name, m.name.EN, drawn(lane))
 			}
 		}

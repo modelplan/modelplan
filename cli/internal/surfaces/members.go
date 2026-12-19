@@ -56,9 +56,9 @@ type member struct {
 	window *rows.Window
 	left   *float64
 	second *rows.Window // the other plan-wide window, for widget size L
-	// usedUp, returnsAt and runsOutAt are the facts behind the detail, the sentence and the strip. returnsAt is absent
-	// when a reset is unknown: an unknown reset is no return (D26 7.4).
-	usedUp       bool
+	// blocker is the exhausted plan-wide window that clears last. If any blocker has no future reset, there is no
+	// known return (D26 7.4). The displayed window can differ from the blocker during a hold.
+	blocker      *rows.Window
 	returnsAt    *time.Time
 	runsOutAt    *time.Time
 	runningUntil *time.Time
@@ -66,6 +66,8 @@ type member struct {
 }
 
 func (m member) api() bool { return m.account.Kind == rows.AccountKindAPI }
+
+func (m member) displayUsedUp() bool { return m.left != nil && *m.left <= 0 && !m.window.Full }
 
 // known: the reading, fresh or old, still says something (prototype known26).
 func (m member) known() bool {
@@ -77,7 +79,7 @@ func (m member) room() bool {
 	if m.api() {
 		return m.PayAsYouGo
 	}
-	return m.known() && m.left != nil && !m.usedUp
+	return m.known() && m.left != nil && m.blocker == nil
 }
 
 // risk is a trusted early run-out of the limiting window. A failed, old or waiting subscription never has one.
@@ -208,6 +210,15 @@ func (b *builder) facts(m member) member {
 		if !shown || w.RemainingPercent == nil || !rows.PlanWide(*w) {
 			continue
 		}
+		if *w.RemainingPercent <= 0 && !w.Full {
+			reset := w.ResetsAt
+			if reset != nil && !reset.After(b.in.Now) {
+				reset = nil
+			}
+			if m.blocker == nil || m.returnsAt != nil && (reset == nil || reset.After(*m.returnsAt)) {
+				m.blocker, m.returnsAt = w, reset
+			}
+		}
 		switch {
 		case m.window == nil, w.ID == m.LimitingWindowID:
 			m.second, m.window = m.window, w
@@ -217,10 +228,6 @@ func (b *builder) facts(m member) member {
 	}
 	if m.window != nil {
 		m.left = m.window.RemainingPercent
-		m.usedUp = *m.left <= 0 && !m.window.Full
-		if reset := m.window.ResetsAt; m.usedUp && reset != nil && reset.After(b.in.Now) {
-			m.returnsAt = reset
-		}
 		for _, d := range m.Windows {
 			if d.ID == m.window.ID {
 				m.runsOutAt = d.RunsOutAt

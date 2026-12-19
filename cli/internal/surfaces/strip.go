@@ -65,7 +65,7 @@ func (b *builder) outages(m member) []outage {
 		return nil
 	}
 	list := []outage{}
-	if m.usedUp {
+	if m.blocker != nil {
 		list = append(list, outage{until: m.returnsAt})
 		if m.returnsAt == nil {
 			return list
@@ -77,7 +77,7 @@ func (b *builder) outages(m member) []outage {
 			continue
 		}
 		// Nothing is spent while another limit blocks the subscription, so a run-out inside that time does not happen.
-		if m.usedUp && d.RunsOutAt.Before(*m.returnsAt) {
+		if m.blocker != nil && d.RunsOutAt.Before(*m.returnsAt) {
 			continue
 		}
 		list = append(list, outage{from: d.RunsOutAt, until: m.account.Windows[i].ResetsAt})

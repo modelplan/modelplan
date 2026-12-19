@@ -260,6 +260,52 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 	}
 }
 
+func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
+	refresh := now.Add(2 * time.Minute)
+	unknown := week(0, 26*hour)
+	unknown.ResetsAt = nil
+	for _, tc := range []struct {
+		name     string
+		short    rows.WindowInput
+		weekly   rows.WindowInput
+		sentence string
+		lane     string
+	}{
+		{"only the weekly window is exhausted", five(60, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
+		{"both windows are exhausted", five(0, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
+		{"one reset is unknown", five(0, hour), unknown, "现在都用不了", "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeProjection := func(windows ...rows.WindowInput) rows.Projection {
+				return project(sub{tool: "codex", plan: "prolite", windows: windows})
+			}
+			var holds rows.QuotaWindowHolds
+			initial := makeProjection(five(60, hour), week(80, 26*hour))
+			holds.Apply(&initial, "consent", 1, now)
+			heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+			initialRow := at(initial, now).Glance.Rows[0]
+
+			refreshed := makeProjection(tc.short, tc.weekly)
+			holds.Apply(&refreshed, "consent", 1, refresh)
+			verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+			if heldID == "" || verdict.LimitingWindowID != heldID || verdict.Available || verdict.State != rows.QuotaStateUsedUp {
+				t.Fatalf("expected a held display window and an unavailable plan, got %+v", verdict)
+			}
+			glance := at(refreshed, refresh).Glance
+			row := glance.Rows[0]
+			if row.Label != initialRow.Label || (*tc.short.RemainingPercent > 0 && row.Value != initialRow.Value) {
+				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)
+			}
+			if glance.Sentence.ZH != tc.sentence {
+				t.Errorf("sentence = %q, want %q", glance.Sentence.ZH, tc.sentence)
+			}
+			if got := drawn(row.Lane); got != tc.lane {
+				t.Errorf("lane = %q, want %q", got, tc.lane)
+			}
+		})
+	}
+}
+
 // D26 7.4: an unknown reset is written as unknown, never as "0".
 func TestAnUnknownResetIsNeverZero(t *testing.T) {
 	for _, left := range []float64{0, 40} {

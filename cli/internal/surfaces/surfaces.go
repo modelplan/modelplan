@@ -147,13 +147,13 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
-	case m.usedUp && b.in.Params.Basis != wire.SurfaceBasisUsed:
+	case m.displayUsedUp() && b.in.Params.Basis != wire.SurfaceBasisUsed:
 		row.Value, row.Bar = text("用完", "Used"), b.bar(m)
 		row.Detail, row.Emphasis = b.back(m.window.ResetsAt), wire.SurfaceEmphasisDetail
 	default:
 		row.Value, row.Unit = b.number(m)
 		row.Bar, row.Detail = b.bar(m), b.after(m.window.ResetsAt)
-		if m.usedUp {
+		if m.displayUsedUp() {
 			row.Detail = b.back(m.window.ResetsAt)
 		}
 		if m.overage() {
@@ -221,7 +221,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		row.Value = same(money(*m.account.Credits, true))
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
-	case m.usedUp:
+	case m.displayUsedUp():
 		short := widgetWords(*m.window)
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
 		row.Value, row.Unit = b.compact(m.window.ResetsAt)
@@ -270,7 +270,7 @@ func lowestText(m *member) (value, unit rows.Text) {
 	switch {
 	case m == nil:
 		return same("—"), rows.Text{}
-	case m.usedUp:
+	case m.displayUsedUp():
 		return text("用完", "Used"), rows.Text{}
 	}
 	return same(strconv.Itoa(int(math.Floor(*m.left + 0.5)))), same("%")
@@ -321,7 +321,7 @@ func (b *builder) restSpoken(list []member, back bool) rows.Text {
 	}
 	if lowest != nil {
 		value, unit := lowestText(lowest)
-		if lowest.usedUp {
+		if lowest.displayUsedUp() {
 			out = plus(out, wordf("，最低 %s 已用完", ", lowest %s used up", lowest.name))
 		} else {
 			out = plus(out, wordf("，最低 %s 剩 %s", ", lowest %s %s left", lowest.name, plus(value, unit)))
@@ -360,7 +360,7 @@ func (b *builder) spoken(m member) rows.Text {
 		_, window := windowWords(*m.window)
 		until := m.window.ResetsAt
 		switch {
-		case m.usedUp:
+		case m.displayUsedUp():
 			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", window, b.back(until)))
 		case m.overage():
 			out = plus(out, wordf("，%s额度用完，超额按量，%s", ", %s quota used up, pay as you go now, %s", window, b.back(until)))
@@ -415,11 +415,11 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 			farBack = m
 		}
 	}
-	long := func(m *member) rows.Text { _, words := windowWords(*m.window); return words }
+	long := func(w *rows.Window) rows.Text { _, words := windowWords(*w); return words }
 	waiting := slices.IndexFunc(list, func(m member) bool { return m.State == rows.QuotaStateConsent })
 	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.known() || !m.room() })
 	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.known() && m.room() })
-	spent := slices.ContainsFunc(list, func(m member) bool { return m.known() && m.usedUp })
+	spent := slices.ContainsFunc(list, func(m member) bool { return m.known() && m.blocker != nil })
 	earliest := func() rows.Text {
 		if farBack == nil {
 			return rows.Text{}
@@ -428,9 +428,9 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	}
 	switch {
 	case runOut != nil:
-		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
+		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut.window), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
 	case back != nil:
-		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back), b.back(back.returnsAt)), rows.Text{}
+		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back.blocker), b.back(back.returnsAt)), rows.Text{}
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
 	case room || len(metered) > 0:
@@ -460,7 +460,7 @@ func (b *builder) tucked(list []member) rows.Text {
 			say = text(" 读不到", " unreadable")
 		case m.risk():
 			say = text(" 会提前用完", " runs out early")
-		case m.known() && m.usedUp:
+		case m.known() && m.blocker != nil:
 			say = text(" 已用完", " used up")
 		default:
 			continue
