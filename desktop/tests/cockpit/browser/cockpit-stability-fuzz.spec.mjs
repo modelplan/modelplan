@@ -2,14 +2,14 @@
 // Deterministic malformed-data fuzzing from the checked-in Go capture. Invalid displays must be typed refusals, keep
 // the last committed render and leave the bridge usable for the next good capture.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import {appearance,capture,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
+import {appearance,capture,rawCommands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 
 async function open(page){
   await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
   await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
-  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
+  const send=rawCommands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
   expect(await receive(send('load',{appearance,shell}))).toBe(true);
   expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
   return {send,receive};
@@ -21,6 +21,7 @@ function seededChoices(seed){
 }
 
 test('seeded capture mutations are rejected without losing the last cockpit render',async({page})=>{
+  test.setTimeout(90_000); // All 64 mutations make browser round trips, including on shared test workers.
   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
   const {send,receive}=await open(page),seed=capture(),next=seededChoices(0xC0C01114);
   const counts={missing:0,truncated:0,wrongType:0,longField:0};

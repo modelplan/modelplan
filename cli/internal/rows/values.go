@@ -112,7 +112,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 				has := a.Credits != nil || a.ResetCards != nil && a.ResetCards.State != ResetCardUnknown
 				for _, w := range a.Windows {
 					has = has || w.RemainingPercent != nil
-					a.expiredQuotaReading = a.expiredQuotaReading || w.expiredValue && planWideQuotaWindow(w)
+					a.expiredQuotaReading = a.expiredQuotaReading || w.expiredValue && PlanWide(w)
 				}
 				if has {
 					a.ValueState = ValueStateRetained
