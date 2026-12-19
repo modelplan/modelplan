@@ -1145,6 +1145,10 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
       continue;
     }
+    if (String(r.path ?? "").split("@")[0] === DATA_SYNC.repoChecks && r.status === "completed" && r.conclusion === "skipped") {
+      waiting.push(`${r.name} (workflow skipped)`);
+      continue;
+    }
     const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
     if (r.hostedCapacityOnly && (!v || v.failed.length)) {
       const stop = hostedRetryStop(r, now);

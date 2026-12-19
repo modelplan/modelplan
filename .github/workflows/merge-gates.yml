@@ -12,6 +12,10 @@ run-name: >-
   ${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id)
   || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha)
   || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
+  || (github.event.workflow_run.event == 'pull_request'
+    && (github.event.workflow_run.path == '.github/workflows/repo-checks.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/repo-checks.yml@')
+      || github.event.workflow_run.path == '.github/workflows/merge-gates-probe.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml@'))
+    && format('merge-gates PR head {0}', github.event.workflow_run.head_sha))
   || (github.event_name == 'workflow_run' && github.event.action == 'completed'
     && github.event.workflow_run.event == 'workflow_dispatch'
     && (github.event.workflow_run.path == '.github/workflows/repo-checks.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/repo-checks.yml@'))
@@ -134,7 +138,7 @@ jobs:
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
       && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))
       || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
-    # PR batches share one waiting slot. Each immutable group SHA has its own slot, so
+    # PR batches and targeted PR-head evaluations share one replaceable waiting slot. Each immutable group SHA has its own slot, so
     # unrelated events cannot replace the only wake for a group whose ref is not yet listed.
     # Keep concurrency on the job so skipped events cannot replace pending work.
     concurrency:

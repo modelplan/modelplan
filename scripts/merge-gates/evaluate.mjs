@@ -23,7 +23,7 @@ import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, visualRequiredFromDiff } from "
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, DATA_SYNC } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -596,7 +596,16 @@ async function fromEvent() {
     return refreshGroupsForPrHead(ev.inputs.queue_head);
   }
 
-  wake = [{ batch: true }];
+  const path = String(wr?.path ?? "").split("@")[0];
+  // Repo checks queues PR metadata events, and the probe also signals gate-relevant edits and labels.
+  // Neither completion needs to walk unrelated PRs. The schedule catches events replaced in the shared slot.
+  const targetedPr = wr?.event === "pull_request" && [DATA_SYNC.repoChecks, ".github/workflows/merge-gates-probe.yml"].includes(path);
+  if (targetedPr && !SHA.test(wr.head_sha ?? "")) return log({ skipped: "invalid PR wake head" });
+  const prHead = targetedPr ? wr.head_sha : undefined;
+
+  // The schedule also recovers budget-limited PR-head reads without widening them into batch retries.
+  const batchWake = prHead ? [] : [{ batch: true }];
+  wake = [...batchWake];
   const queueHead = queueHeadOfRun(wr);
   if (queueHead) wake.push({ queue_head: queueHead });
   if (name !== "schedule") await admit();
@@ -610,14 +619,15 @@ async function fromEvent() {
   try {
     if (name === "schedule") await sweepQueue();
     else if (queueHead) await refreshGroupsForPrHead(queueHead);
-    wake = [{ batch: true }];
+    wake = batchWake;
   } catch (e) { record(e); }
-  await evaluatePrBatch(record);
+  await evaluatePrHeads(record, prHead);
   if (error) throw error;
 }
 
-async function evaluatePrBatch(record) {
-  const pulls = await gh.all("/pulls?state=open");
+async function evaluatePrHeads(record, prHead) {
+  const pulls = prHead ? (await gh.all(`/commits/${prHead}/pulls`)).filter((pr) => pr.head.sha === prHead)
+    : await gh.all("/pulls?state=open");
   const file = env.GATE_PR_EVALUATIONS_FILE;
   let saved;
   if (file) {
@@ -636,9 +646,18 @@ async function evaluatePrBatch(record) {
   const candidates = pulls.filter(ready);
   const last = {};
   const current = {};
+  const savedEntries = saved?.entries ?? saved ?? {};
+  if (prHead) {
+    // A targeted wake may update one entry. Preserve other heads' order and carry forward only same-policy evidence.
+    for (const [sha, entry] of Object.entries(savedEntries)) {
+      const at = entry?.at ?? entry;
+      if (!SHA.test(sha) || !Number.isFinite(at)) continue;
+      current[sha] = entry?.number && saved?.policy === policy ? entry : { number: entry?.number, at };
+    }
+  }
   for (const { number, head: { sha } } of candidates) {
-    const entry = saved?.entries?.[sha];
-    const at = entry?.number === number ? entry.at : saved?.[sha];
+    const entry = savedEntries[sha];
+    const at = entry?.number === number ? entry.at : entry?.number == null ? entry?.at ?? entry : undefined;
     if (!Number.isFinite(at)) continue;
     last[sha] = at;
     // Keep each head's place in the batch even if its evidence cannot be reused or

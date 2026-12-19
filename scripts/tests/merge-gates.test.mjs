@@ -986,8 +986,9 @@ async function gateReplay(check, { decisionTestRollout = false } = {}) {
       });
       return result;
     };
-    const headRun = run(".github/workflows/repo-checks.yml", "success", 20, "completed", { head_sha: first, head_branch: "feature/7" });
-    await check({ replay, headRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir,
+    const headRun = run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first, head_branch: "feature/7" });
+    const repoChecksRun = run(R.DATA_SYNC.repoChecks, "success", 21, "completed", { head_sha: first, head_branch: "feature/7" });
+    await check({ replay, headRun, repoChecksRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir,
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; } });
@@ -1264,6 +1265,76 @@ test("2311: batch reuses only validated green evidence and falls back on changed
   });
 });
 
+test("2311: 30 label completions in five minutes stay on their ten PR heads", async () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  assert.match(gates, /^    concurrency:\n      group: merge-gates-.*\|\| github\.ref \}\}\n      cancel-in-progress: false\n    \S/m);
+  await gateReplay(async ({ replay, pulls, base, requests, posts, setRefs }) => {
+    setRefs([]);
+    for (let i = pulls.length; i < 10; i++) {
+      const number = 7 + i;
+      pulls.push(pr({ number, base: { ...pr().base, sha: base },
+        head: { ...pr().head, sha: number.toString(16).padStart(40, "0"), ref: `feature/${number}` } }));
+    }
+    let batches = 0;
+    for (let i = 0; i < 30; i++) {
+      const { number, head } = pulls[i % pulls.length];
+      const producer = i % 2 ? R.DATA_SYNC.repoChecks : ".github/workflows/merge-gates-probe.yml";
+      const completion = run(producer, "success", 100 + i, "completed", {
+        head_sha: head.sha, head_branch: head.ref, pull_requests: [{ number }],
+        updated_at: new Date(Date.UTC(2026, 11, 19, 3, 15, i * 10)).toISOString(),
+      });
+      const result = await replay(completion);
+      assert.equal(result.code, 0, result.out);
+      batches += Number(requests.includes("/pulls"));
+      assert.deepEqual(requests.filter((path) => path.startsWith("/compare/")), [`/compare/${base}...${head.sha}`]);
+      assert.deepEqual([...posts.keys()], [head.sha]);
+    }
+    assert.equal(batches, 0, "even if every completion acquires the runner, none starts a full batch");
+  });
+});
+
+test("2311: repo checks validates the current head and a skipped run cannot preserve green", async () => {
+  await gateReplay(async ({ replay, headRun, repoChecksRun, first, second, statuses, posts, requests, setRefs, intercept, evaluationFile }) => {
+    setRefs([]);
+    const comments = [comment(v("merge", first))];
+    let repoChecks = repoChecksRun;
+    let limit = false;
+    intercept((path, query) => {
+      if (limit && path === `/commits/${first}/pulls`) return "rate limit";
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [headRun, repoChecks] };
+      if (path === "/issues/7/comments") return comments;
+      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
+        totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
+      } } } } };
+      if (path === "/pulls/7/comments") return [];
+      if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
+      if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
+    });
+    writeFileSync(evaluationFile, JSON.stringify({ [second]: 500 }));
+    const wake = async () => {
+      const result = await replay(repoChecks, "workflow_run", undefined, evaluationFile);
+      assert.equal(result.code, 0, result.out);
+      assert.ok(!requests.includes("/pulls"), result.out);
+      return result.out;
+    };
+    await wake();
+    assert.equal(posts.get(first), R.SUCCESS);
+    assert.match(await wake(), /"unchanged":true/);
+    assert.match(await wake(), /validated unchanged green PR evidence/);
+    assert.equal(posts.size, 0);
+    repoChecks = { ...repoChecksRun, id: 22, conclusion: "skipped" };
+    assert.doesNotMatch(await wake(), /validated unchanged green PR evidence/);
+    assert.equal(posts.get(first), R.PENDING);
+    assert.match(statuses.get(first).description, /workflow skipped/);
+    assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[second].at, 500);
+    limit = true;
+    const budgetLimited = await replay(repoChecks, "workflow_run", undefined, evaluationFile);
+    assert.equal(budgetLimited.code, 1, budgetLimited.out);
+    assert.match(budgetLimited.out, /GitHub API rate limit exceeded/);
+    assert.doesNotMatch(budgetLimited.out, /wake=batch/);
+  });
+});
+
 test("2311: an unreadable PR head cannot cache a green result that bypasses D493", async () => {
   await gateReplay(async ({ replay, headRun, statuses, posts, pulls, first, setRefs, intercept, evaluationFile, dir }) => {
     setRefs([]);
@@ -1354,14 +1425,17 @@ test("gate batch skips drafts and held PRs until ready or unheld", async () => {
     assert.equal(probeIf({ github: { event_name: "pull_request", event: { action: "unlabeled", label: { name: "hold" } } } }), true);
     const ready = await replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml" });
     assert.equal(ready.code, 0, ready.out);
+    assert.deepEqual([...posts.keys()], [first]);
+    const catchUp = await replay(headRun, "schedule");
+    assert.equal(catchUp.code, 0, catchUp.out);
     assert.deepEqual([...posts.keys()].sort(), [first, second, other].sort());
   });
 });
 
 test("manual repo checks refresh the groups containing the exact PR head before the PR batch", async () => {
-  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, descendant, unrelated }) => {
+  await gateReplay(async ({ replay, repoChecksRun, posts, setRefs, refs, descendant, unrelated }) => {
     setRefs(refs.slice(1));
-    const manual = { ...headRun, event: "workflow_dispatch", pull_requests: [] };
+    const manual = { ...repoChecksRun, event: "workflow_dispatch", pull_requests: [] };
     const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
     const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
     const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
@@ -1376,9 +1450,9 @@ test("manual repo checks refresh the groups containing the exact PR head before 
 });
 
 test("#1909: a cancelled PR repo checks run without linked PRs refreshes the groups containing its head", async () => {
-  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, group, descendant, unrelated, first }) => {
+  await gateReplay(async ({ replay, repoChecksRun, posts, setRefs, refs, group, descendant, unrelated }) => {
     setRefs(refs);
-    const cancelled = { ...headRun, name: "repo checks", conclusion: "cancelled", pull_requests: [] };
+    const cancelled = { ...repoChecksRun, name: "repo checks", conclusion: "cancelled", pull_requests: [] };
     const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
     const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
     const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
@@ -1394,15 +1468,14 @@ test("#1909: a cancelled PR repo checks run without linked PRs refreshes the gro
     // A run of a superseded head matches no group and does not count against the current head.
     const superseded = await replay({ ...cancelled, head_sha: OLD });
     assert.equal(superseded.code, 0, superseded.out);
-    assert.equal(posts.get(first), "success", superseded.out);
-    for (const sha of [group, descendant, unrelated]) assert.equal(posts.has(sha), false, superseded.out);
+    assert.equal(posts.size, 0, superseded.out);
   });
 });
 
 test("#1916: a completed manual PR check wakes the merge group it left pending", async () => {
-  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, intercept, group, descendant, unrelated, first }) => {
+  await gateReplay(async ({ replay, repoChecksRun, posts, setRefs, refs, intercept, group, descendant, unrelated, first }) => {
     setRefs(refs);
-    const manual = { ...headRun, name: "repo checks", event: "workflow_dispatch", pull_requests: [] };
+    const manual = { ...repoChecksRun, name: "repo checks", event: "workflow_dispatch", pull_requests: [] };
     const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
     const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
     const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
