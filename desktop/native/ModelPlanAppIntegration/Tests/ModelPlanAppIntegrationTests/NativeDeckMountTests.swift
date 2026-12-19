@@ -216,13 +216,16 @@ extension NativeDeckMountTests {
             // Discover the native targets independently of the inventory, then require a row for
             // every target. The rows drive the clicks and the exact expected hardware messages.
             var targets = [String: CGPoint]()
+            var knobTargets = [String: CGPoint]()
             for (id, view) in deck.input.parts {
                 XCTAssertTrue(deck.input.canUse(view), id)
                 let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
                 switch view.part.kind {
                 case .knob:
-                    targets["knob-cap"] = view.convert(middle, to: nil)
-                    targets["knob-rim"] = view.convert(CGPoint(x: middle.x + 24, y: middle.y), to: nil)
+                    let rect = view.part.rect
+                    let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
+                    knobTargets["knob-cap"] = center
+                    knobTargets["knob-rim"] = CGPoint(x: center.x + 24, y: center.y)
                 case .slider:
                     for position in 0..<3 {
                         let target = CGPoint(x: view.bounds.width * (CGFloat(position) + 0.5) / 3, y: middle.y)
@@ -232,19 +235,25 @@ extension NativeDeckMountTests {
                     targets[id] = view.convert(middle, to: nil)
                 }
             }
+            // Tier points are kept in design coordinates until dispatch. Other targets
+            // are inside actual views, whose centers are already in window coordinates.
+            var tierTargets = [String: (level: TEEffortLevel, rect: CGRect)]()
             typealias Print = TEDesignParams.DeckPrint
             for level in TEEffortLevel.allCases {
                 let lampID = "tier-lamp-" + level.code.lowercased()
                 let rect = try XCTUnwrap(deck.surface.parts.first { $0.id == lampID }).rect
                 let lamp = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
                 let label = CGPoint(x: lamp.x + Print.tierDX[level.rawValue], y: lamp.y + Print.tierDY[level.rawValue])
-                targets["tier-\(level.code)-lamp"] = deck.controls.convert(lamp, to: nil)
-                targets["tier-\(level.code)-label"] = deck.controls.convert(label, to: nil)
+                let size = (level.code as NSString).size(withAttributes: [
+                    .font: NSFont.systemFont(ofSize: Print.tierSize, weight: .medium)
+                ])
+                tierTargets["tier-\(level.code)-lamp"] = (level, CGRect(x: rect.x, y: rect.y, width: rect.w, height: rect.h))
+                tierTargets["tier-\(level.code)-label"] = (level, CGRect(x: label.x - size.width / 2,
+                    y: label.y - size.height / 2, width: size.width, height: size.height))
             }
-            XCTAssertEqual(Set(targets.keys), Set(rows.map(\.element)), "Deck click-list coverage")
+            XCTAssertEqual(Set(targets.keys).union(tierTargets.keys).union(knobTargets.keys), Set(rows.map(\.element)), "Deck click-list coverage")
 
             for row in rows {
-                let point = try XCTUnwrap(targets[row.element], row.element)
                 let frame: HardwareFrame
                 let expected: (Int) -> [HardwareInputEvent]
                 if row.event == "commit" {
@@ -274,10 +283,33 @@ extension NativeDeckMountTests {
                     #endif
                     for held in holdModes {
                         deck.apply(frame)
-                        if row.element.hasPrefix("tier-") {
-                            let inMount = deck.convert(point, from: nil)
-                            XCTAssertTrue(deck.controls.hitTest(inMount) === deck.input.parts["knob"],
-                                          "\(row.element) must hit the knob at deck width \(deck.frame.width)")
+                        let point: CGPoint
+                        let tier = tierTargets[row.element]
+                        let center = tier.map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) } ?? knobTargets[row.element]
+                        if let center {
+                            let physical = deck.controls.frame
+                            let design = deck.surfaceBounds
+                            let transform = CGAffineTransform(scaleX: physical.width / design.width,
+                                                              y: physical.height / design.height)
+                            let scaled = center.applying(transform)
+                            let inMount = CGPoint(x: physical.minX + scaled.x, y: physical.minY + scaled.y)
+                            point = deck.convert(inMount, to: nil)
+                            let logical = deck.controls.layoutPoint(inParent: deck.convert(point, from: nil))
+                            let knob = try XCTUnwrap(deck.input.parts["knob"])
+                            let diagnostic = "\(row.element), deck \(deck.frame), controls \(physical), knob frame \(knob.frame), design center \(center), window click \(point), logical click \(logical)"
+                            XCTAssertEqual(logical.x, center.x, accuracy: 0.01, diagnostic)
+                            XCTAssertEqual(logical.y, center.y, accuracy: 0.01, diagnostic)
+                            XCTAssertTrue(knob.frame.contains(logical), diagnostic)
+                            if let tier {
+                                XCTAssertEqual(deck.input.tier(at: logical), tier.level, diagnostic)
+                                let rect = tier.rect.applying(transform).offsetBy(dx: physical.minX, dy: physical.minY)
+                                if number == Self.pressNumbers.first && !held {
+                                    print("DECK-TIER-GEOMETRY", row.element, "physical frame", rect, diagnostic)
+                                }
+                            }
+                            XCTAssertTrue(deck.controls.hitTest(inMount) === knob, diagnostic)
+                        } else {
+                            point = try XCTUnwrap(targets[row.element], row.element)
                         }
                         events.removeAll()
                         let previousSequence = sequence
