@@ -56,8 +56,8 @@
               "role": "session",
               "durationSeconds": 18000,
               "label": {
-                "en": "Session",
-                "zh": "会话"
+                "en": "5 hours",
+                "zh": "5 小时"
               },
               "limitKey": "main",
               "poolKey": "main",
@@ -106,8 +106,8 @@
               "role": "session",
               "durationSeconds": 18000,
               "label": {
-                "en": "Session",
-                "zh": "会话"
+                "en": "5 hours",
+                "zh": "5 小时"
               },
               "limitKey": "main",
               "poolKey": "main",

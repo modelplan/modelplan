@@ -376,14 +376,14 @@ import ModelPlanWire
                         let overage = index == 1 && state == "overage"
                         let remaining = overage || (index == 1 && state == "used-up") ? 0 : index == 3 ? 85 : 85 - 13 * index
                         let primary: DockQuotaPeriod = index == 2 ? .fiveHour : .week
-                        let primaryLabel = index == 2 ? (english ? "Session" : "5时") : (english ? "Weekly" : "周")
+                        let primaryLabel = index == 2 ? (english ? "5h" : "5时") : (english ? "Weekly" : "周")
                         let interval = lifted && index == 0 ? 16 * 3_600.0 : lifted && index == 2 ? 2 * 86_400.0 : 5 * 86_400.0
                         let reset = (lifted ? tape : now).addingTimeInterval(overage ? 3_600 : interval)
                         var window = DockQuotaWindowInput(id: "primary", period: primary, label: primaryLabel,
                             remainingPercent: Double(remaining), resetsAt: reset,
                             durationSeconds: primary == .week ? 604_800 : 18_000)
                         let second = DockQuotaWindowInput(id: "secondary", period: primary == .week ? .fiveHour : .week,
-                            label: primary == .week ? (english ? "Session" : "5时") : (english ? "Weekly" : "周"),
+                            label: primary == .week ? (english ? "5h" : "5时") : (english ? "Weekly" : "周"),
                             remainingPercent: 94, resetsAt: reset, durationSeconds: 18_000)
                         if stale { window.validity = .retained(observedAt: now.addingTimeInterval(-3_900), until: reset) }
                         if lifted {
