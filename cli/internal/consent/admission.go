@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 package consent
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Admission is the immutable permission input for one snapshot attempt. Copies
 // share no mutable permission state with callers. Live generation checks remain
@@ -24,6 +27,9 @@ func NewAdmission(state State, mode string) Admission {
 		mode = Off
 	}
 	cleanup := map[string]bool{}
+	for _, tool := range state.disconnectPending {
+		cleanup[tool] = true
+	}
 	for _, receipt := range state.Requests {
 		for _, tool := range receipt.PendingForget {
 			cleanup[tool] = true
@@ -57,6 +63,10 @@ func (a Admission) ScopeKeychainStatus(scope string) string {
 
 func permissionCopy(state State) State {
 	copy := State{SchemaVersion: state.SchemaVersion, Generation: state.Generation, ReadingGeneration: state.ReadingGeneration, StoreEpoch: state.StoreEpoch, RequireConsent: state.RequireConsent, Revoked: map[string]uint64{}, Scopes: make(map[string]Record, len(state.Scopes)), Privacy: state.Privacy, Tools: make(map[string]Record, len(state.Tools))}
+	copy.disconnectPending = slices.Clone(state.disconnectPending)
+	if receipt, ok := state.Requests[ReceiptKey(state.StoreEpoch, disconnectReceiptID)]; ok {
+		copy.disconnectPending = slices.Clone(receipt.PendingForget)
+	}
 	for scope, generation := range state.Revoked {
 		copy.Revoked[scope] = generation
 	}
