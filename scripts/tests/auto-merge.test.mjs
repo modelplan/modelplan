@@ -532,6 +532,23 @@ test("canary reads only the named PRs; a dispatch reads only its PR and may forc
   assert.deepEqual((await run(env("on", { PR: "8", FORCE: "true" }), { gh, out: quiet, now: NOW })).acted.map((a) => a.action), ["arm"]);
 });
 
+test("the live workflow requires the pinned YAML parser before the token-bearing step", () => {
+  const readWorkflow = name => parseWorkflowYaml(fs.readFileSync(
+    new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8",
+  )).doc;
+  const live = readWorkflow("auto-merge-on-approval").jobs.arm;
+  const shadow = readWorkflow("lander-shadow").jobs.shadow.steps;
+  const python = shadow.findIndex(step => step.uses?.startsWith("actions/setup-python@"));
+  const arm = live.steps.findIndex(step => step.run === "node scripts/auto-merge/arm.mjs");
+  assert.ok(python >= 0 && arm >= 3);
+  assert.deepEqual(live.steps.slice(arm - 3, arm), [
+    shadow[python],
+    shadow[python + 1],
+    { name: "Verify the YAML parser", run: "python3 -I -c 'import yaml'" },
+  ]);
+  assert.equal(live.steps[arm].if, undefined);
+});
+
 test("the workflow keeps its trust boundary", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
   assert.deepEqual(autoMergeProblems(text), []);
