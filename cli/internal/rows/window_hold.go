@@ -76,12 +76,12 @@ type QuotaWindowHolds struct {
 }
 
 // Apply updates the display after the backend has built a consent-fenced view.
-// Concurrent results older than the last applied view cannot rewind the hold.
-func (h *QuotaWindowHolds) Apply(projection *Projection, epoch string, version uint64, now time.Time) {
+// It returns false when a superseded view must be discarded.
+func (h *QuotaWindowHolds) Apply(projection *Projection, epoch string, version uint64, now time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if now.Before(h.at) || h.epoch == epoch && version < h.version {
-		return
+		return false
 	}
 	if h.epoch != epoch || h.version != version {
 		h.holds = nil
@@ -119,4 +119,5 @@ func (h *QuotaWindowHolds) Apply(projection *Projection, epoch string, version u
 		}
 	}
 	h.holds = next
+	return true
 }

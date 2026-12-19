@@ -94,3 +94,29 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 		t.Fatalf("a reset must release immediately: %q", got)
 	}
 }
+
+func TestD661RejectsSupersededQuotaProjection(t *testing.T) {
+	row, account := expiryTestAccount()
+	account.SubscriptionRef = ptr("0123456789abcdef")
+	var engine QuotaWindowHolds
+	project := func(at time.Duration) (bool, string) {
+		row.Accounts = []Account{account}
+		projection := Projection{Rows: []Row{row}}
+		attachQuotaDisplays(projection.Rows, expiryTestNow.Add(at))
+		accepted := engine.Apply(&projection, "test-epoch", 1, expiryTestNow.Add(at))
+		return accepted, projection.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+	}
+	if accepted, id := project(0); !accepted || id != "s" {
+		t.Fatalf("initial view: accepted=%v window=%q", accepted, id)
+	}
+	account.Windows[1].RemainingPercent = ptr(45.0)
+	if accepted, id := project(2 * time.Minute); !accepted || id != "s" {
+		t.Fatalf("newer view: accepted=%v window=%q", accepted, id)
+	}
+	if accepted, id := project(time.Minute); accepted {
+		t.Fatalf("superseded view was accepted with window %q", id)
+	}
+	if accepted, id := project(10 * time.Minute); !accepted || id != "w" {
+		t.Fatalf("hold deadline: accepted=%v window=%q", accepted, id)
+	}
+}
