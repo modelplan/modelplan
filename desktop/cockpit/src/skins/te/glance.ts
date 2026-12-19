@@ -6,7 +6,7 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
-import { icon } from './controls.js';
+import { icon, writeKey } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
 import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent } from './quota.js';
@@ -22,9 +22,9 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark.
-  expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text('expand');
-  expand.setAttribute('aria-label', c.text('expandLabel'));
+  // The compact key uses a leading window mark and the short destination name when the Deck already exists.
+  writeKey(expand, icon(c.offersDeck ? 7 : 8) + c.text(c.offersDeck ? 'toDeck' : 'expand'));
+  expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
 }
 
 export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {
