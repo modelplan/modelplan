@@ -123,8 +123,11 @@ coordinator holds; GitHub Actions never sees it.
 
 The guard lives in `trusted-mac.yml`, so the change needs new caller pins. Before the pin PR merges, the
 owner adds the new ref (`modelplan/modelplan/.github/workflows/trusted-mac.yml@<commit>`) under the
-organization's Settings, Actions, Runner groups, `modelplan-mac`, allowed workflows. Keep the old refs
-until the PR has merged, and merge it with a merge commit so the pinned commit stays reachable.
+organization's Settings, Actions, Runner groups, `modelplan-mac`, allowed workflows. Then apply the
+`mac-pin-allowed` label and post a PR comment whose first line is `MAC-PIN-ALLOWED: <full workflow SHA>`
+for each new ref. The gate reads the current comments, so changing a pin requires approval for the
+replacement SHA and deleting an approval withdraws it. Keep the old refs until the PR has merged,
+and merge it with a merge commit so the pinned commit stays reachable.
 
 The native suite runs as two parallel legs. `task: native` keeps the GUI
 label and runs everything that may need a window server. `task: native-headless`

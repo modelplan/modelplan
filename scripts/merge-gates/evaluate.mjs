@@ -17,7 +17,7 @@ import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleSta
 import * as G from "./git.mjs";
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
-import { HOSTED_WORKFLOWS } from "./hosted.mjs";
+import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
@@ -144,7 +144,7 @@ async function readJobs(runs) {
 const supportsHostedRetry = (r) => RETRY_WORKFLOWS.includes(r.path);
 
 async function readHostedRetries(runs) {
-  await Promise.all(runs.filter((r) => canHaveCapacityMiss(r) && supportsHostedRetry(r) && Array.isArray(r.jobs)).map(async (r) => {
+  await Promise.all(runs.filter((r) => canHaveCapacityMiss(r) && supportsHostedRetry(r) && r.hostedCapacityOnly === undefined && Array.isArray(r.jobs)).map(async (r) => {
     try {
       invalidateEvidence?.();
       await readHostedRetry(gh, r, Date.now(), issuesGh);
@@ -153,6 +153,15 @@ async function readHostedRetries(runs) {
       log({ run: r.id, hostedRetry: String(e).slice(0, 120) });
     }
   }));
+}
+
+// Check the newest cancellations before allowing them to yield to older runs.
+async function selectRuns(runs, scope) {
+  const cancelled = latestRuns(runs, scope, { keepCancelled: true })
+    .filter((r) => r.status === "completed" && r.conclusion === "cancelled" && supportsHostedRetry(r));
+  await readJobs(cancelled);
+  await readHostedRetries(cancelled);
+  return latestRuns(runs, scope);
 }
 
 // D481: main's GUI test map (merge-gates.yml checks out desktop/native/tools/ci) plus the head's map: the same union the
@@ -307,7 +316,15 @@ async function filesAtPrHead(pr) {
   if (!SHA.test(base ?? "") || !SHA.test(head ?? "")) throw new Error("PR comparison requires full base and head SHAs");
   const { files } = await gh.get(`/compare/${base}...${head}?per_page=1`);
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
-  if (files.length < 300) return files;
+  if (files.length < 300) {
+    // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff.
+    const missing = files.filter((f) => touchesWorkflows(prPaths([f])) && typeof f.patch !== "string");
+    if (missing.length) {
+      if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
+      for (const f of missing) f.patch = G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", `${base}...${head}`, "--", ...prPaths([f])]);
+    }
+    return files;
+  }
   // GitHub caps compare's file list at 300. Read the complete comparison from the same commits.
   if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
   const range = `${base}...${head}`;
@@ -318,7 +335,7 @@ async function filesAtPrHead(pr) {
     const previous_filename = renamed ? fields[i++] : undefined;
     const filename = fields[i++];
     const paths = renamed ? [previous_filename, filename] : [filename];
-    const patch = isTestFile(filename) || conf.pinonly.some(({ re }) => re.test(filename)) ?
+    const patch = isTestFile(filename) || touchesWorkflows(paths) || conf.pinonly.some(({ re }) => re.test(filename)) ?
       G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]) : undefined;
     complete.push({ filename, previous_filename, patch });
   }
@@ -338,8 +355,8 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
     readTrainMembers(pr),
   ]);
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
-  const current = latestRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
-  await readJobs(current.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
+  const current = await selectRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
+  await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readHostedRetries(current);
   await readPrGuiJobs(pr, runs);
   const { maps, error: guiMapError } = strictGui ? { maps: await guiMaps(pr, files), error: null } : await advisoryMaps(() => guiMaps(pr, files));
@@ -376,7 +393,7 @@ async function readQueueCommit(sha) {
     gh.get(`/commits/${sha}/status`),
     gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
-  const selected = latestRuns(queueRuns, queueRunScope(repo));
+  const selected = await selectRuns(queueRuns, queueRunScope(repo));
   const desktop = selected.find((r) => String(r.path).split("@")[0] === DESKTOP_WORKFLOW);
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;

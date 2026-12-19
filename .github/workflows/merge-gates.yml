@@ -108,7 +108,7 @@ jobs:
     #   reads markers on any line of a comment (VERDICT, VERDICT-CARRY, VERIFIED, EVIDENCE-DEFERRED), AUTO-VERIFIED (D97,
     #   first line; 'VERIFIED:' below matches it) and DESIGN
     #   under a "Design-conformance review" first line, so this matches the marker anywhere, not only at the start.
-    #   VISUAL-ACCEPT (D489, visual.mjs) is a line anywhere in the comment as well.
+    #   VISUAL-ACCEPT (D489, visual.mjs) is a line anywhere in the comment as well. MAC-PIN-ALLOWED binds approval to a workflow SHA.
     #   WP4b: the official Codex app's summary comment (its codex-review-state line, edited in place when a review completes)
     #   re-evaluates too; codex.mjs checks the author's login, id and type itself.
     #   contains() ignores case, a superset of the rules' case-sensitive markers. Any other comment cannot change
@@ -125,6 +125,7 @@ jobs:
       && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
       || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
       || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
+      || contains(github.event.comment.body, 'MAC-PIN-ALLOWED:') || contains(github.event.changes.body.from, 'MAC-PIN-ALLOWED:')
       || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
       || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
       || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))

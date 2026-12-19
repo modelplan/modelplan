@@ -63,6 +63,47 @@ const marker = (r, kind) => {
 };
 const v = (verdict, sha = H, lane = "macrev") => `Review\n\nVERDICT: ${verdict} @ ${sha}${lane ? ` (${lane})` : ""}`;
 
+test("trusted Mac pin changes wait for coordinator approval", () => {
+  const caller = ".github/workflows/desktop.yml";
+  const pin = (sha) => `    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@${sha}`;
+  const moved = file(caller, { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(H)}` });
+  const labelled = pr({ labels: [{ name: "mac-pin-allowed" }] });
+  const approval = (sha, user = ME) => comment(`MAC-PIN-ALLOWED: ${sha}`, user);
+  const verdict = (files, p = pr(), approvals = []) =>
+    evalPr({ files, p, comments: [comment(v("merge", p.head.sha, "macrev2")), ...approvals] });
+  const pending = verdict([moved]);
+  assert.equal(pending.state, R.PENDING);
+  assert.match(pending.why, new RegExp(H));
+  assert.match(pending.why, /ask the coordinator.*mac-pin-allowed/i);
+  assert.equal(verdict([moved], labelled).state, R.PENDING);
+  assert.equal(verdict([moved], pr(), [approval(H)]).state, R.PENDING);
+  assert.equal(verdict([moved], labelled, [approval(H, { ...ME, id: 1 })]).state, R.PENDING);
+  assert.equal(verdict([moved], labelled, [approval(H)]).state, R.SUCCESS);
+  const pushed = { ...labelled, head: { ...labelled.head, sha: OLDER } };
+  const repinned = file(caller, { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(OLDER)}` });
+  const stale = verdict([repinned], pushed, [approval(H)]);
+  assert.equal(stale.state, R.PENDING);
+  assert.match(stale.why, new RegExp(OLDER));
+  assert.equal(verdict([repinned], pushed, [approval(OLDER)]).state, R.SUCCESS);
+  assert.equal(verdict([moved], pushed, [approval(H)]).state, R.SUCCESS, "approval follows the workflow SHA");
+  assert.equal(verdict([file(".github/workflows/trusted-mac.yml", { patch: "@@ -1 +1 @@\n-name: Old\n+name: New" })]).state, R.SUCCESS);
+  const removed = file(caller, { patch: `@@ -1 +0,0 @@\n-${pin(OLD)}` });
+  assert.equal(verdict([removed]).state, R.PENDING);
+  assert.equal(verdict([removed], labelled).state, R.SUCCESS);
+  const second = file(".github/workflows/ci.yml", { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(OLDER)}` });
+  const both = verdict([moved, second]);
+  assert.equal(both.state, R.PENDING);
+  assert.match(both.why, new RegExp(H));
+  assert.match(both.why, new RegExp(OLDER));
+  const partial = verdict([moved, second], labelled, [approval(H)]);
+  assert.equal(partial.state, R.PENDING);
+  assert.match(partial.why, new RegExp(OLDER));
+  assert.doesNotMatch(partial.why, new RegExp(H));
+  assert.equal(verdict([moved, second], labelled, [approval(H), approval(OLDER)]).state, R.SUCCESS);
+  assert.equal(R.bodyVerdict({}, [file(caller, { patch: `@@ -1 +1 @@\n-${pin(H)}\n+${pin(H)} # unchanged pin` })]).pending, null);
+  assert.match(R.bodyVerdict({}, [moved]).pending, new RegExp(H));
+});
+
 test("trust needs the login and the numeric id; deleted authors and drafts never count", () => {
   assert.ok(R.isTrusted(ME));
   assert.ok(!R.isTrusted({ login: "guanbear", id: 1 }));
@@ -1077,6 +1118,36 @@ test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evid
   });
 });
 
+test("#2247: a cancelled hosted updater compile miss supersedes an older green run", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, first, setRefs }) => {
+    setRefs([]);
+    const now = new Date().toISOString();
+    const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
+    const green = run(".github/workflows/macos-updater-compile.yml", "success", 21, "completed", { head_sha: first });
+    const miss = { ...green, id: 22, conclusion: "cancelled", created_at: now, updated_at: now, run_attempt: 1 };
+    let annotations = [{ message: NOT_ACQUIRED }];
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, green, miss] };
+      if (path === `/actions/runs/22/attempts/${miss.run_attempt}/jobs`) return { jobs: [{
+        id: 52, status: "completed", conclusion: "cancelled", labels: ["macos-latest"], steps: [], run_attempt: miss.run_attempt,
+      }] };
+      if (path === "/check-runs/52/annotations") return annotations;
+      if (path === "/issues") return [];
+    });
+    const check = async (state, reason) => {
+      const result = await replay();
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), state, result.out);
+      if (reason) assert.match(statuses.get(first).description, reason);
+    };
+    await check(R.PENDING, /waiting for a hosted Mac/);
+    miss.run_attempt = HOSTED_ATTEMPTS;
+    await check(R.FAILURE, /hosted Mac infrastructure.*attempt limit reached/);
+    annotations = [];
+    await check(R.SUCCESS);
+  });
+});
+
 test("a hosted Mac capacity miss waits and expires on the selected run beside a cancelled sibling", async () => {
   await gateReplay(async ({ replay, posts, requests, statuses, intercept, first, setRefs, summary }) => {
     setRefs([]);
@@ -1093,6 +1164,7 @@ test("a hosted Mac capacity miss waits and expires on the selected run beside a 
       if (path === `/actions/runs/21/attempts/${miss.run_attempt}/jobs`) return { jobs: [{
         id: 51, status: "completed", conclusion: "cancelled", labels: ["macos-latest"], steps: [], run_attempt: miss.run_attempt,
       }] };
+      if (path === `/actions/runs/22/attempts/${duplicate.run_attempt}/jobs`) return { jobs: [] };
       if (path === "/check-runs/51/annotations") return [{ message: NOT_ACQUIRED }];
       if (path === "/issues") {
         assert.equal(req.headers.authorization, "Bearer test-issues-token");
@@ -1107,7 +1179,7 @@ test("a hosted Mac capacity miss waits and expires on the selected run beside a 
       assert.equal(posts.get(first), state, result.out);
       assert.match(statuses.get(first).description, reason);
       assert.ok(requests.includes("/check-runs/51/annotations"));
-      assert.ok(!requests.some((path) => path.startsWith("/actions/runs/22/")));
+      assert.ok(requests.includes(`/actions/runs/22/attempts/${duplicate.run_attempt}/jobs`));
       const { evaluator, hostedRetryIssues } = apiReport(result.out).apiRequests;
       assert.equal(evaluator.token, "GitHub App token");
       assert.equal(evaluator.requests.issues, undefined);
@@ -4550,6 +4622,30 @@ test("D901: an exact-head local block holds a connector-only PR after a clean Co
     const localMerge = decide([comment(v("merge", H, "macrev2"))], reviewAt(OLD));
     assert.equal(localMerge.state, R.PENDING);
     assert.match(localMerge.why, /clean Codex review at the exact head/);
+  }
+});
+
+test("D901: connector fallback preserves unresolved binding blocks at the exact head (#2263)", () => {
+  const files = [file("scripts/merge-gates/rules.mjs", { patch: "@@ -1 +1 @@\n-old\n+new" })];
+  for (const localScope of ["minimal", "off"]) {
+    const decide = (comments) => R.evaluatePr({
+      pr: pr({ body: PORTED_BODY }), files, items: R.feed(comments), runs: greenCi, statuses: [compileOk],
+      conf, portRefs: PORTED_REFS, localScope, codex: { state: "pending", why: "timeout" }, verifiedEdge: () => true,
+    });
+    const marker = () => comment(C.fallbackBody("timeout", H));
+    const approve = () => comment(v("merge", H, "ghglm"));
+    for (const lane of ["macrev2", "macrevb", "macrevd", "ghsol", "macrevc", "gh-terra", ""]) {
+      const block = comment(v("block", H, lane));
+      const result = decide([block, marker(), approve()]);
+      assert.equal(result.state, R.FAILURE, `${localScope}: ${lane || "unnamed"} block survives fallback`);
+      assert.ok(result.why.startsWith(`VERDICT block (${lane || "unnamed"})`), result.why);
+    }
+    assert.equal(decide([comment(v("block", OLD, "macrevb")), marker(), approve()]).state, R.SUCCESS);
+    assert.equal(decide([comment(v("block", H, "ghglm")), marker(), approve()]).state, R.SUCCESS);
+    assert.equal(decide([comment(v("block", H, "macrevb")), comment(v("merge", H, "macrevb")), marker()]).state, R.PENDING);
+    assert.equal(decide([comment(v("block", H, "macrevb")), marker(), comment(v("merge", H, "macrevb"))]).state, R.SUCCESS);
+    const mixed = comment(`${v("block", H, "macrevc")}\n${v("merge", H, "ghglm")}`);
+    assert.equal(decide([mixed, marker(), comment(v("merge", H, "macrevc"))]).state, R.PENDING, "stale mixed-comment approval stays advisory");
   }
 });
 

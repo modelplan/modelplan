@@ -112,7 +112,13 @@ async function mayRerun(gh, run) {
   // Include older runs on this head: a completed cancellation may yield to one of them.
   const sameHeadQuery = new URLSearchParams({ ...query, head_sha: run.head_sha });
   const siblings = await gh.all(`${path}?${sameHeadQuery}`, "workflow_runs");
-  const [selected] = latestRuns([run, ...siblings], (r) => r.head_sha === run.head_sha && inScope(r));
+  const candidates = [run, ...siblings];
+  const scope = (r) => r.head_sha === run.head_sha && inScope(r);
+  const [newest] = latestRuns(candidates, scope, { keepCancelled: true });
+  if (newest?.status === "completed" && newest.conclusion === "cancelled" && newest.hostedCapacityOnly === undefined) {
+    newest.hostedCapacityOnly = await readCapacityOnly(gh, await gh.runJobs(newest));
+  }
+  const [selected] = latestRuns(candidates, scope);
   return selected?.id === run.id;
 }
 
@@ -176,7 +182,8 @@ export async function main(env, io = {}) {
     const all = await gh.runJobs(run);
     // A cancelled run is eligible only with positive acquisition evidence. Concurrency
     // cancellations lack that annotation, and a superseded run cannot enter the backoff.
-    if (await readCapacityOnly(gh, all)) {
+    run.hostedCapacityOnly = await readCapacityOnly(gh, all);
+    if (run.hostedCapacityOnly) {
       if (run.conclusion === "cancelled" && !(await mayRerun(gh, run))) return;
       realRetry = false;
       return await retryHostedMac(gh, run, io);
