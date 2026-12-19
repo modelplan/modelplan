@@ -32,6 +32,18 @@ function selects(workflow, path, index = 0) {
     git("checkout", "-q", "main");
     git("commit", "-q", "--allow-empty", "-m", "main moved");
     git("merge", "-q", "--no-ff", "--no-edit", "pr");
+    if (workflow === "ci.yml") {
+      const text = readFileSync(join(root, ".github/workflows", workflow), "utf8");
+      const step = /^ {8}id: pr-macscope\n {8}if: .*\n {8}run: \|\n((?: {10}.*\n)+)/m.exec(text);
+      assert.ok(step, "ready PR scope step");
+      const output = join(repo, "output");
+      execFileSync("bash", ["-c", step[1]], {
+        cwd: repo, stdio: "pipe", env: { ...process.env, RUNNER_TEMP: repo, GITHUB_OUTPUT: output },
+      });
+      const selected = readFileSync(output, "utf8").trim();
+      assert.match(selected, /^run=(true|false)$/);
+      return selected === "run=true";
+    }
     try {
       execFileSync("bash", ["-c", shipped(workflow, index)], { cwd: repo, stdio: "pipe" });
       return true;
