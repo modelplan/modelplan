@@ -14,6 +14,7 @@ export const STALE_MS = 10 * 60_000;
 export interface QuotaWindow {
   wire: WireWindow;
   remaining: number | null;
+  stale: boolean;
   reset: number;
   runOut: number | null;
   /** The engine's run-out time also when the reset is unknown: the Full Panel writes no warning then, but the gap list still needs it. */
@@ -77,14 +78,16 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   const stale = failed || display.state === 'stale';
   const windows = !account || consent ? [] : account.windows.map(wire => {
     const shown = display.windows.find(window => window.id === wire.id);
+    const kept = shown?.state === 'stale' || shown?.state === 'failed';
     const unknownReset = !wire.resetsAt;
     // Go claims no early run-out without a known reset, so no surface writes one then. Only the gap list still reads the
     // engine's own forecast for a window with no reset (rulings 12-16); it is read here, never judged.
-    const minutes = !unknownReset || !shown || stale || shown.state === 'stale' ? null : runOutMinutes(data, row.id, account, wire, now, true);
+    const minutes = !unknownReset || !shown || stale || kept ? null : runOutMinutes(data, row.id, account, wire, now, true);
     const forecastAt = minutes === null ? null : now + minutes * 60_000;
-    const runOut = shown?.runsOutAt ? time(shown.runsOutAt) : null;
-    return { wire, remaining: shown ? wire.remainingPercent : null, reset: time(wire.resetsAt), runOut, forecastAt: unknownReset ? forecastAt : runOut,
-      full: !!shown && wire.full === true, pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
+    const runOut = shown?.state === 'runs_out' && shown.runsOutAt ? time(shown.runsOutAt) : null;
+    return { wire, remaining: shown ? wire.remainingPercent : null, stale: kept, reset: time(wire.resetsAt), runOut,
+      forecastAt: unknownReset ? forecastAt : runOut, full: !!shown && wire.full === true,
+      pace: stale || kept || !shown ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const workingUntil = !account || consent || stale || display.state === 'none' ? null : accountWorkingUntil({
     ...account,

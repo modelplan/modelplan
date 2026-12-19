@@ -25,13 +25,14 @@ function labelReset(c: TE, label: string, time: string, reset: string, depleted:
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = '', narrow = false): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
-  const remaining = projectedRemaining(window, row.stale ? now : now + c.tapeOffset, now)!;
+  const keptWindow = window.stale && !row.stale;
+  const remaining = projectedRemaining(window, row.stale || window.stale ? now : now + c.tapeOffset, now)!;
   const amount = c.showUsed ? 100 - remaining : remaining;
   // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
   // window the engine calls full may run over (AUD-07), so it is never written as used up.
   const number = !window.full && !c.showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
   const until = window.reset - now - c.tapeOffset;
-  const reset = until > 0 ? c.since(until / 60_000) : '';
+  const reset = !keptWindow && until > 0 ? c.since(until / 60_000) : '';
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -47,13 +48,14 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     data-gap-row="${html(row.id)}" data-gap-window="${html(window.wire.id)}"
     aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit)}"
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
-  return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
-      ${!row.stale && !row.failed ? `data-reading-value="${Math.round(amount)}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
+  return `<span class="te-value${emphasized ? '' : ' te-secondary'}${keptWindow ? ' te-muted' : ''}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
+      ${!row.stale && !row.failed && !window.stale ? `data-reading-value="${Math.round(amount)}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
       data-remaining="${remaining}" data-reset="${window.reset}" data-reading-owner="${html(row.id)}">
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${unknownReset ? `<small>${label ? html(label) + ' · ' : ''}<span>${teQuotaWords[c.appearance.locale].unknownReset}</span></small>` :
+      ${keptWindow ? `<small>${html([label, teTapeWords[c.appearance.locale].tapeNoReading].filter(Boolean).join(' · '))}</small>` :
+        unknownReset ? `<small>${label ? html(label) + ' · ' : ''}<span>${teQuotaWords[c.appearance.locale].unknownReset}</span></small>` :
         label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${narrow ? ` title="${html(teOverageReset(c.appearance.locale, reset))}"` : ''}` : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
 }
@@ -62,10 +64,11 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
 const PACE_MARGIN = 5;
 
 export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number) {
+  if (row.stale || window.stale || window.full) return '';
   const remaining = projectedRemaining(window, now + c.tapeOffset, now);
   const until = window.reset - now - c.tapeOffset;
   const duration = (window.wire.durationSeconds ?? 0) * 1000;
-  if (row.stale || window.full || remaining === null || !(until > 0 && until <= duration)) return '';
+  if (remaining === null || !(until > 0 && until <= duration)) return '';
   const words = teQuotaWords[c.appearance.locale];
   if (remaining === 0) return words.waitForReset;
   // A trusted early run-out replaces the comparison with the one number the conclusion line also states.
@@ -111,7 +114,7 @@ export function availableRows(c: TE, now: number) {
 }
 
 export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
-  if (row.stale || window.full || window.remaining === null || !(window.reset > now)) return null;
+  if (row.stale || window.stale || window.full || window.remaining === null || !(window.reset > now)) return null;
   const start = window.remaining === 0 ? now : window.runOut;
   return start !== null && start < window.reset ? start : null;
 }
@@ -122,7 +125,7 @@ export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
 function lastsThrough(candidate: QuotaWindow, from: number, until: number): boolean | 'reset' | null {
   // Without a reset (NaN) a full window or a pace has no horizon, so it is no evidence either way.
   const toUntil = candidate.reset >= until ? true : candidate.reset < until ? 'reset' : null;
-  if (candidate.remaining === null) return null;
+  if (candidate.stale || candidate.remaining === null) return null;
   if (candidate.reset <= from) return 'reset';
   const at = candidate.forecastAt ?? candidate.runOut;
   if (candidate.full) return toUntil ?? (at !== null && at >= until ? true : null);
