@@ -126,9 +126,8 @@ test("a red, cancelled, timed-out or unfinished Linux job never passes, in eithe
   assert.doesNotMatch(mixed.why, /claude-code-macos/);
 });
 
-test("native smoke gates the candidate and every earlier member, with skips tied to the candidate's scope", () => {
+test("native smoke gates each candidate, with skips tied to its own scope", () => {
   const skipped = () => ({ conclusion: "skipped", labels: [] });
-  const head = commit();
   for (const [conclusion, state] of [["failure", R.FAILURE], ["cancelled", R.FAILURE], ["skipped", R.FAILURE], ["queued", R.PENDING], ["missing", R.PENDING], ["success", R.SUCCESS]]) {
     const opts = conclusion === "missing" ? { drop: ["native-smoke"] } : {
       over: { "native-smoke": () => conclusion === "queued" ? { status: "queued", conclusion: null } : { conclusion } },
@@ -137,8 +136,6 @@ test("native smoke gates the candidate and every earlier member, with skips tied
     for (const mode of ["train", "legacy"]) {
       const verdict = group(commit({ ...opts, desktopSteps }), { mode });
       assert.equal(verdict.state, state, `${mode} ${conclusion}: ${verdict.why}`);
-      const member = commit({ sha: M1, pr: 6, ...opts, desktopSteps });
-      assert.equal(group(head, { mode, members: [member] }).state, state, `${mode} earlier member ${conclusion}`);
     }
   }
   const docs = commit({ desktopSteps: decided({ smoke_mac: false }), over: { "native-smoke": skipped } });
@@ -214,16 +211,6 @@ test("review and merge proof still decide: a withdrawn review or a failed PR ver
   assert.equal(r.state, R.FAILURE);
 });
 
-test("every earlier member is judged in train mode too: a member's red Linux job fails the group, its red macOS leg does not", () => {
-  const head = commit();
-  const mem = (over) => ({ ...commit({ sha: M1, pr: 6, over }), pr: 6, sha: M1 });
-  assert.equal(group(head, { members: [mem({ "app-smoke": red })] }).state, R.SUCCESS);
-  assert.equal(group(head, { members: [mem({ "app-smoke": red })], mode: "legacy" }).state, R.FAILURE);
-  const bad = group(head, { members: [mem({ "native-partition": red })] });
-  assert.equal(bad.state, R.FAILURE);
-  assert.match(bad.why, /group member #6/);
-});
-
 test("replay #1376: Linux green, GUI defer failed, a macOS retry queued: legacy holds, train passes only with valid admission", () => {
   // desktop run still running: gui-defer failed after its 70-minute deadline, native-headless re-run (attempt 2) waiting for a Mac;
   // ci.yml claude-code-macos queued on the hosted pool. Every Linux job green.
@@ -251,16 +238,6 @@ test("replay #1376: Linux green, GUI defer failed, a macOS retry queued: legacy 
   assert.match(group(linuxStuck).why, /timed out \(running cap: native-partition/);
 });
 
-test("train mode keeps the one automatic retry window (WP7) for a Linux failure, and ignores it for a macOS-only failure", () => {
-  const fresh = (over) => { const c = commit({ over }); for (const r of c.queueRuns) r.updated_at = at(-2); return c; };
-  const linux = group(fresh({ cli: red }));
-  assert.equal(linux.state, R.PENDING);
-  assert.match(linux.why, /one automatic retry pending/);
-  assert.equal(group(fresh({ cli: red }), { now: T0 + 15 * 60000 }).state, R.FAILURE, "past the grace the failure stands");
-  assert.equal(group(fresh({ "claude-code-macos": red })).state, R.SUCCESS, "a macOS-only failure waits for no retry");
-  assert.equal(group(fresh({ "claude-code-macos": red }), { mode: "legacy" }).state, R.PENDING, "legacy waits for the retry");
-});
-
 test("an unfinished run with no unfinished set-aside leg waits (a Linux job may not be listed yet); a stale attempt's red Linux job fails", () => {
   const c = commit({ over: { "claude-code-macos": red } });
   const ciRun = c.queueRuns.find((r) => r.path === CI);
@@ -272,7 +249,7 @@ test("an unfinished run with no unfinished set-aside leg waits (a Linux job may 
   assert.equal(group(d).state, R.FAILURE);
 });
 
-test("macrevb-1541-1: a train verdict needs every expected Linux job listed, and a skip only as a consistent scope decision (head and member)", () => {
+test("macrevb-1541-1: a train verdict needs every expected Linux job listed, and a skip only as a consistent scope decision", () => {
   const macQueued = { "claude-code-macos": () => ({ status: "queued", conclusion: null }) };
   const skip = () => ({ status: "completed", conclusion: "skipped" });
   const cases = [
@@ -295,13 +272,11 @@ test("macrevb-1541-1: a train verdict needs every expected Linux job listed, and
   for (const [label, opts, want] of cases) {
     const head = group(commit(opts));
     assert.equal(head.state, want, `head: ${label}: ${head.why}`);
-    const mem = group(commit(), { members: [{ ...commit({ sha: M1, pr: 6, ...opts }), pr: 6, sha: M1 }] });
-    assert.equal(mem.state, want, `member: ${label}: ${mem.why}`);
-    if (want !== R.SUCCESS) assert.notEqual(mem.state, R.SUCCESS);
+
   }
 });
 
-test("macrevb-1541-2: a mixed-mode group (desktop legacy, another workflow train) fails the legacy gate after a rollback (head and member)", () => {
+test("macrevb-1541-2: a mixed-mode group (desktop legacy, another workflow train) fails the legacy gate after a rollback", () => {
   const trainTail = { "mac-tail / defer": () => ({ name: "mac-tail", status: "completed", conclusion: "skipped", labels: [] }),
     "notices-macos": () => ({ status: "completed", conclusion: "skipped", labels: [] }) };
   // repo-checks built in train mode (its mac-tail and notices-macos skipped); desktop and the rest legacy, no desktop marker.
@@ -314,9 +289,6 @@ test("macrevb-1541-2: a mixed-mode group (desktop legacy, another workflow train
   const head = group(mixed(), { mode: "legacy" });
   assert.equal(head.state, R.FAILURE, head.why);
   assert.match(head.why, /built without macOS legs in train mode \(repo-checks\.yml\)/);
-  const mem = group(commit(), { mode: "legacy", members: [{ ...mixed(M1, 6), pr: 6, sha: M1 }] });
-  assert.equal(mem.state, R.FAILURE, mem.why);
-  assert.match(mem.why, /group member #6/);
   // Train mode accepts the same mixed group on its Linux evidence.
   assert.equal(group(mixed()).state, R.SUCCESS);
   // A fully evidenced legacy group still passes; a mac-tail skipped because an earlier job failed is that job's failure, not train.
@@ -394,13 +366,14 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
     const train = new Set(Q.TRAIN_LEGS.filter((l) => l.workflow === wf).map((l) => l.key));
     const required = new Map(Q.TRAIN_REQUIRED.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
     for (const [key, lines] of jobs) {
+      if (key === "result") continue; // native result contract has its own coverage
       const cond = ifOf(lines);
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
       const inGroup = !cond || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
       if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
       const e = required.get(key);
       assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_REQUIRED`);
-      if (e.gate === "always") assert.ok(!cond || /^    if: \$\{\{ github\.event_name == 'merge_group' \}\}$/.test(cond), `${wf} ${key}: always-run scope job`);
+      if (e.gate === "always") assert.ok(!cond || /^    if: \$\{\{ (?:github\.event_name == 'pull_request' \|\| )?github\.event_name == 'merge_group' \}\}$/.test(cond), `${wf} ${key}: always-run scope job`);
       else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
     }
     for (const key of required.keys()) assert.ok(jobs.has(key), `${wf}: TRAIN_REQUIRED job ${key} exists`);
@@ -450,7 +423,7 @@ function scopeRun(commits, env = {}) {
   let base = null;
   commits.forEach(([f, c], i) => { if (i === commits.length - 1) base = sh("git", "rev-parse", "HEAD"); commitFile(f, c); });
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths, ...env } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths, ...env } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
 }
@@ -526,23 +499,21 @@ function realScope(path, job, id, commits, { base = "parent", dropOutputs = [] }
   return { outputs, steps };
 }
 
-test("macrevb-1541-1 replay: transport-fuzz's real scope step decides run=true on a watched path with a moved base; a skipped linux job fails head and member", () => {
+test("macrevb-1541-1 replay: transport-fuzz's real scope step decides run=true on a watched path with a moved base; a skipped linux job fails the candidate", () => {
   const TF = ".github/workflows/transport-fuzz.yml";
   const watched = realScope(TF, "queue-scope", "scope", [["scripts/test-transport-fuzz.sh", "changed"]]);
   assert.equal(watched.outputs.run, "true");
   assert.deepEqual(watched.steps.map((x) => x.name), [Q.SCOPE_DECISION("run", true)]);
   const skip = () => ({ status: "completed", conclusion: "skipped" });
   const replay = (scope, sha = G, pr = 7) => commit({ sha, pr, over: { "transport-fuzz.yml:queue-scope": () => ({ steps: scope.steps }), "transport-fuzz.yml:linux": skip } });
-  for (const [label, r] of [["head", group(replay(watched))], ["member", group(commit(), { members: [{ ...replay(watched, M1, 6), pr: 6, sha: M1 }] })]]) {
-    assert.equal(r.state, R.FAILURE, `${label}: ${r.why}`);
-    assert.match(r.why, /linux skipped although queue-scope decided run=true/);
-  }
+  const failed = group(replay(watched));
+  assert.equal(failed.state, R.FAILURE, failed.why);
+  assert.match(failed.why, /linux skipped although queue-scope decided run=true/);
   // The same real step on an unwatched change records run=false: the skipped linux job is that decision and passes.
   const unwatched = realScope(TF, "queue-scope", "scope", [["docs/other.txt", "changed"]]);
   assert.equal(unwatched.outputs.run, "false");
   assert.deepEqual(unwatched.steps.map((x) => x.name), [Q.SCOPE_DECISION("run", false)]);
   assert.equal(group(replay(unwatched)).state, R.SUCCESS);
-  assert.equal(group(commit(), { members: [{ ...replay(unwatched, M1, 6), pr: 6, sha: M1 }] }).state, R.SUCCESS);
 });
 
 test("every scope job behind a TRAIN_REQUIRED gate records each output it decides, from its own scope step", () => {
@@ -551,7 +522,7 @@ test("every scope job behind a TRAIN_REQUIRED gate records each output it decide
     const block = text.slice(text.indexOf(`\n  ${e.gate.scope}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
     const id = new RegExp(`\\n {6}${e.gate.out}: \\$\\{\\{ steps\\.([a-z]+)\\.outputs\\.${e.gate.out} \\}\\}`).exec(block)?.[1];
     assert.ok(id, `${e.workflow} ${e.gate.scope}: job output ${e.gate.out}`);
-    for (const v of [true, false])
+    for (const v of e.gate.scope === "queue-reuse" ? [true] : [true, false])
       assert.ok(block.includes(`- name: "${Q.SCOPE_DECISION(e.gate.out, v)}"\n        if: \${{ steps.${id}.outputs.${e.gate.out} == '${v}' }}`), `${e.workflow} ${e.gate.scope}: ${e.gate.out}=${v} step only on an explicit ${v}`);
     assert.ok(!/Queue scope decision[^\n]*\n {8}if: [^\n]*!=/.test(block), `${e.workflow} ${e.gate.scope}: no record from a negated condition`);
   }
@@ -559,7 +530,7 @@ test("every scope job behind a TRAIN_REQUIRED gate records each output it decide
 
 // macrevb-1541-1 round 4: the production reader. queue-mac.mjs readQueueJobs is what evaluate.mjs readQueueCommit calls for the
 // head and every member; here it reads through a fake gh.runJobs from runs as the runs API lists them (no jobs attached).
-async function readerGroup({ scopeSteps, linuxConclusion = "skipped", mode = "train", asMember = false }) {
+async function readerGroup({ scopeSteps, linuxConclusion = "skipped", mode = "train" }) {
   const TF = ".github/workflows/transport-fuzz.yml";
   const build = (sha, pr) => {
     const c = commit({ sha, pr, over: { "transport-fuzz.yml:queue-scope": () => ({ steps: scopeSteps }), "transport-fuzz.yml:linux": () => ({ status: "completed", conclusion: linuxConclusion }) } });
@@ -577,29 +548,23 @@ async function readerGroup({ scopeSteps, linuxConclusion = "skipped", mode = "tr
   };
   const head = build(G, 7);
   const headFetched = await read(head);
-  if (!asMember) return { result: group(head.c, { mode }), fetched: headFetched };
-  const clean = build(G, 7);
-  for (const r of clean.c.queueRuns) if (r.path === TF) { clean.lists.get(r.id).find((j) => j.name === "linux").conclusion = "success"; clean.lists.get(r.id).find((j) => j.name === "queue-scope").steps = decided({ run: true }); }
-  await read(clean);
-  const mem = build(M1, 6);
-  const memFetched = await read(mem);
-  return { result: group(clean.c, { mode, members: [{ ...mem.c, pr: 6, sha: M1 }] }), fetched: memFetched };
+  return { result: group(head.c, { mode }), fetched: headFetched };
 }
 
-test("macrevb-1541-1 round 4 (production reader): a completed green transport-fuzz run with linux skipped under run=true fails head and member", async () => {
+test("macrevb-1541-1 round 4 (production reader): a completed green transport-fuzz run with linux skipped under run=true fails the candidate", async () => {
   const TF = ".github/workflows/transport-fuzz.yml";
   const watched = realScope(TF, "queue-scope", "scope", [["scripts/test-transport-fuzz.sh", "changed"]]);
   assert.deepEqual(watched.steps.map((x) => x.name), [Q.SCOPE_DECISION("run", true)]);
-  for (const asMember of [false, true]) {
-    const { result, fetched } = await readerGroup({ scopeSteps: watched.steps, asMember });
+  {
+    const { result, fetched } = await readerGroup({ scopeSteps: watched.steps });
     assert.ok(fetched.includes(TF), "train mode reads the green transport-fuzz run's jobs");
     assert.equal(fetched.length, R.QUEUE_WORKFLOWS.length - 1, "train mode reads every queue run but desktop's");
-    assert.equal(result.state, R.FAILURE, `${asMember ? "member" : "head"}: ${result.why}`);
+    assert.equal(result.state, R.FAILURE, result.why);
     assert.match(result.why, /linux skipped although queue-scope decided run=true/);
   }
   // The recorded false decision (unwatched change) is the only exemption.
   const unwatched = realScope(TF, "queue-scope", "scope", [["docs/other.txt", "changed"]]);
-  for (const asMember of [false, true]) assert.equal((await readerGroup({ scopeSteps: unwatched.steps, asMember })).result.state, R.SUCCESS);
+  assert.equal((await readerGroup({ scopeSteps: unwatched.steps })).result.state, R.SUCCESS);
   // Both modes need the family scope jobs during the compatibility rollout.
   const legacy = await readerGroup({ scopeSteps: watched.steps, mode: "legacy" });
   assert.equal(legacy.fetched.length, R.QUEUE_WORKFLOWS.length - 1);
@@ -607,15 +572,13 @@ test("macrevb-1541-1 round 4 (production reader): a completed green transport-fu
   assert.equal(legacy.result.state, R.FAILURE);
 });
 
-test("macrevb-1541-1 round 4: a missing scope output records nothing and keeps head and member pending; an unreadable job list too", async () => {
+test("macrevb-1541-1 round 4: a missing scope output records nothing and keeps the candidate pending; an unreadable job list too", async () => {
   const TF = ".github/workflows/transport-fuzz.yml";
   const absent = realScope(TF, "queue-scope", "scope", [["scripts/test-transport-fuzz.sh", "changed"]], { dropOutputs: ["run"] });
   assert.deepEqual(absent.steps, [], "no output: neither record fires");
-  for (const asMember of [false, true]) {
-    const r = (await readerGroup({ scopeSteps: absent.steps, asMember })).result;
-    assert.equal(r.state, R.PENDING, r.why);
-    assert.match(r.why, /linux skipped and queue-scope recorded no run decision/);
-  }
+  const missing = (await readerGroup({ scopeSteps: absent.steps })).result;
+  assert.equal(missing.state, R.PENDING, missing.why);
+  assert.match(missing.why, /linux skipped and queue-scope recorded no run decision/);
   // A green run whose job list the reader could not load: pending in train mode, never green.
   const c = commit();
   const runs = c.queueRuns.filter((r) => r.path !== DESKTOP);
@@ -686,7 +649,7 @@ test("#2296 accepts complete local and shared scope evidence, including old and 
   }
 });
 
-test("#2296 missing, malformed and mixed scope evidence never turns the head or a member green", () => {
+test("#2296 missing, malformed and mixed scope evidence never turns the candidate green", () => {
   const cases = [
     ["missing shared producer", (c) => mutateFamily(c, CI, (r) => { r.jobs = r.jobs.filter((j) => j.name !== Q.SHARED_SCOPE_JOB); })],
     ["missing family decision", (c) => { sharedJob(c).steps = sharedJob(c).steps.filter((s) => s.name !== Q.SHARED_SCOPE_DECISION(TF, "run", true)); }],
@@ -713,8 +676,6 @@ test("#2296 missing, malformed and mixed scope evidence never turns the head or 
     for (const [label, damage] of cases) {
       const candidate = sharedCommit(); damage(candidate);
       assert.notEqual(group(candidate, { mode }).state, R.SUCCESS, `${mode}: ${label}`);
-      const member = sharedCommit(M1, 6); damage(member);
-      assert.notEqual(group(sharedCommit(), { mode, members: [member] }).state, R.SUCCESS, `${mode}: member ${label}`);
     }
     const noLists = commit();
     for (const run of noLists.queueRuns) delete run.jobs;

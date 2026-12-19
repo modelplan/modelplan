@@ -10,8 +10,8 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { bindGroup, bindPr, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
-import ciChecks from "../ci-ok/checks.json" with { type: "json" };
+import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
@@ -29,9 +29,13 @@ export const REPO = "modelplan/modelplan";
 export const TRUSTED = Object.freeze({ login: "guanbear", id: 11829005 });
 // Workflows that belong to the gate itself never count as CI for the head they judge.
 export const SELF_WORKFLOWS = Object.freeze([".github/workflows/merge-gates.yml", ".github/workflows/merge-gates-probe.yml"]);
-// WP3 shadow (2026-12-03): ci-ok.yml (linux-ok, mac-ok) judges the other workflows' results and finishes after them, so the gate
-// never waits for its runs or reads their jobs (no workflow_run of it re-evaluates the gate, and its verdicts must not feed it).
-export const CI_OK_WORKFLOW = ".github/workflows/ci-ok.yml";
+// Report-only workflows and the retired CI shadow are never gate evidence.
+const IGNORED_WORKFLOWS = new Set([
+  ...SELF_WORKFLOWS,
+  ".github/workflows/ci-ok.yml",
+  ".github/workflows/te-fidelity-report.yml",
+  ".github/workflows/rocket-widget-report.yml",
+]);
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created
 // with it, so its completion means the head's run list is complete.
 export const ANCHOR_WORKFLOW = ".github/workflows/ci.yml";
@@ -320,7 +324,9 @@ const AUDIT_ONLY_GATE_PATHS = [
 ];
 const REQUIRED_CHECK_PATHS = new Set([
   ...QUEUE_WORKFLOWS,
-  ...Object.keys(ciChecks.workflows),
+  ...HOSTED_RETRY_WORKFLOWS,
+  ".github/workflows/review-label.yml",
+  ".github/workflows/mac-compile-trigger.yml",
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
   // repo-checks runs these from its detached PR-head checkout.
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
@@ -1132,8 +1138,7 @@ export function latestRuns(runs, scope = () => true, { keepCancelled = false } =
     || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
   for (const r of runs) {
     const path = String(r.path ?? "").split("@")[0];
-    // Both gates run their main-branch rules and share the report-only workflow list.
-    if (Object.hasOwn(ciChecks.ignore, path) || !scope(r)) continue;
+    if (IGNORED_WORKFLOWS.has(path) || !scope(r)) continue;
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
@@ -1172,18 +1177,12 @@ export function queueRunScope(repo) {
 
 // D314 (hosted.mjs): with hosted = true, a run whose jobs were read (run.jobs) is judged without its GitHub-hosted
 // macOS legs; they are only reported (`info`). A run without jobs is judged whole, as before.
-// WP7 (macrevc-1480-1): a required workflow that failed on its FIRST attempt is retried once by rerun-once.yml. For RERUN_GRACE_MS after the run
-// finished the gate stays pending instead of publishing the terminal failure that would remove the PR from the queue before the retry starts; the
-// retry's own completion re-evaluates. Confirmed capacity misses have their own backoff and do not spend the real-failure retry.
-export const RERUN_GRACE_MS = 10 * 60 * 1000;
-export const rerunPending = (r, now = Date.now()) => (r.run_attempt === 1 || r.firstRealAttempt === true) && !r.hostedCapacityOnly && r.status === "completed" && r.conclusion === "failure"
-  && RETRY_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
 // D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
 // waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, sharedScope = null, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
-  let retryGrace = false, hostedWait = false;
+  let hostedWait = false;
   for (const r of latest) {
     if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
@@ -1201,12 +1200,6 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
         hostedWait = true;
         waiting.push(r.name);
       }
-      continue;
-    }
-    // Train mode keeps the WP7 retry window for a run whose own Linux jobs failed on attempt 1 (rerun-once.yml retries them).
-    if ((!v || (train && v.failed.length)) && rerunPending(r, now)) {
-      retryGrace = true;
-      waiting.push(`${r.name} (failed on attempt ${r.run_attempt}; one automatic retry pending)`);
       continue;
     }
     if (v) {
@@ -1229,7 +1222,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
   const missing = required.filter((p) => !latest.some((r) => r.path === p));
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
   if (hostedWait) return { state: PENDING, why: `${HOSTED_WAIT}: ${waiting.join(", ")}`, info, checksInProgress: true };
-  if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info, checksInProgress: !retryGrace };
+  if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info, checksInProgress: true };
   return { state: SUCCESS, why: "checks green", info };
 }
 
@@ -1307,6 +1300,14 @@ export const highRiskLabel = (labels = []) =>
 // vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
+// The native checks cover CI on PRs into main. Keep the desktop run for its PR Mac leg,
+// the data-sync dispatch contract, and default-branch judging on changes to workflow definitions.
+export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
+  if (dataSync || base !== "main" || touchesWorkflows(paths) || paths.length >= FILE_LIST_LIMIT) return runs;
+  return runs.filter((run) => run.event !== "pull_request" || run.path === DESKTOP_WORKFLOW
+    || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
+}
+
 export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
@@ -1428,7 +1429,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (!extra.hostedExempt) notes.push("workflow change: hosted legs gate");
   // D481: a PR GUI run (a desktop dispatch titled "desktop PR GUI #<n> @ <sha>") is judged by prGuiState below, never by
   // ciState: as the newest desktop run at the head it would otherwise displace the PR's own pull_request desktop run.
-  const ci = ciState(runs.filter((r) => !isPrGuiRun(r)), statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, ...(dataSync ? { required: [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] } : {}) });
+  const policyRuns = prPolicyRuns(runs, paths, { dataSync, base: pr.base.ref, strictVisual: skinSplit(pr) });
+  const required = dataSync ? [ANCHOR_WORKFLOW, DATA_SYNC.repoChecks] : policyRuns === runs ? [ANCHOR_WORKFLOW] : [];
+  const ci = ciState(policyRuns.filter((r) => !isPrGuiRun(r)), statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, required });
   if (ci.info) notes.push(ci.info);
   if (ci.state === FAILURE) return res(FAILURE, say(ci.why), extra);
   // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
@@ -1536,8 +1539,7 @@ const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D587 WP1: with train = true, the check runs of the train legs (queue-mac.mjs) are skipped instead.
 export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false, completedOnly = false, now = Date.now() } = {}) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
-  // A finished run can still expose a failed job while CI is pending. Leave active attempts and retry windows
-  // to the workflow judge so their old checks cannot pre-empt a retry.
+  // Active attempts must not inherit failure from an earlier attempt in the same suite.
   const suites = new Map();
   const failed = [], waiting = [], unreadable = [];
   for (const r of counted) {
@@ -1549,7 +1551,7 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
       continue;
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
-        completedOnly && (r.status !== "completed" || rerunPending(r, now) || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
+        completedOnly && (r.status !== "completed" || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
     const ids = rerun ? new Set(r.jobs.map((job) => job.id)) : null;
     const previous = suites.get(r.check_suite_id);
     // Several reusable families can share one real workflow run and check suite.
@@ -1896,17 +1898,31 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   return ci;
 }
 
-// members: the queue commits below the group head, one per earlier PR of the group in queue order ({ pr, sha, queueRuns,
-// queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId, visual, visualRequired }, read by evaluate.mjs). The ruleset's HEADGREEN grouping merges the
-// whole group once the head's required status is green and never looks at the commits below it, so a failed, cancelled or
-// unfinished required leg of an earlier entry (cockpit-spi-tests, gui-defer, native-headless: 2026-12-02, #1394) was ignored.
-// The head's status therefore carries every member's own legs: a member that is not green blocks the group, failure first.
-// That includes each member's own D489 comparison (macrevb-1445-1): the head's report is scoped against the member below
-// it, so it never shows pixels the member itself moved. A member's report is bound to the member's commit and its own
-// merge_group.base_sha, and judged against the declarations of the PRs up to and including that member.
-// queueMac (D587 WP1): "train" judges the head and every member without their macOS and GUI legs, unless a PR of the group
-// changes a workflow (its prResult.hostedExempt is not true: hosted.mjs rule 3), in which case every job that ran is judged.
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy" }) {
+// With ALLGREEN, earlier commits have their own required checks. Their own
+// visual evidence still matters because this commit's diff uses its immediate
+// queue base, which may already contain an earlier entry's visual change.
+// The native Linux checks are required on each group SHA. In train mode the
+// desktop native smoke is the only pre-merge Mac job; its scope and job evidence
+// still come from the exact group, independently of the Linux result.
+export function queueNativeSmoke({ queueRuns, queueStatuses, desktopJobs, groupSha, repo = REPO, now = Date.now() }) {
+  const status = ciState([], queueStatuses, { required: [] });
+  if (status.state === FAILURE) return status;
+  const [desktop] = latestRuns(queueRuns, (run) => queueRunScope(repo)(run) && run.head_sha === groupSha && run.path === DESKTOP_WORKFLOW);
+  if (!desktop) return { state: PENDING, why: "waiting for desktop scope and native smoke" };
+  const jobs = (desktopJobs ?? []).filter((job) => job.name === "queue-scope" || job.name === "native-smoke");
+  const bad = jobs.find((job) => job.status === "completed" && !["success", "skipped"].includes(job.conclusion));
+  if (bad) return { state: FAILURE, why: `${bad.name} ${bad.conclusion}` };
+  const evidence = nativeSmokeEvidence(jobs);
+  if (evidence?.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
+  const timeout = groupTimeout([{ ...desktop, jobs }], [], repo, now);
+  if (timeout) return { state: FAILURE, why: `timed out (${timeout})` };
+  if (!evidence || evidence.missing.length || jobs.some((job) => job.status !== "completed")) {
+    return { state: PENDING, why: "waiting for desktop scope and native smoke" };
+  }
+  return status;
+}
+
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy", mac = null }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
   let pendingPr;
@@ -1929,16 +1945,15 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   if (order) return order;
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
   const memberState = (m, i) => {
-    const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now, queueMac, macExempt });
-    if (ci.state !== SUCCESS) return ci;
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
     const upto = decls(at >= 0 ? at : i);
     const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
     const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
-    return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
+    return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : { state: SUCCESS };
   };
+  const own = { queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now, queueMac, macExempt };
   const legs = [
-    { name: "group", ...queueCommitState({ queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now, queueMac, macExempt }) },
+    { name: "group", ...(mac ?? queueCommitState(own)) },
     ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];
   const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);

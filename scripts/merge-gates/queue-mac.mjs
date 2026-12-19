@@ -341,7 +341,7 @@ export function queueRequiredEvidence(runs, shared = null, hasMacCover = () => f
   return { missing, unexpected };
 }
 
-// The production reader of one queue commit's job lists (evaluate.mjs readQueueCommit, for the head and every member; desktop's
+// The production reader of one queue commit's job lists (evaluate.mjs readQueueCommit, for the current candidate; desktop's
 // run is read there separately). Legacy reads the D314 hosted workflows and completed reruns (a suite id spans attempts). Train reads every queue run, green ones
 // too, so every scope decision record is read (macrevb-1541-1). runJobs(run) -> jobs (gh.runJobs); rethrow(e): errors that stop
 // the evaluation (rate limit); any other read error is recorded as missing evidence for the queue judge.

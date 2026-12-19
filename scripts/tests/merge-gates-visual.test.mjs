@@ -107,6 +107,11 @@ const evalPr = ({ body = "", comments = [], annotations = gripChange } = {}) => 
 
 // D681: the declared-area judging (judgeVisual) still names scene, box and area, now as a report on an ordinary PR; only a
 // content/skin split PR (the skin-split label) blocks, on any changed pixel.
+const splitPr = (over = {}) => ({ ...pr(""), labels: [{ name: V.SPLIT_LABEL }], ...over });
+const evalWith = (prObj, { annotations = gripChange, comments = [] } = {}) => R.evaluatePr({ pr: prObj, items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []),
+  files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
+  visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
+
 test("evaluatePr: an undeclared change is reported naming scene, box and area; only a skin-split PR fails on it", () => {
   const r = evalWith(pr(""));
   assert.equal(r.state, R.SUCCESS, "ordinary PR: report-only (D681)");
@@ -234,17 +239,13 @@ test("queue-scope: the visual path list is the gate's; the visual job runs on th
   assert.doesNotMatch(visualJob.split("\n").slice(0, 6).join("\n"), /outputs\.run/, "the visual job never follows the tree-equal reuse");
 });
 
-test("queue-scope replay: tree-equal group whose head reverts a cockpit change main made since -> visual runs, checks reuse", () => {
+test("queue-scope replay: tree-equal group whose head reverts a cockpit change main made since -> visual and tests run", () => {
   const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
   const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
-  // Astra r1 finding 4 on #1516: the scope step reuses only with a green pull_request result at the head; this stand-in for gh
-  // answers that it has one (queue-parity.test.mjs covers the cases without it).
-  const bin = mkdtempSync(join(tmpdir(), "gh-green-"));
-  writeFileSync(join(bin, "gh"), '#!/usr/bin/env bash\ncase "$*" in *"/jobs?"*) echo success ;; *) echo 5 ;; esac\n', { mode: 0o755 });
   const scope = (base) => {
     const out = join(dir, ".out");
     writeFileSync(out, "");
-    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, PATH: bin + ":" + process.env.PATH, GITHUB_REPOSITORY: "modelplan/modelplan", WORKFLOW_PATH: ".github/workflows/u11-cockpit.yml", BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
   };
   try {
@@ -259,7 +260,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
     g("commit", "-qam", "H: PR reverts the grip"); const H = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", H);
     assert.equal(g("rev-parse", "HEAD^{tree}"), g("rev-parse", `${H}^{tree}`), "tree-equal group");
-    assert.deepEqual(scope(B), { visual: "true", run: "false", reuse: "true" }, "other checks reuse the head (linux-ok verifies it); the visual job runs against B");
+    assert.deepEqual(scope(B), { visual: "true", run: "true" }, "both checks run against the queue base");
     // a group whose head changes no watched path against its base skips the visual job
     g("checkout", "-q", "--detach", B); writeFileSync(join(dir, "README.md"), "b\n"); g("commit", "-qam", "docs"); const D = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", D);
@@ -353,20 +354,12 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
   assert.equal(R.evaluateGroup({ steps: [step(1, decl(), M), step(2, decl(), H)], queueRuns: headRuns.slice(1), groupSha: H, members: [member()] }).state, R.FAILURE);
 });
 
-test("evaluate.mjs reads every earlier entry's own visual report and base (macrevb-1445-1)", () => {
+test("evaluate.mjs reads every earlier entry's own visual report and base", () => {
   const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
-  // One evidence reader per queue commit (group-pass.mjs read sets): its own CI plus its own visual report, for the head and each member.
-  assert.match(src, /return \{ \.\.\.own, \.\.\.\(await readQueueVisual\(sha, own\.queueRuns\)\) \};/);
-  assert.match(src, /visual, visualRequired \} = await queueEvidence\(groupSha, reads\)/);
-  assert.match(src, /\.\.\.\(await queueEvidence\(s\.sha, reads\)\)/);
+  assert.match(src, /readQueueVisual\(groupSha, own\.queueRuns\)/);
+  assert.match(src, /readQueueVisual\(step\.sha, runs\)/);
+  assert.doesNotMatch(src, /readQueueCommit\(step\.sha/);
 });
-
-
-// ---- D681 (owner 2026-12-10, D674/D670): the rocket scenes report only; a content/skin split PR must show zero pixels ----
-const splitPr = (over = {}) => ({ ...pr(""), labels: [{ name: V.SPLIT_LABEL }], ...over });
-const evalWith = (prObj, { annotations = gripChange, comments = [] } = {}) => R.evaluatePr({ pr: prObj, items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []),
-  files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
-  visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
 
 test("D681 skinSplit: the label or a content/skin split title marks the PR, nothing else does", () => {
   assert.equal(V.skinSplit({ labels: [{ name: "skin-split" }] }), true);

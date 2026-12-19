@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// WP3.1 (merge-pipeline-v2): the always-run final job of a Linux-producing workflow. It is the workflow's own fail-closed
-// result, and the only job of that workflow linux-ok believes (scripts/ci-ok/judge.mjs judgeProducerRun).
+// Required check for a single workflow. The job evaluates every declared dependency.
 //
 //   env NEEDS   ${{ toJSON(needs) }}: every job the final job needs, with its result
 //   env EXPECT  JSON {job: "success" | "skipped"}: what each of those jobs must have ended as, computed in the workflow from
