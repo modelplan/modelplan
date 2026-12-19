@@ -1907,10 +1907,14 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   let pendingPr;
   for (const s of steps) {
     const n = `#${s.pr}`;
-    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
+    if (!s.mergeProof.ok) {
+      const why = `${n}: ${s.mergeProof.why}`;
+      if (!s.mergeProof.unreadable) return { state: FAILURE, why };
+      pendingPr ??= { state: PENDING, why };
+    }
     if (s.prResult.state === SUCCESS) continue;
     const why = `${n}: ${s.prResult.why}`;
-    if (s.prResult.state !== PENDING || !s.prResult.checksInProgress) return { state: FAILURE, why };
+    if (s.prResult.state !== PENDING || !(s.prResult.checksInProgress || s.prResult.carryUnreadable)) return { state: FAILURE, why };
     pendingPr ??= { state: PENDING, why };
   }
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));

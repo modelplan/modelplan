@@ -84,14 +84,15 @@ async function post(sha, { previousGate, ...result }) {
 }
 
 const carryCache = new Map();
-function verifiedEdge(oldSha, newSha) {
+function proveCarry(oldSha, newSha) {
   const k = `${oldSha}>${newSha}`;
-  if (!carryCache.has(k)) {
-    const r = G.verifyCarry(cwd, oldSha, newSha, MAIN);
-    log({ carry: k, ...r });
-    carryCache.set(k, r.ok);
-  }
-  return carryCache.get(k);
+  if (carryCache.has(k)) return carryCache.get(k);
+  let r;
+  try { r = G.verifyCarry(cwd, oldSha, newSha, MAIN); }
+  catch { r = { ok: false, why: "git error", unreadable: true }; }
+  log({ carry: k, ...r });
+  if (!r.unreadable) carryCache.set(k, r);
+  return r;
 }
 
 // D243 G6 auto-carry proof (git.verifyMainMerges). The checkout has full history of main (fetch-depth 0, blobless);
@@ -108,9 +109,10 @@ function proveMainMerges(oldSha, newSha) {
       if (!mainFresh) { G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]); mainFresh = true; }
       r = G.verifyMainMerges(cwd, oldSha, newSha, MAIN);
     } catch (e) {
-      r = { ok: false, why: `git error: ${String(e?.message || e).split("\n")[0]}`, between: [] };
+      r = { ok: false, why: `git error: ${String(e?.message || e).split("\n")[0]}`, between: [], unreadable: true };
     }
     log({ autoCarry: k, ok: r.ok, why: r.why });
+    if (r.unreadable) return r;
     mainMergeCache.set(k, r);
   }
   return mainMergeCache.get(k);
@@ -387,7 +389,18 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
   const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
   if (guiMapError || codex?.state === "incomplete") invalidateEvidence?.();
-  const result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  let carryUnreadable = false;
+  const trackProof = (prove) => (oldSha, newSha) => {
+    const proof = prove(oldSha, newSha);
+    carryUnreadable ||= proof.unreadable === true;
+    return proof;
+  };
+  const explicitCarry = trackProof(proveCarry);
+  let result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  if (carryUnreadable) {
+    invalidateEvidence?.();
+    if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
+  }
   return { pr, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
@@ -560,23 +573,17 @@ async function groupResultOnce(groupSha, reads) {
   return { steps, group: steps.map((s) => s.pr), queueMac, ...result, previousGate: gateStatus(queueStatuses) };
 }
 
-// Scheduled catch-up also revisits queue heads whose gate status is missing or pending.
-// Costs one list request plus one status read per queue commit when nothing is pending, and nothing while the budget is low.
+// Live queue refs retain the exact SHAs for catch-up even when the wake job is
+// replaced or the evaluator's last attempt was throttled before it could post.
 async function sweepQueue() {
   // A missing or rate-limited budget read defers the sweep (the next tick retries).
   const budget = await gh.rateLimit().catch(() => null);
   if (!budget) return log({ sweep: "skipped", why: "request budget unreadable" });
   if (budget.remaining < SWEEP_MIN_REMAINING) return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
   const refs = await queueRefs();
-  const states = new Map();
-  for (const r of refs) {
-    const sha = r.object?.sha;
-    if (!sha || states.has(sha)) continue;
-    states.set(sha, ((await gh.get(`/commits/${sha}/status`)).statuses ?? []).find((s) => s.context === CONTEXT)?.state);
-  }
-  const targets = sweepTargets(refs, (sha) => states.get(sha), 3, Math.floor(Date.now() / SWEEP_TICK_MS));
-  log({ sweep: "queue", heads: states.size, pending: targets });
-  for (const sha of targets) await evaluateGroupAndPost(sha);
+  const targets = sweepTargets(refs, 3, Math.floor(Date.now() / SWEEP_TICK_MS));
+  log({ sweep: "queue", heads: refs.length, targets });
+  if (targets.length) await evaluateStack(targets);
 }
 
 // Ordinary (event) evaluations keep EVENT_RESERVE requests of the shared hourly budget free for the sweep: below it they
