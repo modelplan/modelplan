@@ -1,1 +1,1 @@
-Native auto-merge honors held priorities, the lander shadow compares all open pull requests in both directions, and skipped macOS push runs require evidence that the covering train job started.
+Native auto-merge fills free queue places with ready P2/P3 pull requests only when no higher-priority ready pull request waits to enter and the release freeze is off. The lander shadow compares all open pull requests in both directions and requires evidence that covering train jobs started before accepting skipped standalone macOS push runs.

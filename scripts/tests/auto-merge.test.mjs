@@ -17,13 +17,13 @@ function pr(over = {}) {
   const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = ["priority:P1"], ...rest } = over;
   return {
     id: "PR_x", number: 7, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, isCrossRepository: false,
-    isInMergeQueue: false, mergeable: "MERGEABLE", reviewDecision: null, headRepository: { nameWithOwner: REPO },
+    isInMergeQueue: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: null, headRepository: { nameWithOwner: REPO },
     author: { login: "guanbear", databaseId: 11829005 }, labels: { nodes: labels.map((name) => ({ name })) }, autoMergeRequest: null,
     commits: { nodes: [{ commit: { oid: rest.headRefOid ?? H, committedDate, statusCheckRollup: { contexts: { nodes: contexts } } } }] },
     timelineItems: { nodes: removals }, ...rest,
   };
 }
-const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, ...o });
+const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, releaseFreeze: false, higherWaiting: false, ...o });
 const armed = { autoMergeRequest: { enabledAt: "2026-12-04T11:00:00Z", enabledBy: { login: "guanbear" } } };
 
 test("the switch is off unless it says on or canary:<pr>; malformed fails closed", () => {
@@ -46,27 +46,28 @@ test("an approved, green, trusted PR is armed at its head", () => {
   assert.equal(decide(pr({ reviewDecision: "APPROVED" }), ctx()).action, "arm");
 });
 
-test("D248 CLEAN P2 is held", () => {
-  assert.deepEqual(decide(pr({ labels: ["priority:P2"] }), ctx()), { action: "none", why: "held-priority" });
-});
-
-test("D248 CLEAN P3 is held", () => {
-  assert.deepEqual(decide(pr({ labels: ["priority:P3"] }), ctx()), { action: "none", why: "held-priority" });
-});
-
-test("D248 CLEAN P1 and P0 are armed", () => {
-  for (const priority of ["P0", "P1"]) assert.equal(decide(pr({ labels: [`priority:${priority}`] }), ctx()).action, "arm");
-});
-
-test("D248 exceptions preserve holds, and missing priority fails closed", () => {
-  for (const labels of [[], ["priority:unset"], ["priority:P2", "priority:P3"]]) {
-    assert.equal(decide(pr({ labels }), ctx({ force: true })).why, "held-priority");
+test("CLEAN P2 and P3 fill free places, wait for P1, and stop under freeze", () => {
+  for (const priority of ["P2", "P3"]) {
+    const candidate = pr({ labels: [`priority:${priority}`] });
+    assert.equal(decide(candidate, ctx()).action, "arm");
+    assert.deepEqual(decide(candidate, ctx({ higherWaiting: true })), { action: "none", why: "waits-for-higher-priority" });
+    assert.deepEqual(decide(candidate, ctx({ releaseFreeze: true })), { action: "none", why: "freeze" });
+    assert.equal(decide(candidate, ctx({ higherWaiting: undefined })).action, "none");
+    assert.equal(decide(candidate, ctx({ releaseFreeze: undefined })).action, "none");
+    assert.equal(decide({ ...candidate, mergeStateStatus: "UNKNOWN" }, ctx()).action, "none");
+    assert.equal(decide({ ...candidate, ...armed }, ctx({ higherWaiting: true })).action, "disarm");
   }
-  for (const label of ["queue-unblock", "pipeline"]) {
-    assert.equal(decide(pr({ labels: ["priority:P3", label] }), ctx()).action, "arm");
-    assert.equal(decide(pr({ labels: ["priority:P3", label, "hold"] }), ctx()).action, "none");
+});
+
+test("CLEAN P1 and P0 and priority exceptions are armed as before", () => {
+  for (const labels of [["priority:P0"], ["priority:P1"], ["priority:P3", "queue-unblock"], ["priority:P3", "pipeline"]]) {
+    assert.equal(decide(pr({ labels }), ctx({ higherWaiting: true, releaseFreeze: true })).action, "arm");
+    assert.equal(decide(pr({ labels: [...labels, "hold"] }), ctx()).action, "none");
   }
-  assert.equal(decide(pr({ ...armed, labels: ["priority:P2"] }), ctx()).action, "disarm");
+});
+
+test("missing priority fails closed", () => {
+  for (const labels of [[], ["priority:unset"]]) assert.equal(decide(pr({ labels }), ctx()).why, "priority-unset");
 });
 
 test("canary arms only the named PR", () => {
@@ -176,6 +177,48 @@ test("arming names the head it was decided on, after a fresh read", async () => 
   assert.ok(gh.calls.findIndex((c) => c[0] === "ONE") < gh.calls.findIndex((c) => c[0] === "ARM"));
 });
 
+test("the active sweep holds low priorities for ready higher PRs until they reach the queue", async () => {
+  const low = pr({ number: 7, labels: ["priority:P2"] });
+  const otherLow = pr({ number: 9, labels: ["priority:P3"] });
+  for (const higher of [pr({ number: 8 }), pr({ number: 8, ...armed }), pr({ number: 8, labels: ["pipeline"] }), pr({ number: 8, labels: ["queue-unblock"] })]) {
+    const gh = fakeGh([low, otherLow, higher]);
+    const r = await run(env("on"), { gh, out: quiet, now: NOW });
+    assert.equal(r.acted.some(a => a.number === 7 || a.number === 9), false);
+  }
+  for (const higher of [pr({ number: 8, isInMergeQueue: true }), pr({ number: 8, contexts: [] }), pr({ number: 8, labels: ["priority:P1", "hold"] })]) {
+    const gh = fakeGh([low, otherLow, higher]);
+    const r = await run(env("on"), { gh, out: quiet, now: NOW });
+    assert.deepEqual(r.acted.map(a => a.number), [7, 9]);
+  }
+  const gh = fakeGh([low, otherLow, pr({ number: 8 })]);
+  const frozen = await run(env("on", { RELEASE_FREEZE: "on" }), { gh, out: quiet, now: NOW });
+  assert.deepEqual(frozen.acted.map(a => a.number), [8]);
+});
+
+test("canary and direct dispatch check higher priorities outside their mutation scope", async () => {
+  const low = pr({ number: 7, labels: ["priority:P3"] });
+  const high = pr({ number: 8 });
+  for (const [sw, more] of [["canary:7", {}], ["on", { PR: "7", FORCE: "true" }]]) {
+    const gh = fakeGh([low, high]);
+    const r = await run(env(sw, more), { gh, out: quiet, now: NOW });
+    assert.deepEqual(r.acted, []);
+    assert.ok(gh.calls.some(c => c[0] === "LIST"));
+  }
+});
+
+test("a higher priority that becomes ready before direct enqueue blocks the low PR", async () => {
+  const low = pr({ labels: ["priority:P2"] });
+  const high = pr({ number: 8 });
+  const base = fakeGh([low], { armError: "graphql: Pull request is in clean status" });
+  let lists = 0;
+  const gh = { ...base, graphql: async (q, v) => {
+    if (q.includes("pullRequests(") && ++lists === 3) return { repository: { pullRequests: { nodes: [low, high], pageInfo: { hasNextPage: false } } } };
+    return base.graphql(q, v);
+  } };
+  assert.deepEqual((await run(env("on"), { gh, out: quiet, now: NOW })).acted, []);
+  assert.equal(base.calls.some(c => c[0] === "ENQUEUE"), false);
+});
+
 test("a push between the list and the arm drops the arm (fresh read decides)", async () => {
   const gh = fakeGh([pr()], { fresh: [pr({ ...armed, headRefOid: H2, contexts: [] })] });
   const r = await run(env("on"), { gh, out: quiet, now: NOW });
@@ -218,6 +261,7 @@ test("canary reads only the named PRs; a dispatch reads only its PR and may forc
 test("the workflow keeps its trust boundary", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
   assert.deepEqual(autoMergeProblems(text), []);
+  assert.ok(text.includes("RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}"));
   assert.deepEqual(workflowProblems(text, AUTO_MERGE_PATH), []);
   const bad = [
     ["  workflow_run:\n", "  pull_request:\n  workflow_run:\n"],

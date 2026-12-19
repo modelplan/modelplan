@@ -10,8 +10,8 @@ const before = 'd'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
 const gateContext = { __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' };
-const pr = { number: 1907, state: 'OPEN', isDraft: false, baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
-const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, fixFirst: false, failures: [] };
+const pr = { number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
+const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, higherWaiting: false, fixFirst: false, failures: [] };
 const withLabel = name => ({ ...pr, labels: { nodes: [{ name: "priority:P1" }, { name }] } });
 const mainPush = {
   head_sha: mainSha, head_branch: 'main', head_repository: { full_name: repo }, event: 'push',
@@ -70,7 +70,7 @@ test('report deduplicates heads and exposes differences and incomplete samples',
   assert.equal(report([legacyDraft]).unknownDraftState, 0);
 });
 
-async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate, rollupPages = {}, trainJobs = [] } = {}) {
+async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate, rollupPages = {}, trainJobs = [], releaseFreeze = "" } = {}) {
   const rollupReads = [];
   const statusReads = [];
   const listQueries = [];
@@ -106,7 +106,7 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
     assert.equal(sha, mainSha);
     return readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
   };
-  const rows = await runShadow({ GITHUB_REPOSITORY: repo }, { gh, readWorkflow, out: l => lines.push(l) });
+  const rows = await runShadow({ GITHUB_REPOSITORY: repo, RELEASE_FREEZE: releaseFreeze }, { gh, readWorkflow, out: l => lines.push(l) });
   return { rows, lines, rollupReads, statusReads, listQueries };
 }
 
@@ -137,20 +137,31 @@ test('shadow sweep uses reads only and skips a head changed during collection', 
   assert.equal(JSON.parse(lines[0].slice('LANDER_SHADOW '.length)).head, head);
 });
 
-test('shadow compares every open non-draft PR and reports held-priority in both directions', async () => {
+test('shadow compares every open non-draft PR and reports waits-for-higher-priority in both directions', async () => {
   const held = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] }, autoMergeRequest: {} };
   const p3 = { ...held, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] }, autoMergeRequest: null };
   const otherBase = { ...pr, number: 1910, baseRefName: 'release' };
   const { rows, listQueries } = await sweep({ nodes: [pr, held, p3, otherBase] });
   assert.doesNotMatch(listQueries[0], /pullRequests\([^)]*baseRefName:/);
   assert.equal(rows.length, 4);
-  assert.equal(rows[1].reason, 'armed but held-priority');
-  assert.equal(rows[2].reason, 'held-priority');
+  assert.equal(rows[1].reason, 'armed but waits-for-higher-priority');
+  assert.equal(rows[2].reason, 'waits-for-higher-priority');
   assert.equal(rows[3].reason, 'base is release');
   assert.deepEqual(report(rows).mismatchDirections, {
     'shadow-allows/current-blocks': 1,
     'shadow-blocks/current-allows': 1,
   });
+});
+
+test('shadow arms both CLEAN P2 and P3 when no higher PR waits and reports freeze', async () => {
+  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
+  const { rows } = await sweep({ nodes: [p2, p3, { ...pr, isInMergeQueue: true }] });
+  assert.deepEqual(rows.map(row => row.decision), ['arm', 'arm', 'arm']);
+  const { rows: waiting } = await sweep({ nodes: [p2, p3, { ...pr, autoMergeRequest: {} }] });
+  assert.deepEqual(waiting.slice(0, 2).map(row => row.reason), ['waits-for-higher-priority', 'waits-for-higher-priority']);
+  const { rows: frozen } = await sweep({ nodes: [p2, p3], releaseFreeze: 'on' });
+  assert.deepEqual(frozen.map(row => [row.decision, row.reason]), [['none', 'freeze'], ['none', 'freeze']]);
 });
 
 test('main needs successful exact push runs for every applicable queue workflow', async () => {
