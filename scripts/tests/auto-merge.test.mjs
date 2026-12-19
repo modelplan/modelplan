@@ -204,6 +204,14 @@ test("#2342 a sweep withdraws pending P2/P3 arms when an eligible higher-priorit
 
   const moving = fakeGh([...pending, high], { fresh: [{ ...pending[0], isInMergeQueue: true }, ...pending.slice(1), high] });
   assert.deepEqual((await run(env("on"), { gh: moving, out: quiet })).acted.map(a => a.number), [8, 11]);
+
+  const withdrawn = pending.slice(0, 2).map(p => ({ ...p, autoMergeRequest: null }));
+  const waiting = fakeGh([...withdrawn, { ...high, ...armed }]);
+  assert.deepEqual(await run(env("on"), { gh: waiting, out: quiet }), { acted: [], failed: 0 });
+  assert.deepEqual(decide(withdrawn[0], ctx({ higherTierWaiting: true })), { action: "none", why: "waits-for-higher-priority" });
+
+  const queued = fakeGh([...withdrawn, { ...high, isInMergeQueue: true }]);
+  assert.deepEqual((await run(env("on"), { gh: queued, out: quiet })).acted.map(a => [a.number, a.action]), [[7, "arm"], [8, "arm"]]);
 });
 
 test("#2342 unreadable main evidence permits only queue-unblock", async () => {
