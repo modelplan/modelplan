@@ -1153,9 +1153,15 @@ async function replayProducerScope(firstPaths, expected, reason) {
   }, { firstPaths });
 }
 
-test("a modified producer reporting false scope for a watched path is rejected", async () => {
-  await replayProducerScope([".github/workflows/transport-fuzz.yml", "scripts/test-transport-fuzz.sh"],
-    R.FAILURE, /transport-fuzz: linux must succeed when producer scope changes/);
+test("a modified producer reporting false scope for a watched path is rejected", async (t) => {
+  const watchedPath = "scripts/test-transport-fuzz.sh";
+  const reason = /transport-fuzz: linux must succeed when producer scope changes/;
+  await t.test("a direct producer workflow change", async () => {
+    await replayProducerScope([".github/workflows/transport-fuzz.yml", watchedPath], R.FAILURE, reason);
+  });
+  await t.test("a reusable workflow change cannot suppress producer work", async () => {
+    await replayProducerScope([".github/workflows/mac-tail.yml", watchedPath], R.FAILURE, reason);
+  });
 });
 
 test("an ordinary PR keeps the simplified native path and allows legitimate scope skips", async () => {
