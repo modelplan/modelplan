@@ -215,7 +215,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const urgent = affected[0];
   const overage = (selected ? [selected] : c.rows).flatMap(row => {
     if (row.stale || row.failed || row.consent) return [];
-    const windows = row.windows.filter(planWide);
+    const windows = row.windows.filter(window => planWide(window) && !window.stale);
     if (windows.some(window => !window.full && window.remaining === 0)) return [];
     return windows.filter(window => window.full && window.remaining === 0 && window.reset > now)
       .map(window => ({ row, window }));

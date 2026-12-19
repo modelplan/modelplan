@@ -357,3 +357,17 @@ test('#2233: the quota conclusion orders a factual return within quota and a for
   const selected = conclusions(stub('zh-CN', rows, { scope: 'cursor' }), metered, rows, now, false);
   assert.match(selected, /13:00 回到额度内（现在按量）/);
 });
+
+test('#2233: a retained overage window on a fresh row does not replace a current forecast', () => {
+  const metered = row('cursor', 'Cursor', [
+    win(five, { stale: true, remaining: 0, full: true, reset: now + HOUR }),
+    win(week, { stale: false }),
+  ], { account: { kind: 'subscription', plan: {} } });
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [metered, forecast];
+  const all = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(all, /Claude 5-hour runs out ~14:00/);
+  assert.doesNotMatch(all, /back within quota/);
+  const selected = conclusions(stub('en', rows, { scope: 'cursor' }), metered, rows, now, false);
+  assert.doesNotMatch(selected, /back within quota/);
+});
