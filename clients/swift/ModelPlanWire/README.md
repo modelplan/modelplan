@@ -33,14 +33,52 @@ or native integration, which remain M0's work.
 
 ## One source and reproducible generation
 
-From the repository root:
+From the repository root, regenerate in this order:
 
 ```sh
 cd cli
+go run ./internal/appserver/wire/cmd/schema
+UPDATE_MODEL_SCOPE_FIXTURE=1 go test -count=1 ./internal/rows -run '^TestModelScopeWireFixtureAndSafety$'
 go run ./internal/swiftwire/cmd --write
-go run ./internal/swiftwire/cmd --check
-go test -v ./internal/swiftwire/...
+cd ..
+node desktop/cockpit/generate-wire.mjs
 ```
+
+The Go schema is the input to the Swift and cockpit generators. The
+`cli/internal/swiftwire/cmd/main.go` entry point writes the Go captures, Swift
+DTOs and capture dispatcher, child-environment contract, and Go, JSON and Swift
+provider catalogue outputs together. `desktop/cockpit/generate-wire.mjs` then
+writes the cockpit wire and provider TypeScript from the generated JSON.
+
+Run the same drift and contract checks used by CI before staging the outputs:
+
+```sh
+(cd cli && go run ./internal/appserver/wire/cmd/schema --check &&
+  go run ./internal/swiftwire/cmd --check &&
+  go test -count=1 ./internal/swiftwire/... ./internal/appserver/wire ./internal/appserver/wireschema ./internal/rows)
+node desktop/cockpit/generate-wire.mjs --check
+MODELPLAN_CAPTURE_DIR="$PWD/schema/app-cli/captures" swift test --package-path clients/swift/ModelPlanWire
+```
+
+Keep the generated artifacts checked in. During a merge or branch refresh,
+run `node scripts/record-wire-conflicts.mjs` immediately after Git reports
+conflicts, before staging any resolution. For a stacked branch, pass its
+original parent tip as the optional argument. The recorder appends actual
+unmerged paths, the head, and the classification to `wire-conflicts.jsonl`
+in the Git common directory. Preserve that evidence for the architecture review. `inherited stack overlap`
+means every conflict path changed in the supplied unmerged parent and has no
+additional diff in the child. `generated-only` means every conflict is a wire
+output, and `source-plus-generated` means both generated and other paths are
+conflicted. Source-only conflicts are recorded without a wire classification.
+Resolve source and schema-input conflicts first. If the generated
+`cli/internal/providerdesc/generated.go` contains conflict markers, restore a
+compilable temporary copy from `HEAD` in the working tree without staging it;
+the Go generator must compile before it can replace that file. Regenerate all
+derived outputs using the procedure above, remove obsolete generated captures
+reported by the inventory check, and run the drift and contract checks.
+Never accept either generated side as the final resolution, hand-merge generated
+outputs, use an automatic "ours" merge driver, or invoke generators from a
+merge driver.
 
 `cli/internal/swiftwire` reads the exported production DTO declarations in
 `appserver/wire/{types,enums}.go` and the reachable row types, including JSON tags,
@@ -100,9 +138,6 @@ Go logging redaction remains its separate responsibility.
 ## Real Go captures and mutation proof
 
 ```sh
-cd cli
-UPDATE_SWIFT_CAPTURES=1 go test -count=1 -v ./internal/swiftwire/...
-cd ..
 MODELPLAN_CAPTURE_DIR="$PWD/schema/app-cli/captures" \
   swift test --package-path clients/swift/ModelPlanWire
 ```
@@ -115,9 +150,7 @@ The additional `production-rows.json` passes through `rows.Build`, `rows.Validat
 `wire.Project` and the real Go success/envelope encoding. `null-error.json` is
 a real Go error with a null request id; this id accepts null but remains required. `index.json` enumerates the DTO roots and nullable/optional fields, with all
 omission/null/wrong-type expectations, including the schema-declared
-required-nullable error id. The Go
-test writes the captures only under the explicit update flag and otherwise
-rejects drift. Adding a reachable DTO without a capture root fails generation.
+required-nullable error id. The Go test rejects drift in the checked-in captures. Adding a reachable DTO without a capture root fails generation.
 The decoder dispatch harness is generated from the same root registry.
 
 The hosted macOS `swift test` job drives those encodings and every mutation
