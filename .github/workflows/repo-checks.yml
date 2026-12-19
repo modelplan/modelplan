@@ -72,7 +72,6 @@ jobs:
       - name: Install PyYAML for the workflow policy
         run: python3 -m pip install --disable-pip-version-check pyyaml==6.0.2
       - uses: actions/setup-go@v5
-        if: steps.scope.outputs.notices == 'true'
         with:
           go-version: '1.24'
           cache-dependency-path: cli/go.sum
@@ -83,6 +82,9 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
+      - name: Provider literal inventory and shrink-only baseline
+        if: ${{ !cancelled() }}
+        run: node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --check-inventory
       - name: "source-policy: i18n pairs (D18)"
         if: ${{ !cancelled() }}
         run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs

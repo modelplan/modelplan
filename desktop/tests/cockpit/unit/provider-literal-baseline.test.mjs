@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+// Provider literals are frozen per file. The original surface baseline and the
+// additional debt captured when coverage expanded may only shrink.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, '../../../..');
+const inventoryPath = join(here, 'provider-id-inventory.json');
+const baselinePath = join(here, 'provider-literal-baseline.json');
+const expandedPath = join(here, 'provider-literal-expanded-baseline.json');
+const readerPackages = ['quota', 'speed', 'tokenacct', 'rows', 'readers', 'detect', 'localusage', 'consent', 'appserver', 'qwenusage', 'cost', 'history', 'logindex', 'connections'];
+const scopes = [
+  {dir: 'desktop/cockpit/src/', ext: /\.(ts|js)$/},
+  {dir: 'desktop/native/', ext: /\.swift$/},
+  ...readerPackages.map(name => ({dir: `cli/internal/${name}/`, ext: /\.go$/})),
+];
+const excludedDir = /(^|\/)([^/]*Tests?|Checks|Fixtures|fixtures|verification|generated|\.build|\.tmp|node_modules)\//;
+const excludedFile = /(Tests?|\.generated|\.d)\.(swift|ts|js)$|\.test\.(ts|js)$/;
+const readJSON = path => JSON.parse(readFileSync(path, 'utf8'));
+const writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value, null, 1) + '\n');
+
+function scan(root, ids) {
+  const escaped = ids.map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const quoted = new RegExp(`["'](?:${escaped})["']`, 'gi');
+  const goQuoted = new RegExp(`["'\`](?:${escaped})["'\`]`, 'gi');
+  const paths = execFileSync('git', ['ls-files', '-z', '--', ...scopes.map(s => s.dir)], {
+    cwd: root, encoding: 'utf8', maxBuffer: 1 << 26,
+  }).split('\0').filter(Boolean).sort();
+  const counts = {};
+  for (const file of paths) {
+    if (!scopes.some(s => file.startsWith(s.dir) && s.ext.test(file))) continue;
+    if (excludedDir.test(file) || excludedFile.test(file)) continue;
+    const source = readFileSync(join(root, file), 'utf8');
+    if (file.endsWith('.go') && (/(^|\/)(testdata|readertest)\//.test(file) || /(_test|\.generated)\.go$/.test(file) || /^\/\/ Code generated .* DO NOT EDIT\.$/m.test(source))) continue;
+    const count = (source.match(file.endsWith('.go') ? goQuoted : quoted) || []).length;
+    if (count) counts[file] = count;
+  }
+  return counts;
+}
+
+function check(root, ids, originalPath, additionalPath, update = false) {
+  const original = readJSON(originalPath);
+  const additional = readJSON(additionalPath);
+  const now = scan(root, ids);
+  const grew = [];
+  const shrunk = [];
+  for (const file of new Set([...Object.keys(now), ...Object.keys(original), ...Object.keys(additional)])) {
+    const count = now[file] ?? 0;
+    const was = (original[file] ?? 0) + (additional[file] ?? 0);
+    if (count > was) grew.push(`${file}: ${count} provider-id literal(s), baseline ${was}`);
+    if (count < was) shrunk.push(file);
+  }
+  assert.deepEqual(grew, [], 'Provider ids must come from the provider descriptor. Remove new literals.');
+  if (update && shrunk.length) {
+    for (const file of shrunk) {
+      const count = now[file] ?? 0;
+      const retained = Math.min(count, original[file] ?? 0);
+      if (retained) original[file] = retained;
+      else delete original[file];
+      if (count > retained) additional[file] = count - retained;
+      else delete additional[file];
+    }
+    writeJSON(originalPath, original);
+    writeJSON(additionalPath, additional);
+    return;
+  }
+  assert.deepEqual(shrunk, [], 'Counts went down: record it with `node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --update`');
+}
+
+function engineInventory() {
+  return execFileSync('go', ['run', './cmd/provider-inventory'], {
+    cwd: join(repo, 'cli'), encoding: 'utf8',
+  });
+}
+
+if (process.argv.includes('--generate-inventory')) {
+  writeFileSync(inventoryPath, engineInventory());
+}
+
+test('no new provider-id literals in cockpit, native and Go readers (shrink-only baseline)', () => {
+  const ids = readJSON(inventoryPath);
+  const liveIds = process.argv.includes('--check-inventory') ? JSON.parse(engineInventory()) : ids;
+  check(repo, liveIds, baselinePath, expandedPath, process.argv.includes('--update'));
+  assert.deepEqual(ids, liveIds, 'Provider inventory is stale. Run this test with --generate-inventory.');
+});
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'provider-literal-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  execFileSync('git', ['init', '-q'], {cwd: root});
+  const original = join(root, 'baseline.json');
+  const additional = join(root, 'expanded.json');
+  writeJSON(original, {});
+  writeJSON(additional, {});
+  const write = (file, source) => {
+    const path = join(root, file);
+    mkdirSync(dirname(path), {recursive: true});
+    writeFileSync(path, source);
+    execFileSync('git', ['add', '--', file], {cwd: root});
+  };
+  return {original, additional, write, check: (update = false) => check(root, ['zai', 'new-provider'], original, additional, update)};
+}
+
+for (const file of ['desktop/native/Sources/Example.swift', ...readerPackages.map(name => `cli/internal/${name}/example.go`)]) {
+  test(`reports a new provider literal on a change only to ${file}`, t => {
+    const f = fixture(t);
+    f.write(file, '"zai" "NEW-PROVIDER"');
+    assert.throws(() => f.check(), error => error.actual.includes(`${file}: 2 provider-id literal(s), baseline 0`));
+    assert.throws(() => f.check(true));
+    assert.deepEqual(readJSON(f.original), {});
+    assert.deepEqual(readJSON(f.additional), {});
+  });
+}
+
+test('only --update lowers counts; growth prevents all baseline changes', t => {
+  const f = fixture(t);
+  const swift = 'desktop/native/Sources/Example.swift';
+  const go = 'cli/internal/quota/example.go';
+  writeJSON(f.original, {[swift]: 2});
+  writeJSON(f.additional, {[go]: 2});
+  f.write(swift, '"zai"');
+  f.write(go, '"zai" "zai" "zai"');
+  assert.throws(() => f.check(true));
+  assert.deepEqual(readJSON(f.original), {[swift]: 2});
+  assert.deepEqual(readJSON(f.additional), {[go]: 2});
+  f.write(go, '`zai`');
+  assert.throws(() => f.check());
+  assert.deepEqual(readJSON(f.original), {[swift]: 2});
+  assert.deepEqual(readJSON(f.additional), {[go]: 2});
+  f.check(true);
+  assert.deepEqual(readJSON(f.original), {[swift]: 1});
+  assert.deepEqual(readJSON(f.additional), {[go]: 1});
+  f.check();
+});
