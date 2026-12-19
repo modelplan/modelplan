@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
 import * as C from "../merge-gates/codex.mjs";
-import { readQueueJobs } from "../merge-gates/queue-mac.mjs";
+import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { expireWake } from "../rerun-once.mjs";
@@ -867,6 +867,14 @@ test("#1738: a desktop dispatch on the PR head keeps the group pending while nat
   assert.equal(result({ ...desktop, status: "completed", conclusion: "success", jobs }).state, R.SUCCESS);
 });
 
+// A completed queue family run with its current local scope and required jobs.
+function replayQueueJobs(path, extraSteps = []) {
+  const entries = TRAIN_REQUIRED.filter((e) => e.workflow === path);
+  const outputs = [...new Set(entries.filter((e) => e.gate !== "always").map((e) => e.gate.out))];
+  return entries.map((e) => ({ name: e.label, status: "completed", conclusion: "success",
+    steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
+}
+
 async function gateReplay(check) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
@@ -926,7 +934,10 @@ async function gateReplay(check) {
         ] };
       }
       if (/^\/actions\/runs\/\d+\/jobs$/.test(path)) {
-        const jobs = [eventRun.id === Number(path.split("/")[3])
+        const id = Number(path.split("/")[3]);
+        const queueRun = [...queueRuns.values()].flat().find((r) => r.id === id);
+        if (queueRun) return { jobs: replayQueueJobs(queueRun.path, [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }]) };
+        const jobs = [eventRun.id === id
           ? { name: "native", conclusion: eventRun.conclusion }
           : { name: "native (macos-15) / native (macos-15)", conclusion: "success" }];
         return { jobs: jobs.map((job) => ({ ...job, status: "completed" })) };
@@ -1026,7 +1037,7 @@ test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evid
     let steps = [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }];
     intercept((path, query) => {
       if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [...runs, cancelled] };
-      if (path === jobsPath) return { jobs: [{ name: "queue-scope", status: "completed", conclusion: "success", steps }] };
+      if (path === jobsPath) return { jobs: replayQueueJobs(R.DESKTOP_WORKFLOW, steps) };
     });
     const check = async (state) => {
       const result = await replay(undefined, "workflow_dispatch", { group_sha: group });
@@ -1036,6 +1047,50 @@ test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evid
     };
     await check(R.SUCCESS);
     steps = [];
+    await check(R.FAILURE);
+  });
+});
+
+test("#2296 the trusted evaluator reads one shared scope and reusable job records at the exact queue SHA", async () => {
+  await gateReplay(async ({ replay, posts, intercept, group, refs, setRefs, requests }) => {
+    setRefs(refs.slice(0, 1));
+    const ci = qrun(R.ANCHOR_WORKFLOW, "success", 100, "completed", {
+      head_sha: group, head_branch: refs[0].ref.slice("refs/heads/".length), run_attempt: 1,
+    });
+    const steps = [{ name: SHARED_SCOPE_SHA(group), conclusion: "success" }];
+    for (const [path, outputs] of Object.entries(SHARED_SCOPE_OUTPUTS)) for (const out of outputs) {
+      steps.push({ name: SHARED_SCOPE_DECISION(path, out, !["gui", "train"].includes(out)), conclusion: "success" });
+    }
+    const jobs = R.QUEUE_WORKFLOWS.flatMap((path) => {
+      const prefix = path === R.ANCHOR_WORKFLOW ? "" : `${path.slice(".github/workflows/".length, -4)} / `;
+      const work = replayQueueJobs(path).filter((j) => !["queue-scope", "queue-reuse"].includes(j.name));
+      if (!work.length) work.push({ name: "mac-tail / defer", status: "completed", conclusion: "success" });
+      return work.flatMap((j) => {
+        const names = j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => `webkit-shard / ${n}`)
+          : j.name === "transport (ubuntu-latest)" ? [`${j.name} / transport`] : j.name === "sequences (ubuntu-latest)" ? [`${j.name} / sequences`] : [j.name];
+        return names.map((name) => ({ ...j, name: prefix + name }));
+      });
+    });
+    jobs.push({ name: SHARED_SCOPE_JOB, status: "completed", conclusion: "success", labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions",
+      head_sha: group, run_id: ci.id, run_attempt: 1, steps });
+    jobs.forEach((j, i) => Object.assign(j, { id: 1000 + i, run_attempt: 1 }));
+    const endpoint = `/actions/runs/${ci.id}/attempts/1/jobs`;
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [ci] };
+      if (path === endpoint) return { jobs };
+    });
+    const check = async (state) => {
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: group });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(group), state, result.out);
+      assert.ok(requests.includes(endpoint));
+    };
+    await check(R.SUCCESS);
+    steps[0].name = SHARED_SCOPE_SHA(OLD);
+    await check(R.FAILURE);
+    steps[0].name = SHARED_SCOPE_SHA(group);
+    const required = jobs.find((j) => j.name === "transport-fuzz / linux");
+    required.conclusion = "skipped";
     await check(R.FAILURE);
   });
 });
@@ -3360,7 +3415,7 @@ test("D488 gate: a deferred GUI leg passes only with a verified covering run", (
   assert.equal(leg([...deferred.slice(0, 3), djob(GUI_JOB, "failure")], cover).state, R.FAILURE);
   assert.equal(leg([...deferred.slice(0, 3), djob(GUI_JOB, "success")], null).state, R.SUCCESS);
   // Through evaluateGroup.
-  const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i }));
+  const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i, jobs: replayQueueJobs(path) }));
   const g = (c) => R.evaluateGroup({ steps: [{ pr: 7, prResult: { state: R.SUCCESS, why: "ok" }, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs: deferred, guiCover: c, groupSha: SHA1, desktopRunId: 901 });
   assert.equal(g(cover).state, R.SUCCESS);
   assert.equal(g(null).state, R.FAILURE);
@@ -3672,7 +3727,7 @@ test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", 
 test("merge-group gate: HEADGREEN lets the head merge the group, so every earlier entry's own legs must be green too (gate-hole-1203)", () => {
   const ok = { state: R.SUCCESS, why: "ok" };
   const step = (pr) => ({ pr, prResult: ok, mergeProof: { ok: true } });
-  const suite = (base) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z" }));
+  const suite = (base) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z", jobs: replayQueueJobs(path) }));
   const headRuns = suite(100), memberRuns = suite(500);
   const desktopSuite = (base) => base + R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
   const job = (name, conclusion, steps = []) => ({ name, conclusion, steps });
@@ -3715,7 +3770,7 @@ test("merge-group gate: HEADGREEN lets the head merge the group, so every earlie
 test("merge-group gate: overlapping evaluations of one group commit settle on the newest evidence (macrevb-1445-2)", async () => {
   const ok = { state: R.SUCCESS, why: "ok" };
   const steps = [{ pr: 1394, prResult: ok, mergeProof: { ok: true } }, { pr: 1414, prResult: ok, mergeProof: { ok: true } }];
-  const suite = (base, done = true) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, done ? "success" : null, 1, done ? "completed" : "in_progress", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z" }));
+  const suite = (base, done = true) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, done ? "success" : null, 1, done ? "completed" : "in_progress", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z", jobs: done ? replayQueueJobs(path) : [] }));
   const greenGui = [{ name: "gui-scope", conclusion: "success", steps: [] }, { name: "native (macos-latest) / native (macos-latest)", conclusion: "success", steps: [] }];
   const world = { memberDone: false };   // the entry's queue runs, as GitHub reports them now
   const read = () => {

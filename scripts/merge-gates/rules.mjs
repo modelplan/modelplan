@@ -1074,7 +1074,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1136,7 +1136,7 @@ export const rerunPending = (r, now = Date.now()) => (r.run_attempt === 1 || r.f
   && RETRY_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
 // D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
 // waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
-export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
+export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, sharedScope = null, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
   let retryGrace = false, hostedWait = false;
@@ -1145,7 +1145,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
       continue;
     }
-    const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
+    const v = train ? runWithoutTrainLegs(r, sharedScope) : hosted ? runWithoutHostedLegs(r) : null;
     if (r.hostedCapacityOnly && (!v || v.failed.length)) {
       const stop = hostedRetryStop(r, now);
       if (stop) failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop})`);
@@ -1498,7 +1498,10 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
         completedOnly && (r.status !== "completed" || rerunPending(r, now) || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
-    suites.set(r.check_suite_id, rerun ? new Set(r.jobs.map((job) => job.id)) : null);
+    const ids = rerun ? new Set(r.jobs.map((job) => job.id)) : null;
+    const previous = suites.get(r.check_suite_id);
+    // Several reusable families can share one real workflow run and check suite.
+    suites.set(r.check_suite_id, ids && previous ? new Set([...previous, ...ids]) : previous === null ? null : ids);
   }
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
   for (const c of queueCheckRuns) {
@@ -1792,23 +1795,42 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   const hosted = false;
   const trainMode = queueMac === TRAIN;
   const train = trainMode && macExempt === true;
-  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, now });
+  const familyRuns = queueFamilyRuns(latestRuns(queueRuns, queueRunScope(repo)));
+  if (familyRuns.problem) return { state: FAILURE, why: `shared queue scope: ${familyRuns.problem}` };
+  if (familyRuns.runs.some((r) => r.sharedFamily)) {
+    queueRuns = familyRuns.runs;
+    const desktop = queueRuns.find((r) => r.path === DESKTOP_WORKFLOW);
+    desktopJobs = desktop?.jobs ?? null;
+    desktopRunId = desktop?.id ?? null;
+  }
+  const selected = latestRuns(queueRuns, queueRunScope(repo));
+  const shared = sharedQueueScope(selected, groupSha);
+  const sharedScope = shared?.state === SUCCESS ? shared.decisions : null;
+  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, sharedScope, now });
+  if (shared && shared.state !== SUCCESS && ci.state !== FAILURE) ci = shared;
+  // Every actual group has a SHA. Legacy callers without one retain their whole-run
+  // contract; an exact group requires readable family scope and job evidence in both modes.
+  if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
+    const evidence = queueRequiredEvidence(selected, sharedScope);
+    if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
+    else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
+  }
   if (ci.state !== FAILURE) {
     const checks = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train, completedOnly: ci.state === PENDING, now });
     if (ci.state === SUCCESS || checks.state === FAILURE) ci = checks;
   }
   if (!train && ci.state === SUCCESS && Array.isArray(desktopJobs)) {
-    const smoke = nativeSmokeEvidence(desktopJobs);
+    const smoke = nativeSmokeEvidence(desktopJobs, sharedScope);
     if (smoke?.unexpected.length) ci = { state: FAILURE, why: smoke.unexpected.join(", ") };
     else if (smoke?.missing.length) ci = { state: PENDING, why: smoke.missing.join(", ") };
   }
   if (!trainMode) {
     // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its
     // macOS legs never ran here: after a rollback the commit needs fresh legacy evidence (macrevb-1541-2).
-    const trainBuilt = [...(builtInTrainMode(desktopJobs) ? [`desktop ("${TRAIN_MARKER_STEP}")`] : []), ...trainBuiltRuns(latestRuns(queueRuns, queueRunScope(repo)))];
+    const trainBuilt = [...((sharedScope?.get(".github/workflows/desktop.yml:train") || builtInTrainMode(desktopJobs)) ? [`desktop ("${TRAIN_MARKER_STEP}")`] : []), ...trainBuiltRuns(latestRuns(queueRuns, queueRunScope(repo)))];
     if (ci.state !== FAILURE && trainBuilt.length)
       ci = { state: FAILURE, why: `built without macOS legs in train mode (${trainBuilt.join(", ")}) but QUEUE_MAC_MODE is legacy now: needs a fresh group` };
-    if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
+    if (ci.state === SUCCESS && sharedScope?.get(".github/workflows/desktop.yml:gui") !== false) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
     if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
   }
   if (ci.state === PENDING) {
