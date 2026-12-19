@@ -2401,7 +2401,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   // merge_group has no paths filter: queue-scope must decide with the same list as pull_request, or a
   // group could skip a Mac check its PR run would have needed. native-headless must wait for that decision.
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
-  const prPathList = JSON.parse(/^  pull_request:\n    paths: (\[.*\])$/m.exec(desktop)[1]).filter((p) => !p.startsWith("!"));
+  const prPathList = JSON.parse(/^  push:\n    branches: \[main\]\n    paths: (\[.*\])$/m.exec(desktop)[1]).filter((p) => !p.startsWith("!"));
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
@@ -2416,7 +2416,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
     // WP3.1: the D112 five have no pull_request paths: filter any more (queue-scope decides on every event), so their list is the push one.
     const prSection = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
-    const section = D112.has(/\/([^/]+)\.yml$/.exec(path)[1]) && !/^    paths:/m.test(prSection) ? (/^  push:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "") : prSection;
+    const section = !/^    paths:/m.test(prSection) ? (/^  push:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "") : prSection;
     const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
     assert.ok(block, `${path}: pull_request paths list`);
     const list = block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
