@@ -159,6 +159,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 }
                 try await captureStatusline(launcher: launcher, environment: environment)
             }
+            // Match the binary journey: read the route after its grant and fixture setup are visible.
+            _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
             try await wait(route, "rendered quota card") {
                 let member = application.composition.accountMembers.members.first { $0.rowID == route.tool }
                 guard let member, let card = try? application.composition.dock.cardContent(for: member.id) else { return false }
