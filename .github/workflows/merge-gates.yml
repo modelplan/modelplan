@@ -92,7 +92,6 @@ on:
         default: ""
 permissions:
   contents: read
-  statuses: write
   pull-requests: read
   actions: read
   checks: read
@@ -190,25 +189,24 @@ jobs:
           path: .merge-gates-pr-evaluations.json
           key: merge-gates-pr-evaluations-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: merge-gates-pr-evaluations-v1-
-      # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
-      # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
+      # The evaluator publishes only with the gates App's installation token.
       - id: gates_app
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.GATES_APP_ID }}
           private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}
-      # Constant messages keyed on the step's outcome, so the token itself is never rendered into a script.
-      - name: Report token source (App)
-        if: ${{ steps.gates_app.outcome == 'success' }}
-        run: 'echo "merge-gates token source - modelplan-gates App"'
-      - name: Report token source (fallback)
-        if: ${{ steps.gates_app.outcome != 'success' }}
-        run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
-      - run: node scripts/merge-gates/evaluate.mjs
+      - name: Evaluate and publish with the gates App
+        run: |
+          if [ "$GATES_APP_OUTCOME" != success ] || [ -z "$GITHUB_TOKEN" ]; then
+            echo "::error::Could not obtain the modelplan-gates App token. Check the App installation and merge-gates environment credentials, then use Re-run failed jobs."
+            exit 1
+          fi
+          node scripts/merge-gates/evaluate.mjs
         timeout-minutes: ${{ (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
         env:
-          GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
+          GATES_APP_OUTCOME: ${{ steps.gates_app.outcome }}
+          GITHUB_TOKEN: ${{ steps.gates_app.outputs.token }}
           GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.

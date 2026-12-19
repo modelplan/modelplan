@@ -43,6 +43,9 @@ export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_ru
 // The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
 export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
 export const GATES_APP_SECRETS = Object.freeze({ "app-id": "${{ secrets.GATES_APP_ID }}", "private-key": "${{ secrets.GATES_APP_PRIVATE_KEY }}" });
+const GATES_APP_TOKEN = "${{ steps.gates_app.outputs.token }}";
+const GATES_EVALUATOR = "node scripts/merge-gates/evaluate.mjs";
+const GATES_TOKEN_PROBLEM = "the merge-gates evaluator must use only the minted App token as GITHUB_TOKEN";
 const GATES_APP_SECRET_LINES = /^\s+(?:app-id: \$\{\{ secrets\.GATES_APP_ID \}\}|private-key: \$\{\{ secrets\.GATES_APP_PRIVATE_KEY \}\})\s*$/;
 
 export function mergeGatesProblems(text) {
@@ -62,7 +65,9 @@ export function mergeGatesProblems(text) {
     const appUses = text.split("\n").filter((l) => /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/.test(l));
     if (appUses.some((l) => !/uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
     if (text.split("\n").some((l) => GATES_APP_SECRET_LINES.test(l)) && !appUses.length) problems.push("merge-gates.yml may read the gates App secrets only in the pinned actions/create-github-app-token step");
-    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== "GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}")) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
+    const tokenLine = `GITHUB_TOKEN: ${GATES_APP_TOKEN}`;
+    if (text.split("\n").filter((l) => l.trim() === tokenLine).length !== 1 ||
+        text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== tokenLine)) problems.push(GATES_TOKEN_PROBLEM);
     return problems;
   }
   const doc = parsed.doc;
@@ -82,11 +87,14 @@ export function mergeGatesProblems(text) {
   const mintJobs = jobs.filter((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses)));
   if (!mintJobs.length || mintJobs.some((job) => job.environment !== "merge-gates")) problems.push("merge-gates.yml runs in the merge-gates environment");
   if (mintJobs.some((job) => stepsOf(job).some((s) => typeof s?.uses === "string" && /^actions\/create-github-app-token@/i.test(s.uses) && !GATES_APP_ACTION.test(s.uses)))) problems.push("merge-gates.yml must pin actions/create-github-app-token to a full commit SHA");
-  // The minted token (steps.gates_app.outputs) is consumed only as the evaluator step's GITHUB_TOKEN, never in a script or another step.
-  for (const job of jobs) for (const s of stepsOf(job)) {
-    const hits = strings(s).filter((v) => /gates_app\.outputs/.test(v));
-    const ok = s.run === "node scripts/merge-gates/evaluate.mjs" && s.env?.GITHUB_TOKEN === "${{ steps.gates_app.outputs.token || github.token }}" && hits.length === 1;
-    if (hits.length && !ok) problems.push("the minted gates App token may be read only as the evaluator's GITHUB_TOKEN");
+  if ([doc, ...jobs].some((scope) => scope?.permissions === "write-all" || scope?.permissions?.statuses === "write")) {
+    problems.push("merge-gates.yml must not grant the workflow token statuses: write");
+  }
+  const steps = jobs.flatMap(stepsOf);
+  const evaluators = steps.filter((step) => typeof step?.run === "string" && step.run.trimEnd().endsWith(GATES_EVALUATOR));
+  if (evaluators.length !== 1 || evaluators[0].env?.GITHUB_TOKEN !== GATES_APP_TOKEN ||
+      steps.flatMap(strings).filter((value) => /gates_app\.outputs/.test(value)).length !== 1) {
+    problems.push(GATES_TOKEN_PROBLEM);
   }
   // The App-token step's two inputs are exempt only when the step is the pinned action and the values are exactly the two secrets.
   const exempt = new Set();
