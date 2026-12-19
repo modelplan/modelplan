@@ -2,6 +2,7 @@
 package rows
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -76,17 +77,18 @@ type QuotaWindowHolds struct {
 }
 
 // Apply updates the display after the backend has built a consent-fenced view.
-// It returns false when a superseded view must be discarded.
-func (h *QuotaWindowHolds) Apply(projection *Projection, epoch string, version uint64, now time.Time) bool {
+// Older views of the same consent fence use the hold as of their snapshot time.
+func (h *QuotaWindowHolds) Apply(projection *Projection, epoch string, version uint64, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if now.Before(h.at) || h.epoch == epoch && version < h.version {
-		return false
+	sameFence := h.epoch == epoch && h.version == version
+	older := now.Before(h.at)
+	if !sameFence && (older || h.epoch == epoch && version < h.version) {
+		return
 	}
-	if h.epoch != epoch || h.version != version {
+	if !sameFence {
 		h.holds = nil
 	}
-	h.epoch, h.version, h.at = epoch, version, now
 	next := make(map[holdAccount][]windowHoldChange)
 	for i := range projection.Rows {
 		row := &projection.Rows[i]
@@ -104,20 +106,33 @@ func (h *QuotaWindowHolds) Apply(projection *Projection, epoch string, version u
 				continue
 			}
 			var current windowHold
-			for _, change := range h.holds[key] {
+			history := h.holds[key]
+			past := 0
+			for _, change := range history {
 				if change.at.After(now) {
 					break
 				}
 				current = change.hold
+				if change.at.Before(now) {
+					past++
+				}
 			}
 			timeline, changes := quotaTimelineHeld(*row, *account, now, &current)
 			account.QuotaDisplay = timeline
 			if len(timeline) > 1 && (account.NextChangeAt == nil || timeline[1].From.Before(*account.NextChangeAt)) {
 				account.NextChangeAt = timeline[1].From
 			}
-			next[key] = changes
+			if !older {
+				// Replace the prior forecast while keeping bounded history for in-flight views.
+				if past > 0 && history[past-1].hold == changes[0].hold {
+					changes = changes[1:]
+				}
+				next[key] = slices.Concat(history[max(0, past-maxQuotaDisplays):past], changes)
+			}
 		}
 	}
-	h.holds = next
-	return true
+	if !older {
+		h.epoch, h.version, h.at = epoch, version, now
+		h.holds = next
+	}
 }

@@ -95,28 +95,31 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 	}
 }
 
-func TestD661RejectsSupersededQuotaProjection(t *testing.T) {
+func TestD661OutOfOrderQuotaProjectionPreservesHeldWindow(t *testing.T) {
 	row, account := expiryTestAccount()
 	account.SubscriptionRef = ptr("0123456789abcdef")
 	var engine QuotaWindowHolds
-	project := func(at time.Duration) (bool, string) {
+	project := func(at time.Duration) string {
 		row.Accounts = []Account{account}
 		projection := Projection{Rows: []Row{row}}
 		attachQuotaDisplays(projection.Rows, expiryTestNow.Add(at))
-		accepted := engine.Apply(&projection, "test-epoch", 1, expiryTestNow.Add(at))
-		return accepted, projection.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+		engine.Apply(&projection, "test-epoch", 1, expiryTestNow.Add(at))
+		return projection.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
 	}
-	if accepted, id := project(0); !accepted || id != "s" {
-		t.Fatalf("initial view: accepted=%v window=%q", accepted, id)
+	if id := project(0); id != "s" {
+		t.Fatalf("initial view: window=%q", id)
 	}
 	account.Windows[1].RemainingPercent = ptr(45.0)
-	if accepted, id := project(2 * time.Minute); !accepted || id != "s" {
-		t.Fatalf("newer view: accepted=%v window=%q", accepted, id)
+	if id := project(2 * time.Minute); id != "s" {
+		t.Fatalf("newer view: window=%q", id)
 	}
-	if accepted, id := project(time.Minute); accepted {
-		t.Fatalf("superseded view was accepted with window %q", id)
+	if id := project(time.Minute); id != "s" {
+		t.Fatalf("older view lost the held window: %q", id)
 	}
-	if accepted, id := project(10 * time.Minute); !accepted || id != "w" {
-		t.Fatalf("hold deadline: accepted=%v window=%q", accepted, id)
+	if id := project(10 * time.Minute); id != "w" {
+		t.Fatalf("hold deadline: window=%q", id)
+	}
+	if id := project(9 * time.Minute); id != "s" {
+		t.Fatalf("older view inherited a future selection: %q", id)
 	}
 }

@@ -220,9 +220,7 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
-	if !b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt) {
-		return View{}, ProtocolError{wire.CodeBusy}
-	}
+	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
 	result.quotaProjectedAt = time.Time{}
 	return result, nil
 }
