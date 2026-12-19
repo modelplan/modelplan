@@ -182,6 +182,9 @@ func (b *builder) clock(at time.Time) rows.Text {
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
 	at := m.account.ObservedAt
+	if m.State != rows.QuotaStateFailed && m.windowState == rows.QuotaStateStale {
+		at = m.window.ObservedAt
+	}
 	if at == nil || at.After(b.in.Now) {
 		if m.State == rows.QuotaStateFailed {
 			return text("读不到", "failed"), text("读不到", "can't read")

@@ -53,9 +53,10 @@ type member struct {
 	account rows.Account
 	rows.QuotaDisplay
 	// window is the one drawn: the limiting one, or the first with a value when none limits. left is what remains of it.
-	window *rows.Window
-	left   *float64
-	second *rows.Window // the other plan-wide window, for widget size L
+	window      *rows.Window
+	windowState rows.QuotaState
+	left        *float64
+	second      *rows.Window // the other plan-wide window, for widget size L
 	// blocker is the exhausted plan-wide window that clears last. If any blocker has no future reset, there is no
 	// known return (D26 7.4). The displayed window can differ from the blocker during a hold.
 	blocker      *rows.Window
@@ -219,6 +220,7 @@ func (b *builder) facts(m member) member {
 		switch {
 		case m.window == nil, w.ID == m.LimitingWindowID:
 			m.second, m.window = m.window, w
+			m.windowState = m.Windows[shown].State
 		case m.second == nil:
 			m.second = w
 		}

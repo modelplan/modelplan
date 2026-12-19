@@ -349,6 +349,38 @@ func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
 	}
 }
 
+func TestHeldWindowRetainsItsOwnFreshness(t *testing.T) {
+	build := func(weekly float64) rows.Projection {
+		return project(sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(60, hour), week(weekly, 26*hour)}})
+	}
+	var holds rows.QuotaWindowHolds
+	initial := build(80)
+	holds.Apply(&initial, "consent", 1, now)
+	heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+	refreshed := build(45)
+	for i := range refreshed.Rows[0].Accounts[0].Windows {
+		w := &refreshed.Rows[0].Accounts[0].Windows[i]
+		if w.ID == heldID {
+			w.ObservedAt = in(-11 * time.Minute)
+		}
+	}
+	refresh := now.Add(2 * time.Minute)
+	holds.Apply(&refreshed, "consent", 1, refresh)
+	verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+	if verdict.LimitingWindowID != heldID || verdict.State != rows.QuotaStateNormal || !verdict.Available {
+		t.Fatalf("expected a held display window and a usable plan, got %+v", verdict)
+	}
+	surfaces := at(refreshed, refresh)
+	glance, widget := surfaces.Glance.Rows[0], surfaces.Widget.Rows[0]
+	if glance.Value.EN != "60" || glance.Emphasis != wire.SurfaceEmphasisNone || glance.Plan.EN != "13m ago" ||
+		!strings.Contains(glance.Spoken.EN, "read 13 min ago") {
+		t.Errorf("Glance must show the held value with its own age: %+v", glance)
+	}
+	if widget.Value.EN != "60" || widget.Label.EN != "old" || widget.Emphasis != wire.SurfaceEmphasisNone {
+		t.Errorf("widget must caption the held value as old: %+v", widget)
+	}
+}
+
 func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 	for _, tc := range []struct {
 		age       time.Duration

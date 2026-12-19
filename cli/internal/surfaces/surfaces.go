@@ -172,7 +172,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 
 // old: the number is a kept one, from before a failure or from too long ago.
 func (m member) old() bool {
-	return m.State == rows.QuotaStateStale || m.State == rows.QuotaStateFailed
+	return m.State == rows.QuotaStateStale || m.State == rows.QuotaStateFailed || m.windowState == rows.QuotaStateStale
 }
 
 func planLine(m member) rows.Text {
@@ -246,7 +246,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		n := lit(b.amount(*m.second.RemainingPercent))
 		row.SecondBar = &n
 	}
-	if m.State == rows.QuotaStateStale {
+	if m.old() {
 		caption(text("旧", "old"))
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
