@@ -356,7 +356,12 @@ test("a second train acquisition miss is final, and a successful retry is publis
   for (const conclusion of ["cancelled", "success"]) {
     const retry = trainMiss({ id: 8102, run_attempt: 2, conclusion });
     const w = trainRetryFixture([retry], { attempt: 2, prior });
-    assert.equal((await retryTrainAcquisition(w)).pending, false);
+    const originalConclusion = w.run.conclusion;
+    w.run.conclusion = "cancelled";
+    assert.deepEqual(await retryTrainAcquisition(w), {
+      pending: false, capacityCancelled: conclusion === "cancelled" ? w.run.id + "#2" : "",
+    });
+    w.run.conclusion = originalConclusion;
     assert.deepEqual(w.posts, []);
     const policy = { ...POLICY, hostedMain: false, sharedMain: false, legs: [{ key: "fixture", job: retry.name, runner: "any" }] };
     const plan = { name: policy.planJob, status: "completed", conclusion: "success", run_attempt: 1, head_sha: w.run.head_sha };
@@ -402,7 +407,7 @@ test("mixed train retries a second untouched miss on the next completed attempt"
   assert.deepEqual(second.posts, [`/actions/jobs/${b.id}/rerun`]);
   const final = trainRetryFixture([{ ...b, id: 8600, run_attempt: 3 }], { attempt: 3, prior: [a, b, real, aAgain] });
   final.run.conclusion = "cancelled";
-  assert.deepEqual(await retryTrainAcquisition(final), { pending: false, capacityCancelled: true });
+  assert.deepEqual(await retryTrainAcquisition(final), { pending: false, capacityCancelled: final.run.id + "#3" });
   assert.deepEqual(final.posts, []);
 });
 

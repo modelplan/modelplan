@@ -130,11 +130,11 @@ jobs:
           node-version: "24"
       - name: Rerun once, attribute, keep the incident
         id: red
-        if: ${{ needs.requeue.outputs.capacity-cancelled != 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TRAIN_RED_INCIDENT: ${{ vars.TRAIN_RED_INCIDENT }}
           TRAIN_REVERT: ${{ vars.TRAIN_REVERT }}
+          TRAIN_CAPACITY_CANCELLED: ${{ needs.requeue.outputs.capacity-cancelled }}
         run: node scripts/train/red.mjs
   revert:
     needs: red

@@ -92,7 +92,7 @@ const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs
     && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
 
 export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
-  const done = { pending: false, capacityCancelled: false };
+  const done = { pending: false, capacityCancelled: "" };
   const runs = await trainRuns(gh);
   const run = runs[0];
   if (!run || !canHaveCapacityMiss(run) || runs.some((r) => r.status !== "completed")
@@ -116,7 +116,7 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   const misses = latest.filter((j) => isCapacityMiss(j, notes, trainUnstarted));
   // Suppress the ordinary cancelled-train full rerun after a capacity miss.
   // The publisher still reports the final attempt using its normal verdict.
-  done.capacityCancelled = run.conclusion === "cancelled" && notes.size > 0;
+  if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
   const eligible = misses.filter((j) => byName.get(j.name).size === 1);
   if (!eligible.length) return done;
 

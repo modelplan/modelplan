@@ -294,6 +294,40 @@ test("a job-specific acquisition retry preserves the untouched test failure and 
   }
 });
 
+test("repeated failure-conclusion acquisition misses do not restore the ordinary retry", async () => {
+  const miss = (n) => {
+    const job = attemptJobs(R1, n).find((j) => j.name === POLICY.legs.find((leg) => leg.key === "transport").job);
+    return { ...job, run_id: 41, conclusion: "failure", runner_name: null, runner_group_name: null, labels: ["macos-15"], steps: [] };
+  };
+  const first = miss(1), second = miss(2);
+  const w = world({ runs: [trainRun(41, R1, 2)], jobs: {
+    "41#1": [...attemptJobs(R1, 1).filter((j) => j.name !== first.name).map((j) => ({ ...j, run_id: 41 })), first],
+    "41#2": [second],
+  } });
+  const get = w.gh.get;
+  w.gh.get = (url) => url === "/check-runs/" + first.id + "/annotations" || url === "/check-runs/" + second.id + "/annotations"
+    ? [{ message: NOT_ACQUIRED }] : get(url);
+  assert.equal(await runRed({ gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true, readRange: () => [] }), null);
+  assert.deepEqual(posts(w, /\/rerun-failed-jobs$/), []);
+});
+
+test("capacity cancellation suppresses recovery only for the matching run and attempt", async () => {
+  const newest = trainRun(42, R2, 2, "completed", "cancelled");
+  const older = trainRun(41, R1, 1);
+  const w = world({ main: R2, runs: [newest, older], jobs: { "41#1": attemptJobs(R1, 1, { native: STEP }) } });
+  const input = { gh: w.gh, tools: tools([R2, R1, G]), incidentOn: true, capacityCancelled: "42#2" };
+  await runRed(input);
+  assert.deepEqual(w.writes, [["POST", "/actions/runs/41/rerun-failed-jobs", {}]], "the older product failure still gets its retry");
+
+  w.runs = [newest];
+  w.writes.length = 0;
+  await runRed(input);
+  assert.deepEqual(w.writes, []);
+  w.runs = [{ ...newest, run_attempt: 3 }];
+  await runRed(input);
+  assert.deepEqual(w.writes, [["POST", "/actions/runs/42/rerun", {}]], "a different attempt retains cancellation recovery");
+});
+
 test("a scoped product failure gets its reproduction retry and incident without a revert", async () => {
   const status = (name) => ({ name, id: ++jobId, head_sha: R1, run_attempt: 1, status: "completed", conclusion: "success" });
   const failure = { "native-headless": "Headless integration assertions" };
@@ -536,6 +570,8 @@ test("train-ok.yml: the revert token is named once, in the revert step, behind t
   assert.deepEqual(trainOkProblems(text), []);
   assert.ok(text.includes(TRAIN_REVERT_RUN));
   assert.ok(text.includes("\n  red:\n    needs: [publish, requeue]\n"), "D648: red runs after requeue, so its own rerun sees a requeued run as changed and defers");
+  assert.match(text, /\n        id: red\n        env:\n/);
+  assert.ok(text.includes("TRAIN_CAPACITY_CANCELLED: " + ex("needs.requeue.outputs.capacity-cancelled")));
   assert.ok(text.includes("\n  revert:\n    needs: red\n    if: " + ex("!cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'") + "\n"));
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: write\n      issues: write\n"), "red reruns and keeps the incident, nothing else");
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n"), "the revert job's own token only reads");
