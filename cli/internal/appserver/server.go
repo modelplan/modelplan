@@ -206,6 +206,9 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 			<-writerDone
 			<-readDone
 			s.awaitGrants()
+			if backend, ok := s.backend.(interface{ stopCleanup() }); ok {
+				backend.stopCleanup()
+			}
 			return nil
 		case frame, ok := <-frames:
 			if !ok {
