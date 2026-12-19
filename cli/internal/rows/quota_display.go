@@ -107,9 +107,14 @@ func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]Q
 			if len(changes) == 0 || changes[len(changes)-1].hold != *held {
 				changes = append(changes, windowHoldChange{at: at, hold: *held})
 			}
-			if until := held.since.Add(quotaHoldDuration).UTC(); held.id != "" && until.After(at) {
-				if i, exists := slices.BinarySearchFunc(instants, until, time.Time.Compare); !exists {
-					instants = slices.Insert(instants, i, until)
+			if held.id != "" {
+				for _, deadline := range [...]time.Time{held.since.Add(quotaHoldDuration).UTC(), held.resetsAt.UTC()} {
+					if !deadline.After(at) {
+						continue
+					}
+					if i, exists := slices.BinarySearchFunc(instants, deadline, time.Time.Compare); !exists {
+						instants = slices.Insert(instants, i, deadline)
+					}
 				}
 			}
 		}

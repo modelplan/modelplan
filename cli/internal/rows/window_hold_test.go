@@ -64,11 +64,13 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 	account.Windows[0].ResetsAt = expiryTestAt(3 * time.Minute)
 	account.Windows[0].DisplayUntil = expiryTestAt(3 * time.Minute)
 	var engine QuotaWindowHolds
+	var timeline []QuotaDisplay
 	display := func(at time.Duration) string {
 		row.Accounts = []Account{account}
 		p := Projection{Rows: []Row{row}}
 		engine.Apply(&p, "test-epoch", 1, expiryTestNow.Add(at))
-		return p.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+		timeline = p.Rows[0].Accounts[0].QuotaDisplay
+		return timeline[0].LimitingWindowID
 	}
 	if got := display(0); got != "s" {
 		t.Fatalf("initial window %q", got)
@@ -78,6 +80,12 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 	account.Windows[0].RemainingPercent = ptr(100.0)
 	if got := display(at - time.Millisecond); got != "s" {
 		t.Fatalf("window switched before the reset: %q", got)
+	}
+	if len(timeline) < 2 || !timeline[1].From.Equal(expiryTestNow.Add(at)) || timeline[1].LimitingWindowID != "w" {
+		t.Fatalf("the pre-reset timeline must schedule the release at the original reset: %+v", timeline)
+	}
+	if got := display(at); got != "w" {
+		t.Fatalf("the early refill must release the hold at the original reset: %q", got)
 	}
 
 	// A reading for the same ID confirms the refill at the old reset boundary.
