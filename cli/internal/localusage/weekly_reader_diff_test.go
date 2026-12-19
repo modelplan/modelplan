@@ -145,20 +145,10 @@ func weeklyHistoryDecoder(t *testing.T, tool string, files []string) {
 			t.Fatal(err)
 		}
 		var rows []historyDatum
-		state := historyDecodeState{}
 		if filepath.Ext(path) == ".jsonl" {
-			for _, line := range strings.Split(string(data), "\n") {
-				if strings.TrimSpace(line) == "" {
-					continue
-				}
-				got, err := decodeHistory(tool, []byte(line), true, &state)
-				if err != nil {
-					t.Fatal(err)
-				}
-				rows = append(rows, got...)
-			}
+			rows = weeklyHistoryJSONL(t, tool, filepath.Base(path), string(data))
 		} else {
-			rows, err = decodeHistory(tool, data, false, &state)
+			rows, err = decodeHistory(tool, data, false, &historyDecodeState{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -191,5 +181,73 @@ func weeklyHistoryDecoder(t *testing.T, tool string, files []string) {
 	}
 	if err := os.WriteFile(os.Getenv("WEEKLY_READER_OUTPUT"), out, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func weeklyHistoryJSONL(t *testing.T, tool, name, data string) []historyDatum {
+	t.Helper()
+	var rel string
+	state := historyDecodeState{}
+	switch tool {
+	case "qwen":
+		rel = filepath.Join("fixture", "chats", name)
+	case "kimi":
+		rel = "fixture/session/agents/agent/wire.jsonl"
+		state.Protocol = "kimi-code"
+	case "cursor":
+		rel = "usage.jsonl"
+	default:
+		t.Fatalf("no weekly JSONL fixture layout for %s", tool)
+	}
+
+	// Anchor the history window to the fixture's records so old fixtures
+	// still exercise the reducer. Only the production refresh supplies totals.
+	var now time.Time
+	for _, line := range strings.Split(data, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		rows, err := decodeHistory(tool, []byte(line), true, &state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.At.After(now) {
+				now = row.At
+			}
+		}
+	}
+	if now.IsZero() {
+		now = testNow
+	}
+	a := historyTestAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	// A production JSONL scan consumes only complete, newline-terminated lines.
+	fixtureFile(t, filepath.Join(root, rel), strings.TrimRight(data, "\n")+"\n")
+	RefreshHistory(context.Background(), tool, root, cache, a, now)
+	entries := historyReadState(cache, tool, a).Entries
+	if tool == "kimi" {
+		entries = kimiUnpairedEntries(entries, now.AddDate(0, 0, -35), now)
+	}
+	rows := make([]historyDatum, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, historyDatum{Model: entry.Model, Counts: entry.HistoryCounts})
+	}
+	return rows
+}
+
+func TestWeeklyHistoryFixtureReplacesQwenMessage(t *testing.T) {
+	fixture := filepath.Join(t.TempDir(), "session.jsonl")
+	fixtureFile(t, fixture, qwenHistoryLine("same", 10)+qwenHistoryLine("same", 25))
+	output := filepath.Join(t.TempDir(), "output.json")
+	t.Setenv("WEEKLY_READER_OUTPUT", output)
+	weeklyHistoryDecoder(t, "qwen", []string{fixture})
+	got, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"models":["qwen-test"],"sessions":1,"tokens":{"input":25,"output":0}}`
+	if string(got) != want {
+		t.Fatalf("weekly summary = %s, want %s", got, want)
 	}
 }
