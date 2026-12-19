@@ -93,6 +93,14 @@ export function queueHold(removals, headCommittedAt, now, force = false, head = 
   return null;
 }
 
+// D248: queue-unblock and pipeline precede P0/P1; all other priorities are held.
+export function priority(pr) {
+  const labels = (pr.labels?.nodes ?? []).map(l => l?.name);
+  if (labels.includes("queue-unblock")) return -2;
+  if (labels.includes("pipeline")) return -1;
+  return Math.min(4, ...labels.map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
+}
+
 // pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
 export function decide(pr, { sw, required, now = Date.now(), force = false, repo }) {
   const none = (why) => ({ action: "none", why });
@@ -117,6 +125,7 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   else if (!SHA.test(head) || commit?.oid !== head) notReady = "head unreadable";
   else if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.reviewDecision === "REVIEW_REQUIRED") notReady = `review decision ${pr.reviewDecision.toLowerCase()}`;
   else notReady = requiredNotGreen(commit?.statusCheckRollup?.contexts?.nodes, required);
+  if (!notReady && priority(pr) > 1) notReady = "held-priority";
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");

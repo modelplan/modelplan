@@ -14,7 +14,7 @@ const H = "a".repeat(40), H2 = "b".repeat(40);
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const gate = (state = "SUCCESS") => ({ __typename: "StatusContext", context: "modelplan-gates", state });
 function pr(over = {}) {
-  const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = [], ...rest } = over;
+  const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = ["priority:P1"], ...rest } = over;
   return {
     id: "PR_x", number: 7, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, isCrossRepository: false,
     isInMergeQueue: false, mergeable: "MERGEABLE", reviewDecision: null, headRepository: { nameWithOwner: REPO },
@@ -44,6 +44,29 @@ test("required checks come from the ruleset; none readable means never arm", () 
 test("an approved, green, trusted PR is armed at its head", () => {
   assert.deepEqual(decide(pr(), ctx()), { action: "arm", why: `approved and green at ${H.slice(0, 12)}` });
   assert.equal(decide(pr({ reviewDecision: "APPROVED" }), ctx()).action, "arm");
+});
+
+test("D248 CLEAN P2 is held", () => {
+  assert.deepEqual(decide(pr({ labels: ["priority:P2"] }), ctx()), { action: "none", why: "held-priority" });
+});
+
+test("D248 CLEAN P3 is held", () => {
+  assert.deepEqual(decide(pr({ labels: ["priority:P3"] }), ctx()), { action: "none", why: "held-priority" });
+});
+
+test("D248 CLEAN P1 and P0 are armed", () => {
+  for (const priority of ["P0", "P1"]) assert.equal(decide(pr({ labels: [`priority:${priority}`] }), ctx()).action, "arm");
+});
+
+test("D248 exceptions preserve holds, and missing priority fails closed", () => {
+  for (const labels of [[], ["priority:unset"], ["priority:P2", "priority:P3"]]) {
+    assert.equal(decide(pr({ labels }), ctx({ force: true })).why, "held-priority");
+  }
+  for (const label of ["queue-unblock", "pipeline"]) {
+    assert.equal(decide(pr({ labels: ["priority:P3", label] }), ctx()).action, "arm");
+    assert.equal(decide(pr({ labels: ["priority:P3", label, "hold"] }), ctx()).action, "none");
+  }
+  assert.equal(decide(pr({ ...armed, labels: ["priority:P2"] }), ctx()).action, "disarm");
 });
 
 test("canary arms only the named PR", () => {

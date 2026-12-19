@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
-import { decide, parseSwitch, requiredChecks } from './decide.mjs';
+import { decide, parseSwitch, priority, requiredChecks } from './decide.mjs';
 import { ROLLUP_NODES, ROLLUP_PAGE_INFO, errorCode, listQuery } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
@@ -13,7 +13,8 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SHA = /^[0-9a-f]{40}$/;
-const LIST = listQuery(true);
+// The active lander queries main only; comparison also includes other open PRs.
+const LIST = listQuery(true).replace('baseRefName: "main", ', '');
 const ROLLUP_PAGE = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
   repository(owner: $owner, name: $name) { object(oid: $head) { ... on Commit {
     statusCheckRollup { contexts(first: 100, after: $after) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } }
@@ -25,7 +26,6 @@ const TRAIN_WORKFLOW = '.github/workflows/train.yml';
 const PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 const fix = pr => labels(pr).includes('queue-unblock');
-const priority = pr => fix(pr) ? -1 : Math.min(4, ...labels(pr).map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
 const gateGreen = statuses => {
   // REST status history is newest first. Never fall back to an older success or to another publisher.
@@ -152,9 +152,14 @@ function readWorkflowAt(sha, path) {
   return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
-function trainCoversPush(path, sha, readWorkflow) {
+function trainCoversPush(path, sha, readWorkflow, trainJobs) {
   const legs = HOSTED_MAC_LEGS.filter(leg => leg.workflow === path && !leg.keepsPush);
   if (!legs.length) return false;
+  const caller = `hosted-${path.split('/').at(-1).replace(/\.yml$/, '')} / `;
+  // The jobs API can report started_at even for jobs cancelled while waiting for a runner.
+  if (!legs.every(leg => trainJobs.some(job => job.name?.startsWith(caller) &&
+    leg.name.test(job.name.slice(caller.length)) && job.runner_name &&
+    Number.isFinite(Date.parse(job.started_at)) && job.conclusion !== 'skipped'))) return false;
   try {
     const jobs = parseWorkflowYaml(readWorkflow(sha, path)).doc?.jobs ?? {};
     return legs.every(leg => Object.hasOwn(jobs, leg.key)) && Object.entries(jobs).every(([key, job]) => {
@@ -175,13 +180,15 @@ async function mainPushRed(gh, repo, sha, readWorkflow) {
     .sort((a, b) => a.id - b.id);
   const latest = new Map(runs.map(run => [run.path, run]));
   const train = latest.get(TRAIN_WORKFLOW);
+  let trainJobs;
   const missing = [];
   for (const path of QUEUE_WORKFLOWS) {
     const run = latest.get(path);
     if (!run) missing.push(path);
     else if (run.status !== 'completed' || run.conclusion !== 'success') {
-      if (!(train && train.conclusion !== 'skipped' && run.conclusion === 'skipped' &&
-        trainCoversPush(path, sha, readWorkflow) && ciState([run], [], { required: [path] }).state === SUCCESS)) return true;
+      if (!train || train.conclusion === 'skipped' || run.conclusion !== 'skipped') return true;
+      trainJobs ??= await gh.runJobs(train);
+      if (!(trainCoversPush(path, sha, readWorkflow, trainJobs) && ciState([run], [], { required: [path] }).state === SUCCESS)) return true;
     }
   }
   if (!missing.length) return false;
