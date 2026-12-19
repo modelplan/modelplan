@@ -989,6 +989,7 @@ async function gateReplay(check, { decisionTestRollout = false } = {}) {
       const injected = await override?.(path, query, req);
       if (injected !== undefined) return injected;
       if (path === "/rate_limit") return { resources: { core: { remaining: 5000 } } };
+      if (path === "/stacks") return [];
       if (path === "/git/matching-refs/heads/gh-readonly-queue/main/") return active;
       if (path === "/actions/runs") {
         const sha = query.get("head_sha");
@@ -1053,7 +1054,7 @@ async function gateReplay(check, { decisionTestRollout = false } = {}) {
     };
     const headRun = run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first, head_branch: "feature/7" });
     const repoChecksRun = run(R.DATA_SYNC.repoChecks, "success", 21, "completed", { head_sha: first, head_branch: "feature/7" });
-    await check({ replay, headRun, repoChecksRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir,
+    await check({ replay, headRun, repoChecksRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir, commit,
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; } });
@@ -1343,19 +1344,20 @@ test("2323: scheduled recovery re-evaluates the exact green group after the budg
 });
 
 test("gate batch never publishes PR evidence for a head that moved", async () => {
-  await gateReplay(async ({ replay, posts, first, pulls, intercept, setRefs }) => {
+  await gateReplay(async ({ replay, posts, base, first, pulls, intercept, setRefs, commit }) => {
     setRefs([]);
+    const movedHead = commit("Moved PR 7", base);
     let reads = 0;
     intercept((path) => {
-      if (path === "/pulls/7" && ++reads === 2) pulls[0].head.sha = OLD;
+      if (path === "/pulls/7" && ++reads === 2) pulls[0].head.sha = movedHead;
     });
     const result = await replay();
     assert.equal(result.code, 0, result.out);
     assert.equal(posts.has(first), false);
-    assert.equal(posts.has(OLD), false);
+    assert.equal(posts.has(movedHead), false);
     const next = await replay(run(R.ANCHOR_WORKFLOW, "success", 123, "completed", { pull_requests: [{ number: 8 }] }));
     assert.equal(next.code, 0, next.out);
-    assert.equal(posts.get(OLD), "success");
+    assert.equal(posts.get(movedHead), "success");
     assert.equal(posts.has(first), false);
   });
 });
@@ -1444,7 +1446,7 @@ test("#2331 changed or unreadable review evidence cannot publish success", async
 });
 
 test("2338: five-minute event reuse yields to changed evidence and deferred work recovers", async () => {
-  await gateReplay(async ({ replay, headRun, statuses, requests, conditional, pulls, first, setRefs, intercept, evaluationFile, summary }) => {
+  await gateReplay(async ({ replay, headRun, statuses, requests, conditional, pulls, base, first, setRefs, intercept, evaluationFile, summary, commit }) => {
     setRefs([]);
     pulls.splice(1);
     let workflowRun = { ...headRun, run_attempt: 1 };
@@ -1559,7 +1561,7 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
       assert.equal(statuses.get(first).state, state, `${event} evaluates the deferred verdict`);
     }
 
-    pulls[0].head.sha = "a".repeat(40);
+    pulls[0].head.sha = commit("New PR 7 head", base);
     assert.doesNotMatch(await batch(), skipped, "a new head cannot use an old entry");
     assert.ok(requests.some((path) => path.endsWith("..." + pulls[0].head.sha)));
   });
@@ -1568,14 +1570,13 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
 test("2311: 30 label completions in five minutes stay on their ten PR heads", async () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   assert.match(gates, /^    concurrency:\n      group: merge-gates-.*\|\| github\.ref \}\}\n      cancel-in-progress: false\n    \S/m);
-  await gateReplay(async ({ replay, pulls, base, requests, posts, setRefs }) => {
+  await gateReplay(async ({ replay, pulls, base, requests, posts, setRefs, commit }) => {
     setRefs([]);
     for (let i = pulls.length; i < 10; i++) {
       const number = 7 + i;
       pulls.push(pr({ number, base: { ...pr().base, sha: base },
-        head: { ...pr().head, sha: number.toString(16).padStart(40, "0"), ref: `feature/${number}` } }));
+        head: { ...pr().head, sha: commit(`PR ${number}`, base), ref: `feature/${number}` } }));
     }
-    let batches = 0;
     for (let i = 0; i < 30; i++) {
       const { number, head } = pulls[i % pulls.length];
       const producer = i % 2 ? R.DATA_SYNC.repoChecks : ".github/workflows/merge-gates-probe.yml";
@@ -1585,11 +1586,11 @@ test("2311: 30 label completions in five minutes stay on their ten PR heads", as
       });
       const result = await replay(completion);
       assert.equal(result.code, 0, result.out);
-      batches += Number(requests.includes("/pulls"));
+      const details = requests.filter((path) => /^\/pulls\/\d+$/.test(path));
+      assert.deepEqual([...new Set(details)], [`/pulls/${number}`], "the ancestry inventory does not start a full batch");
       assert.deepEqual(requests.filter((path) => path.startsWith("/compare/")), [`/compare/${base}...${head.sha}`]);
       assert.deepEqual([...posts.keys()], [head.sha]);
     }
-    assert.equal(batches, 0, "even if every completion acquires the runner, none starts a full batch");
   });
 });
 
@@ -1614,7 +1615,8 @@ test("2311: repo checks validates the current head and a skipped run cannot pres
     const wake = async () => {
       const result = await replay(repoChecks, "workflow_run", undefined, evaluationFile);
       assert.equal(result.code, 0, result.out);
-      assert.ok(!requests.includes("/pulls"), result.out);
+      const details = requests.filter((path) => /^\/pulls\/\d+$/.test(path));
+      assert.deepEqual([...new Set(details)], ["/pulls/7"], result.out);
       return result.out;
     };
     await wake();
@@ -1657,7 +1659,9 @@ test("2311: an unreadable PR head cannot cache a green result that bypasses D493
     renameSync(object, offline);
     const initial = await batch();
     assert.equal(initial.code, 0, initial.out);
-    assert.equal(posts.get(first), R.SUCCESS, initial.out);
+    assert.equal(posts.get(first), R.PENDING, initial.out);
+    assert.match(statuses.get(first).description, /ancestry could not be established/);
+    assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[first].reads, undefined);
     const unavailable = await batch();
     assert.equal(unavailable.code, 0, unavailable.out);
     assert.match(unavailable.out, /"unchanged":true/);
@@ -1706,8 +1710,9 @@ test("2323: an unreadable carry proof withdraws green and recovery counts the ca
       await batch();
       assert.match(await batch(), /validated unchanged PR evidence inside event window/, "the replay starts with reusable green evidence");
 
-      const object = join(dir, ".git", "objects", old.slice(0, 2), old.slice(2));
-      const offline = join(dir, "unavailable-commit");
+      // The commit graph stays readable for stack admission. The carry proof also needs its tree.
+      const object = join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2));
+      const offline = join(dir, "unavailable-tree");
       renameSync(object, offline);
       comments.push(comment(v("block", old, "macrevb")));
       if (explicit) comments.push(comment(`VERDICT-CARRY: ${old} -> ${head}`));
