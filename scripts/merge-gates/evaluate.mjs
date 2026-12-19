@@ -18,7 +18,7 @@ import * as G from "./git.mjs";
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
+import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, sharedQueueScope } from "./queue-mac.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
@@ -214,8 +214,12 @@ async function readGuiCover(groupSha, jobs) {
     const record = notes.length === 1 ? parseCoverRecord(notes[0].message) : null;
     if (!record) return log({ group: groupSha, guiCover: `no single valid ${GUI_COVER_TITLE} record` }), null;
     // D576: the run first, so its jobs are read for the attempt it names (a completed attempt's list is read once per process).
-    const run = await gh.get(`/actions/runs/${record.runId}`);
-    const runJobs = await gh.runJobs(run);
+    let run = await gh.get(`/actions/runs/${record.runId}`);
+    let runJobs = await gh.runJobs(run);
+    const view = coveringFamily(run, runJobs, DESKTOP_WORKFLOW);
+    if (!view) return null;
+    run = view;
+    runJobs = view.jobs;
     const contains = G.ensure(cwd, run.head_sha) && G.isAncestor(cwd, groupSha, run.head_sha) && run.head_sha !== groupSha;
     log({ group: groupSha, guiCover: record.runId, coverSha: run.head_sha, contains });
     return { record, run, jobs: runJobs, contains };
@@ -237,16 +241,30 @@ async function readMacCovers(sha, queueRuns) {
     r.macCover = await readMacCover(sha, r, workflow);
   }
 }
+// A covering run can be either the old family workflow or a reusable call in the
+// shared CI run. Verify the shared scope before using any of its family records.
+function coveringFamily(run, jobs, workflow) {
+  const layout = queueFamilyRuns([{ ...run, jobs }]);
+  if (layout.problem) return null;
+  const proof = sharedQueueScope(layout.runs, run.head_sha);
+  if (proof && proof.state !== SUCCESS) return null;
+  return layout.runs.find((r) => String(r.path).split("@")[0] === workflow) ?? null;
+}
+
 async function readMacCover(sha, run, workflow) {
   try {
-    const runs = await gh.all(`/actions/workflows/${workflow.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
-    for (const c of runs) {
-      if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
-      if (!(G.ensure(cwd, c.head_sha) && G.isAncestor(cwd, sha, c.head_sha))) continue;
-      const jobs = await gh.runJobs(c);
-      if (macCoverRunState(c, jobs, workflow).state !== SUCCESS) continue;
-      log({ group: sha, macCover: c.id, workflow });
-      return { run: c, jobs, contains: true };
+    const paths = [...new Set([workflow, ".github/workflows/ci.yml"])];
+    for (const path of paths) {
+      const runs = await gh.all(`/actions/workflows/${path.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
+      for (const candidate of runs) {
+        if (!queueRunScope(repo)(candidate) || candidate.id === run.id || candidate.head_sha === sha) continue;
+        if (!(G.ensure(cwd, candidate.head_sha) && G.isAncestor(cwd, sha, candidate.head_sha))) continue;
+        const c = coveringFamily(candidate, await gh.runJobs(candidate), workflow);
+        if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
+        if (macCoverRunState(c, c.jobs, workflow).state !== SUCCESS) continue;
+        log({ group: sha, macCover: c.id, workflow });
+        return { run: c, jobs: c.jobs, contains: true };
+      }
     }
     log({ group: sha, macCover: `no covering run of ${workflow}` });
   } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: sha, macCover: `unreadable: ${String(e).slice(0, 120)}` }); }
@@ -261,7 +279,7 @@ async function readVisual(runs, scope, pr = null) {
   const run = latestRuns(runs, scope).find((r) => String(r.path).split("@")[0] === VISUAL_WORKFLOW) ?? null;
   if (!run || run.status !== "completed" || run.conclusion !== "success") return { run };
   try {
-    const jobs = await gh.runJobs(run);
+    const jobs = run.sharedFamily ? run.jobs : await gh.runJobs(run);
     const job = jobs.find((j) => j.name === VISUAL_JOB) ?? null;
     const annotations = job?.conclusion === "success" ? await gh.all(`/check-runs/${job.id}/annotations`, null, 100) : undefined;
     const out = { run, job, annotations };
@@ -403,9 +421,13 @@ async function readQueueCommit(sha) {
   await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
   await readHostedRetries(selected);
-  const guiCover = desktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, desktopJobs) : null;
-  if (queueMac !== TRAIN) await readMacCovers(sha, queueRuns);
-  return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
+  const layout = queueFamilyRuns(selected);
+  const familyRuns = !layout.problem && layout.runs.some((r) => r.sharedFamily) ? layout.runs : queueRuns;
+  const desktopFamily = familyRuns.find((r) => r.sharedFamily && r.path === DESKTOP_WORKFLOW) ?? desktop;
+  const familyDesktopJobs = desktopFamily?.jobs ?? desktopJobs;
+  const guiCover = familyDesktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, familyDesktopJobs) : null;
+  if (queueMac !== TRAIN) await readMacCovers(sha, familyRuns);
+  return { queueRuns: familyRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs: familyDesktopJobs, guiCover, desktopRunId: desktopFamily?.id ?? null };
 }
 
 const QUEUE_BRANCH = "gh-readonly-queue/main/";
