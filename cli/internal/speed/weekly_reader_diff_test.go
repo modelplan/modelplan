@@ -174,7 +174,9 @@ func weeklyDatabaseFixture(t *testing.T, source, fixture string) {
 		exec(`CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)`)
 		exec(`INSERT INTO session VALUES ('ses-1','/work/tokei')`)
 		created := int64(1786909042666)
-		data, _ := json.Marshal(map[string]any{"type": "assistant", "model": map[string]string{"id": model, "providerID": "anthropic"}, "tokens": map[string]any{"input": input, "output": number(counts[0]), "reasoning": number(counts[1]), "cache": map[string]int64{"read": number(counts[2]), "write": number(counts[3])}}, "time": map[string]int64{"created": created}})
+		// Tokei counts this assistant as complete and sets time_updated to created.
+		// Carry that fixture timestamp into the completion field our reader uses.
+		data, _ := json.Marshal(map[string]any{"type": "assistant", "model": map[string]string{"id": model, "providerID": "anthropic"}, "tokens": map[string]any{"input": input, "output": number(counts[0]), "reasoning": number(counts[1]), "cache": map[string]int64{"read": number(counts[2]), "write": number(counts[3])}}, "time": map[string]int64{"created": created, "completed": created}})
 		exec(`INSERT INTO session_message VALUES ('msg-1','ses-1','user',0,?,?, '{}')`, created, created)
 		exec(`INSERT INTO session_message VALUES ('msg-2','ses-1','assistant',1,?,?,?)`, created, created, string(data))
 		rows, err = queryOpenCode(db, "1=1")
@@ -206,5 +208,34 @@ func weeklyDatabaseFixture(t *testing.T, source, fixture string) {
 	}
 	if err := os.WriteFile(os.Getenv("WEEKLY_READER_OUTPUT"), out, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWeeklyOpenCodeFixtureCountsCompletedAssistant(t *testing.T) {
+	fixture := filepath.Join(t.TempDir(), "test_opencode_sqlite.py")
+	writeLines(t, fixture,
+		`def v2_assistant(self, created, input_tokens, model="claude-sonnet-4.6"):`,
+		`    "tokens": {"input": input_tokens, "output": 10, "reasoning": 3, "cache": {"read": 4, "write": 5}},`,
+		`    "time": {"created": created},`,
+		`CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, "`,
+		`"seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)`,
+		`self.v2_assistant(created, 100)`,
+	)
+	output := filepath.Join(t.TempDir(), "output.json")
+	t.Setenv("WEEKLY_READER_PROVIDER", "opencodego")
+	files, err := json.Marshal([]string{fixture})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WEEKLY_READER_FILES", string(files))
+	t.Setenv("WEEKLY_READER_OUTPUT", output)
+	TestWeeklyReaderFixture(t)
+	got, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"models":["claude-sonnet-4.6"],"sessions":1,"tokens":{"total":122}}`
+	if string(got) != want {
+		t.Fatalf("weekly summary = %s, want %s", got, want)
 	}
 }
