@@ -24,6 +24,7 @@ const ENDPOINT_FAMILIES = [
   ["checks", /^(?:\/check-runs\/|\/commits\/[^/]+\/check-runs$)/],
   ["pr-reviews", /^\/pulls\/\d+\/(?:reviews|comments)$/],
   ["issue-comments", /^\/issues\/\d+\/comments$/],
+  ["pr-timeline", /^\/issues\/\d+\/timeline$/],
   ["pulls", /^\/pulls(?:\/|$)/],
   ["issues", /^\/issues(?:\/|$)/],
   ["statuses", /^(?:\/statuses\/|\/commits\/[^/]+\/status(?:es)?$)/],

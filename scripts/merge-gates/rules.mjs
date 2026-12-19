@@ -1314,7 +1314,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
   const stack = admission?.state === SUCCESS ? admission.stack : null;
-  const res = (state, why, extra = {}) => ({ state, why, head, ...(stack && { stack }), ...extra });
+  const approvalBase = admission?.approvalBase ?? (pr.base.ref !== "main" ? pr.base.sha : null);
+  const res = (state, why, extra = {}) => ({ state, why, head, ...(stack && { stack }), approvalBase, ...extra });
   if (!SHA.test(head)) return res(FAILURE, "head is not a full sha");
   if (pr.state !== "open") return res(FAILURE, `PR is ${pr.state}`);
   if (admission && admission.state !== SUCCESS) return res(admission.state, admission.why, { admissionPending: admission.state === PENDING });
@@ -1328,6 +1329,19 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers, requireVerdict: !connectorScope }) : "not data-sync";
     if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
     dataSync = true;
+  }
+  // A child's contribution is the comparison of the reviewed head and base. A head-only
+  // approval (including a carried or connector approval) cannot prove that comparison.
+  // Trusted reviewers can bind a merge verdict with `VERDICT: merge @ <head> (lane) base <base>`.
+  // Preserve blocking verdicts even if their contribution is no longer current.
+  if (approvalBase !== null) {
+    if (!SHA.test(approvalBase) || approvalBase !== pr.base.sha) return res(PENDING, "review contribution unavailable");
+    items = items.map((item) => ({ ...item, body: lines(item.body).filter((line) => {
+      if (!/^VERDICT: merge @ /i.test(line)) return true;
+      const scoped = /^VERDICT: merge @ ([0-9a-f]{40}) \([a-z0-9]+(?:-[a-z0-9]+)*\) base ([0-9a-f]{40})$/i.exec(line);
+      return scoped?.[1].toLowerCase() === head && scoped[2].toLowerCase() === approvalBase;
+    }).join("\n") }));
+    if (codex?.state === "pass") codex = { state: "pending", why: "connector review has no reviewed base SHA" };
   }
   const design = designTouch(files, conf);
   const paths = prPaths(files);
@@ -1451,7 +1465,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (gui?.state === FAILURE) notes.unshift(gui.why);
   if (guiMapError) notes.unshift(guiMapError);
   if ((codexCounts || rv.connectorFallback) && codex?.state === "incomplete") return res(PENDING, say(codex.why), extra);
-  if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
+  if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}${approvalBase ? ` (base ${approvalBase.slice(0, 8)})` : ""}`), extra);
   // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
   // judges a recorded status. A missing status must still block group admission when other checks are running.
   if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))

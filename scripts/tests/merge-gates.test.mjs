@@ -1017,6 +1017,7 @@ async function gateReplay(check, { decisionTestRollout = false } = {}) {
       }
       if (kind === "pulls" && !key) return pulls;
       if (kind === "pulls" && !suffix) return pulls.find((p) => p.number === Number(key));
+      if (kind === "issues" && suffix === "timeline") return [];
       if (kind === "issues" && suffix === "comments") {
         const pull = pulls.find((p) => p.number === Number(key));
         return [{ ...comment(v("merge", pull.head.sha)), created_at: "2026-11-04T00:00:00Z" }];
@@ -1253,6 +1254,7 @@ test("a hosted Mac capacity miss waits and expires on the selected run beside a 
       const { evaluator, hostedRetryIssues } = apiReport(result.out).apiRequests;
       assert.equal(evaluator.token, "GitHub App token");
       assert.equal(evaluator.requests.issues, undefined);
+      assert.equal(evaluator.requests["pr-timeline"], requests.filter((path) => /\/timeline$/.test(path)).length);
       assert.equal(evaluator.requests.checks, requests.filter((path) => /check-runs/.test(path)).length);
       const issues = requests.filter((path) => path === "/issues").length;
       assert.deepEqual(hostedRetryIssues, { token: "github.token", requests: issues ? { issues } : "unknown" });

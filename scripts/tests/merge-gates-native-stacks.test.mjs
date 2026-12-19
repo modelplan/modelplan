@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,8 +35,12 @@ async function fixture(t) {
   const main = commit("main");
   git("update-ref", "refs/remotes/origin/main", main);
   branch("lower", main);
+  writeFileSync(join(cwd, "parent.txt"), "parent contribution\n");
+  git("add", "parent.txt");
   const parent = pull(10, ref("lower", commit("lower")), ref("main", main));
   branch("upper", parent.head.sha);
+  writeFileSync(join(cwd, "child.txt"), "child contribution\n");
+  git("add", "child.txt");
   const child = pull(11, ref("upper", commit("upper")), parent.head);
   branch("group", main);
   git("merge", "--no-ff", "--no-edit", "lower");
@@ -75,7 +79,7 @@ async function fixture(t) {
   const bySha = new Map(prs.map((pr) => [pr.head.sha, [action(ANCHOR_WORKFLOW, pr.head.sha, pr, false)]]));
   for (const [sha, pr] of groups) bySha.set(sha, QUEUE_WORKFLOWS.map((path) => action(path, sha, pr, true)));
 
-  const state = { membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null };
+  const state = { membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null, timeline: [], comments: [], files: [{ filename: "README.md" }] };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(`/repos/${repo}`, "");
@@ -99,11 +103,12 @@ async function fixture(t) {
       .map(([sha, pr]) => ({ ref: `refs/heads/${queue}pr-${pr.number}-${main}`, object: { sha } })));
     const m = /^\/pulls\/(\d+)$/.exec(path);
     if (m) return send(prs.find((p) => p.number === Number(m[1])));
+    if (/^\/issues\/\d+\/timeline$/.test(path)) return send(state.timeline);
     if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) {
       if (path.endsWith("/reviews")) state.onPrReviews?.(path);
-      return send([]);
+      return send(path === "/issues/11/comments" ? state.comments : []);
     }
-    if (path.startsWith("/compare/")) return send({ files: [{ filename: "README.md" }] });
+    if (path.startsWith("/compare/")) return send({ files: state.files });
     if (path === "/rate_limit") return send({ resources: { core: { remaining: 5000 } } });
     if (path.startsWith("/contents/")) return send({}, 404);
     if (path === "/actions/runs") {
@@ -296,4 +301,50 @@ test("native stack design evidence stays bound to its own head across a verified
   assert.ok(!stale.notes.includes("DESIGN pass"));
   assert.ok(verdict(head).notes.includes("DESIGN pass"));
   assert.ok(verdict(old, null).notes.includes("DESIGN pass"), "standalone design evidence retains its legacy behavior");
+});
+
+
+test("a closed unmerged parent cannot expand an approved child's contribution", async (t) => {
+  const f = await fixture(t);
+  f.state.files = [{ filename: "scripts/tool.mjs" }];
+  const approve = (base) => ({ user: TRUSTED, body: `VERDICT: merge @ ${f.child.head.sha} (macrev2)${base ? ` base ${base}` : ""}` });
+  f.state.comments = [approve()];
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"], "head-only evidence cannot establish the reviewed base");
+  f.state.comments = [approve(f.parent.head.sha)];
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+  f.parent.state = "closed";
+  f.stacks.length = 0;
+  f.child.base = ref("main", f.main);
+  f.state.timeline = [{ event: "base_ref_changed" }];
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
+  f.state.comments.push(approve(f.main));
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+  f.state.timeline = null;
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
+});
+
+test("merged parent retarget requires a fresh base-bound approval even at the same head", async (t) => {
+  const f = await fixture(t);
+  f.state.files = [{ filename: "scripts/tool.mjs" }];
+  f.state.comments = [{ user: TRUSTED, body: `VERDICT: merge @ ${f.child.head.sha} (macrev2) base ${f.parent.head.sha}` }];
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+  f.parent.state = "closed";
+  f.parent.merged_at = new Date().toISOString();
+  f.child.base = ref("main", f.lowerGroup);
+  f.git("update-ref", "refs/heads/main", f.lowerGroup);
+  f.state.timeline = [{ event: "base_ref_changed" }];
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
+  f.state.comments.push({ user: TRUSTED, body: `VERDICT: merge @ ${f.child.head.sha} (macrev2) base ${f.lowerGroup}` });
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+});
+
+
+test("ordinary main PR retains head-only approval with readable history", async (t) => {
+  const f = await fixture(t);
+  f.stacks.length = 0;
+  f.parent.state = "closed";
+  f.child.base = ref("main", f.main);
+  f.state.files = [{ filename: "scripts/tool.mjs" }];
+  f.state.comments = [{ user: TRUSTED, body: `VERDICT: merge @ ${f.child.head.sha} (macrev2)` }];
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
 });

@@ -106,12 +106,24 @@ function refreshMain() {
 }
 
 const stackCommits = new Map();
-function readAdmission(pr, pulls) {
-  return readStackAdmission({ gh, repo, pr, pulls, commits: () => {
+async function readAdmission(pr, pulls) {
+  const admission = await readStackAdmission({ gh, repo, pr, pulls, commits: () => {
     if (!mainFresh) refreshMain();
     const main = G.git(cwd, ["rev-parse", MAIN]).trim();
     return commitReader(cwd, main, stackCommits);
   } });
+  if (admission.state !== SUCCESS) return admission;
+  try {
+    // Stack membership disappears when a parent closes. The PR timeline survives retargeting.
+    const timeline = await completeList(gh, `/issues/${pr.number}/timeline`);
+    if (timeline.some((event) => typeof event?.event !== "string")) throw new Error("unreadable PR timeline");
+    const scoped = pr.base.ref !== "main" || timeline.some((event) => event.event === "base_ref_changed")
+      || !!admission.stack?.landed.length;
+    return { ...admission, approvalBase: scoped ? pr.base.sha : null };
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    return { state: PENDING, why: "PR base-change history could not be established" };
+  }
 }
 
 function proveMainMerges(oldSha, newSha) {
@@ -468,7 +480,7 @@ async function evaluatePrAndPost(number, expectedHead) {
       || current.base.sha !== evaluated.pr.base.sha || JSON.stringify(current.labels) !== JSON.stringify(evaluated.pr.labels)) {
       verdict = { ...result, state: PENDING, why: "review evidence changed during evaluation" };
     } else if (admission.state !== SUCCESS || !samePr(now, current) || !samePr(current, evaluated.pr)
-      || !sameStack(admission.stack, result.stack ?? null)) {
+      || !sameStack(admission.stack, result.stack ?? null) || admission.approvalBase !== result.approvalBase) {
       verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
@@ -601,7 +613,7 @@ async function groupResult(groupSha, reads) {
     let latestOpen;
     const pulls = () => (latestOpen ??= openPulls(gh));
     const admissions = await Promise.all(current.map((pr) => readAdmission(pr, pulls)));
-    const moved = admissions.findIndex((a, i) => a.state !== SUCCESS || !sameStack(a.stack, steps[i].prResult.stack ?? null));
+    const moved = admissions.findIndex((a, i) => a.state !== SUCCESS || !sameStack(a.stack, steps[i].prResult.stack ?? null) || a.approvalBase !== steps[i].prResult.approvalBase);
     if (moved >= 0) {
       const a = admissions[moved];
       return { ...verdict, state: a.state === FAILURE ? FAILURE : PENDING, why: `#${current[moved].number}: ${a.why ?? "stack membership changed during evaluation"}` };
