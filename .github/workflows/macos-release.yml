@@ -41,6 +41,10 @@ name: macOS release signing
 on:
   workflow_dispatch:
     inputs:
+      expected_sha:
+        description: "Full main commit SHA of the approved release candidate"
+        required: true
+        type: string
       version:
         description: "Display version: x.y.z, or x.y.z-beta.N for the beta channel"
         required: true
@@ -68,7 +72,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  candidate:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the dispatched candidate SHA
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::expected_sha must equal the full dispatched main commit SHA"
+            exit 1
+          fi
+
   build:
+    needs: candidate
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
@@ -85,6 +106,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Check the version, channel and release notes
         id: version
