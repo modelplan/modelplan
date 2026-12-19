@@ -149,8 +149,7 @@ public struct DockWidgetHover: Sendable {
     /// switches at once; nil (focus left) closes. The pointer is ignored meanwhile. Focus never enters the card.
     public mutating func keyboardFocus(_ id: String?, at now: TimeInterval) throws {
         try time(now)
-        muted = nil
-        if let id { clearTimers(); keyboardHeld = true; card = id; become(.open) }
+        if let id { muted = nil; clearTimers(); keyboardHeld = true; card = id; become(.open) }
         else if keyboardHeld { keyboardHeld = false; beginClose(at: now) }
     }
     /// Escape closes the card and keeps it closed until the pointer has left what it is over: the cell a pending switch

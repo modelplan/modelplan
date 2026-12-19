@@ -435,6 +435,29 @@ private func testHover() throws {
         try expect(try DockWidgetCardPlacement.frame(cell: cell(1300), widget: nearRight, size: cs, side: .floating, usable: u)?.minX == 1016, "floating: more room on the left")
         try expect(!DockWidgetCardPlacement.takesFocus && !DockWidgetCardPlacement.hasControls, "display only, never takes focus")
     }
+    try test("D817 S14 hover card: focus loss after Escape keeps the hovered cell muted") {
+        var hover = DockWidgetHover()
+        try hover.keyboardFocus("c0", at: 0)
+        try at(&hover, 1400, 620, 0.5)
+        try hover.escape(at: 1)
+        let closeDeadline = hover.nextDeadline
+        try hover.keyboardFocus(nil, at: 1.02)
+        try at(&hover, 1400, 620, 1.05)
+        try expect(hover.phase == .closing && hover.nextDeadline == closeDeadline, "focus loss leaves the Escape fade in progress")
+        try at(&hover, 1400, 620, 1.13)
+        try at(&hover, 1400, 620, 1.45)
+        try expect(hover.phase == .hidden && hover.nextDeadline == nil, "the stationary pointer stays muted after the fade")
+
+        var refocused = hover
+        try refocused.keyboardFocus("c0", at: 1.5)
+        try refocused.keyboardFocus(nil, at: 1.6)
+        try at(&refocused, 1400, 620, 1.65)
+        try expect(refocused.phase == .open, "new keyboard focus clears the mute")
+
+        try at(&hover, 1000, 700, 1.5)
+        try at(&hover, 1400, 620, 1.6)
+        try expect(hover.phase == .opening, "leaving and re-entering the cell starts a fresh dwell")
+    }
     try test("D817 S14 hover card: keyboard path, Escape, muted until the pointer leaves, blocked and sleep") {
         var h = DockWidgetHover()
         try h.keyboardFocus("c1", at: 0)
