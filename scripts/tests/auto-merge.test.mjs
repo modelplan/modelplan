@@ -267,6 +267,71 @@ test("#2342 unreadable main evidence permits only queue-unblock", async () => {
   }
 });
 
+test("#2355 an unfinished main train inherits the newest finished result by push ancestry", async () => {
+  const older = "c".repeat(40);
+  const workflow = ".github/workflows/macos-distribution.yml";
+  const at = (sha, overrides) => ({ ...greenPush[0], head_sha: sha, ...overrides });
+  const train = (sha, id, status, conclusion = null) =>
+    at(sha, { path: ".github/workflows/train.yml", id, status, conclusion });
+  const marker = (sha, before) => at(sha, {
+    path: ".github/workflows/lander-main-push.yml", id: 100,
+    display_title: `lander main push from ${before}`,
+  });
+  const green = sha => greenPush.map(run => ({ ...run, head_sha: sha }));
+  const queued = [
+    ...greenPush.filter(run => run.path !== workflow),
+    at(H2, { path: workflow, id: 99, conclusion: "skipped" }),
+    marker(H2, H), train(H2, 300, "queued"),
+  ];
+  const running = queued.map(run => run.id === 300 ? { ...run, status: "in_progress" } : run);
+  const finished = [...green(H), marker(H, older), train(H, 200, "completed", "success")];
+  const red = finished.map(run => run.id === 200 ? { ...run, conclusion: "failure" } : run);
+  const ancient = [...green(older), train(older, 400, "completed", "success")];
+  const failure = { name: "hosted-macos-distribution / neutral-build", status: "completed", conclusion: "failure" };
+  for (const [scenario, newest, previous, action, jobs = [], reads = [H2, H]] of [
+    ["pending with verified Mac deferral", queued, finished, "arm"],
+    ["newest finished is red, even with an older run ID for it", queued, red, "none"],
+    ["incomplete previous result", queued, null, "none"],
+    ["cancelled train cannot establish green", queued, finished.map(run => run.id === 200 ? { ...run, conclusion: "cancelled" } : run), "arm", [], [H2, H, older]],
+    ["no baseline beyond a skipped train with unreadable ancestry", queued, [...green(H), train(H, 200, "completed", "skipped")], "none"],
+    ["a completed required failure during the train holds immediately", running, finished, "none", [failure], [H2]],
+    ["unreadable train jobs cannot use the baseline", running, finished, "none", new Error("jobs unavailable"), [H2]],
+    ["an unexpected standalone skip cannot use the baseline", [...queued, at(H2, { path: ".github/workflows/repo-checks.yml", id: 101, conclusion: "skipped" })], finished, "none", [], [H2]],
+  ]) {
+    const base = fakeGh([pr()]);
+    const inspected = [];
+    const gh = {
+      ...base,
+      get: async path => {
+        if (path === `/compare/${H}...${H2}` || path === `/compare/${older}...${H}`) {
+          return { status: "ahead", total_commits: 1, files: [{ filename: "docs/unrelated.md" }] };
+        }
+        return base.get(path);
+      },
+      pages: async (path, key) => {
+        assert.equal(key, "workflow_runs");
+        const sha = /head_sha=([0-9a-f]{40})/.exec(path)?.[1];
+        inspected.push(sha);
+        // An older green run with a higher ID must never supersede a red descendant.
+        const runs = sha === H2 ? newest : sha === H ? previous : ancient;
+        return { items: runs ?? [], complete: runs !== null };
+      },
+      runJobs: async () => {
+        if (jobs instanceof Error) throw jobs;
+        return jobs;
+      },
+    };
+    const lines = [];
+    const result = await run(env("canary:7"), {
+      gh, out: line => lines.push(line),
+      readWorkflow: (_sha, path) => fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"),
+    });
+    assert.deepEqual(result.acted.map(a => a.action), action === "arm" ? ["arm"] : [], scenario);
+    if (action === "none") assert.ok(lines.some(line => line.includes("none (main-red)")), scenario);
+    assert.deepEqual(inspected, reads, scenario);
+  }
+});
+
 test("#2342 the push metadata workflow has no runnable job or repository permissions", () => {
   const path = ".github/workflows/lander-main-push.yml";
   const text = fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
