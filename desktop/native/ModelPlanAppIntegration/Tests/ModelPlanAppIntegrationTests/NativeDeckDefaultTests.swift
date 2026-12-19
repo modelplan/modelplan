@@ -152,13 +152,11 @@ import XCTest
             deck.place(in: CGRect(x: 14, y: 12, width: 290, height: 264), scale: 0.5)
             page.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
             let casts = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
-            XCTAssertEqual(casts.count, 2)
+            XCTAssertEqual(casts.count, 1)
             let visibleHull = window.convertToScreen(deck.convert(deck.bounds, to: nil))
             XCTAssertNotEqual(visibleHull, window.frame)
-            for cast in casts {
-                let path = try XCTUnwrap(cast.shadowPath)
-                XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
-            }
+            let path = try XCTUnwrap(casts.first?.shadowPath)
+            XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
         }
     }
 

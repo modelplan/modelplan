@@ -1,1 +1,1 @@
-Refine the native TE Deck cast shadow with the approved contact and soft shadow values for attached and detached windows.
+Keep the native TE Deck to one outer shadow across attachment changes, matching the approved prototype.
