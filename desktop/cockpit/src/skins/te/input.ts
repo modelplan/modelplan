@@ -298,7 +298,9 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       const button = c.buttons('te-page-key')[Number(event.key) - 1];
       event.preventDefault();
       if (button.disabled) return;
+      const fromGlass = !c.hardware && c.screen.contains(target);
       pressKey(c, button); releaseKey(c, button); c.act(button.dataset.act!, button);
+      if (fromGlass) focusElement(c, button);
     }
     return;
   }
