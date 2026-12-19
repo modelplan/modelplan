@@ -395,7 +395,7 @@ export function codexLoopProblems(text) {
 }
 
 // The translator has one main-only job, one scoped App mint and one credential consumer.
-// Pin the complete executable workflow shape, including its serialization and fallback token boundary.
+// Pin the complete executable workflow shape, including its serialization and App token boundary.
 const TRANSLATOR_PATH = ".github/workflows/review-translator.yml";
 const TRANSLATOR_WORKFLOW = [
   "name: review translator",
@@ -439,7 +439,6 @@ const TRANSLATOR_WORKFLOW = [
   "          TRANSLATE_CONNECTOR: 'true'",
   "          CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}",
   "          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}",
-  "          FALLBACK_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}",
 ].join("\n");
 function translatorProblems(text) {
   const executable = text.split("\n").filter((line) => !line.startsWith("#")).join("\n").trim();

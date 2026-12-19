@@ -4,8 +4,8 @@
 // only review record; the comment stays the gate's input either way (rules.mjs reads the App review as the same lane's
 // VERDICT, so both agree by construction).
 import { createHash } from "node:crypto";
-import { codexState, codexQuota, findingSeverity, isCodexBot, requestMark } from "../merge-gates/codex.mjs";
-import { APP_REVIEW_LANES, isShadowLane, isTrusted } from "../merge-gates/rules.mjs";
+import { codexState, findingSeverity, isCodexBot } from "../merge-gates/codex.mjs";
+import { APP_REVIEW_LANES, isShadowLane } from "../merge-gates/rules.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const LANE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -58,19 +58,10 @@ export function appReviewRequest(job, runUrl = "") {
 // Connector translation is independent of the legacy Sol lane markers during the pilot.
 // GitHub's own thread resolution is authoritative. Only a completed current-head summary
 // can produce a verdict, including when a blocking finding is present.
-export function connectorDecision({ head, comments, reviewComments, threads, automaticSince }) {
+export function connectorDecision({ head, comments, reviewComments, threads }) {
   if (!SHA.test(head) || !Array.isArray(comments) || !Array.isArray(threads) || !Array.isArray(reviewComments)) return null;
   const state = codexState(comments);
-  if (state?.unreadable) return null;
-  if (state?.sha !== head || state.status !== "completed") {
-    const since = state?.sha === head && !state.unreadable ? state.at :
-      (comments.filter((c) => isTrusted(c.user) && String(c.body).includes(requestMark(head))).map((c) => c.created_at).sort().at(-1) ?? automaticSince);
-    if (since && codexQuota(comments, since) && comments.some((c) => isCodexBot(c.user) &&
-      c.created_at >= since && !String(c.body).includes("codex-pull-request-review-summary") && /(?:usage limit|quota|credits|rate limit).{0,80}(?:reached|exhausted|exceeded|used up|depleted)|(?:reached|exceeded|out of).{0,80}(?:usage limit|quota|credits)/i.test(c.body))) {
-      return { fallback: true };
-    }
-    return null;
-  }
+  if (state?.sha !== head || state.status !== "completed") return null;
   if (typeof state.unresolved !== "boolean" || typeof state.any !== "boolean" || (state.unresolved && !state.any)) return null;
   const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id);
   // A complete thread read must also have its root comments. Without those,

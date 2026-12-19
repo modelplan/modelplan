@@ -41,4 +41,3 @@ jobs:
           TRANSLATE_CONNECTOR: 'true'
           CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}
           GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}
-          FALLBACK_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}

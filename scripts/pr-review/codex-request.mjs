@@ -18,7 +18,6 @@ import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
 import { closeOutdatedCodexThreads, codexNext, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
-import { appReviewSelected } from "./app.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
 const env = process.env;
@@ -42,9 +41,6 @@ const dispatchReviewer = (n, fallback = {}) => gh.post("/actions/workflows/pr-re
 });
 
 async function one(n, triggerSha = "") {
-  // The selected pilot PR gets its connector review automatically. Only the
-  // translator may dispatch its quota fallback, including during legacy sweeps.
-  if (appReviewSelected(env.CODEX_TRANSLATOR_PRS, n)) return say(`#${n}: connector translator owns review and fallback`);
   const pr = await gh.get(`/pulls/${n}`);
   const head = String(pr?.head?.sha ?? "");
   if (triggerSha && triggerSha !== head) return say(`#${n}: the trigger was for ${triggerSha.slice(0, 8)}, head is ${head.slice(0, 8)}`);
