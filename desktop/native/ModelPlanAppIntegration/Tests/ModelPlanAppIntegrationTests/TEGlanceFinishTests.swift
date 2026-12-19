@@ -1,13 +1,60 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Metal
 import XCTest
 import ModelPlanCockpitWeb
 import ModelPlanSettings
+import ModelPlanTEShell
 @testable import ModelPlanAppIntegration
 
 /// Glance's finish follows the TE appearance setting by the same rule as the widget and the Deck (day silver, night
 /// black, system follows macOS), and an open Glance takes a change at once (P2 Glance finish).
 @MainActor final class TEGlanceFinishTests: XCTestCase {
+    func testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let size = TEGlanceGeometry.size
+        let bounds = CGRect(origin: .zero, size: size)
+        let body = TEGlanceBodyView(frame: bounds)
+        let empty = TECompactPlate()
+        for finish in [TEGlanceFinish.silver, .black] {
+            body.finish = finish
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            body.draw(bounds)
+            let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            let unshaded = try XCTUnwrap(empty.image(size: size, radius: TEGlanceGeometry.cornerRadius,
+                dark: finish == .black, scale: 1, keys: [], reflectionHeight: 352))
+            let reference = NSBitmapImageRep(cgImage: try XCTUnwrap(unshaded.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+            func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
+                try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+            }
+            for (x, y) in [(100, 0), (0, 75), (100, 25)] {
+                XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
+            }
+            // The wells end at y=38. The sample at y=39 measures the cast shadow on the hull.
+            let samples: [((Int, Int), (Int, Int), CGFloat)] = [
+                ((220, 37), (304, 37), 0.08),
+                ((257, 24), (341, 24), 0.08),
+                ((220, 39), (304, 39), 0.03),
+            ]
+            for (alert, expand, minimumShade) in samples {
+                func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
+                    let (x, y) = sample
+                    return 1 - (try red(actual, x, y) / red(reference, x, y))
+                }
+                let alertShade = try relativeShade(alert)
+                let expandShade = try relativeShade(expand)
+                XCTAssertGreaterThan(alertShade, minimumShade, "\(finish), \(alert)")
+                XCTAssertGreaterThan(expandShade, minimumShade, "\(finish), \(expand)")
+                XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
+            }
+        }
+    }
+
     private func preferences(_ appearance: SettingsTheme, skin: SettingsSkin = .graphite) -> SettingsPreferences {
         var value = SettingsPreferences()
         value.te.appearance = appearance

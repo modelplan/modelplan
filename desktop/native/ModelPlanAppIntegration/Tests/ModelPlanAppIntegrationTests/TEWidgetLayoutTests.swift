@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Metal
 import XCTest
 @testable import ModelPlanAppIntegration
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanOfficialDock
 import ModelPlanSettings
+import ModelPlanTEShell
 
 final class TEWidgetLayoutTests: XCTestCase {
     @MainActor
@@ -48,13 +50,16 @@ final class TEWidgetLayoutTests: XCTestCase {
         let view = app.composition.dock.dockView
         // Leave the system appearance light while the app's TE finish changes.
         view.appearance = NSAppearance(named: .aqua)
+        let hasMetal = MTLCreateSystemDefaultDevice() != nil
+        let unshaded = TECompactPlate()
 
         for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
             _ = try await app.settingsCoordinatorForChecks.commit(.size(size))
             for (finish, dark) in [(SettingsTheme.night, true), (.day, false)] {
                 _ = try await app.settingsCoordinatorForChecks.editor.commit(.appearance(finish))
                 XCTAssertEqual(view.bounds.width, CGFloat(side))
-                let context = try XCTUnwrap(CGContext(data: nil, width: side, height: Int(view.bounds.height),
+                let height = Int(view.bounds.height)
+                let context = try XCTUnwrap(CGContext(data: nil, width: side, height: height,
                     bitsPerComponent: 8, bytesPerRow: side * 4, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
                 context.translateBy(x: 0, y: view.bounds.height)
@@ -64,18 +69,38 @@ final class TEWidgetLayoutTests: XCTestCase {
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
                 view.draw(view.bounds)
                 let raster = try sRGBBytes(XCTUnwrap(context.makeImage()))
-                func luminance(_ x: Int, _ y: Int) -> Double {
+                func luminance(_ x: Int, _ y: Int, in source: [UInt8]? = nil) -> Double {
+                    let pixels = source ?? raster
                     let index = (y * side + x) * 4
-                    let components = raster[index..<(index + 3)].map { value in
+                    let components = pixels[index..<(index + 3)].map { value in
                         let component = Double(value) / 255
                         return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
                     }
                     return 0.2126 * components[0] + 0.7152 * components[1] + 0.0722 * components[2]
                 }
                 let message = "\(size) · \(finish)"
-                let body = luminance(side / 2, 2)
+                // The top-centre sample is inside the milled key well. Sample the bare footer beside the grip.
+                let bodyX = side / 4
+                let bodyY = height - 3
+                let body = luminance(bodyX, bodyY)
                 if dark { XCTAssertLessThan(body, 0.12, message) }
-                else { XCTAssertGreaterThan(body, 0.55, message) }
+                else { XCTAssertGreaterThan(body, 0.50, message) }
+                if hasMetal {
+                    let plate = try XCTUnwrap(unshaded.image(size: view.bounds.size, radius: 9, dark: dark, scale: 1, keys: []))
+                    let reference = try sRGBBytes(XCTUnwrap(plate.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+                    XCTAssertEqual(body, luminance(bodyX, bodyY, in: reference), accuracy: 0.005, message)
+                    let x = side / 2
+                    XCTAssertLessThan(luminance(x, 23), 0.85 * luminance(x, 23, in: reference), message)
+                    XCTAssertLessThan(luminance(side - 3, 13), 0.85 * luminance(side - 3, 13, in: reference), message)
+                    // Sample the first cell at its outer edge, clear of labels and glyphs.
+                    let bottom = 26 + side
+                    let ribShade = (2..<side - 2).reduce(0.0) { shade, x in
+                        shade + luminance(x, bottom, in: reference) - luminance(x, bottom)
+                    }
+                    XCTAssertGreaterThan(ribShade, 0, message)
+                    XCTAssertGreaterThan(luminance(2, 26), luminance(2, 29), message)
+                    XCTAssertGreaterThan(luminance(2, 29), luminance(2, bottom - 4), message)
+                }
                 let keycap = luminance(11, 13)
                 let rocket = (7..<19).flatMap { y in
                     (side / 2 - 6..<side / 2 + 6).map { x in luminance(x, y) }
