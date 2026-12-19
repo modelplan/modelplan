@@ -2,8 +2,8 @@
 # The small Linux checks that used to be four workflows (source-policy, third-party notices, CLI candidate pin
 # consistency, PR-open gate lint), as one job with named steps, so a PR event takes one runner instead of five.
 # Every step but the third-party notices runs on every event; that one runs when one of its inputs changed.
-# No step is skipped because of the event type: a later event (an edit, a label) cancels the run for the same
-# head, and the run that replaces it must still check that head, or a skipped run would count as green.
+# Follow-up PR events still check the current head and metadata. Queue them so an earlier run can record
+# its job results, including the PR skip for notices-macos, before the later run starts.
 name: repo checks
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
@@ -23,7 +23,8 @@ permissions:
   issues: read
 concurrency:
   group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   checks:

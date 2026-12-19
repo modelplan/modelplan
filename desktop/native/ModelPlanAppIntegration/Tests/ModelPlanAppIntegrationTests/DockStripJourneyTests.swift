@@ -64,10 +64,12 @@ private actor DockStripEngine: EngineClient {
         var rows: [[String: Any]] = []
         for rowIndex in 0..<2 {
             var row = base; row["id"] = rowIndex == 0 ? "codex" : "claude-code"; row["order"] = rowIndex
+            row.removeValue(forKey: "quotaDisplay")
             row["name"] = ["en": rowIndex == 0 ? "Synthetic Alpha" : "Synthetic Beta", "zh": rowIndex == 0 ? "合成甲" : "合成乙"]
             row["state"] = "fresh"; row["consent"] = "allowed"; row["surfaces"] = ["dock","menu","settings"]; row["expiresAt"] = "2099-01-01T00:00:00Z"
             row["accounts"] = (rowIndex == 0 ? [0,1] : [2]).map { index -> [String: Any] in
                 var a = account; a["subscriptionRef"] = Self.ids[index]; a["route"] = "runtime_rpc"; a["valueState"] = "current"
+                a.removeValue(forKey: "quotaDisplay")
                 a["observedAt"] = Self.stamp(clock.wall.addingTimeInterval(-60)); a["freshUntil"] = "2099-01-01T00:00:00Z"
                 a["plan"] = ["id":"pro", "name":["en":"Synthetic Pro","zh":"合成专业"]]
                 a["credits"] = ["balance":1500,"unit":"credits"]
@@ -155,6 +157,16 @@ private actor DockStripEngine: EngineClient {
     func testOfficialResetAnnouncementCannotRefillThePersonalRing() async throws {
         let fixture = try DockStripFixture()
         addTeardownBlock { @MainActor in await fixture.close() }
+        fixture.mutateFirstRowAccount(at: 0) { account in
+            // Both readings have room. The engine keeps the short window selected during the hold.
+            let verdict: [String: Any] = [
+                "state": "normal", "available": true, "payAsYouGo": false, "readingUsable": true,
+                "order": "000000000000000041.00", "limitingWindowId": "short",
+                "cells": [["windowId": "short"], ["windowId": "week"]],
+                "windows": [["id": "short", "state": "normal"], ["id": "week", "state": "normal"]],
+            ]
+            account["quotaDisplay"] = [verdict]
+        }
         try await fixture.open()
         let member = DockStripFixture.ids[0]
         func reading() throws -> DockInstrumentReading {

@@ -3,8 +3,8 @@ import {secondaryLink} from './public-helpers.js';
 // 模型: the shared scope selection, including eligible older versions actually used in the last week.
 // The HUD opens this page as a view
 // (return rule). Pure view (spec 2.6).
-import {t} from '../i18n.js';
-import {fill, esc, approxCost, tokShort} from './fmt.js';
+import {t} from '../../../shared/runtime/i18n.js';
+import {fill, esc, approxCost, tokShort} from '../../../shared/runtime/mfd-pages/fmt.js';
 import {chartModels, currentOf, accountsIn, rangeKey} from './scope.js';
 import {pageRange, rangeWord} from './page-range.js';
 import {shareLabel} from './share.js';

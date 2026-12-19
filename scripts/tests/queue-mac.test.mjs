@@ -2,7 +2,7 @@
 // D587 v3 WP1: the Linux-only merge queue behind QUEUE_MAC_MODE (scripts/merge-gates/queue-mac.mjs). Break-it canaries:
 // a red macOS-only leg passes only in train mode; a red, cancelled, skipped-run, missing or unfinished Linux job never passes;
 // a workflow-changing group gets no set-aside; renamed or relabelled jobs stay required; a train-built group fails the legacy
-// gate; a fresh train-mode group starts no macOS job and no waiter.
+// gate; train mode keeps the scoped native smoke and starts no full macOS leg or waiter.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as Q from "../merge-gates/queue-mac.mjs";
-import * as Hs from "../merge-gates/hosted.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -45,9 +44,9 @@ function qrun(path, jobs, { sha = G, pr = 7 } = {}) {
 }
 // A scope job's recorded decision steps (macrevb-1541-1): outs = { run: true, visual: false, ... }.
 const decided = (outs) => Object.entries(outs).map(([o, v]) => ({ name: Q.SCOPE_DECISION(o, v), conclusion: "success" }));
-const qscope = (steps = []) => job("queue-scope", "success", LINUX, "completed", { steps: [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }, ...decided({ run: true }), ...steps] });
-// The scope outputs a workflow's TRAIN_LINUX entries are gated by, all decided true by default.
-const outsOf = (p) => Object.fromEntries(Q.TRAIN_LINUX.filter((e) => e.workflow === p && e.gate !== "always").map((e) => [e.gate.out, true]));
+const qscope = (steps = []) => job("queue-scope", "success", LINUX, "completed", { steps: [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }, ...decided({ run: true, ...(steps.some((s) => s.name.startsWith("Queue scope decision: smoke_mac=")) ? {} : { smoke_mac: true }) }), ...steps] });
+// The scope outputs a workflow's TRAIN_REQUIRED entries are gated by, all decided true by default.
+const outsOf = (p) => Object.fromEntries(Q.TRAIN_REQUIRED.filter((e) => e.workflow === p && e.gate !== "always").map((e) => [e.gate.out, true]));
 
 // One queue commit: ci.yml (Linux checks + macOS claude-code-macos + mac-tail waiter), desktop.yml (Linux native-partition/cockpit-pins + GUI and
 // macOS legs + waiters), repo-checks (Linux + notices-macos), u11-native (macOS leg on the owner non-GUI Mac), every other
@@ -58,10 +57,10 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
     const f = over[`${wf}:${j.name}`] ?? over[j.name];
     return f ? { ...j, ...f(j) } : j;
   });
-  const linuxOf = (p) => Q.TRAIN_LINUX.filter((e) => e.workflow === p).map((e) => job(e.label, "success", LINUX, "completed", e.gate === "always" ? { steps: decided(outsOf(p)) } : {}));
+  const linuxOf = (p) => Q.TRAIN_REQUIRED.filter((e) => e.workflow === p).map((e) => job(e.label, "success", LINUX, "completed", e.gate === "always" ? { steps: decided(outsOf(p)) } : {}));
   const runs = [
     qrun(CI, pick([job("queue-reuse", "success", LINUX, "completed", { steps: decided({ run: true }) }), job("checks"), job("cli"), job("codex"), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
-    qrun(DESKTOP, pick([qscope(desktopSteps), job("native-partition"), job("cockpit-pins"), job("gui-scope"), job("gui-defer"),
+    qrun(DESKTOP, pick([qscope(desktopSteps), job("native-partition"), job("cockpit-pins"), job("native-smoke", "success", HOSTED_MAC), job("gui-scope"), job("gui-defer"),
       job("gui-pool"), job("native (macos-latest) / native (macos-latest)", "success", OWNER_GUI),
       job("native-headless (macos-latest) / native-headless (macos-latest)", "success", HOSTED_MAC),
       job("cockpit-spi-tests", "success", { labels: ["macos-15"], runner_group_name: "GitHub Actions" }), job("app-smoke", "success", HOSTED_MAC)], "desktop.yml"), { sha, pr }),
@@ -127,6 +126,27 @@ test("a red, cancelled, timed-out or unfinished Linux job never passes, in eithe
   assert.doesNotMatch(mixed.why, /claude-code-macos/);
 });
 
+test("native smoke gates the candidate and every earlier member, with skips tied to the candidate's scope", () => {
+  const skipped = () => ({ conclusion: "skipped", labels: [] });
+  const head = commit();
+  for (const [conclusion, state] of [["failure", R.FAILURE], ["cancelled", R.FAILURE], ["skipped", R.FAILURE], ["queued", R.PENDING], ["missing", R.PENDING], ["success", R.SUCCESS]]) {
+    const opts = conclusion === "missing" ? { drop: ["native-smoke"] } : {
+      over: { "native-smoke": () => conclusion === "queued" ? { status: "queued", conclusion: null } : { conclusion } },
+    };
+    const desktopSteps = decided({ smoke_mac: true });
+    for (const mode of ["train", "legacy"]) {
+      const verdict = group(commit({ ...opts, desktopSteps }), { mode });
+      assert.equal(verdict.state, state, `${mode} ${conclusion}: ${verdict.why}`);
+      const member = commit({ sha: M1, pr: 6, ...opts, desktopSteps });
+      assert.equal(group(head, { mode, members: [member] }).state, state, `${mode} earlier member ${conclusion}`);
+    }
+  }
+  const docs = commit({ desktopSteps: decided({ smoke_mac: false }), over: { "native-smoke": skipped } });
+  for (const verdict of both(docs)) assert.equal(verdict.state, R.SUCCESS, verdict.why);
+  const missing = commit({ over: { "native-smoke": skipped, "queue-scope": (j) => ({ steps: j.steps.filter((s) => !s.name.includes("smoke_mac=")) }) } });
+  for (const verdict of both(missing)) assert.equal(verdict.state, R.PENDING, verdict.why);
+});
+
 test("a missing required workflow, a required run that ran nothing, or unreadable jobs never pass in train mode", () => {
   const c = commit();
   const noCi = { ...c, queueRuns: c.queueRuns.filter((r) => r.path !== CI) };
@@ -179,7 +199,7 @@ test("a group with a workflow-changing PR gets no set-aside (hosted.mjs rule 3)"
   const m = { ...commit({ sha: M1, pr: 6 }), pr: 6, sha: M1 };
   const steps = [{ pr: 6, sha: M1, prResult: { ...okPr, hostedExempt: false }, mergeProof: { ok: true } }, { pr: 7, sha: G, prResult: okPr, mergeProof: { ok: true } }];
   assert.equal(R.evaluateGroup({ steps, ...c, groupSha: G, repo: REPO, now: T0, queueMac: "train", members: [m] }).state, R.FAILURE);
-  // Producers start no macOS leg in train mode, so a workflow-changing PR still merges on green Linux (macOS legs skipped).
+  // The full macOS legs are skipped in train mode. The required smoke and Linux jobs still have to pass.
   const offInTrain = ["claude-code-macos", "app-smoke", "cockpit-spi-tests", "notices-macos", "native (macos-latest) / native (macos-latest)",
     "native-headless (macos-latest) / native-headless (macos-latest)", "native / u11-native (macos-15)", "mac-tail / defer", "gui-scope", "gui-defer", "gui-pool"];
   const fresh = commit({ over: Object.fromEntries(offInTrain.map((n) => [n, () => ({ status: "completed", conclusion: "skipped", labels: [] })])) });
@@ -321,7 +341,7 @@ test("train-built group under legacy (rollback): fails, so it is rebuilt with fr
 test("train mode reads no GUI or macOS cover and never judges a GUI leg", () => {
   // GUI leg skipped with no "not needed" step and no cover: legacy fails closed, train does not read it.
   const c = commit({ over: {
-    "queue-scope": (j) => ({ steps: [] }),
+    "queue-scope": (j) => ({ steps: j.steps.filter((s) => s.name !== R.GUI_NOT_NEEDED_STEP) }),
     "native (macos-latest) / native (macos-latest)": () => ({ status: "completed", conclusion: "skipped" }),
   } });
   assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE);
@@ -367,27 +387,27 @@ test("every table job exists in its workflow, and no required job depends on one
   for (const wf of R.QUEUE_WORKFLOWS) assert.ok(Q.TRAIN_WORKFLOWS.includes(wf) || !/runs-on: macos|trusted-mac\.yml/.test(wfText(wf)), `${wf}: a macOS job outside the table`);
 });
 
-test("TRAIN_LINUX covers every job a merge group can start that is not a train leg, with its scope gate", () => {
+test("TRAIN_REQUIRED covers every required merge-group job with its scope gate", () => {
   const groupOnly = /github\.event_name == 'merge_group'|github\.event_name != 'merge_group' \|\|/;
   for (const wf of R.QUEUE_WORKFLOWS) {
     const jobs = jobBlocks(wfText(wf));
     const train = new Set(Q.TRAIN_LEGS.filter((l) => l.workflow === wf).map((l) => l.key));
-    const linux = new Map(Q.TRAIN_LINUX.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
+    const required = new Map(Q.TRAIN_REQUIRED.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
     for (const [key, lines] of jobs) {
       const cond = ifOf(lines);
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
       const inGroup = !cond || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
-      if (train.has(key) || !inGroup) { assert.ok(!linux.has(key), `${wf} ${key}: listed but not a group Linux job`); continue; }
-      const e = linux.get(key);
-      assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_LINUX`);
+      if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
+      const e = required.get(key);
+      assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_REQUIRED`);
       if (e.gate === "always") assert.ok(!cond || /^    if: \$\{\{ github\.event_name == 'merge_group' \}\}$/.test(cond), `${wf} ${key}: always-run scope job`);
       else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
     }
-    for (const key of linux.keys()) assert.ok(jobs.has(key), `${wf}: TRAIN_LINUX job ${key} exists`);
+    for (const key of required.keys()) assert.ok(jobs.has(key), `${wf}: TRAIN_REQUIRED job ${key} exists`);
   }
 });
 
-test("producers: in train mode a merge group starts no macOS job and no waiter; pull requests and main are unchanged", () => {
+test("producers defer the full macOS legs and waiters in train mode", () => {
   const GUARD = " && vars.QUEUE_MAC_MODE != 'train' }}";
   for (const wf of Q.TRAIN_WORKFLOWS) {
     const jobs = jobBlocks(wfText(wf));
@@ -420,6 +440,7 @@ function scopeRun(commits, env = {}) {
   const body = [];
   for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
   const queuePaths = /QUEUE_PATHS: (.+)$/m.exec(step)[1];
+  const macPaths = /MAC_PATHS: (.+)$/m.exec(text)[1];
   const repo = mkdtempSync(join(tmpdir(), "queue-mac-"));
   const sh = (...a) => { const x = spawnSync(a[0], a.slice(1), { cwd: repo, encoding: "utf8" }); assert.equal(x.status, 0, x.stderr); return x.stdout.trim(); };
   sh("git", "init", "-q"); sh("git", "config", "user.email", "t@example.com"); sh("git", "config", "user.name", "t");
@@ -429,12 +450,12 @@ function scopeRun(commits, env = {}) {
   let base = null;
   commits.forEach(([f, c], i) => { if (i === commits.length - 1) base = sh("git", "rev-parse", "HEAD"); commitFile(f, c); });
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, ...env } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths, ...env } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
 }
 
-test("desktop.yml queue-scope: train mode turns every macOS and GUI selection off and keeps the Linux scope", () => {
+test("desktop.yml queue-scope defers the full macOS legs in train mode and keeps the Linux scope", () => {
   const change = [["desktop/native/a.swift", "entry 1"], ["desktop/native/b.swift", "tail"]];
   for (const mode of ["train", "TRAIN"]) {
     const t = scopeRun(change, { QUEUE_MAC_MODE: mode });
@@ -446,6 +467,24 @@ test("desktop.yml queue-scope: train mode turns every macOS and GUI selection of
   }
   const docs = scopeRun([["docs/a.txt"], ["docs/b.txt"]], { QUEUE_MAC_MODE: "train" });
   assert.deepEqual([docs.gui, docs.hosted, docs.headless, docs.run], ["false", "false", "false", "false"]);
+});
+
+test("desktop.yml runs the hosted native smoke only on merge groups whose candidate changes a Mac path", () => {
+  const job = jobBlocks(wfText(DESKTOP)).get("native-smoke");
+  assert.ok(job, "native-smoke job exists");
+  assert.deepEqual(needsOf(job), ["queue-scope"]);
+  assert.equal(ifOf(job), "    if: ${{ github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.queue-scope.outputs.smoke_mac == 'true' }}");
+  assert.ok(job.includes("    runs-on: macos-15"));
+  const code = job.join("\n");
+  assert.doesNotMatch(code, /self-hosted|continue-on-error|trusted-mac\.yml/);
+  for (const check of ["PulseAppServicesTests/test.*Presence", "CockpitScreenSelectionTests", "desktop/native/ModelPlanSettings", "ObservationSelfTests.swift", "ModelPlanDockInstrumentChecks"]) assert.ok(code.includes(check), check);
+  for (const mode of ["train", "legacy"]) {
+    const scope = { QUEUE_MAC_MODE: mode };
+    assert.equal(scopeRun([["desktop/native/路径.swift"]], scope).smoke_mac, "true");
+    assert.equal(scopeRun([["clients/swift/Client.swift"]], scope).smoke_mac, "true");
+    assert.equal(scopeRun([["desktop/native/README.md"]], scope).smoke_mac, "false");
+    assert.equal(scopeRun([["desktop/native/a.swift", "earlier entry"], ["docs/notes.txt"]], scope).smoke_mac, "false");
+  }
 });
 
 // Runs one workflow's real scope step (job `job`, step id `id`) in a scratch repo and returns its outputs and the decision steps the
@@ -506,8 +545,8 @@ test("macrevb-1541-1 replay: transport-fuzz's real scope step decides run=true o
   assert.equal(group(commit(), { members: [{ ...replay(unwatched, M1, 6), pr: 6, sha: M1 }] }).state, R.SUCCESS);
 });
 
-test("every scope job behind a TRAIN_LINUX gate records each output it decides, from its own scope step", () => {
-  for (const e of Q.TRAIN_LINUX.filter((x) => x.gate !== "always")) {
+test("every scope job behind a TRAIN_REQUIRED gate records each output it decides, from its own scope step", () => {
+  for (const e of Q.TRAIN_REQUIRED.filter((x) => x.gate !== "always")) {
     const text = wfText(e.workflow);
     const block = text.slice(text.indexOf(`\n  ${e.gate.scope}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
     const id = new RegExp(`\\n {6}${e.gate.out}: \\$\\{\\{ steps\\.([a-z]+)\\.outputs\\.${e.gate.out} \\}\\}`).exec(block)?.[1];
@@ -561,10 +600,11 @@ test("macrevb-1541-1 round 4 (production reader): a completed green transport-fu
   // The recorded false decision (unwatched change) is the only exemption.
   const unwatched = realScope(TF, "queue-scope", "scope", [["docs/other.txt", "changed"]]);
   for (const asMember of [false, true]) assert.equal((await readerGroup({ scopeSteps: unwatched.steps, asMember })).result.state, R.SUCCESS);
-  // Legacy mode reads only the D314 hosted workflows, as before.
+  // Both modes need the family scope jobs during the compatibility rollout.
   const legacy = await readerGroup({ scopeSteps: watched.steps, mode: "legacy" });
-  assert.ok(legacy.fetched.length && legacy.fetched.every((p) => Hs.HOSTED_WORKFLOWS.includes(p)), "legacy: hosted workflows only");
-  assert.ok(!legacy.fetched.includes(TF));
+  assert.equal(legacy.fetched.length, R.QUEUE_WORKFLOWS.length - 1);
+  assert.ok(legacy.fetched.includes(TF));
+  assert.equal(legacy.result.state, R.FAILURE);
 });
 
 test("macrevb-1541-1 round 4: a missing scope output records nothing and keeps head and member pending; an unreadable job list too", async () => {
@@ -586,4 +626,142 @@ test("macrevb-1541-1 round 4: a missing scope output records nothing and keeps h
   assert.match(r.why, /jobs not read/);
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
   assert.match(src, /await readQueueJobs\(others, \{ queueMac, runJobs: \(r\) => gh\.runJobs\(r\)/, "evaluate.mjs readQueueCommit reads through readQueueJobs");
+});
+
+// #2296 PR 1: both formats describe actual job records, bound to each queue commit.
+function sharedCommit(sha = G, pr = 7, decisions = {}) {
+  const c = commit({ sha, pr });
+  const steps = [{ name: Q.SHARED_SCOPE_SHA(sha), conclusion: "success" }];
+  for (const [path, outputs] of Object.entries(Q.SHARED_SCOPE_OUTPUTS)) {
+    for (const out of outputs) {
+      const value = decisions[`${path}:${out}`] ?? !["gui", "train"].includes(out);
+      steps.push({ name: Q.SHARED_SCOPE_DECISION(path, out, value), conclusion: "success" });
+    }
+  }
+  for (const run of c.queueRuns) {
+    run.jobs = run.jobs.filter((j) => !["queue-scope", "queue-reuse"].includes(j.name));
+    // Match the actual names returned by the jobs API for matrix and reusable calls.
+    run.jobs = run.jobs.flatMap((j) => j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => job(`webkit-shard / ${n}`))
+      : j.name === "transport (ubuntu-latest)" ? [job(`${j.name} / transport`), job(`${j.name} / sequences`, "skipped")]
+      : j.name === "sequences (ubuntu-latest)" ? [job(`${j.name} / sequences`), job(`${j.name} / transport`, "skipped")] : [j]);
+    if (run.jobs.length === 0) run.jobs.push(job("mac-tail / defer"));
+  }
+  const ci = c.queueRuns.find((r) => r.path === CI);
+  ci.jobs.push(job(Q.SHARED_SCOPE_JOB, "success", LINUX, "completed", { steps, run_id: ci.id, run_attempt: ci.run_attempt, head_sha: sha }));
+  c.desktopJobs = c.queueRuns.find((r) => r.path === DESKTOP).jobs;
+  c.queueCheckRuns = [];
+  return c;
+}
+const sharedJob = (c) => c.queueRuns.find((r) => r.path === CI).jobs.find((j) => j.name === Q.SHARED_SCOPE_JOB);
+const mutateFamily = (c, path, fn) => { const run = c.queueRuns.find((r) => r.path === path); fn(run); };
+const TF = ".github/workflows/transport-fuzz.yml";
+
+test("#2296 accepts complete local and shared scope evidence, including old and new commits in one group", () => {
+  assert.deepEqual(Object.keys(Q.SHARED_SCOPE_OUTPUTS).sort(), [...R.QUEUE_WORKFLOWS].sort());
+  for (const mode of ["legacy", "train"]) {
+    assert.equal(group(commit(), { mode }).state, R.SUCCESS);
+    const c = sharedCommit();
+    assert.equal(group(c, { mode }).state, R.SUCCESS, group(c, { mode }).why);
+    assert.equal(group(c, { mode, members: [commit({ sha: M1, pr: 6 })] }).state, R.SUCCESS);
+    assert.equal(group(commit(), { mode, members: [sharedCommit(M1, 6)] }).state, R.SUCCESS);
+    const skip = sharedCommit(G, 7, { [`${TF}:run`]: false });
+    mutateFamily(skip, TF, (r) => { r.jobs.find((j) => j.name === "linux").conclusion = "skipped"; });
+    assert.equal(group(skip, { mode }).state, R.SUCCESS, group(skip, { mode }).why);
+  }
+});
+
+test("#2296 missing, malformed and mixed scope evidence never turns the head or a member green", () => {
+  const cases = [
+    ["missing shared producer", (c) => mutateFamily(c, CI, (r) => { r.jobs = r.jobs.filter((j) => j.name !== Q.SHARED_SCOPE_JOB); })],
+    ["missing family decision", (c) => { sharedJob(c).steps = sharedJob(c).steps.filter((s) => s.name !== Q.SHARED_SCOPE_DECISION(TF, "run", true)); }],
+    ["missing SHA marker", (c) => { sharedJob(c).steps.shift(); }],
+    ["wrong SHA marker", (c) => { sharedJob(c).steps[0].name = Q.SHARED_SCOPE_SHA(BASE); }],
+    ["wrong scope run SHA", (c) => mutateFamily(c, CI, (r) => { r.head_sha = BASE; })],
+    ["wrong consumer SHA", (c) => mutateFamily(c, TF, (r) => { r.head_sha = BASE; })],
+    ["stale attempt", (c) => { sharedJob(c).run_attempt++; }],
+    ["failed scope job", (c) => { sharedJob(c).conclusion = "failure"; }],
+    ["neutral scope job", (c) => { sharedJob(c).conclusion = "neutral"; }],
+    ["scope job on self-hosted runner", (c) => Object.assign(sharedJob(c), SELF_LINUX)],
+    ["duplicate producer", (c) => mutateFamily(c, CI, (r) => r.jobs.push({ ...sharedJob(c) }))],
+    ["duplicate decision", (c) => sharedJob(c).steps.push({ ...sharedJob(c).steps[1] })],
+    ["conflicting decision", (c) => sharedJob(c).steps.push({ name: Q.SHARED_SCOPE_DECISION(TF, "run", false), conclusion: "success" })],
+    ["malformed decision", (c) => sharedJob(c).steps.push({ name: "Shared queue scope: transport-fuzz.run=maybe", conclusion: "success" })],
+    ["neutral always-required job", (c) => mutateFamily(c, REPO_CHECKS, (r) => { r.jobs.find((j) => j.name === "checks").conclusion = "neutral"; })],
+    ["missing expected job", (c) => mutateFamily(c, CI, (r) => { r.jobs = r.jobs.filter((j) => j.name !== "cli"); })],
+    ["required job unexpectedly skipped", (c) => mutateFamily(c, CI, (r) => { r.jobs.find((j) => j.name === "cli").conclusion = "skipped"; })],
+    ["missing matrix shard", (c) => mutateFamily(c, ".github/workflows/u11-cockpit.yml", (r) => { r.jobs = r.jobs.filter((j) => j.name !== "webkit-shard / 4"); })],
+    ["mixed old and new", (c) => mutateFamily(c, TF, (r) => r.jobs.push(job("queue-scope", "success", LINUX, "completed", { steps: decided({ run: true }) })))],
+    ["missing job list", (c) => mutateFamily(c, TF, (r) => { delete r.jobs; })],
+  ];
+  for (const mode of ["legacy", "train"]) {
+    for (const [label, damage] of cases) {
+      const candidate = sharedCommit(); damage(candidate);
+      assert.notEqual(group(candidate, { mode }).state, R.SUCCESS, `${mode}: ${label}`);
+      const member = sharedCommit(M1, 6); damage(member);
+      assert.notEqual(group(sharedCommit(), { mode, members: [member] }).state, R.SUCCESS, `${mode}: member ${label}`);
+    }
+    const noLists = commit();
+    for (const run of noLists.queueRuns) delete run.jobs;
+    assert.notEqual(group(noLists, { mode }).state, R.SUCCESS, `${mode}: no scope or job lists`);
+    const absent = commit({ drop: ["queue-scope"] });
+    assert.notEqual(group(absent, { mode }).state, R.SUCCESS, `${mode}: absent local scopes`);
+    const malformed = commit({ over: { "transport-fuzz.yml:queue-scope": () => ({ steps: decided({ run: true }).concat(decided({ run: false })) }) } });
+    assert.notEqual(group(malformed, { mode }).state, R.SUCCESS, `${mode}: malformed local scope`);
+    const invalidValue = commit({ over: { "transport-fuzz.yml:queue-scope": () => ({ steps: decided({ run: true }).concat({ name: "Queue scope decision: run=maybe", conclusion: "success" }) }) } });
+    assert.notEqual(group(invalidValue, { mode }).state, R.SUCCESS, `${mode}: invalid local decision value`);
+  }
+});
+
+
+test("#2296 production job reader loads shared evidence and every family on the exact commit", async () => {
+  for (const mode of ["legacy", "train"]) {
+    const c = sharedCommit();
+    const lists = new Map(c.queueRuns.map((r) => [r.id, r.jobs]));
+    const runs = c.queueRuns.filter((r) => r.path !== DESKTOP);
+    for (const r of runs) delete r.jobs;
+    await Q.readQueueJobs(runs, { queueMac: mode, runJobs: async (r) => lists.get(r.id) });
+    assert.equal(group(c, { mode }).state, R.SUCCESS, group(c, { mode }).why);
+    delete c.queueRuns.find((r) => r.path === CI).jobs;
+    await Q.readQueueJobs(runs, { queueMac: mode, runJobs: async () => { throw new Error("jobs unreadable"); } });
+    assert.notEqual(group(c, { mode }).state, R.SUCCESS);
+  }
+});
+
+
+// The shared producer can fan out through reusable workflow calls without creating
+// separate workflow runs for each family. These are the real names from the root jobs API.
+function reusableGroup(c = sharedCommit()) {
+  const root = c.queueRuns.find((r) => r.path === CI);
+  const families = c.queueRuns.filter((r) => r !== root);
+  for (const r of families) {
+    const prefix = r.path.slice(".github/workflows/".length, -4);
+    root.jobs.push(...r.jobs.map((j) => ({ ...j, name: `${prefix} / ${j.name}` })));
+  }
+  return { ...c, queueRuns: [root], desktopJobs: null, desktopRunId: null };
+}
+
+test("#2296 one merge-group CI run can supply all reusable family jobs without separate scope runners", () => {
+  for (const mode of ["legacy", "train"]) {
+    const c = reusableGroup();
+    assert.equal(group(c, { mode }).state, R.SUCCESS, group(c, { mode }).why);
+    assert.equal(group(c, { mode, members: [commit({ sha: M1, pr: 6 })] }).state, R.SUCCESS);
+    const member = reusableGroup(sharedCommit(M1, 6));
+    assert.equal(group(commit(), { mode, members: [member] }).state, R.SUCCESS);
+    const root = c.queueRuns[0];
+    root.jobs = root.jobs.filter((j) => !j.name.startsWith("transport-fuzz / "));
+    assert.notEqual(group(c, { mode }).state, R.SUCCESS, "the family must be listed even in a shared workflow");
+    const mixed = reusableGroup();
+    mixed.queueRuns.push(commit().queueRuns.find((r) => r.path === TF));
+    assert.equal(group(mixed, { mode }).state, R.FAILURE, "separate and reusable family runs cannot mix");
+    const bad = reusableGroup();
+    bad.queueRuns[0].jobs.find((j) => j.name === "transport-fuzz / linux").conclusion = "failure";
+    assert.notEqual(group(bad, { mode }).state, R.SUCCESS);
+    const stale = reusableGroup();
+    const ci = stale.queueRuns[0];
+    ci.run_attempt = 2;
+    sharedJob(stale).run_attempt = 2;
+    const required = ci.jobs.find((j) => j.name === "transport-fuzz / linux");
+    stale.queueCheckRuns = [{ id: required.id, name: required.name, status: "completed", conclusion: "failure", check_suite: { id: ci.check_suite_id } }];
+    assert.equal(group(stale, { mode }).state, R.FAILURE, "current-attempt check IDs from every family count");
+  }
 });
