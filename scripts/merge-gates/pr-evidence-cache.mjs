@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { createHash } from "node:crypto";
+import { CONTEXT } from "./rules.mjs";
 import { REVIEW_THREADS_QUERY } from "./codex.mjs";
 
 const MAX_READS = 80;
@@ -26,8 +27,21 @@ function localPath(path, { api = "https://api.github.com", repo }) {
 export function batchEvidence(options, pr) {
   const observed = new Map();
   let complete = true;
+  let beforeStatus, published;
+  const otherStatuses = (json) => Array.isArray(json?.statuses)
+    ? json.statuses.filter((status) => status.context !== CONTEXT) : null;
+  const matchesPublication = (json) => {
+    const gate = json?.statuses?.find((status) => status.context === CONTEXT);
+    return gate && ["state", "description", "target_url"].every((key) => gate[key] === published[key]);
+  };
   function observe({ method, path, body, response }) {
     if (!response) { complete = false; return; }
+    // A successful write changes our own status, not the evidence used by the rules.
+    // Accept the new status snapshot only after verifying that no other status changed.
+    if (method === "POST" && path === `/statuses/${pr.head.sha}` && body?.context === CONTEXT && !published) {
+      published = body;
+      return;
+    }
     let key, read;
     if (method === "GET") {
       path = localPath(path, options);
@@ -40,6 +54,15 @@ export function batchEvidence(options, pr) {
         complete = false;
       }
       read = { path, etag: response.etag, hash: fingerprint(response) };
+      if (path === statusPath(pr)) {
+        if (!published) beforeStatus = structuredClone(json);
+        else {
+          if (!otherStatuses(beforeStatus) || !otherStatuses(json) || !matchesPublication(json) ||
+              digest(otherStatuses(beforeStatus)) !== digest(otherStatuses(json))) complete = false;
+          observed.delete(key);
+          published = null;
+        }
+      }
     } else if (body?.query === REVIEW_THREADS_QUERY && body.variables?.n === pr.number && response.json?.data && !response.json?.errors?.length) {
       const cursor = body.variables.cursor ?? "";
       key = `threads:${cursor}`;
@@ -51,7 +74,7 @@ export function batchEvidence(options, pr) {
     if (observed.has(key) && observed.get(key).hash !== read.hash) complete = false;
     observed.set(key, read);
   }
-  return { observe, invalidate: () => { complete = false; }, reads: () => complete && observed.size <= MAX_READS ? [...observed.values()] : undefined };
+  return { observe, invalidate: () => { complete = false; }, reads: () => complete && !published && observed.size <= MAX_READS ? [...observed.values()] : undefined };
 }
 
 export async function canSkipPr(gh, options, pr, reads) {

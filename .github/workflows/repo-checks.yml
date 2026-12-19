@@ -64,6 +64,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify PR stack and undeclared dependencies
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'synchronize') }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          main=$(git rev-parse refs/remotes/origin/main)
+          # The trusted checker becomes available on main after its introduction.
+          checker=$(git ls-tree "$main" -- scripts/merge-gates/native-stacks.mjs)
+          if [ -z "$checker" ]; then
+            echo '::notice::The trusted stack checker is awaiting its introduction on main.'
+            exit 0
+          fi
+          trusted=$(mktemp -d "$RUNNER_TEMP/pr-stack.XXXXXX")
+          git archive "$main" scripts/merge-gates | tar -xf - -C "$trusted"
+          node "$trusted/scripts/merge-gates/native-stacks.mjs" "$PR_NUMBER" "$PR_HEAD"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -127,6 +145,9 @@ jobs:
       - name: "source-policy: merge-gates tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates.test.mjs
+      - name: "source-policy: native stack gate tests"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/merge-gates-native-stacks.test.mjs
       # D507 amendment (owner 2026-12-04, row D563): the pinned source-selection functions and the owner-Mac freshness agent's
       # tests (Linux; the agent itself runs only on an owner Mac). Pins are checked offline always; when a PR touches
       # a pin (registry, reference map) or a privacy rule (docs/readers, consent), the pinned bodies are also fetched at their

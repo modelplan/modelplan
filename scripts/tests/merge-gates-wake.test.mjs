@@ -207,36 +207,46 @@ test("1946: a non-rate-limit group failure does not dispatch a retry", async () 
 test("macrev2-1941-3: policy files stay bound to the first head during an ABA move", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gate-files-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const base = "b".repeat(40);
+  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "CI fixture");
+  git("config", "user.email", "fixture@example.test");
+  git("commit", "--allow-empty", "-m", "main");
+  const base = git("rev-parse", "HEAD");
+  git("branch", "feature");
+  git("switch", "feature");
+  git("commit", "--allow-empty", "-m", "head");
+  const original = git("rev-parse", "HEAD");
+  git("remote", "add", "origin", dir);
   const interim = "c".repeat(40);
   const tracked = [];
-  let current = SHA;
+  let current = original;
   const result = await replay("workflow_dispatch", { inputs: {} }, (req, res) => {
     const path = new URL(req.url, "http://localhost").pathname.replace("/repos/modelplan/modelplan", "");
     tracked.push(path);
     res.setHeader("content-type", "application/json");
     const head = (sha) => ({ sha, repo: { full_name: "modelplan/modelplan" } });
     const pr = { number: 7, state: "open", draft: false, user: { id: 11829005, login: "guanbear" },
-      head: head(current), base: { ...head(base), ref: "main" }, body: "" };
+      head: { ...head(current), ref: "feature" }, base: { ...head(base), ref: "main" }, body: "" };
     let body;
     if (path === "/rate_limit") body = { resources: { core: { remaining: 5000 } } };
     else if (path === "/pulls") body = [pr];
     else if (path === "/pulls/7") body = pr;
-    else if (path === `/commits/${SHA}/status`) body = { statuses: [] };
-    else if (path === `/compare/${base}...${SHA}` || path === "/pulls/7/files") {
+    else if (path === `/commits/${original}/status`) body = { statuses: [] };
+    else if (path === `/compare/${base}...${original}` || path === "/pulls/7/files") {
       current = interim;
       const filesAt = (head) => [{ filename: head === interim ? ".github/workflows/ci.yml" : "README.md" }];
-      body = path === "/pulls/7/files" ? filesAt(current) : { files: filesAt(SHA) };
-      current = SHA;
+      body = path === "/pulls/7/files" ? filesAt(current) : { files: filesAt(original) };
+      current = original;
     } else if (path === "/actions/runs") body = { workflow_runs: [] };
     else if (path.startsWith("/contents/")) { res.statusCode = 404; body = {}; }
     else body = [];
     res.end(JSON.stringify(body));
   }, dir);
   assert.equal(result.status, 0, `${result.out}\n${tracked.join("\n")}`);
-  assert.ok(tracked.includes(`/compare/${base}...${SHA}`), result.out);
+  assert.ok(tracked.includes(`/compare/${base}...${original}`), result.out);
   assert.ok(!tracked.includes("/pulls/7/files"));
-  assert.ok(tracked.includes(`/statuses/${SHA}`), result.out);
+  assert.ok(tracked.includes(`/statuses/${original}`), result.out);
   assert.doesNotMatch(result.out, /workflow change: hosted legs gate/);
 });
 
