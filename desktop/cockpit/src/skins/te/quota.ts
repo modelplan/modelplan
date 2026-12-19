@@ -2,7 +2,7 @@
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
-import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
+import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
@@ -47,7 +47,9 @@ export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now
   const timeline = (account ? account.quotaDisplay : row.quotaDisplay) ?? [];
   return timeline.filter(entry => !entry.from || time(entry.from) <= now).at(-1) ?? {
     state: account && account.valueState !== 'none' ? 'stale' : 'none', available: false, payAsYouGo: false, readingUsable: false, order: '',
-    cells: [{}, {}], windows: (account?.windows ?? []).filter(window => window.remainingPercent !== null).map(({ id }) => ({ id, state: 'stale' })),
+    cells: [{}, {}], windows: (account?.windows ?? [])
+      .filter(window => window.remainingPercent !== null && beforeDisplayDeadline(window, now))
+      .map(({ id }) => ({ id, state: 'stale' })),
   };
 }
 
@@ -126,7 +128,7 @@ export const readingCurrent = (row: QuotaRow): boolean =>
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, time(row.account?.nextChangeAt), row.walletUntil,
     ...(row.account ? row.account.quotaDisplay : row.row.quotaDisplay)?.map(entry => time(entry.from)) ?? [],
-    ...row.windows.flatMap(window => [window.reset, window.runOut ?? NaN])])
+    ...row.windows.flatMap(window => [window.reset, window.runOut ?? NaN, time(window.wire.displayUntil)])])
     .filter(value => value > now));
   return Number.isFinite(next) ? next : null;
 }
