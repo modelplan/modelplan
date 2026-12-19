@@ -16,7 +16,7 @@ fs.mkdirSync(out, { recursive: true });
 
 const parts = {};
 for (const line of fs.readFileSync(logFile, "utf8").split("\n")) {
-  const m = line.match(/TESHELL-RAW (\w+) (\d+)x(\d+) (\d+)\/(\d+) ([A-Za-z0-9+/=]+)/);
+  const m = line.match(/TESHELL-RAW (silver|black) (\d+)x(\d+) (\d+)\/(\d+) ([A-Za-z0-9+/=]+)/);
   if (!m) continue;
   const t = (parts[m[1]] ||= { w: +m[2], h: +m[3], n: +m[5], c: [] });
   t.c[+m[4]] = m[6];

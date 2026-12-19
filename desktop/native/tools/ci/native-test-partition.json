@@ -329,6 +329,10 @@
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
         },
+        "TEGlanceFinishTests/testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits": {
+          "leg": "gui",
+          "reason": "requires a Metal device to compare the rendered Glance hull and key shadows; skips only when no device is available"
+        },
         "TEGlanceMountTests/testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply": {
           "leg": "gui",
           "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests"
