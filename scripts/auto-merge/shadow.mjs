@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
-import { decide, parseSwitch, requiredChecks } from './decide.mjs';
+import { admission, fix, priority, requiredChecks } from './decide.mjs';
 import { LIST, ONE, errorCode } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
-import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
+import { QUEUE_WORKFLOWS, queuePrOf } from '../merge-gates/rules.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { parseWorkflowYaml } from '../workflow-policy.mjs';
 import { execFileSync } from 'node:child_process';
@@ -13,49 +13,8 @@ import { readFileSync } from 'node:fs';
 const SHA = /^[0-9a-f]{40}$/;
 const SHADOW_WORKFLOW = '.github/workflows/lander-shadow.yml';
 const PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
-const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
-const fix = pr => labels(pr).includes('queue-unblock');
-const priority = pr => fix(pr) ? -1 : Math.min(4, ...labels(pr).map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
-const gateGreen = statuses => {
-  // REST status history is newest first. Never fall back to an older success or to another publisher.
-  const gate = statuses?.find(s => s.context === 'modelplan-gates');
-  return gate?.state === 'success' && gate.creator?.login === 'modelplan-gates[bot]' && gate.creator?.id === 364911924;
-};
-
-export function repeatedFailure(failures, head) {
-  const seen = new Map();
-  for (const f of failures ?? []) {
-    if (f.head !== head || !SHA.test(f.group) || !f.workflow || !f.job || !f.step) continue;
-    const key = JSON.stringify([f.workflow, f.job, f.step]);
-    const groups = seen.get(key) ?? new Set();
-    groups.add(f.group);
-    if (groups.size >= 2) return { workflow: safe(f.workflow), job: safe(f.job), step: safe(f.step), groups: [...groups] };
-    seen.set(key, groups);
-  }
-  return null;
-}
-
-export function admission(pr, ctx) {
-  // Reuse the legacy readiness and trust decision with the scope enabled for observation only.
-  const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, { ...ctx, sw: parseSwitch('on'), force: false });
-  const trusted = pr.state === 'OPEN' && pr.baseRefName === 'main' && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === ctx.repo
-    && pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
-  const block = (why, extra = {}) => ({ action: trusted && pr.autoMergeRequest && !pr.isInMergeQueue ? 'disarm' : 'none', why, ...extra });
-  // The legacy function also checks identity, head, review, conflict, hold and required rules.
-  // Never propose withdrawal for an untrusted PR or an already queued entry.
-  const existing = decide(pr, { ...ctx, sw: parseSwitch('on'), force: false });
-  const failure = repeatedFailure(ctx.failures, pr.headRefOid);
-  if (failure && trusted) return block('repeated queue failure; changed head required', { failure });
-  if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
-  if (!gateGreen(ctx.statuses)) return block('modelplan-gates missing trusted success');
-  if (ctx.releaseFreeze !== false) return block('release freeze or unknown freeze state');
-  if (labels(pr).includes('overlap')) return block('overlap label');
-  if (ctx.mainRed !== false && !fix(pr)) return block('main red or unknown main state');
-  if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
-  if (ctx.higherPriority !== false) return block('higher priority eligible head first');
-  return base;
-}
+export { admission, repeatedFailure } from './decide.mjs';
 
 export function shadowRecord(pr, decision, observed, at = new Date().toISOString()) {
   return { version: 1, pr: pr.number, head: pr.headRefOid, at, decision: decision.action, reason: safe(decision.why),
@@ -76,7 +35,7 @@ export function report(records) {
   return { heads: sample.length, target: 50, complete: sample.length === 50, differences: mismatches.length, matches: sample.length - mismatches.length, mismatches, sample };
 }
 
-async function all(gh, path, key) {
+export async function all(gh, path, key) {
   const page = await gh.pages(path, key, 3000);
   if (!page.complete) throw new Error('incomplete evidence');
   return page.items;
@@ -110,7 +69,7 @@ function readWorkflowAt(sha, path) {
   return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
-async function mainPushRed(gh, repo, sha, readWorkflow) {
+export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) {
   const runs = (await all(gh, `/actions/runs?head_sha=${sha}&branch=main&event=push`, 'workflow_runs'))
     .filter(run => run.head_sha === sha && run.head_branch === 'main' && run.event === 'push' && run.head_repository?.full_name === repo)
     .sort((a, b) => a.id - b.id);
