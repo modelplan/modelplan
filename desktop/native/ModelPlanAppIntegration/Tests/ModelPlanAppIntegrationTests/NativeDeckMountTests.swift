@@ -162,6 +162,7 @@ extension NativeDeckMountTests {
     /// first responder. Accessibility presses and `DeckInput.begin` skip all of these.
     func testEveryPartActsOnceForAPressThroughTheDeckWindow() throws {
         _ = NSApplication.shared
+        #if MODELPLAN_TEST_ONLY_SPI
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -172,6 +173,9 @@ extension NativeDeckMountTests {
             "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
         try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        #endif
+        let placement = (usable: CGRect(x: 0, y: 0, width: 1024, height: 768),
+                         anchor: CGRect(x: 300, y: 700, width: 20, height: 20))
 
         let rows = try clickList()
         let plain = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
@@ -181,28 +185,40 @@ extension NativeDeckMountTests {
         // One action of the user: the comparison ends and the knob is back on the current tier.
         let backToCurrent: [HardwareInputEvent] = [.knobStep(.init(partId: "knob", tier: .h)),
                                                    .knobPreviewExit(.init(partId: "knob"))]
-        // Give both scales room to fit even when the test runs on a short display.
-        let placement = (usable: CGRect(x: 0, y: 0, width: 1024, height: 768),
-                         anchor: CGRect(x: 300, y: 700, width: 20, height: 20))
         var widths = Set<CGFloat>()
         for reduced in [false, true] {
+            let size: CockpitSize = reduced ? .percent80 : .percent100
             let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full, reduceMotion: true,
-                                               size: reduced ? .percent80 : .percent100, skin: .teSilver)
+                                               size: size, skin: .teSilver)
+            let clock = TEManualClock()
+            let deck = try NativeDeckMount(appearance: appearance)
+            deck.input = DeckInput(deck: deck, clock: clock)
+            #if MODELPLAN_TEST_ONLY_SPI
             let page = CockpitWindowController(bundle: bundle,
                 context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
                 appearance: appearance, anchor: { placement.anchor })
             defer { page.discard() }
-            let clock = TEManualClock()
-            let deck = try NativeDeckMount(appearance: appearance)
-            deck.input = DeckInput(deck: deck, clock: clock)
             page.makeNativeDeck = { _ in deck }
-            #if MODELPLAN_TEST_ONLY_SPI
             page.verificationPlacement = placement
             page.verificationIgnoreDesktopOcclusion = true
-            #endif
             page.open()
             XCTAssertTrue(page.hasNativeDeck)
             let window = try XCTUnwrap(page.window)
+            #else
+            // The hosted hardware test supplies its own frames. A controller with a stub page
+            // can suspend input in response to the runner's window visibility or app activation.
+            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: placement.usable, anchor: placement.anchor,
+                                                          shutterClosed: false, size: size, usesTE: true))
+            let window = CockpitPanel(contentRect: fit.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.hidesOnDeactivate = false
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let root = NSView(frame: CGRect(origin: .zero, size: fit.frame.size))
+            window.contentView = root
+            deck.install(WKWebView(), in: root)
+            deck.place(in: root.bounds, scale: fit.scale)
+            window.orderFront(nil)
+            #endif
             widths.insert(deck.frame.width)
             var sequence = 0
             deck.nextPointer = { sequence += 1; return sequence }
@@ -299,6 +315,7 @@ extension NativeDeckMountTests {
                             let diagnostic = "\(row.element), deck \(deck.frame), controls \(physical), knob frame \(knob.frame), design center \(center), window click \(point), logical click \(logical)"
                             XCTAssertEqual(logical.x, center.x, accuracy: 0.01, diagnostic)
                             XCTAssertEqual(logical.y, center.y, accuracy: 0.01, diagnostic)
+                            XCTAssertTrue(deck.bounds.contains(inMount), diagnostic)
                             XCTAssertTrue(knob.frame.contains(logical), diagnostic)
                             if let tier {
                                 XCTAssertEqual(deck.input.tier(at: logical), tier.level, diagnostic)
@@ -331,11 +348,7 @@ extension NativeDeckMountTests {
                 }
             }
         }
-        #if MODELPLAN_TEST_ONLY_SPI
-        XCTAssertEqual(widths.count, 2, "the Deck was pressed at two scales")
-        #else
-        XCTAssertFalse(widths.isEmpty)
-        #endif
+        XCTAssertEqual(widths, [464, 580], "the Deck was pressed at 80% and 100%")
     }
 
     #if MODELPLAN_TEST_ONLY_SPI
