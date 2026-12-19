@@ -15,6 +15,7 @@ import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
+import { familyTokens, NATIVE_SMOKE } from "../train/scope-policy.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const ex = (s) => "$" + "{{ " + s + " }}";
@@ -254,7 +255,10 @@ test("a scoped product failure gets its reproduction retry and incident without 
   const status = (name) => ({ name, id: ++jobId, head_sha: R1, run_attempt: 1, status: "completed", conclusion: "success" });
   const failure = { "native-headless": "Headless integration assertions" };
   const first = attemptJobs(R1, 1, failure);
-  first[0].steps = [{ name: "Scope selection: affected", conclusion: "success" }];
+  first[0].steps = [
+    { name: "Scope selection: affected", conclusion: "success" },
+    { name: "Scope families: " + familyTokens([...NATIVE_SMOKE, "ci:claude-code-macos"]), conclusion: "success" },
+  ];
   first.push(...["hosted-repo-checks / result", "hosted-ci / result", "hosted-ci / claude-code-macos",
     "hosted-desktop / cockpit-spi-tests", "hosted-desktop / app-smoke"].map(status));
   const second = attemptJobs(R1, 2, failure).filter((job) => job.name.includes("native-headless"));
