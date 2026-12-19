@@ -1,0 +1,1 @@
+The publication reader accepts harness keys of later tools and a provisional alias flag, and the reader and the CLI accept a model price published by the vendor itself ("official"). The reader also accepts calendar events without a uid and a compact table of registry services; nothing changes in what is published today.

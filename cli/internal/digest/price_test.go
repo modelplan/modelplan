@@ -2,6 +2,7 @@
 package digest
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +15,44 @@ func loadPriceFixture(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// D541: a vendor-published price carries source "official" and is kept, not dropped.
+func TestClientV16OfficialPriceSourceIsKept(t *testing.T) {
+	raw := strings.Replace(string(loadPriceFixture(t)), `"source":"litellm"`, `"source":"official"`, 1)
+	raw = strings.Replace(raw, `"price":{"input":5,`, `"pricesByProvider":{"anthropic":{"input":4,"output":20,"source":"official","asOf":"2026-11-19"}},"price":{"input":5,`, 1)
+	d, err := Parse("client", []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := d.Price("opus"); p == nil || p.Source != "official" || p.Input != 5 {
+		t.Fatalf("official price = %+v", p)
+	}
+	if p := d.Model("opus").PricesByProvider["anthropic"]; p == nil || p.Source != "official" || p.Input != 4 || p.Output != 20 {
+		t.Fatalf("official provider price = %+v", p)
+	}
+}
+
+// D541: what the reader accepts, the app's digest reads too: a tool key this build does not know and a provisional alias.
+func TestUnknownHarnessKeyAndProvisionalAliasKeepThePublication(t *testing.T) {
+	var doc map[string]any
+	if err := json.Unmarshal(loadPriceFixture(t), &doc); err != nil {
+		t.Fatal(err)
+	}
+	m := doc["data"].(map[string]any)["models"].([]any)[0].(map[string]any)
+	m["harnessIds"] = map[string]any{"future-tool": []any{"synthetic-slug"}}
+	m["harnessEvidence"] = map[string]any{"checkedAt": "2026-12-03", "sourceUrls": []any{}, "qualification": "synthetic", "requiredEndpoints": map[string]any{}, "provisional": true}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Parse("client", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Models[0].HarnessIDs["future-tool"]; len(got) != 1 || got[0] != "synthetic-slug" || d.Models[0].HarnessEvidence == nil {
+		t.Fatalf("future tool ids = %v, evidence %+v", got, d.Models[0].HarnessEvidence)
+	}
 }
 
 // WP-06 / COST-50: the client-v1.6 price fields, read per model. A bad price drops that

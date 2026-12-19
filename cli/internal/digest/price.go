@@ -31,7 +31,7 @@ type Price struct {
 	Output     float64
 	CacheRead  *float64
 	CacheWrite *float64
-	Source     string // litellm | modelsdev
+	Source     string // litellm | modelsdev | official
 	AsOf       string // YYYY-MM-DD
 	// LongContext applies to a whole request whose input (uncached + cache read + cache
 	// write) exceeds AboveInputTokens. Nil when the model has no long-context price.

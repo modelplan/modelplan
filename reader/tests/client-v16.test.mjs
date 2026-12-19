@@ -93,6 +93,10 @@ test('model prices are strict: positive input and output, non-null cache rates, 
   await verifyClientDigest(await publication(d => { delete model(d, id).price.cacheRead; delete model(d, id).price.cacheWrite; }));
 });
 
+test('D543 accepts an official vendor price with the published rates', async () => {
+  await verifyClientDigest(await publication(d => { model(d, 'opus').price.source = 'official'; }));
+});
+
 test('pricesByProvider carries per-endpoint prices beside the default price, and is validated like price', async () => {
   const id = 'opus';
   const withMap = (edit = () => {}) => d => {
@@ -101,6 +105,7 @@ test('pricesByProvider carries per-endpoint prices beside the default price, and
     edit(model(d, id));
   };
   await verifyClientDigest(await publication(withMap()));
+  await verifyClientDigest(await publication(withMap(m => { m.pricesByProvider.zai.source = 'official'; })));
   await rejects(withMap(m => { delete m.price; }), 'invalid_client_prices_by_provider');
   await rejects(withMap(m => { m.pricesByProvider = {}; }), 'invalid_client_prices_by_provider');
   // zod skips an own "__proto__" key in a record, so the provider-id check would never see it.

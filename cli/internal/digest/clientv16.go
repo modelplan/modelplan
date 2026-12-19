@@ -325,7 +325,7 @@ func screenPrice(raw json.RawMessage) (json.RawMessage, string) {
 		return nil, "price"
 	}
 	var source string
-	if json.Unmarshal(o["source"], &source) != nil || (source != "litellm" && source != "modelsdev") {
+	if json.Unmarshal(o["source"], &source) != nil || (source != "litellm" && source != "modelsdev" && source != "official") {
 		return nil, "price"
 	}
 	if !hasLC || validLongContext(lc) {

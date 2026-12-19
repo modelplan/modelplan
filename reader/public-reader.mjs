@@ -614,7 +614,7 @@ var tokenPrices = {
 };
 var modelPriceSchema = z3.object({
   ...tokenPrices,
-  source: z3.enum(["litellm", "modelsdev"]),
+  source: z3.enum(["litellm", "modelsdev", "official"]),
   asOf: isoDay,
   // Applies per request: a request whose input tokens exceed aboveInputTokens is priced at
   // these rates as a whole. Readers only validate; they never choose the tier.
@@ -631,7 +631,11 @@ var usageTrendSchema = z3.object({
       ctx.addIssue({ code: "custom", message: "invalid_client_usage_trend" });
   }).pipe(z3.record(text3, z3.array(z3.number().int().min(1).nullable())))
 }).strict();
-var harnessIdsSchema = z3.object({
+// Zod skips an own "__proto__" key, so check the raw map before validating its lists.
+var harnessIdsSchema = z3.unknown().superRefine((raw, ctx) => {
+  if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
+    ctx.addIssue({ code: "custom", message: "invalid_harness_ids" });
+}).pipe(z3.object({
   api: ids2,
   "claude-code": ids2,
   codex: ids2,
@@ -640,7 +644,8 @@ var harnessIdsSchema = z3.object({
   grok: ids2.optional(),
   copilot: ids2.optional(),
   kimi: ids2.optional()
-}).strict();
+  // D541: a later tool's key is accepted; like the known ones it maps to a list of ids, which is all the Go digest can read.
+}).catchall(ids2));
 var clientAliasRegistrySchema = z3.object({
   revision: text3,
   checkedAt: text3,
@@ -651,7 +656,9 @@ var clientAliasRegistrySchema = z3.object({
       harnessIds: harnessIdsSchema,
       sourceUrls: z3.array(z3.url()),
       qualification: text3,
-      requiredEndpoints: z3.record(z3.string(), z3.url())
+      requiredEndpoints: z3.record(z3.string(), z3.url()),
+      // D541: a provisional alias resolves for display only; the producer never ranks it. Optional, so older registries validate.
+      provisional: z3.boolean().optional()
     }).strict()
   )
 }).strict();
@@ -717,7 +724,9 @@ var clientDigestSchema = z3.object({
         checkedAt: text3,
         sourceUrls: z3.array(z3.url()),
         qualification: text3,
-        requiredEndpoints: z3.record(z3.string(), z3.url())
+        requiredEndpoints: z3.record(z3.string(), z3.url()),
+        // D541: a provisional alias is displayed (still unindexed) and never ranked.
+        provisional: z3.boolean().optional()
       }).strict().nullable(),
       efforts: z3.array(
         z3.object({
@@ -2263,7 +2272,78 @@ function validateManifest(value) {
       throw new Error("publication_invalid_reference");
   }
 }
+// Compact publication shapes (reader-side tolerance). The reader accepts today's rows and
+// these forms, and validates the decoded logical records; see reader/README.md.
+var CALENDAR_UID_SUFFIX = "@modelplan.ai";
+var calendarEventUid = (event) => event.uid ?? event.id + CALENDAR_UID_SUFFIX;
+function invalidServiceTable() {
+  throw new Error("publication_invalid_registry");
+}
+function expandServiceTable(table) {
+  const { keys, constants, derived, columns, rows } = table;
+  if (Object.keys(table).sort().join(",") !== "columns,constants,derived,format,keys,rows" ||
+      table.format !== "service-table-v1" || !Array.isArray(keys) || !Array.isArray(columns) ||
+      !isRecord(constants) || !isRecord(derived) || !Array.isArray(rows)) {
+    invalidServiceTable();
+  }
+  const columnIndex = new Map(columns.map((key, index) => [key, index]));
+  const sources = new Set([...columns, ...Object.keys(constants), ...Object.keys(derived)]);
+  if (sources.size !== columns.length + Object.keys(constants).length + Object.keys(derived).length ||
+      sources.size !== keys.length || new Set(keys).size !== keys.length ||
+      keys.some((key) => typeof key !== "string" || key === "__proto__" || !sources.has(key))) {
+    invalidServiceTable();
+  }
+  // Encoded field names are values, so the raw object's public-field check cannot see them.
+  keys.forEach(assertPublicField);
+  const placeholder = /\{([^{}]+)\}/g;
+  for (const template of Object.values(derived)) {
+    if (typeof template !== "string" ||
+        [...template.matchAll(placeholder)].some(([, key]) => !columnIndex.has(key))) {
+      invalidServiceTable();
+    }
+  }
+  return rows.map((row) => {
+    if (!Array.isArray(row) || row.length !== columns.length) invalidServiceTable();
+    return Object.fromEntries(keys.map((key) => {
+      if (Object.hasOwn(constants, key)) return [key, constants[key]];
+      if (Object.hasOwn(derived, key)) {
+        const value = derived[key].replace(placeholder, (_, column) => {
+          const cell = row[columnIndex.get(column)];
+          if (typeof cell !== "string") invalidServiceTable();
+          return cell;
+        });
+        return [key, value];
+      }
+      return [key, row[columnIndex.get(key)]];
+    }));
+  });
+}
+function normalizeCalendarView(view) {
+  if (!isRecord(view) || !Array.isArray(view.events)) return view;
+  const events = view.events.map((event) => {
+    if (!isRecord(event) || Object.hasOwn(event, "uid") || typeof event.id !== "string") return event;
+    return Object.fromEntries(Object.entries(event).flatMap(([key, value]) =>
+      key === "id" ? [[key, value], ["uid", calendarEventUid(event)]] : [[key, value]]
+    ));
+  });
+  return { ...view, events };
+}
+function normalizePublicComponentData(kind, data) {
+  if (!isRecord(data)) return data;
+  if (kind === "registry" && isRecord(data.catalog) && isRecord(data.catalog.services))
+    return { ...data, catalog: { ...data.catalog, services: expandServiceTable(data.catalog.services) } };
+  if ((kind === "calendar" || kind.startsWith("calendar-week-")) && isRecord(data.providers)) {
+    const providers = Object.fromEntries(Object.entries(data.providers).map(([provider, views]) => [
+      provider,
+      isRecord(views) ? Object.fromEntries(Object.entries(views).map(([lang, view]) => [lang, normalizeCalendarView(view)])) : views
+    ]));
+    return { ...data, providers };
+  }
+  return data;
+}
 function validateComponent(kind, value, manifest) {
+  if (!Object.hasOwn(schemas, kind)) // a kind this reader has no schema for, for example calendar-week-*
+    throw new Error("publication_incompatible_component");
   if (!isRecord(value) || value.schemaVersion !== 1 && value.schemaVersion !== 2 || value.schemaVersion !== manifest.components[kind]?.schemaVersion || value.kind !== kind || !isRecord(value.dependencies) || !Array.isArray(value.evidence) || !isRecord(value.data))
     throw new Error("publication_incompatible_component");
   assertPublicOnly(value);
@@ -2281,7 +2361,7 @@ function validateComponent(kind, value, manifest) {
     (key) => suppliedDependencies[key] !== manifest.components[key].hash
   ))
     throw new Error("publication_dependency_mismatch");
-  const d = value.data;
+  const d = normalizePublicComponentData(kind, value.data);
   const validation = schemas[kind].safeParse(d);
   if (!validation.success)
     throw Object.assign(new Error(`publication_invalid_data_${kind}`), {
@@ -2596,6 +2676,9 @@ export {
   ClientDataReader,
   decodePublicComponent,
   encodePublicComponent,
+  calendarEventUid,
+  normalizePublicComponentData,
+  validateComponent as validatePublicComponent,
   encodePublicJSON,
   publicContentHash,
   verifyClientDigest
