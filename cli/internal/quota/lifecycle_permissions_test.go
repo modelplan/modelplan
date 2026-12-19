@@ -282,6 +282,8 @@ func TestD506_LifecycleRoutePermissions(t *testing.T) {
 					observed = at
 				}
 				read(step.name, runAt.Add(time.Second), observed, step.fail)
+				lcRestart()
+				read(step.name+" after restart", runAt.Add(time.Second), observed, step.fail)
 			}
 			if c.extension != "" {
 				apply(consent.Grant{RequestID: "withdraw-extension", Deny: []string{c.extension}})
@@ -298,6 +300,8 @@ func TestD506_LifecycleRoutePermissions(t *testing.T) {
 				t.Error("dispatched after permission was withdrawn")
 			}
 			assertHidden("after withdrawal", at.Add(90*time.Minute), false)
+			lcRestart()
+			assertHidden("after withdrawal and restart", at.Add(90*time.Minute), false)
 			apply(consent.Grant{RequestID: "forget", Forget: []string{c.scope}})
 			lcRestart()
 			allow.RequestID = "reallow"
@@ -432,6 +436,8 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 		t.Fatalf("first read did not call each provider separately: %v", calls())
 	}
 	read(t, cbNow.Add(time.Second), cbNow, false)
+	lcRestart()
+	read(t, cbNow.Add(time.Second), cbNow, false)
 
 	failedAt := cbNow.Add(time.Minute)
 	testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", "timeout")
@@ -446,6 +452,8 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	}
 	t.Run("retains_last_reading", func(t *testing.T) {
 		read(t, failedAt, cbNow, true)
+		lcRestart()
+		read(t, failedAt, cbNow, true)
 	})
 
 	recoveredAt := cbNow.Add(60 * time.Minute)
@@ -455,6 +463,8 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	if !slices.Equal(calls(), wantCalls) {
 		t.Fatalf("failure and recovery did not call each provider separately: %v", calls())
 	}
+	read(t, recoveredAt.Add(time.Second), recoveredAt, false)
+	lcRestart()
 	read(t, recoveredAt.Add(time.Second), recoveredAt, false)
 
 	for i, failure := range []string{"missing-helper", "helper-error", "helper-error-after-output", "bad-answer", "bad-windows"} {
@@ -497,6 +507,8 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	if !slices.Equal(calls(), wantCalls) {
 		t.Fatal("helper launched after withdrawal")
 	}
+	assertNoReading(recoveredAt, false)
+	lcRestart()
 	assertNoReading(recoveredAt, false)
 	for _, provider := range providers {
 		if err := EraseScope(p, consent.HelperScope(provider, false), true); err != nil {
