@@ -41,7 +41,7 @@ test("a burst of failed runs shares one pending slot and dispatches at reset wit
   const slot = (display_title) => key({ event: { workflow_run: { display_title } } }, (value, prefix) => value.startsWith(prefix));
   assert.equal(slot("merge-gates batch"), slot(`merge-gates group ${SHA}`));
   assert.notEqual(slot("merge-gates batch"), slot("merge-gates recovery 2026-12-05T01:54:22.000Z"));
-  assert.match(workflow, /timeout-minutes: 75$/m);
+  assert.match(workflow, /timeout-minutes: 90$/m);
   let now = Date.parse("2026-12-05T01:37:07Z");
   const resetAt = "2026-12-05T01:54:22.000Z";
   const gh = fakeGh([{ message: noteMsg([{ group_sha: SHA }]) }]);
@@ -66,6 +66,54 @@ test("main: after reset, dispatches one queue recovery with optional PR work one
   ]);
   assert.match(gh.urls[0], /\/attempts\/2\/jobs/);
   assert.equal(done.length, 4);
+});
+
+test("main: combines the failed sweep and PR matrix annotations before dispatching", async () => {
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  const gh = fakeGh([{ message: noteMsg([{ recovery: SHA }]) }]);
+  const get = gh.get;
+  gh.get = (path) => {
+    if (path.includes("/jobs")) return { jobs: [{ id: 5, name: "gates (sweep)", conclusion: "failure" },
+      { id: 4, name: "gates (pr)", conclusion: "failure" }] };
+    if (path.includes("/check-runs/4/")) return [{ message: noteMsg([{ batch: true }]) }];
+    return get(path);
+  };
+  assert.deepEqual(await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS }), [{ recovery: SHA }, { batch: true }]);
+  assert.deepEqual(gh.posts.map(([, body]) => body), [
+    { ref: "main", inputs: { queue_recovery: SHA, queue_reset: resetAt, wake: "1", recover_pr: true } },
+  ]);
+});
+
+test("main: a PR batch waits for group-only recovery and survives its failure or timeout", async () => {
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  for (const conclusion of ["success", "failure", null]) {
+    const gh = fakeGh([{ message: noteMsg([{ batch: true }]) }]);
+    const get = gh.get;
+    let polls = 0;
+    gh.get = (path) => {
+      if (path.includes("/runs?")) return { workflow_runs: [{ id: 22, display_title: `merge-gates recovery ${resetAt}`, conclusion: null }] };
+      if (path === "/actions/runs/22") {
+        polls++;
+        assert.equal(gh.posts.length, 0);
+        return { conclusion };
+      }
+      return get(path);
+    };
+    await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS, wait: async () => {} });
+    assert.equal(polls, conclusion ? 1 : 30);
+    assert.deepEqual(gh.posts.map(([, body]) => body), [{ ref: "main", inputs: conclusion === "success"
+      ? { wake: "1" } : { queue_recovery: "start", queue_reset: resetAt, wake: "1", recover_pr: true } }]);
+  }
+});
+
+test("main: an active recovery that already carries the PR batch covers a duplicate wake", async () => {
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  const gh = fakeGh([{ message: noteMsg([{ batch: true }]) }]);
+  const get = gh.get;
+  gh.get = (path) => path.includes("/runs?")
+    ? { workflow_runs: [{ id: 22, display_title: `merge-gates recovery ${resetAt} with PR batch`, conclusion: null }] } : get(path);
+  await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS, wait: async () => assert.fail("the active wake already covers the PR batch") });
+  assert.deepEqual(gh.posts, []);
 });
 
 test("main: a recovery continuation dispatches the checkpoint from a matrix job annotation", async () => {
