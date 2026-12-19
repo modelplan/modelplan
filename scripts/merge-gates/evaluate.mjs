@@ -608,17 +608,53 @@ async function groupResultOnce(groupSha, reads) {
   return { steps, group: steps.map((s) => s.pr), queueMac, ...result, previousGate: gateStatus(queueStatuses) };
 }
 
-// Live queue refs retain the exact SHAs for catch-up even when the wake job is
-// replaced or the evaluator's last attempt was throttled before it could post.
+// Failed targeted runs retain their group SHA in Actions even when the App had
+// no budget to write a status. A failed title only affects retry order.
+async function failedGroupRuns() {
+  const since = new Date(Date.now() - 3_600_000 - SWEEP_TICK_MS).toISOString();
+  const { items } = await issuesGh.pages(`/actions/workflows/merge-gates.yml/runs?branch=main&status=failure&created=>=${since}`, "workflow_runs", 1000);
+  return items.map((r) => /^merge-gates group ([0-9a-f]{40})(?: \(wake \d\))?$/.exec(r.display_title)?.[1]).filter(Boolean);
+}
+
 async function sweepQueue() {
+  const file = !dryRun && env.GATE_QUEUE_RECOVERY_FILE;
+  let saved = {};
+  if (file) {
+    try { saved = JSON.parse(readFileSync(file, "utf8")) ?? {}; }
+    catch (e) { if (e.code !== "ENOENT") log({ warning: "queue recovery checkpoint could not be read" }); }
+  }
+  const save = (state) => {
+    if (!file) return;
+    writeFileSync(`${file}.tmp`, JSON.stringify(state));
+    renameSync(`${file}.tmp`, file);
+  };
   // A missing or rate-limited budget read defers the sweep (the next tick retries).
   const budget = await gh.rateLimit().catch(() => null);
-  if (!budget) return log({ sweep: "skipped", why: "request budget unreadable" });
-  if (budget.remaining < SWEEP_MIN_REMAINING) return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
-  const refs = await queueRefs();
-  const targets = sweepTargets(refs, 3, Math.floor(Date.now() / SWEEP_TICK_MS));
-  log({ sweep: "queue", heads: refs.length, targets });
+  if (!Number.isFinite(budget?.remaining) || (file && !Number.isFinite(budget.reset))) {
+    save({ ...saved, pending: true });
+    return log({ sweep: "skipped", why: "request budget unreadable" });
+  }
+  if (budget.remaining < SWEEP_MIN_REMAINING) {
+    save({ ...saved, pending: true });
+    return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
+  }
+  // Check the entire live queue after a reset, even if no sweep observed the exhausted budget.
+  const recovery = Boolean(file && (saved.pending || saved.reset !== budget.reset));
+  if (!recovery && env.GATE_RECOVERY_ONLY === "true") return;
+  save({ ...saved, pending: true });
+  const { items: refs, complete } = await gh.pages(`/git/matching-refs/heads/${QUEUE_BRANCH}`, undefined, 3000);
+  if (!complete || refs.some((ref) => !SHA.test(ref?.object?.sha ?? ""))) throw new Error("queue sweep: incomplete or invalid queue refs");
+  const live = sweepTargets(refs, recovery ? refs.length : 3, recovery ? 0 : Math.floor(Date.now() / SWEEP_TICK_MS));
+  const failed = recovery && live.length ? await failedGroupRuns().catch(() => {
+    log({ warning: "failed group runs unreadable; sweeping all live groups" });
+    return [];
+  }) : [];
+  const deferred = Array.isArray(saved.deferred) ? saved.deferred : [];
+  const targets = [...new Set([...failed, ...deferred, ...live])].filter((sha) => live.includes(sha));
+  log({ sweep: "queue", heads: refs.length, targets, recovery });
+  save({ ...saved, pending: true, deferred: targets });
   if (targets.length) await evaluateStack(targets);
+  save({ reset: budget.reset });
 }
 
 // Ordinary (event) evaluations keep EVENT_RESERVE requests of the shared hourly budget free for the sweep: below it they
