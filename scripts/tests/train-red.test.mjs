@@ -391,11 +391,33 @@ test("cancelled main train: skip when main advanced, even before its new train i
   await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
   assert.deepEqual(w.writes, []);
 
-  // A cancelled older train that got a runner must not enter the failed-jobs retry path either.
+  // A cancelled older train without a product failure must not enter the failed-jobs retry path either.
   w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
   w.jobs["41#1"].find((j) => j.conclusion === "failure").conclusion = "cancelled";
   await runRed({ gh: w.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: false });
   assert.deepEqual(w.writes, []);
+});
+
+test("cancelled older train with a product failure gets a retry and an incident", async () => {
+  const w = world({ main: R2, runs: [trainRun(41, R1, 1, "completed", "cancelled")] });
+  for (const attempt of [1, 2]) {
+    const jobs = attemptJobs(R1, attempt, { native: STEP });
+    const perf = jobs.find((j) => j.name === LEG_JOBS.find((l) => l.key === "perf").name);
+    perf.conclusion = "cancelled";
+    perf.steps.at(-1).conclusion = "cancelled";
+    w.jobs[`41#${attempt}`] = jobs;
+  }
+  const input = { gh: w.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: true, readRange: () => [] };
+  assert.equal(await runRed(input), null);
+  assert.deepEqual(w.writes, [["POST", "/actions/runs/41/rerun-failed-jobs", {}]]);
+
+  w.runs[0].run_attempt = 2;
+  assert.equal(await runRed(input), null, "mixed product and cancellation evidence cannot authorize a revert");
+  const state = parseState(Object.values(w.issues)[0].body);
+  assert.equal(state.red, R1);
+  assert.equal(state.attribution.kind, "ambiguous");
+  assert.deepEqual(state.failed.map((f) => [f.key, f.cls]), [["native", "product"], ["perf", "infrastructure"]]);
+  assert.equal(posts(w, /\/rerun(?:-failed-jobs)?$/).length, 1);
 });
 
 test("cancelled main train: require an unchanged push attempt and an idle train group", async () => {

@@ -325,9 +325,12 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, capacity
   for (const sha of commits) {
     if (sha === green) break;
     const run = runs.get(sha);
-    if (!run || (run.status === "completed" && run.conclusion === "cancelled")) continue;
-    records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
-      : { sha, train: { state: "pending", run: run.id, status: run.status } });
+    if (!run) continue;
+    const record = run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
+      : { sha, train: { state: "pending", run: run.id, status: run.status } };
+    // Cancellation alone belongs to live-tip recovery; keep any product failures already recorded.
+    if (run.status === "completed" && run.conclusion === "cancelled" && !record.train.failed.some((f) => f.cls === "product")) continue;
+    records.push(record);
   }
   const firstRed = records.findLast(isRed);
   if (firstRed?.train.attempt > 1) {
