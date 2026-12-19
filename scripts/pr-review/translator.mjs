@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: MIT
 import { connectorDecision } from "./app.mjs";
-import { fallbackBody, fallbackMarked, readThreads } from "../merge-gates/codex.mjs";
+import { codexQuota, fallbackBody, fallbackMarked, readThreads } from "../merge-gates/codex.mjs";
 import { isReviewerApp, isTrusted } from "../merge-gates/rules.mjs";
+
+// GitHub records a branch update before the automatic connector attempt. Use the
+// latest activity for this exact ref and head, never the commit's author date or
+// a timestamp taken when the sweep happens (the quota comment may already exist).
+async function automaticAttemptSince(gh, repo, pr) {
+  if (pr.head?.repo?.full_name !== repo || !pr.head.ref || !Number.isFinite(Date.parse(pr.created_at))) return undefined;
+  const ref = `refs/heads/${pr.head.ref}`;
+  const activity = await gh.get(`/activity?ref=${encodeURIComponent(ref)}&direction=desc&per_page=1`);
+  const latest = Array.isArray(activity) ? activity[0] : undefined;
+  if (latest?.ref !== ref || latest.after !== pr.head.sha || !Number.isFinite(Date.parse(latest.timestamp))) return undefined;
+  // A branch may have existed before this pull request opened.
+  return Date.parse(latest.timestamp) > Date.parse(pr.created_at) ? latest.timestamp : pr.created_at;
+}
 
 // The workflow serializes all translator deliveries, including the reconciliation sweep.
 export async function translate({ gh, fallback, repo, number }) {
@@ -22,6 +35,10 @@ export async function translate({ gh, fallback, repo, number }) {
     comments = issueComments;
     reviews = nativeReviews;
     request = connectorDecision({ head, comments, reviewComments, threads });
+    if (!request && fallback && !fallbackMarked(comments, head) && codexQuota(comments)) {
+      const automaticSince = await automaticAttemptSince(fallback, repo, pr);
+      request = connectorDecision({ head, comments, reviewComments, threads, automaticSince });
+    }
   } catch { return "wait"; }
   if (!request || fallbackMarked(comments, head)) return "wait";
   const current = await gh.get(`/pulls/${number}`);

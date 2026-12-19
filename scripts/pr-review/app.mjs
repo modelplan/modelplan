@@ -58,13 +58,13 @@ export function appReviewRequest(job, runUrl = "") {
 // Connector translation is independent of the legacy Sol lane markers during the pilot.
 // GitHub's own thread resolution is authoritative. Only a completed current-head summary
 // can produce a verdict, including when a blocking finding is present.
-export function connectorDecision({ head, comments, reviewComments, threads }) {
+export function connectorDecision({ head, comments, reviewComments, threads, automaticSince }) {
   if (!SHA.test(head) || !Array.isArray(comments) || !Array.isArray(threads) || !Array.isArray(reviewComments)) return null;
   const state = codexState(comments);
   if (state?.unreadable) return null;
   if (state?.sha !== head || state.status !== "completed") {
     const since = state?.sha === head && !state.unreadable ? state.at :
-      comments.filter((c) => isTrusted(c.user) && String(c.body).includes(requestMark(head))).map((c) => c.created_at).sort().at(-1);
+      (comments.filter((c) => isTrusted(c.user) && String(c.body).includes(requestMark(head))).map((c) => c.created_at).sort().at(-1) ?? automaticSince);
     if (since && codexQuota(comments, since) && comments.some((c) => isCodexBot(c.user) &&
       c.created_at >= since && !String(c.body).includes("codex-pull-request-review-summary") && /(?:usage limit|quota|credits|rate limit).{0,80}(?:reached|exhausted|exceeded|used up|depleted)|(?:reached|exceeded|out of).{0,80}(?:usage limit|quota|credits)/i.test(c.body))) {
       return { fallback: true };

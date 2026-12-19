@@ -1898,6 +1898,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } });
     if (req.method === "GET" && u === `/repos/${repo}/issues/${state.pr.number}/comments`) return send(state.comments);
     if (u === `/repos/${repo}/pulls`) return send([state.pr]);
+    if (u === `/repos/${repo}/activity`) return send(state.activity ?? []);
     if (u === `/repos/${repo}/actions/runs/42`) return send(syncEvidence);
     if (u === `/repos/${repo}/actions/runs/43`) return send({ id: 43, status: "in_progress", run_attempt: 1 });
     if (u === `/repos/${repo}/commits/${H}`) return send({ sha: H, author: syncBot, parents: [{ sha: OLD }] });
@@ -1966,6 +1967,21 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
       assert.equal(state.comments.filter((c) => C.fallbackMarked([c], H)).length, 1);
       const direct = await run({ ...pilot, PR_INPUT: "7", TRIGGER_SHA: H });
       assert.match(direct.log, /translator owns review and fallback/);
+      // Automatic review on a new head can report quota before any summary or
+      // request comment. GitHub's branch activity predates both sweep owners.
+      state.pr = pr({ created_at: "2026-12-04T00:00:00Z", head: { ...state.pr.head, sha: OLD } });
+      state.activity = [{ ref: "refs/heads/feature/x", before: H, after: OLD, timestamp: "2026-12-04T00:54:00Z" }];
+      state.comments = [{ user: C.CODEX_BOT, body: "Usage limit reached", created_at: "2026-12-04T00:55:00Z" }];
+      for (let sweep = 0; sweep < 3; sweep++) {
+        const legacy = await run(pilot);
+        assert.equal(legacy.code, 0, legacy.log);
+        const translated = await translator();
+        assert.equal(translated.code, 0, translated.log);
+      }
+      assert.equal(state.comments.filter((c) => C.fallbackMarked([c], OLD)).length, 1);
+      assert.ok(state.comments.every((c) => !String(c.body).includes(C.requestMark(OLD))));
+      assert.equal(state.dispatched.filter((d) => d.inputs.fallback_head === OLD).length, 1);
+      state.activity = [];
       state.pr = pr({ number: 8 });
       state.comments = quotaComments();
       for (let sweep = 0; sweep < 2; sweep++) {
@@ -1976,6 +1992,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
       }
       assert.deepEqual(state.dispatched.map((d) => d.inputs), [
         { pr: "7", fallback_head: H, fallback_reason: "quota" },
+        { pr: "7", fallback_head: OLD, fallback_reason: "quota" },
         { pr: "8", fallback_head: H, fallback_reason: "quota" },
       ]);
       state.pr = pr();

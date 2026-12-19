@@ -106,6 +106,32 @@ test("confirmed quota exhaustion dispatches exactly once at the bound head", asy
   assert.equal(await world([{ user: TRUSTED, created_at: at, body: requestBody(head) }, { ...quota, user: TRUSTED }]).run(), "wait");
 });
 
+test("automatic quota before a summary uses GitHub's new-head activity across sweeps without a request marker", async () => {
+  const quota = (created_at) => ({ user: CODEX_BOT, created_at, body: "You have reached your usage limit." });
+  const comments = [quota("2026-12-19T16:59:00Z")];
+  const w = world(comments);
+  w.pr.created_at = "2026-12-19T16:00:00Z";
+  w.pr.head.ref = "feature/new-head";
+  const ref = "refs/heads/feature/new-head";
+  let activity = [{ ref, before: old, after: head, timestamp: at }];
+  const get = w.gh.get;
+  w.gh.get = async (path) => {
+    if (path === `/activity?ref=${encodeURIComponent(ref)}&direction=desc&per_page=1`) return activity;
+    return get(path);
+  };
+  assert.equal(await w.run(), "wait", "a quota response from the previous head is stale");
+  comments.push(quota("2026-12-19T17:01:00Z"));
+  activity = [{ ref, after: old, timestamp: at }];
+  assert.equal(await w.run(), "wait", "an activity for another head cannot anchor the quota response");
+  activity = [{ ref, before: old, after: head, timestamp: at }];
+  assert.equal(await w.run(), "fallback");
+  for (let sweep = 0; sweep < 3; sweep++) assert.equal(await w.run(), "wait");
+  assert.equal(w.reviews.length, 0);
+  assert.equal(w.writes.filter((x) => x.path.includes("/dispatches")).length, 1);
+  assert.deepEqual(w.writes[1].body.inputs, { pr: "1", fallback_head: head, fallback_reason: "quota" });
+  assert.ok(comments.every((c) => !String(c.body).includes("codex-review-request:")));
+});
+
 test("translator pilot selection is opt-in independently of the existing App selection", () => {
   for (const value of [undefined, "", "off", "typo"]) assert.equal(appReviewSelected(value, 7), false);
   assert.equal(appReviewSelected("7", 7), true);
