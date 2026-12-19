@@ -164,6 +164,28 @@ test('shadow arms both CLEAN P2 and P3 when no higher PR waits and reports freez
   assert.deepEqual(frozen.map(row => [row.decision, row.reason]), [['none', 'freeze'], ['none', 'freeze']]);
 });
 
+test('shadow counts a P1 as waiting when its admission decision is arm', async () => {
+  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
+  const failedHead = 'c'.repeat(40);
+  const failedCommit = { ...pr.commits.nodes[0].commit, oid: failedHead, statusCheckRollup: {
+    contexts: { nodes: [{ ...gateContext, state: 'FAILURE' }], pageInfo: { hasNextPage: false } },
+  } };
+  const { rows } = await sweep({ nodes: [p2, p3, { ...pr, mergeStateStatus: 'BEHIND' }] });
+  assert.deepEqual(rows.map(row => row.decision), ['none', 'none', 'arm']);
+  assert.deepEqual(rows.slice(0, 2).map(row => row.reason), ['waits-for-higher-priority', 'waits-for-higher-priority']);
+  const { rows: clean } = await sweep({ nodes: [pr] });
+  assert.equal(clean[0].decision, 'arm');
+  for (const higher of [
+    { ...pr, headRefOid: failedHead, commits: { nodes: [{ commit: failedCommit }] } },
+    { ...pr, isDraft: true },
+    withLabel('hold'),
+  ]) {
+    const { rows: blocked } = await sweep({ nodes: [p2, p3, higher] });
+    assert.deepEqual(blocked.map(row => row.decision), ['arm', 'arm', 'none']);
+  }
+});
+
 test('main needs successful exact push runs for every applicable queue workflow', async () => {
   const path = '.github/workflows/repo-checks.yml';
   const runs = greenRuns.filter(run => run.path !== path);

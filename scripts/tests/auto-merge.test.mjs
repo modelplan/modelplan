@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { decide, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
+import { decide, higherPriorityWaiting, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
 import { ARM, DISARM, ENQUEUE, errorCode, run } from "../auto-merge/arm.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -63,6 +63,27 @@ test("CLEAN P1 and P0 and priority exceptions are armed as before", () => {
   for (const labels of [["priority:P0"], ["priority:P1"], ["priority:P3", "queue-unblock"], ["priority:P3", "pipeline"]]) {
     assert.equal(decide(pr({ labels }), ctx({ higherWaiting: true, releaseFreeze: true })).action, "arm");
     assert.equal(decide(pr({ labels: [...labels, "hold"] }), ctx()).action, "none");
+  }
+});
+
+test("P1 readiness follows the arm decision when deciding whether CLEAN P2 and P3 wait", () => {
+  const sw = parseSwitch("canary:7");
+  for (const [overrides, ready] of [
+    [{ mergeStateStatus: "BEHIND" }, true],
+    [{ mergeStateStatus: "CLEAN" }, true],
+    [{ contexts: [gate("FAILURE")] }, false],
+    [{ isDraft: true }, false],
+    [{ labels: ["priority:P1", "hold"] }, false],
+  ]) {
+    const higher = pr({ number: 8, ...overrides });
+    assert.equal(decide(higher, ctx()).action, ready ? "arm" : "none");
+    for (const rank of ["P2", "P3"]) {
+      const lower = pr({ labels: [`priority:${rank}`] });
+      const higherWaiting = higherPriorityWaiting([lower, higher], ctx({ sw }));
+      const decision = decide(lower, ctx({ sw, higherWaiting }));
+      if (ready) assert.deepEqual(decision, { action: "none", why: "waits-for-higher-priority" }, rank);
+      else assert.equal(decision.action, "arm", rank);
+    }
   }
 });
 
@@ -197,11 +218,13 @@ test("the active sweep holds low priorities for ready higher PRs until they reac
 
 test("canary and direct dispatch check higher priorities outside their mutation scope", async () => {
   const low = pr({ number: 7, labels: ["priority:P3"] });
-  const high = pr({ number: 8 });
+  const high = pr({ number: 8, mergeStateStatus: "BEHIND" });
   for (const [sw, more] of [["canary:7", {}], ["on", { PR: "7", FORCE: "true" }]]) {
     const gh = fakeGh([low, high]);
-    const r = await run(env(sw, more), { gh, out: quiet, now: NOW });
+    const lines = [];
+    const r = await run(env(sw, more), { gh, out: line => lines.push(line), now: NOW });
     assert.deepEqual(r.acted, []);
+    assert.ok(lines.includes("#7: none (waits-for-higher-priority)"));
     assert.ok(gh.calls.some(c => c[0] === "LIST"));
   }
 });

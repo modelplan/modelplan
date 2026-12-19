@@ -290,7 +290,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);
   const fixFirst = eligible.some(c => fix(c.pr));
-  const higherWaiting = candidates.some(c => priority(c.pr) <= 1 && c.initial.action === 'arm' && !c.pr.isInMergeQueue && c.pr.mergeStateStatus === 'CLEAN');
+  const higherWaiting = candidates.some(c => priority(c.pr) <= 1 && c.initial.action === 'arm' && !c.pr.isInMergeQueue);
   const at = new Date().toISOString();
   const records = [];
   for (const { pr, ctx } of candidates) {

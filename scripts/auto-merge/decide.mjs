@@ -108,7 +108,7 @@ export function releaseFrozen(raw) {
 // A ready higher-priority PR still waits until it actually enters the queue, even if already armed.
 export function higherPriorityWaiting(prs, ctx) {
   return prs.some(pr => {
-    if (priority(pr) > 1 || pr.isInMergeQueue || pr.mergeStateStatus !== "CLEAN") return false;
+    if (priority(pr) > 1 || pr.isInMergeQueue) return false;
     const candidate = decide({ ...pr, autoMergeRequest: null }, { ...ctx, sw: parseSwitch("on"), force: false });
     if (candidate.action === "arm") return true;
     // A truncated rollup may hide a required successful context. Do not admit a low priority on that uncertainty.
