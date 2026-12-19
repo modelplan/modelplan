@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
 import { decide, parseSwitch, requiredChecks } from './decide.mjs';
-import { LIST, ONE, errorCode } from './arm.mjs';
+import { ROLLUP_NODES, ROLLUP_PAGE_INFO, errorCode, listQuery } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
-import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
+import { ciState, QUEUE_WORKFLOWS, queuePrOf, SUCCESS, TRUSTED } from '../merge-gates/rules.mjs';
+import { HOSTED_MAC_LEGS, legSkip } from '../merge-gates/hosted.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { parseWorkflowYaml } from '../workflow-policy.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const SHA = /^[0-9a-f]{40}$/;
+const LIST = listQuery(true);
+const ROLLUP_PAGE = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
+  repository(owner: $owner, name: $name) { object(oid: $head) { ... on Commit {
+    statusCheckRollup { contexts(first: 100, after: $after) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } }
+  } } } }`;
+const OBSERVE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+  pullRequest(number: $number) { headRefOid state isInMergeQueue autoMergeRequest { enabledAt } } } }`;
 const SHADOW_WORKFLOW = '.github/workflows/lander-shadow.yml';
+const TRAIN_WORKFLOW = '.github/workflows/train.yml';
 const PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 const fix = pr => labels(pr).includes('queue-unblock');
@@ -58,7 +68,7 @@ export function admission(pr, ctx) {
 }
 
 export function shadowRecord(pr, decision, observed, at = new Date().toISOString()) {
-  return { version: 1, pr: pr.number, head: pr.headRefOid, at, decision: decision.action, reason: safe(decision.why),
+  return { version: 1, pr: pr.number, head: pr.headRefOid, at, isDraft: pr.isDraft, decision: decision.action, reason: safe(decision.why),
     ...(decision.failure ? { failure: decision.failure } : {}), observed };
 }
 
@@ -71,9 +81,41 @@ export function report(records) {
     // Keep the first observation of each head, independent of file order.
     if (!heads.has(key) || row.at < heads.get(key).at) heads.set(key, row);
   }
-  const sample = [...heads.values()].sort((a, b) => a.at.localeCompare(b.at) || a.pr - b.pr).slice(0, 50);
-  const mismatches = sample.filter(r => (r.decision === 'arm') !== (r.observed === 'admitted'));
-  return { heads: sample.length, target: 50, complete: sample.length === 50, differences: mismatches.length, matches: sample.length - mismatches.length, mismatches, sample };
+  const sample = [...heads.values()].sort((a, b) => a.at.localeCompare(b.at) || a.pr - b.pr);
+  const mismatchDirections = { 'shadow-allows/current-blocks': 0, 'shadow-blocks/current-allows': 0 };
+  const mismatches = [];
+  let admissions = 0, drafts = 0, unknownDraftState = 0;
+  for (const row of sample) {
+    if (row.observed === 'admitted') admissions++;
+    // Older records identify drafts only when the readiness decision named the reason.
+    if (row.isDraft === true || (row.isDraft == null && ['draft', 'armed but draft'].includes(row.reason))) drafts++;
+    else if (typeof row.isDraft !== 'boolean') unknownDraftState++;
+    if ((row.decision === 'arm') === (row.observed === 'admitted')) continue;
+    const direction = row.decision === 'arm' ? 'shadow-allows/current-blocks' : 'shadow-blocks/current-allows';
+    mismatchDirections[direction]++;
+    mismatches.push({ ...row, direction });
+  }
+  return {
+    heads: sample.length, target: 50, complete: sample.length >= 50,
+    admissions, drafts, unknownDraftState,
+    differences: mismatches.length, matches: sample.length - mismatches.length, mismatchDirections, mismatches, sample,
+  };
+}
+
+async function completeRollup(gh, vars, head, first) {
+  const nodes = [];
+  const seen = new Set();
+  for (let page = first; ;) {
+    if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== 'boolean') throw new Error('incomplete status rollup');
+    nodes.push(...page.nodes);
+    if (!page.pageInfo.hasNextPage) return { nodes };
+    const after = page.pageInfo.endCursor;
+    if (typeof after !== 'string' || !after || seen.has(after)) throw new Error('incomplete status rollup');
+    seen.add(after);
+    await delay(1000);
+    const data = await gh.graphql(ROLLUP_PAGE, { ...vars, head, after });
+    page = data.repository?.object?.statusCheckRollup?.contexts;
+  }
 }
 
 async function all(gh, path, key) {
@@ -110,16 +152,37 @@ function readWorkflowAt(sha, path) {
   return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
+function trainCoversPush(path, sha, readWorkflow) {
+  const legs = HOSTED_MAC_LEGS.filter(leg => leg.workflow === path && !leg.keepsPush);
+  if (!legs.length) return false;
+  try {
+    const jobs = parseWorkflowYaml(readWorkflow(sha, path)).doc?.jobs ?? {};
+    return legs.every(leg => Object.hasOwn(jobs, leg.key)) && Object.entries(jobs).every(([key, job]) => {
+      const condition = String(job?.if ?? '').replace(/^\s*\$\{\{\s*|\s*}}\s*$/g, '');
+      // Queue-only bookkeeping has no push job to cover.
+      if (key === 'queue-scope') return condition === "github.event_name == 'merge_group'";
+      if (key === 'mac-tail') return condition === "!cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train'";
+      return legs.some(leg => leg.key === key && condition.endsWith(` && ${legSkip(leg)}`));
+    });
+  } catch {
+    return false;
+  }
+}
+
 async function mainPushRed(gh, repo, sha, readWorkflow) {
   const runs = (await all(gh, `/actions/runs?head_sha=${sha}&branch=main&event=push`, 'workflow_runs'))
     .filter(run => run.head_sha === sha && run.head_branch === 'main' && run.event === 'push' && run.head_repository?.full_name === repo)
     .sort((a, b) => a.id - b.id);
   const latest = new Map(runs.map(run => [run.path, run]));
+  const train = latest.get(TRAIN_WORKFLOW);
   const missing = [];
   for (const path of QUEUE_WORKFLOWS) {
     const run = latest.get(path);
     if (!run) missing.push(path);
-    else if (run.status !== 'completed' || run.conclusion !== 'success') return true;
+    else if (run.status !== 'completed' || run.conclusion !== 'success') {
+      if (!(train && train.conclusion !== 'skipped' && run.conclusion === 'skipped' &&
+        trainCoversPush(path, sha, readWorkflow) && ciState([run], [], { required: [path] }).state === SUCCESS)) return true;
+    }
   }
   if (!missing.length) return false;
 
@@ -182,10 +245,11 @@ export async function queueEvidence(gh, pr, repo) {
 export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), out = console.log, readWorkflow = readWorkflowAt } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = repo.split('/');
+  const vars = { owner, name };
   const required = requiredChecks(await gh.get('/rules/branches/main'));
   const prs = [];
   for (let after = null; ;) {
-    const page = (await gh.graphql(LIST, { owner, name, after })).repository.pullRequests;
+    const page = (await gh.graphql(LIST, { ...vars, after })).repository.pullRequests;
     prs.push(...page.nodes);
     if (!page.pageInfo.hasNextPage) break;
     after = page.pageInfo.endCursor;
@@ -196,12 +260,24 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
   const mainRed = !SHA.test(mainSha) || await mainPushRed(gh, repo, mainSha, readWorkflow);
   const freeze = String(env.RELEASE_FREEZE ?? '');
   const releaseFreeze = !['', 'off', 'false'].includes(freeze);
+  const headEvidence = new Map();
   const candidates = [];
   for (const pr of prs) {
-    if (!SHA.test(pr.headRefOid)) continue;
-    const statuses = await all(gh, `/commits/${pr.headRefOid}/statuses`);
-    const evidence = await queueEvidence(gh, pr, repo);
-    const ctx = { repo, required, statuses, failures: evidence.failures, mainRed, releaseFreeze, higherPriority: false, fixFirst: false };
+    const head = pr.headRefOid;
+    if (!SHA.test(head)) continue;
+    const commit = pr.commits?.nodes?.[0]?.commit;
+    const rollup = !pr.isDraft && commit?.oid === head ? commit.statusCheckRollup?.contexts : null;
+    let candidate = pr;
+    if (rollup) {
+      if (!headEvidence.has(head)) headEvidence.set(head, {
+        contexts: await completeRollup(gh, vars, head, rollup),
+        statuses: await all(gh, `/commits/${head}/statuses`),
+      });
+      const statusCheckRollup = { contexts: headEvidence.get(head).contexts };
+      candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
+    }
+    const evidence = await queueEvidence(gh, candidate, repo);
+    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, mainRed, releaseFreeze, higherPriority: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);
@@ -211,7 +287,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
   for (const { pr, ctx } of candidates) {
     const higherPriority = eligible.some(c => priority(c.pr) < priority(pr));
     const d = admission(pr, { ...ctx, higherPriority, fixFirst });
-    const fresh = (await gh.graphql(ONE, { owner, name, number: pr.number })).repository.pullRequest;
+    const fresh = (await gh.graphql(OBSERVE, { ...vars, number: pr.number })).repository.pullRequest;
     // A moved head cannot be compared to the preceding decision. A later sweep will evaluate it.
     if (!fresh || fresh.headRefOid !== pr.headRefOid || fresh.state !== 'OPEN') continue;
     const row = shadowRecord(pr, d, fresh.isInMergeQueue || fresh.autoMergeRequest ? 'admitted' : 'waiting', at);
