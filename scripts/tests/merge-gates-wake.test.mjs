@@ -7,7 +7,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RateLimitError, parseWakeNote, wakeNote } from "../merge-gates/budget.mjs";
+import { RateLimitError, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, parseWakeNote, wakeNote } from "../merge-gates/budget.mjs";
 import { WAKE_SLACK_MS, admitSource, main } from "../merge-gates-wake.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
@@ -27,45 +27,129 @@ const WR = { id: 9, path: ".github/workflows/merge-gates.yml", head_branch: "mai
 const fakeGh = (annotations, limits = 0) => { const posts = []; const urls = []; let left = limits; return { posts, urls, async get(p) {
   urls.push(p);
   if (left > 0) { left--; throw new RateLimitError("limit", "2026-12-05T02:00:00.000Z"); }
-  if (p.includes("/jobs")) return { jobs: [{ id: 4, name: "gates", conclusion: "success" }, { id: 6, name: "other", conclusion: "failure" }, { id: 5, name: "gates", conclusion: "failure" }] };
+  if (p.includes("/jobs")) return { jobs: [{ id: 4, name: "gates (pr)", conclusion: "success" }, { id: 6, name: "other", conclusion: "failure" }, { id: 5, name: "gates (event)", conclusion: "failure" }] };
   return p.includes("/check-runs/5/") ? annotations : [{ message: "[wake-after=unknown wake=pr:99 hop=0]" }]; }, async post(p, body) { posts.push([p, body]); return null; } }; };
 const env = { GITHUB_REPOSITORY: "modelplan/modelplan", RUN_ID: "9", GH_TOKEN: "x" };
 const noteMsg = (targets, hop = 0) => "merge-gates: GitHub API rate limit exceeded. [" + wakeNote("2026-12-05T01:54:22.000Z", targets, hop) + "]";
 
-test("a burst of 20 failed runs shares one pending slot and defers without sleeping", async () => {
+test("a burst of failed runs shares one pending slot and dispatches at reset without cron", async () => {
   const workflow = readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8");
   // Actions retains at most one pending run per group, replacing it on arrival.
-  assert.match(workflow, /^concurrency:\n  group: merge-gates-wake\n  cancel-in-progress: false$/m);
-  assert.doesNotMatch(workflow, /\bsleep\b/);
-  assert.match(workflow, /timeout-minutes: 5$/m);
-  const script = readFileSync(new URL("../merge-gates-wake.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(script, /\b(?:sleep|setTimeout)\b/);
-
-  const dir = mkdtempSync(join(tmpdir(), "wake-summary-"));
-  try {
-    const summary = join(dir, "summary");
-    for (let id = 1; id <= 20; id++) {
-      const gh = fakeGh([{ message: noteMsg([{ group_sha: SHA }]) }]);
-      assert.deepEqual(await main({ ...env, RUN_ID: String(id), GITHUB_STEP_SUMMARY: summary }, {
-        gh, event: { ...WR, id }, now: () => Date.parse("2026-12-05T01:37:07Z"),
-      }), []);
-      assert.equal(gh.posts.length, 0);
-    }
-    assert.equal(readFileSync(summary, "utf8").match(/API budget reset: 2026-12-05T01:54:22.000Z/g)?.length, 20);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const group = /^    concurrency:\n      group: \$\{\{ (.+) \}\}\n      cancel-in-progress: false$/m.exec(workflow)?.[1];
+  assert.ok(group);
+  const key = new Function("github", "startsWith", "format", `return (${group});`);
+  const slot = (display_title, conclusion = "failure", id = 9) => key({ event: { workflow_run: { display_title, conclusion, id } } },
+    (value, prefix) => value.startsWith(prefix), (pattern, value) => pattern.replace("{0}", value));
+  assert.equal(slot("merge-gates batch"), slot(`merge-gates group ${SHA}`));
+  const recovery = "merge-gates recovery 2026-12-05T01:54:22.000Z with PR batch";
+  assert.notEqual(slot("merge-gates batch"), slot(recovery));
+  assert.notEqual(slot(recovery, "success"), slot(recovery));
+  assert.notEqual(slot(recovery, "success"), slot(recovery, "success", 10));
+  assert.match(workflow, /timeout-minutes: 90$/m);
+  let now = Date.parse("2026-12-05T01:37:07Z");
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  const gh = fakeGh([{ message: noteMsg([{ group_sha: SHA }]) }]);
+  const get = gh.get;
+  gh.get = (path) => path.includes("/runs?") && gh.posts.length ? { workflow_runs: [{ display_title: `merge-gates recovery ${resetAt}` }] } : get(path);
+  const io = { gh, now: () => now, wait: async (delay) => {
+    assert.equal(gh.posts.length, 0);
+    assert.equal(delay, Date.parse(resetAt) + WAKE_SLACK_MS - now);
+    now += delay;
+  } };
+  assert.deepEqual(await main(env, { ...io, event: WR }), [{ group_sha: SHA }]);
+  assert.equal(now, Date.parse(resetAt) + WAKE_SLACK_MS);
+  for (let id = 10; id < 30; id++) assert.deepEqual(await main({ ...env, RUN_ID: String(id) }, { ...io, event: { ...WR, id } }), []);
+  assert.equal(gh.posts.length, 1);
 });
 
-test("main: after the reset, dispatches each annotation target one hop deeper", async () => {
+test("main: after reset, dispatches one queue recovery with optional PR work one hop deeper", async () => {
   const gh = fakeGh([{ message: "unrelated" }, { message: noteMsg([{ group_sha: SHA }, { pr: "1446" }, { sha: SHA }, { queue_head: SHA }], 1) }]);
   const done = await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T01:54:22Z") + WAKE_SLACK_MS });
   assert.deepEqual(gh.posts.map(([, body]) => body), [
-    { ref: "main", inputs: { group_sha: SHA, wake: "2" } }, { ref: "main", inputs: { pr: "1446", wake: "2" } }, { ref: "main", inputs: { sha: SHA, wake: "2" } },
-    { ref: "main", inputs: { queue_head: SHA, wake: "2" } },
+    { ref: "main", inputs: { queue_recovery: "start", queue_reset: "2026-12-05T01:54:22.000Z", group_sha: SHA, wake: "2", recover_pr: true } },
   ]);
   assert.match(gh.urls[0], /\/attempts\/2\/jobs/);
   assert.equal(done.length, 4);
+});
+
+test("main: combines the failed sweep and PR matrix annotations before dispatching", async () => {
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  const gh = fakeGh([{ message: noteMsg([{ recovery: SHA }]) }]);
+  const get = gh.get;
+  gh.get = (path) => {
+    if (path.includes("/jobs")) return { jobs: [{ id: 5, name: "gates (sweep)", conclusion: "failure" },
+      { id: 4, name: "gates (pr)", conclusion: "failure" }] };
+    if (path.includes("/check-runs/4/")) return [{ message: noteMsg([{ batch: true }]) }];
+    return get(path);
+  };
+  assert.deepEqual(await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS }), [{ recovery: SHA }, { batch: true }]);
+  assert.deepEqual(gh.posts.map(([, body]) => body), [
+    { ref: "main", inputs: { queue_recovery: SHA, queue_reset: resetAt, wake: "1", recover_pr: true } },
+  ]);
+});
+
+test("main: a PR batch waits for group-only recovery and survives its failure or timeout", async () => {
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  for (const conclusion of ["success", "failure", null]) {
+    const gh = fakeGh([{ message: noteMsg([{ batch: true }]) }]);
+    const get = gh.get;
+    let polls = 0;
+    gh.get = (path) => {
+      if (path.includes("/runs?")) return { workflow_runs: [{ id: 22, display_title: `merge-gates recovery ${resetAt}`, conclusion: null }] };
+      if (path === "/actions/runs/22") {
+        polls++;
+        assert.equal(gh.posts.length, 0);
+        return { conclusion };
+      }
+      return get(path);
+    };
+    await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS, wait: async () => {} });
+    assert.equal(polls, conclusion ? 1 : 30);
+    assert.deepEqual(gh.posts.map(([, body]) => body), [{ ref: "main", inputs: conclusion === "success"
+      ? { wake: "1" } : { queue_recovery: "start", queue_reset: resetAt, wake: "1", recover_pr: true } }]);
+  }
+});
+
+test("main: an active recovery that already carries the PR batch covers a duplicate wake", async () => {
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  const gh = fakeGh([{ message: noteMsg([{ batch: true }]) }]);
+  const get = gh.get;
+  gh.get = (path) => path.includes("/runs?")
+    ? { workflow_runs: [{ id: 22, display_title: `merge-gates recovery ${resetAt} with PR batch`, conclusion: null }] } : get(path);
+  await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS, wait: async () => assert.fail("the active wake already covers the PR batch") });
+  assert.deepEqual(gh.posts, []);
+});
+
+test("main: a recovery continuation dispatches the checkpoint from a matrix job annotation", async () => {
+  const recovery = `${SHA}.${"b".repeat(40)}`;
+  const resetAt = "2026-12-05T01:54:22.000Z";
+  const gh = fakeGh([{ message: `${QUEUE_WAKE_NOTICE} [${wakeNote(resetAt, [{ recovery }, { batch: true }], 1)}]` }]);
+  const get = gh.get;
+  gh.get = (path) => path.includes("/jobs") ? { jobs: [{ id: 5, name: "gates (sweep)", conclusion: "failure" }] } : get(path);
+  await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS });
+  assert.deepEqual(gh.posts.map(([, body]) => body), [{ ref: "main", inputs: { queue_recovery: recovery, queue_reset: resetAt, recover_pr: true, wake: "2" } }]);
+  assert.ok(!gh.urls.some((url) => url.includes("/runs?")));
+});
+
+test("main: a successful recovery sweep dispatches a PR-only wake at the same hop", async () => {
+  const event = { ...WR, event: "workflow_dispatch", conclusion: "success",
+    display_title: "merge-gates recovery 2026-12-05T01:54:22.000Z with PR batch" };
+  const handoff = { message: `${PR_HANDOFF_NOTICE} [${wakeNote(undefined, [{ batch: true }], 3)}]` };
+  for (const [name, conclusion, annotations, expected] of [
+    ["gates (sweep)", "success", [handoff], [{ batch: true }]],
+    ["gates (sweep)", "success", [], []],
+    ["gates (sweep)", "failure", [handoff], []],
+    ["gates (pr)", "success", [handoff], []],
+  ]) {
+    const gh = fakeGh(annotations);
+    const get = gh.get;
+    gh.get = (path) => path.includes("/jobs") ? { jobs: [{ id: 5, name, conclusion }] } : get(path);
+    assert.deepEqual(await main(env, { gh, event }), expected);
+    assert.deepEqual(gh.posts, expected.length
+      ? [["/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { wake: "3" } }]] : []);
+  }
+  assert.equal(admitSource({ ...event, event: "schedule" }, env.GITHUB_REPOSITORY), false);
+  assert.equal(admitSource({ ...event, display_title: event.display_title.replace(" with PR batch", "") }, env.GITHUB_REPOSITORY), false);
 });
 
 test("main: a rate-limited jobs read exits after the first request", async () => {
@@ -175,7 +259,7 @@ test("1946: a rate-limited manual repo-check completion still refreshes the grou
     const gh = fakeGh([{ message: noteMsg([{ queue_head: head }]) }]);
     assert.deepEqual(await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T02:00:00Z") }), [{ queue_head: head }]);
     const [[, dispatch]] = gh.posts;
-    assert.deepEqual(dispatch, { ref: "main", inputs: { queue_head: head, wake: "1" } });
+    assert.deepEqual(dispatch, { ref: "main", inputs: { queue_recovery: "start", queue_reset: "2026-12-05T01:54:22.000Z", wake: "1" } });
 
     const requests = [];
     const wake = await replay("workflow_dispatch", dispatch, (req, res) => {
@@ -185,7 +269,7 @@ test("1946: a rate-limited manual repo-check completion still refreshes the grou
       const body = path === "/rate_limit" ? { resources: { core: { remaining: 5000 } } }
         : path.startsWith("/git/matching-refs/") ? [{ object: { sha: group } }]
         : path === `/commits/${group}` ? { commit: { verification: { verified: true } } }
-        : path === `/commits/${head}/pulls` ? [] : null;
+        : path === `/commits/${head}/pulls` ? [] : path === "/actions/workflows/merge-gates.yml/runs" ? { workflow_runs: [] } : null;
       res.end(JSON.stringify(body));
     }, dir);
     assert.equal(wake.status, 0, wake.out);
@@ -261,7 +345,7 @@ test("evaluate.mjs: an empty PR list still wakes the full batch", async () => {
   assert.deepEqual(parseWakeNote(r.out)?.targets, [{ batch: true }], r.out);
 });
 
-test("workflow: main only, failed merge-gates runs only, hosted runner, minimal permissions, no PR code", () => {
+test("workflow: main-only gate failures and successful recovery handoffs use a hosted runner with minimal permissions", () => {
   const p = ".github/workflows/merge-gates-wake.yml";
   const text = readFileSync(new URL(p, root), "utf8");
   assert.ok(isWorkflowFile(p));
@@ -269,6 +353,8 @@ test("workflow: main only, failed merge-gates runs only, hosted runner, minimal 
   assert.match(text, /head_branch == 'main'/);
   assert.match(text, /workflows: \[merge-gates\]/);
   assert.match(text, /github\.event\.workflow_run\.conclusion == 'failure'/);
+  assert.match(text, /conclusion == 'success' && github\.event\.workflow_run\.event == 'workflow_dispatch'/);
+  assert.match(text, /endsWith\(github\.event\.workflow_run\.display_title, ' with PR batch'\)/);
   assert.match(text, /github\.ref == 'refs\/heads\/main'/);
   assert.match(text, /runs-on: ubuntu-24\.04/);
   assert.match(text, /ref: main/);

@@ -14,7 +14,7 @@ import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SH
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { expireWake } from "../rerun-once.mjs";
-import { parseWakeNote } from "../merge-gates/budget.mjs";
+import { parseWakeNote, PR_HANDOFF_NOTICE } from "../merge-gates/budget.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -930,7 +930,7 @@ function replayQueueJobs(path, extraSteps = []) {
     steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
 }
 
-async function gateReplay(check, { decisionTestRollout = false } = {}) {
+async function gateReplay(check, { decisionTestRollout = false, extraGroup = false } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -981,6 +981,11 @@ async function gateReplay(check, { decisionTestRollout = false } = {}) {
       .map(([n, sha, parent]) => ({ ref: "refs/heads/" + branch(n, parent), object: { sha } }));
     const pulls = [first, second, other].map((sha, i) => pr({ number: 7 + i,
       base: { ...pr().base, sha: base }, head: { ...pr().head, sha, ref: `feature/${7 + i}` } }));
+    if (extraGroup) {
+      const sha = commit("PR 10", base);
+      refs.push({ ref: "refs/heads/" + branch(10, base), object: { sha: commit("group 10", base, sha) } });
+      pulls.push(pr({ number: 10, base: { ...pr().base, sha: base }, head: { ...pr().head, sha, ref: "feature/10" } }));
+    }
     const queueRuns = new Map(refs.map(({ ref, object: { sha } }, i) => [
       sha, R.QUEUE_WORKFLOWS.map((path, j) => qrun(path, "success", 100 * (i + 1) + j, "completed", { head_sha: sha, head_branch: ref.slice(11) })),
     ]));
@@ -1322,10 +1327,12 @@ test("2323: scheduled recovery re-evaluates the exact green group after the budg
     const { main: wake } = await import("../merge-gates-wake.mjs");
     const run = { id: 9, path: ".github/workflows/merge-gates.yml", head_branch: "main", conclusion: "failure",
       run_attempt: 1, head_repository: { full_name: R.REPO } };
+    let waited = false;
     await wake({ RUN_ID: "9", GITHUB_REPOSITORY: R.REPO }, { event: run, now: () => note.after - 1,
+      wait: async () => { waited = true; },
       gh: { get: async (path) => path.includes("/jobs?") ? { jobs: [{ id: 10, name: "gates", conclusion: "failure" }] }
         : [{ message: limited.out.split("\n").find((line) => line.startsWith("::error")).split("::").at(-1) }],
-      post: async () => assert.fail("the wake must defer before the reset") } });
+      post: async () => assert.equal(waited, true, "the wake must wait for the reset") } });
     await replay(undefined, "schedule");
     assert.equal(posts.has(group), false, "the sweep respects the budget floor");
 
@@ -1340,6 +1347,104 @@ test("2323: scheduled recovery re-evaluates the exact green group after the budg
     assert.equal(posts.has(group), false, "the PR catch-up never publishes queue statuses");
     assert.ok(posts.size > 0);
   });
+});
+
+test("2331 item 5: the next sweep prioritizes a deferred group beyond the batch and preserves recovery on an unreadable queue", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, refs }) => {
+    const live = refs.map((ref) => ref.object.sha);
+    const deferred = live.at(-1);
+    const env = { GATE_SCHEDULE_MODE: "sweep", GATE_ISSUES_TOKEN: "workflow-token" };
+    let reset = Math.floor(Date.now() / 1000), remaining = 0, unreadable = true;
+    statuses.set(deferred, { state: R.PENDING, context: R.CONTEXT });
+    intercept((path, query, req) => {
+      if (path === "/rate_limit") return { resources: { core: { remaining, reset } } };
+      if (path.startsWith("/git/matching-refs/") && unreadable) return "rate limit";
+      if (path === "/actions/workflows/merge-gates.yml/runs") {
+        assert.equal(req.headers.authorization, "Bearer workflow-token");
+        assert.equal(query.get("status"), "failure");
+        return { workflow_runs: [{ display_title: `merge-gates group ${"f".repeat(40)}` },
+          { display_title: `merge-gates group ${deferred} (wake 1)` }] };
+      }
+      if (path === `/commits/${deferred}/status`) return { statuses: [statuses.get(deferred)] };
+    });
+    const limited = await replay(undefined, "workflow_dispatch", { group_sha: deferred });
+    assert.equal(limited.code, 1, limited.out);
+    assert.deepEqual(parseWakeNote(limited.out).targets, [{ group_sha: deferred }]);
+    assert.equal(statuses.get(deferred).state, R.PENDING);
+
+    remaining = 5000;
+    reset += 3600;
+    const unread = await replay(undefined, "workflow_dispatch", { queue_recovery: "start", group_sha: deferred, wake: "1" }, undefined, env);
+    assert.equal(unread.code, 1, unread.out);
+    assert.doesNotMatch(unread.out, /"heads":0/);
+    assert.equal(posts.size, 0);
+    assert.deepEqual(parseWakeNote(unread.out).targets, [{ recovery: "start" }]);
+
+    unreadable = false;
+    const recovered = await replay(undefined, "workflow_dispatch", { queue_recovery: "start", group_sha: deferred, wake: "2" }, undefined, env);
+    assert.equal(recovered.code, 0, recovered.out);
+    assert.deepEqual([...posts.keys()], [deferred, ...live.slice(0, -1)]);
+    assert.equal(posts.get(deferred), R.SUCCESS, recovered.out);
+  }, { extraGroup: true });
+});
+
+test("interrupted sweeps resume without cache and hand off PR work without publishing PR statuses", async () => {
+  await gateReplay(async ({ replay, posts, intercept, refs, first: prHead }) => {
+    const [first, blocked, ...unvisited] = refs.map((ref) => ref.object.sha);
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const env = { GATE_SCHEDULE_MODE: "sweep" };
+    let failure = "rate limit";
+    intercept((path, query) => {
+      if (path === "/rate_limit") return { resources: { core: { remaining: 5000, reset } } };
+      if (path === "/actions/workflows/merge-gates.yml/runs") return { workflow_runs: [first, blocked]
+        .map((sha) => ({ display_title: `merge-gates group ${sha}` })) };
+      if (path === "/actions/runs" && query.get("head_sha") === blocked && failure) {
+        return failure === "rate limit" ? failure : null;
+      }
+    });
+    // Each retry receives only the wake inputs; no evaluation cache is used.
+    const sweep = (order = "start") => replay(undefined, "workflow_dispatch",
+      { queue_recovery: order, recover_pr: true, wake: "1" }, true, env);
+    const limited = await sweep();
+    assert.equal(limited.code, 1, limited.out);
+    assert.deepEqual([...posts.keys()], [first]);
+    assert.ok(!limited.out.includes(PR_HANDOFF_NOTICE));
+    const [next, batch] = parseWakeNote(limited.out).targets;
+    assert.equal(next.recovery, [...unvisited, first, blocked].join("."));
+    assert.deepEqual(batch, { batch: true });
+
+    failure = "unreadable";
+    const retry = await sweep(next.recovery);
+    assert.equal(retry.code, 1, retry.out);
+    assert.deepEqual([...posts.keys()], [...unvisited, first]);
+    assert.match(retry.out, /queue recovery interrupted/);
+    assert.ok(!retry.out.includes(PR_HANDOFF_NOTICE));
+
+    failure = null;
+    const recovered = await sweep(parseWakeNote(retry.out).targets[0].recovery);
+    assert.equal(recovered.code, 0, recovered.out);
+    assert.equal(posts.get(blocked), R.SUCCESS, recovered.out);
+    assert.ok([...posts.keys()].every((sha) => refs.some((ref) => ref.object.sha === sha)), recovered.out);
+    const handoff = recovered.out.split("\n").find((line) => line.includes(PR_HANDOFF_NOTICE));
+    assert.deepEqual(parseWakeNote(handoff), { after: null, targets: [{ batch: true }], hop: 1 });
+
+    const batchRun = await replay(undefined, "workflow_dispatch", { wake: "1" });
+    assert.equal(batchRun.code, 0, batchRun.out);
+    assert.ok(posts.has(prHead), batchRun.out);
+  }, { extraGroup: true });
+});
+
+test("2331 item 5: consecutive scheduled sweeps without cache stay within the ordinary sweep cap", async () => {
+  await gateReplay(async ({ replay, posts, intercept }) => {
+    intercept((path) => {
+      if (path === "/rate_limit") return { resources: { core: { remaining: 5000, reset: 1 } } };
+    });
+    for (let tick = 0; tick < 2; tick++) {
+      const result = await replay(undefined, "schedule", undefined, true, { GATE_SCHEDULE_MODE: "sweep" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.size, 3, result.out);
+    }
+  }, { extraGroup: true });
 });
 
 test("gate batch never publishes PR evidence for a head that moved", async () => {
@@ -2436,6 +2541,9 @@ test("merge-gates: PR events and scheduled catch-up share a non-cancelling slot;
   assert.equal(key({ ...github, event_name: "schedule" }, {}, format, { mode: "pr" }), "refs/heads/main");
   assert.equal(key({ ...github, event_name: "schedule" }, {}, format, { mode: "sweep" }), "scheduled-catch-up");
   assert.match(gates, /mode: .*fromJSON\('\["sweep","pr"\]'\)/);
+  assert.equal(key(github, { queue_recovery: "start", group_sha: H }, format, { mode: "sweep" }), "queue-recovery");
+  assert.match(gates, /inputs\.queue_recovery && fromJSON\('\["sweep"\]'\)/);
+  assert.doesNotMatch(gates, /merge-gates-queue-recovery|GATE_QUEUE_RECOVERY_FILE/);
   assert.equal(key(github, { runner_probe: true, group_sha: H }, format), "probe-9");
   assert.equal(key(github, { group_sha: H }, format), H);
   assert.equal(key(github, { queue_head: H }, format), `queue-head-retry-${H}`);
