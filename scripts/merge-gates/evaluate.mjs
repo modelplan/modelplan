@@ -690,7 +690,8 @@ async function evaluatePrHeads(record, prHead, name) {
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
       env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS]) : null;
-  const candidates = pulls.filter(ready);
+  const candidates = [];
+  let invalidated = false;
   const last = {};
   const current = {};
   const savedEntries = saved?.entries ?? saved ?? {};
@@ -702,9 +703,19 @@ async function evaluatePrHeads(record, prHead, name) {
       current[sha] = entry?.number && saved?.policy === policy ? entry : { number: entry?.number, at };
     }
   }
-  for (const { number, head: { sha } } of candidates) {
+  for (const pr of pulls) {
+    const { number, head: { sha } } = pr;
     const entry = savedEntries[sha];
     const at = entry?.number === number ? entry.at : entry?.number == null ? entry?.at ?? entry : undefined;
+    if (!ready(pr)) {
+      // A release can restore the original PR metadata. Discard reusable evidence when an event sees the hold.
+      if (saved?.policy === policy && entry?.number === number && entry.reads && withinEventWindow(name, at)) {
+        current[sha] = { number, at };
+        invalidated = true;
+      }
+      continue;
+    }
+    candidates.push(pr);
     if (!Number.isFinite(at)) continue;
     last[sha] = at;
     // Keep each head's place in the batch even if its evidence cannot be reused or
@@ -715,6 +726,7 @@ async function evaluatePrHeads(record, prHead, name) {
     writeFileSync(`${file}.tmp`, JSON.stringify({ policy, entries: current }));
     renameSync(`${file}.tmp`, file);
   };
+  if (invalidated) save();
   for (const pr of orderPrBatch(candidates, last)) {
     const head = pr.head.sha;
     const prior = current[head];

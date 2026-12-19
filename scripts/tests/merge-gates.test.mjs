@@ -1401,8 +1401,9 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
   await gateReplay(async ({ replay, headRun, statuses, requests, conditional, pulls, first, setRefs, intercept, evaluationFile, summary }) => {
     setRefs([]);
     pulls.splice(1);
+    let workflowRun = { ...headRun, run_attempt: 1 };
     let checkRuns = [], comments = [comment(v("merge", first))], failConditional = false, deferred = false;
-    intercept((path, _query, req) => {
+    intercept((path, query, req) => {
       if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
         totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
       } } } } };
@@ -1413,17 +1414,18 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
         if (failConditional && req.headers["if-none-match"]) return "rate limit";
         return comments;
       }
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [workflowRun] };
       if (path.endsWith("/check-runs")) return { check_runs: checkRuns };
       if (path.endsWith("/status")) return { statuses: statuses.has(pulls[0].head.sha) ? [statuses.get(pulls[0].head.sha)] : [] };
     });
-    const batch = async () => {
-      const result = await replay(headRun, "workflow_run", undefined, evaluationFile);
+    const batch = async (name = "workflow_run", wr = workflowRun) => {
+      const result = await replay(wr, name, undefined, evaluationFile);
       assert.equal(result.code, 0, result.out);
       const { apiBudget, apiRequests } = apiReport(result.out);
       assert.equal(apiBudget.remaining, 5000);
       assert.equal(apiRequests.evaluator.token, "GitHub App token");
       assert.equal(Object.values(apiRequests.evaluator.requests).reduce((sum, count) => sum + count, 0), requests.length);
-      assert.equal(apiRequests.evaluator.requests["issue-comments"], requests.filter((path) => path === "/issues/7/comments").length);
+      assert.equal(apiRequests.evaluator.requests["issue-comments"] ?? 0, requests.filter((path) => path === "/issues/7/comments").length);
       assert.equal(apiRequests.evaluator.requests["rate-limit"], requests.filter((path) => path === "/rate_limit").length);
       assert.deepEqual(apiRequests.hostedRetryIssues, { token: "GitHub App token", requests: "unknown" });
       return result.out;
@@ -1457,9 +1459,39 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
       assert.ok(requests.some((path) => path.startsWith("/compare/")), "changed checks trigger a real evaluation");
       assert.match(await batch(), skipped, "the new check evidence is reusable");
     }
-    comments = [...comments, comment(v("block", first))];
-    assert.doesNotMatch(await batch(), skipped, "changed verdict requires evaluation");
+    workflowRun = { ...workflowRun, run_attempt: 2 };
+    assert.doesNotMatch(await batch(), skipped, "a new attempt with the same result requires evaluation");
+    assert.ok(requests.some((path) => path.startsWith("/compare/")));
+    assert.match(await batch(), skipped, "the completed rerun can now be reused");
+
+    const probe = { ...headRun, path: ".github/workflows/merge-gates-probe.yml" };
+    pulls[0].labels = [{ name: "review:codex" }];
+    assert.doesNotMatch(await batch("workflow_run", probe), skipped, "a decision label requires evaluation");
+    assert.ok(requests.some((path) => path.startsWith("/compare/")));
+    assert.equal(statuses.get(first).state, R.PENDING);
+    assert.match(await batch("workflow_run", probe), skipped);
+    pulls[0].labels = [{ name: "review:codex" }, { name: "hold" }];
+    await batch("workflow_run", probe);
+    assert.ok(!requests.some((path) => path.startsWith("/compare/")), "a held PR is ineligible");
+    assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[first].reads, undefined);
+    pulls[0].labels.pop();
+    assert.doesNotMatch(await batch("workflow_run", probe), skipped, "releasing the hold requires evaluation");
+    assert.ok(requests.some((path) => path.startsWith("/compare/")));
+    assert.match(await batch(), skipped);
+    pulls[0].labels = [];
+    assert.doesNotMatch(await batch("workflow_run", probe), skipped, "removing a decision label requires evaluation");
+    assert.equal(statuses.get(first).state, R.SUCCESS);
+    assert.match(await batch(), skipped);
+
+    const verdict = comments[0];
+    comments = [{ ...verdict, body: v("block", first), updated_at: at() }];
+    assert.doesNotMatch(await batch("issue_comment"), skipped, "editing a verdict requires evaluation");
     assert.equal(statuses.get(first).state, R.FAILURE);
+    assert.match(await batch(), skipped);
+    comments = [];
+    assert.doesNotMatch(await batch("issue_comment"), skipped, "deleting a verdict requires evaluation");
+    assert.equal(statuses.get(first).state, R.PENDING);
+    assert.match(await batch(), skipped);
     failConditional = true;
     assert.doesNotMatch(await batch(), skipped, "failed validation requires evaluation");
     assert.ok(requests.filter((path) => path === "/issues/7/comments").length >= 2);
