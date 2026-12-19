@@ -1081,6 +1081,36 @@ test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evid
   });
 });
 
+test("#2247: a cancelled hosted updater compile miss supersedes an older green run", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, first, setRefs }) => {
+    setRefs([]);
+    const now = new Date().toISOString();
+    const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
+    const green = run(".github/workflows/macos-updater-compile.yml", "success", 21, "completed", { head_sha: first });
+    const miss = { ...green, id: 22, conclusion: "cancelled", created_at: now, updated_at: now, run_attempt: 1 };
+    let annotations = [{ message: NOT_ACQUIRED }];
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, green, miss] };
+      if (path === `/actions/runs/22/attempts/${miss.run_attempt}/jobs`) return { jobs: [{
+        id: 52, status: "completed", conclusion: "cancelled", labels: ["macos-latest"], steps: [], run_attempt: miss.run_attempt,
+      }] };
+      if (path === "/check-runs/52/annotations") return annotations;
+      if (path === "/issues") return [];
+    });
+    const check = async (state, reason) => {
+      const result = await replay();
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), state, result.out);
+      if (reason) assert.match(statuses.get(first).description, reason);
+    };
+    await check(R.PENDING, /waiting for a hosted Mac/);
+    miss.run_attempt = HOSTED_ATTEMPTS;
+    await check(R.FAILURE, /hosted Mac infrastructure.*attempt limit reached/);
+    annotations = [];
+    await check(R.SUCCESS);
+  });
+});
+
 test("a hosted Mac capacity miss waits and expires on the selected run beside a cancelled sibling", async () => {
   await gateReplay(async ({ replay, posts, requests, statuses, intercept, first, setRefs }) => {
     setRefs([]);
@@ -1097,6 +1127,7 @@ test("a hosted Mac capacity miss waits and expires on the selected run beside a 
       if (path === `/actions/runs/21/attempts/${miss.run_attempt}/jobs`) return { jobs: [{
         id: 51, status: "completed", conclusion: "cancelled", labels: ["macos-latest"], steps: [], run_attempt: miss.run_attempt,
       }] };
+      if (path === `/actions/runs/22/attempts/${duplicate.run_attempt}/jobs`) return { jobs: [] };
       if (path === "/check-runs/51/annotations") return [{ message: NOT_ACQUIRED }];
       if (path === "/issues") return incidents;
     });
@@ -1106,7 +1137,7 @@ test("a hosted Mac capacity miss waits and expires on the selected run beside a 
       assert.equal(posts.get(first), state, result.out);
       assert.match(statuses.get(first).description, reason);
       assert.ok(requests.includes("/check-runs/51/annotations"));
-      assert.ok(!requests.some((path) => path.startsWith("/actions/runs/22/")));
+      assert.ok(requests.includes(`/actions/runs/22/attempts/${duplicate.run_attempt}/jobs`));
     };
     await check(R.PENDING, /waiting for a hosted Mac/);
     incidents = [incident(miss.id)];

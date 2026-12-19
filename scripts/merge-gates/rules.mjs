@@ -1107,10 +1107,11 @@ import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, trai
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
 // superseded or re-triggered run never blocks. A cancelled duplicate yields to a run of the same workflow,
-// head and event that finished or is still running. A lone cancellation or startup_failure still reaches CI.
+// head and event that finished or is still running, unless the cancellation is a confirmed hosted capacity miss.
+// A lone cancellation or startup_failure still reaches CI.
 // statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
-export function latestRuns(runs, scope = () => true) {
+export function latestRuns(runs, scope = () => true, { keepCancelled = false } = {}) {
   const workflows = new Map();
   const newer = (run, prev) => !prev || run.id > prev.id
     || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
@@ -1128,7 +1129,7 @@ export function latestRuns(runs, scope = () => true) {
   }
   return [...workflows.values()].map((byId) => {
     const latest = [...byId.values()].reduce((prev, r) => newer(r, prev) ? r : prev);
-    if (latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
+    if (keepCancelled || latest.hostedCapacityOnly || latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
     // Keep the newest run's event authoritative when recovering from a duplicate cancellation.
     let replacement;
     for (const r of byId.values()) {

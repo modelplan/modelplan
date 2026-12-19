@@ -31,7 +31,7 @@ function worker(run, attempts, prs = [], replacements = []) {
       const id = Number(path.split("/")[2]);
       return Object.values(fixtures).find((x) => x.job.id === id)?.annotations ?? [];
     },
-    async runJobs({ run_attempt }) { return attempts[run_attempt]; },
+    async runJobs({ id, run_attempt }) { return id === run.id ? attempts[run_attempt] : []; },
     async all(path) {
       if (path.startsWith("/pulls?")) return prs;
       if (path.startsWith(`/actions/workflows/${run.workflow_id}/runs?`)) return replacements;
@@ -96,6 +96,17 @@ test("the existing worker retries the PR-only compile smoke when its hosted Mac 
   const { io, posts } = worker(run, { 1: [job] }, [{ number: 12, draft: false, head: { sha: job.head_sha } }]);
   await main({ ...env, RUN_ID: String(job.run_id) }, io);
   assert.deepEqual(posts, [`/actions/runs/${job.run_id}/rerun-failed-jobs`]);
+});
+
+test("#2247: the retry worker retries a cancelled updater compile despite an older green run", async () => {
+  const { job } = fixtures.smoke;
+  const run = desktopRun({ ...prHead, id: job.run_id, path: ".github/workflows/macos-updater-compile.yml",
+    head_sha: job.head_sha, conclusion: "cancelled" });
+  const green = { ...run, id: run.id - 1, conclusion: "success" };
+  const live = [{ number: 12, draft: false, head: { sha: run.head_sha } }];
+  const { io, posts } = worker(run, { 1: [job] }, live, [green]);
+  await main({ ...env, RUN_ID: String(run.id) }, io);
+  assert.deepEqual(posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 });
 
 test("hosted misses leave one real-failure retry available after two capacity attempts", async () => {
@@ -179,11 +190,11 @@ test("a newer eligible run on the same PR head prevents an older rerun after bac
   await main(env, cancelled.io);
   assert.deepEqual(cancelled.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 
-  const superseded = worker({ ...run, conclusion: "cancelled" }, { 1: [fixtures.desktop.job] }, live, [
+  const confirmed = worker({ ...run, conclusion: "cancelled" }, { 1: [fixtures.desktop.job] }, live, [
     { ...run, id: run.id - 1, conclusion: "success" },
   ]);
-  await main(env, superseded.io);
-  assert.deepEqual(superseded.posts, []);
+  await main(env, confirmed.io);
+  assert.deepEqual(confirmed.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 
   const group = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture" });
   const groupDuplicate = { ...group, id: group.id + 1, conclusion: "cancelled" };
