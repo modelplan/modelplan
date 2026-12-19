@@ -10,7 +10,7 @@ name: merge-gates
 # The wake workflow uses the run name to recover interrupted work, including a manual check's queue head.
 run-name: >-
   ${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id)
-  || inputs.queue_recovery && format('merge-gates recovery {0}{1}', inputs.queue_reset, inputs.recover_pr && ' with PR batch' || '')
+  || inputs.queue_recovery && format('merge-gates recovery {0}{1}', inputs.queue_reset, inputs.recover_pr && format(' with PR wake {0}', inputs.wake || '0') || '')
   || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha)
   || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
   || (github.event.workflow_run.event == 'pull_request'

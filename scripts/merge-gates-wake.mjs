@@ -10,10 +10,16 @@ const RECOVERY_POLL_MS = 30_000;
 const MAX_RECOVERY_POLL_MS = 15 * 60_000;
 const GATES_RUNS = "/actions/workflows/merge-gates.yml/runs";
 const GATES_DISPATCH = "/actions/workflows/merge-gates.yml/dispatches";
+const PR_RECOVERY_TITLE = /^merge-gates recovery (\S*) with PR wake ([0-9])$/;
+
+function prRecovery(wr) {
+  const title = wr?.event === "workflow_dispatch" && PR_RECOVERY_TITLE.exec(wr.display_title ?? "");
+  return title && Number(title[2]) <= WAKE_MAX_HOPS ? title : null;
+}
 
 export function admitSource(wr, repo) {
   return Boolean(wr) && String(wr.path ?? "").split("@")[0] === GATES_PATH && wr.head_branch === "main"
-    && wr.conclusion === "failure" && wr.head_repository?.full_name === repo
+    && (wr.conclusion === "failure" || (wr.conclusion === "success" && prRecovery(wr) !== null)) && wr.head_repository?.full_name === repo
     && Number.isInteger(wr.run_attempt) && wr.run_attempt >= 1;
 }
 
@@ -70,6 +76,11 @@ export async function main(env, io = {}) {
   };
 
   try {
+    if (wr.conclusion === "success") {
+      // With no queue inputs this dispatch shares the ordinary PR publisher's slot.
+      await gh.post(GATES_DISPATCH, { ref: "main", inputs: { wake: prRecovery(wr)[2] } });
+      return [{ batch: true }];
+    }
     const { jobs = [] } = await gh.get(`/actions/runs/${runId}/attempts/${wr.run_attempt}/jobs?per_page=100`);
     const notes = [];
     for (const job of jobs.filter((j) => /^gates(?: \((?:event|sweep|pr)\))?$/.test(j.name) && j.conclusion === "failure")) {
@@ -101,7 +112,7 @@ export async function main(env, io = {}) {
       const runs = await gh.get(`${GATES_RUNS}?branch=main&event=workflow_dispatch&created=>=${since}&per_page=100`);
       const title = `merge-gates recovery ${resetAt}`;
       const viable = (runs?.workflow_runs ?? []).filter((run) => !run.conclusion || run.conclusion === "success");
-      if (viable.some((run) => run.display_title === `${title} with PR batch`)) return [];
+      if (viable.some((run) => prRecovery(run)?.[1] === resetAt)) return [];
       const existing = viable.find((run) => run.display_title === title);
       if (existing && !recoverPr) return [];
       if (existing && await recoverySucceeded(gh, existing, pause).catch(() => false)) {

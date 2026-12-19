@@ -1390,7 +1390,7 @@ test("2331 item 5: the next sweep prioritizes a deferred group beyond the batch 
 });
 
 test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive cache-save failures", async () => {
-  await gateReplay(async ({ replay, posts, intercept, refs, evaluationFile, first: prHead }) => {
+  await gateReplay(async ({ replay, posts, intercept, refs, evaluationFile }) => {
     const [first, blocked, ...unvisited] = refs.map((ref) => ref.object.sha);
     const reset = Math.floor(Date.now() / 1000) + 3600;
     const env = { GATE_SCHEDULE_MODE: "sweep" };
@@ -1425,10 +1425,30 @@ test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive
     const recovered = await sweep(parseWakeNote(retry.out).targets[0].recovery);
     assert.equal(recovered.code, 0, recovered.out);
     assert.equal(posts.get(blocked), R.SUCCESS, recovered.out);
-    const published = [...posts.keys()];
-    assert.ok(published.includes(prHead), recovered.out);
-    assert.ok(published.indexOf(blocked) < published.indexOf(prHead));
+    assert.deepEqual(new Set(posts.keys()), new Set(refs.map((ref) => ref.object.sha)));
   }, { extraGroup: true });
+});
+
+test("2331 item 5: queue recovery cannot publish PR statuses while an event evaluation overlaps it", async () => {
+  await gateReplay(async ({ replay, repoChecksRun, posts, intercept, requests, first, refs }) => {
+    let event;
+    let eventEnd;
+    intercept(async (path) => {
+      if (!path.startsWith("/git/matching-refs/") || event) return;
+      // Pause recovery at its first queue read while the ordinary PR slot publishes.
+      event = replay(repoChecksRun, "workflow_run");
+      await event;
+      eventEnd = requests.length;
+    });
+    const recovery = await replay(undefined, "workflow_dispatch", { queue_recovery: "start", recover_pr: true, wake: "1" });
+    assert.equal(recovery.code, 0, recovery.out);
+    assert.ok(event, "the event ran while the recovery was paused");
+    const pr = await event;
+    assert.equal(pr.code, 0, pr.out);
+    assert.ok(posts.has(first), pr.out);
+    assert.deepEqual(requests.slice(eventEnd).filter((path) => path.startsWith("/statuses/")),
+      refs.map((ref) => `/statuses/${ref.object.sha}`));
+  });
 });
 
 test("2331 item 5: consecutive scheduled cache misses stay within the ordinary sweep cap", async () => {

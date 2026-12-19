@@ -38,9 +38,10 @@ test("a burst of failed runs shares one pending slot and dispatches at reset wit
   const group = /^    concurrency:\n      group: \$\{\{ (.+) \}\}\n      cancel-in-progress: false$/m.exec(workflow)?.[1];
   assert.ok(group);
   const key = new Function("github", "startsWith", `return (${group});`);
-  const slot = (display_title) => key({ event: { workflow_run: { display_title } } }, (value, prefix) => value.startsWith(prefix));
+  const slot = (display_title, conclusion = "failure") => key({ event: { workflow_run: { display_title, conclusion } } }, (value, prefix) => value.startsWith(prefix));
   assert.equal(slot("merge-gates batch"), slot(`merge-gates group ${SHA}`));
   assert.notEqual(slot("merge-gates batch"), slot("merge-gates recovery 2026-12-05T01:54:22.000Z"));
+  assert.equal(slot("merge-gates recovery 2026-12-05T01:54:22.000Z with PR wake 1", "success"), "merge-gates-wake-pr");
   assert.match(workflow, /timeout-minutes: 90$/m);
   let now = Date.parse("2026-12-05T01:37:07Z");
   const resetAt = "2026-12-05T01:54:22.000Z";
@@ -111,9 +112,25 @@ test("main: an active recovery that already carries the PR batch covers a duplic
   const gh = fakeGh([{ message: noteMsg([{ batch: true }]) }]);
   const get = gh.get;
   gh.get = (path) => path.includes("/runs?")
-    ? { workflow_runs: [{ id: 22, display_title: `merge-gates recovery ${resetAt} with PR batch`, conclusion: null }] } : get(path);
+    ? { workflow_runs: [{ id: 22, event: "workflow_dispatch", display_title: `merge-gates recovery ${resetAt} with PR wake 1`, conclusion: null }] } : get(path);
   await main(env, { gh, event: WR, now: () => Date.parse(resetAt) + WAKE_SLACK_MS, wait: async () => assert.fail("the active wake already covers the PR batch") });
   assert.deepEqual(gh.posts, []);
+});
+
+test("main: successful queue recovery dispatches only the ordinary PR wake with the same hop", async () => {
+  const display_title = "merge-gates recovery 2026-12-05T01:54:22.000Z with PR wake 2";
+  const recovery = { ...WR, event: "workflow_dispatch", conclusion: "success", display_title };
+  const gh = fakeGh([]);
+  assert.deepEqual(await main(env, { gh, event: recovery }), [{ batch: true }]);
+  assert.deepEqual(gh.posts.map(([, body]) => body), [{ ref: "main", inputs: { wake: "2" } }]);
+  assert.deepEqual(gh.urls, []);
+
+  for (const event of [{ ...recovery, event: "workflow_run" }, { ...recovery, head_branch: "feature" },
+    { ...recovery, conclusion: "cancelled" }, { ...recovery, display_title: "merge-gates recovery 2026-12-05T01:54:22.000Z" }]) {
+    const rejected = fakeGh([]);
+    await main(env, { gh: rejected, event });
+    assert.deepEqual([rejected.urls, rejected.posts], [[], []]);
+  }
 });
 
 test("main: a recovery continuation dispatches the checkpoint from a matrix job annotation", async () => {
@@ -328,6 +345,7 @@ test("workflow: main only, failed merge-gates runs only, hosted runner, minimal 
   assert.match(text, /head_branch == 'main'/);
   assert.match(text, /workflows: \[merge-gates\]/);
   assert.match(text, /github\.event\.workflow_run\.conclusion == 'failure'/);
+  assert.match(text, /github\.event\.workflow_run\.conclusion == 'success' && github\.event\.workflow_run\.event == 'workflow_dispatch'/);
   assert.match(text, /github\.ref == 'refs\/heads\/main'/);
   assert.match(text, /runs-on: ubuntu-24\.04/);
   assert.match(text, /ref: main/);

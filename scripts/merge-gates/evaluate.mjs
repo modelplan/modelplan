@@ -753,12 +753,8 @@ async function fromEvent() {
     if (!validRecovery(recovery)) throw new Error("invalid queue recovery order");
     const batch = String(retryPr) === "true" ? [{ batch: true }] : [];
     wake = [{ recovery }, ...batch];
-    await sweepQueue(recovery, preferred, batch);
-    wake = batch;
-    // Use the same budget and admission checks after the queue has finished.
-    if (batch.length) await evaluatePrHeads(record, undefined, name);
-    if (error) throw error;
-    return;
+    // The wake workflow hands off PR work after this queue-only job succeeds.
+    return sweepQueue(recovery, preferred, batch);
   }
   const wr = name === "workflow_run" ? ev.workflow_run : null;
   if (wr?.event === "merge_group" && !queueRunScope(repo)(wr))
