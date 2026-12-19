@@ -6,27 +6,51 @@
 // decided on (expectedHeadOid): a push between the read and the arm makes GitHub refuse it.
 //
 // Env: GH_TOKEN (author token), GITHUB_REPOSITORY, AUTO_MERGE_ON_APPROVAL (off | on | canary:<pr>[,<pr>]),
+// RELEASE_FREEZE (off | only:<pr>[,<pr>...] | on),
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { SWITCH, decide, parseSwitch, requiredChecks } from "./decide.mjs";
+import { SWITCH, decide, higherPriorityWaiting, parseSwitch, priority, releaseAllowlist, requiredChecks } from "./decide.mjs";
+import { mainPushRed } from "./main-push.mjs";
 
-export const ROLLUP_NODES = `nodes { __typename
+const ROLLUP_NODES = `nodes { __typename
     ... on StatusContext { context state }
     ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } }`;
-export const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
-const fields = (pageRollup = false) => `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable reviewDecision
+const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
+const fields = `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable mergeStateStatus reviewDecision
   headRepository { nameWithOwner }
   author { login ... on User { databaseId } }
   labels(first: 50) { nodes { name } }
   autoMergeRequest { enabledAt enabledBy { login } }
-  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${pageRollup ? ROLLUP_PAGE_INFO + " " : ""}${ROLLUP_NODES} } } } } }
+  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } } } } }
   timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } } }`;
-export const listQuery = (pageRollup = false) => `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
-  pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields(pageRollup)} } } } }`;
-export const LIST = listQuery();
+export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } } }`;
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
-  pullRequest(number: $number) { ${fields()} } } }`;
+  pullRequest(number: $number) { ${fields} } } }`;
+const ROLLUP_PAGE = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
+  repository(owner: $owner, name: $name) { object(oid: $head) { ... on Commit { oid
+    statusCheckRollup { contexts(first: 100, after: $after) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } }
+  } } } }`;
+export async function completeRollup(gh, vars, head, first, beforePage) {
+  const nodes = [];
+  const seen = new Set();
+  for (let page = first; ;) {
+    if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new Error("incomplete status rollup");
+    nodes.push(...page.nodes);
+    if (!page.pageInfo.hasNextPage) return { nodes };
+    const after = page.pageInfo.endCursor;
+    if (typeof after !== "string" || !after || seen.has(after)) throw new Error("incomplete status rollup");
+    seen.add(after);
+    await beforePage?.();
+    const data = await gh.graphql(ROLLUP_PAGE, { ...vars, head, after });
+    const commit = data.repository?.object;
+    if (commit?.oid !== head) throw new Error("incomplete status rollup");
+    page = commit.statusCheckRollup?.contexts;
+    if (!page?.nodes?.length) throw new Error("incomplete status rollup");
+  }
+}
+
 export const ARM = `mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $head }) {
   pullRequest { number autoMergeRequest { enabledAt } isInMergeQueue } } }`;
 // A PR that is already mergeable cannot take an auto-merge request on some API paths; it is queued directly, under
@@ -49,7 +73,7 @@ export function errorCode(e) {
 }
 const safe = (v) => String(v ?? "").replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120);
 
-export async function run(env, { gh = null, now = Date.now(), out = console.log } = {}) {
+export async function run(env, { gh = null, now = Date.now(), out = console.log, readWorkflow } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -66,38 +90,98 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
   const only = rawPr ? Number(rawPr) : null;
   const force = only !== null && env.FORCE === "true";
   const required = requiredChecks(await gh.get("/rules/branches/main"));
-  const readOne = async (number) => (await gh.graphql(ONE, { owner, name, number })).repository.pullRequest;
+  const vars = { owner, name };
+  let failed = 0;
+  const withCompleteRollup = async (pr) => {
+    const commit = pr?.commits?.nodes?.[0]?.commit;
+    if (!commit?.statusCheckRollup || commit.oid !== pr.headRefOid) return pr;
+    try {
+      const contexts = await completeRollup(gh, vars, commit.oid, commit.statusCheckRollup.contexts);
+      return { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup: { contexts } } }] } };
+    } catch (e) {
+      failed++;
+      out(`::error::#${pr.number}: incomplete status rollup evidence (${errorCode(e)})`);
+      return { ...pr, statusRollupIncomplete: true };
+    }
+  };
+  const readOne = async (number) => withCompleteRollup((await gh.graphql(ONE, { ...vars, number })).repository.pullRequest);
+  const readAll = async () => {
+    const prs = [];
+    const seen = new Set();
+    for (let after = null; ;) {
+      const page = (await gh.graphql(LIST, { owner, name, after })).repository.pullRequests;
+      if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new Error("incomplete PR listing");
+      for (const pr of page.nodes) prs.push(await withCompleteRollup(pr));
+      if (!page.pageInfo.hasNextPage) return prs;
+      after = page.pageInfo.endCursor;
+      if (!after || seen.has(after)) throw new Error("incomplete PR listing");
+      seen.add(after);
+    }
+  };
   let prs = [];
   if (only !== null) prs = [await readOne(only)].filter(Boolean);
   else if (sw.mode === "canary") prs = (await Promise.all([...sw.prs].map(readOne))).filter(Boolean);
-  else for (let after = null; ;) {
-    const page = (await gh.graphql(LIST, { owner, name, after })).repository.pullRequests;
-    prs.push(...page.nodes);
-    if (!page.pageInfo.hasNextPage) break;
-    after = page.pageInfo.endCursor;
+  else prs = await readAll();
+  const readMainSha = async () => {
+    const sha = (await gh.get("/branches/main"))?.commit?.sha;
+    return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  };
+  let mainSha = null;
+  let mainRed = null;
+  try {
+    mainSha = await readMainSha();
+    if (mainSha) mainRed = await mainPushRed(gh, repo, mainSha, readWorkflow);
+  } catch (e) {
+    out(`::warning::main push state unavailable (${errorCode(e)})`);
   }
-  const ctx = { sw, required, now, force, repo };
+  const mainStillCurrent = async (number, action) => {
+    const current = await readMainSha();
+    if (mainSha && current === mainSha) return true;
+    const why = mainSha && current ? "main changed since the sweep" : "main SHA unavailable";
+    out(`#${number}: ${action} deferred (${why})`);
+    return false;
+  };
+  const releaseSet = releaseAllowlist(env.RELEASE_FREEZE);
+  const ctx = { sw, required, now, force, repo, mainRed, releaseSet, releaseFreeze: releaseSet !== false };
+  const low = pr => priority(pr) >= 2 && priority(pr) <= 3;
+  const needsPriority = prs.some(p => low(p) && !p.isInMergeQueue);
+  const all = needsPriority && (only !== null || sw.mode === "canary") ? await readAll() : prs;
+  ctx.higherWaiting = higherPriorityWaiting(all, ctx);
+  const freshDecision = async pr => {
+    const freshCtx = { ...ctx, now: Date.now() };
+    if (low(pr)) {
+      const all = await readAll();
+      freshCtx.higherWaiting = higherPriorityWaiting(all, freshCtx);
+      const listed = all.find(p => p.number === pr.number && p.headRefOid === pr.headRefOid);
+      if (!listed) return { action: "none", why: "PR changed during priority read" };
+      const listedDecision = decide(listed, freshCtx);
+      const fresh = decide(pr, freshCtx);
+      return listedDecision.action === fresh.action ? fresh : { action: "none", why: "PR changed during priority read" };
+    }
+    return decide(pr, freshCtx);
+  };
   out(`${SWITCH}=${sw.mode}${sw.mode === "canary" ? ` (${[...sw.prs].join(",")})` : ""}; required: ${safe(required.map((c) => c.context).join(", ")) || "none"}; ${prs.length} PR(s)`);
   const acted = [];
-  let failed = 0;
   for (const p of prs) {
     let d = decide(p, ctx);
     if (d.action === "none") { if (only !== null || sw.mode === "canary") out(`#${p.number}: none (${safe(d.why)})`); continue; }
     try {
       const fresh = await readOne(p.number);
-      const again = fresh ? decide(fresh, { ...ctx, now: Date.now() }) : { action: "none", why: "PR unreadable" };
+      const again = fresh ? await freshDecision(fresh) : { action: "none", why: "PR unreadable" };
       if (again.action !== d.action) { out(`#${p.number}: ${d.action} dropped on a fresh read (${safe(again.why)})`); continue; }
       d = again;
       if (d.action === "arm") {
         let target = fresh;
+        if (!await mainStillCurrent(p.number, "arm")) continue;
         try {
           await gh.graphql(ARM, { id: fresh.id, head: fresh.headRefOid });
         } catch (e) {
           if (!CLEAN.test(String(e.message))) throw e;
           // The direct queue entry is a new decision: read the PR again (a hold label may have arrived since).
           target = await readOne(p.number);
-          const last = target ? decide(target, { ...ctx, now: Date.now() }) : { action: "none", why: "PR unreadable" };
+          const last = target ? await freshDecision(target) : { action: "none", why: "PR unreadable" };
           if (last.action !== "arm") { out(`#${p.number}: enqueue dropped on a fresh read (${safe(last.why)})`); continue; }
+          if (!await mainStillCurrent(p.number, "enqueue")) continue;
           await gh.graphql(ENQUEUE, { id: target.id, head: target.headRefOid });
         }
         fresh.headRefOid = target.headRefOid;

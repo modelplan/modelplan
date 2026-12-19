@@ -44,6 +44,14 @@ export const SWEEP_TICK_MS = 600_000;
 // Ordinary evaluations stop below this many remaining requests, so a sweep (needs SWEEP_MIN_REMAINING) always has room.
 export const EVENT_RESERVE = 200;
 
+// Event runs can reuse a completed evaluation only while its evidence still matches.
+// The schedule and explicit dispatches always retry, including budget-deferred heads.
+export const EVENT_COALESCE_MS = 5 * 60_000;
+export function withinEventWindow(name, at, now = Date.now()) {
+  return (name === "workflow_run" || name === "issue_comment") && Number.isFinite(at)
+    && now >= at && now - at < EVENT_COALESCE_MS;
+}
+
 // Completed evaluations keep their saved order. Rotate equal times once per API budget window
 // so that runs missing the cache can make progress past the same few PRs after each reset.
 export function orderPrBatch(pulls, last, now = Date.now()) {
@@ -74,13 +82,17 @@ export function reuse(cache, key, now, load, ttl = PR_REUSE_MS) {
 
 // The wake note names what to retry after the budget reset: the PR batch or a targeted group evaluation.
 const WAKE = /wake-after=(\S+) wake=([^\s\]]*)(?: hop=(\d))?/;
+export const RATE_WAKE_NOTICE = "merge-gates: GitHub API rate limit exceeded.";
+export const QUEUE_WAKE_NOTICE = "merge-gates: queue recovery interrupted.";
+export const validRecovery = (value) => typeof value === "string" && /^(?:start|[0-9a-f]{40}(?:\.[0-9a-f]{40}){0,999})$/.test(value);
+export const recoveryOrder = (shas) => [...shas].slice(0, 1000).join(".") || "start";
 // Wake chain depth of a dispatch (its `wake` input); the wake stops after WAKE_MAX_HOPS, so a persistent limit never loops.
 export const WAKE_MAX_HOPS = 3;
 export const wakeHop = (name, ev) => (name === "workflow_dispatch" && /^[0-9]$/.test(String(ev?.inputs?.wake ?? "")) ? Number(ev.inputs.wake) : 0);
 export function wakeNote(resetAt, targets, hop = 0) {
-  return `wake-after=${resetAt || "unknown"} wake=${targets.map((t) => (t.batch ? "batch" : t.group_sha ? `group_sha:${t.group_sha}` : t.queue_head ? `queue_head:${t.queue_head}` : t.sha ? `sha:${t.sha}` : `pr:${t.pr}`)).join(",")} hop=${hop}`;
+  return `wake-after=${resetAt || "unknown"} wake=${targets.map((t) => (t.recovery ? `recovery:${t.recovery}` : t.batch ? "batch" : t.group_sha ? `group_sha:${t.group_sha}` : t.queue_head ? `queue_head:${t.queue_head}` : t.sha ? `sha:${t.sha}` : `pr:${t.pr}`)).join(",")} hop=${hop}`;
 }
-// The note back out of annotation text: { after: ms epoch or null, targets: [{ group_sha } | { queue_head } | { sha } | { pr }] }, or null when there is none.
+// Parse a bounded wake from a gate job annotation, including an interrupted sweep's order.
 export function parseWakeNote(text) {
   const m = WAKE.exec(String(text ?? ""));
   if (!m) return null;
@@ -88,6 +100,7 @@ export function parseWakeNote(text) {
   for (const part of m[2].split(",")) {
     const [kind, v] = part.split(":");
     if (part === "batch") targets.push({ batch: true });
+    else if (kind === "recovery" && validRecovery(v)) targets.push({ recovery: v });
     else if (kind === "group_sha" && /^[0-9a-f]{40}$/.test(v ?? "")) targets.push({ group_sha: v });
     else if (kind === "queue_head" && /^[0-9a-f]{40}$/.test(v ?? "")) targets.push({ queue_head: v });
     else if (kind === "sha" && /^[0-9a-f]{40}$/.test(v ?? "")) targets.push({ sha: v });

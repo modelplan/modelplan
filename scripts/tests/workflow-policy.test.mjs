@@ -2060,6 +2060,14 @@ test("#1594 / D665: desktop.yml never uploads its packaged app during an owner t
   ]) { assert.notEqual(b, real); assert.ok(desktopOwnerTestProblems(b).some((p) => /#1594/.test(p)), b.length); }
 });
 
+test("#2346: workflow fetches into origin/main use a forced refspec", () => {
+  const dir = new URL("../../.github/workflows/", import.meta.url);
+  const unforcedFetch = /\bgit\s+fetch\b[^\n]*\s["']?(?:refs\/heads\/)?main:refs\/remotes\/origin\/main\b/;
+  const offenders = fs.readdirSync(dir).filter((file) => /\.ya?ml$/.test(file))
+    .filter((file) => unforcedFetch.test(fs.readFileSync(new URL(file, dir), "utf8")));
+  assert.deepEqual(offenders, [], "force the origin/main refspec so shallow fetches survive main advancing");
+});
+
 test("D715: pinned trusted-mac uploads dock-visual for owner-gui and fetches origin/main before the partition; every caller pins one SHA", { skip: HAVE_YAML ? false : "needs PyYAML" }, () => {
   const root = new URL("../../", import.meta.url);
   const text = fs.readFileSync(new URL(TRUSTED_MAC_PATH, root), "utf8");
