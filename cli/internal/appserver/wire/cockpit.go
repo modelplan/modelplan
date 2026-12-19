@@ -302,7 +302,24 @@ type CockpitPublicationEffort struct {
 	AAScore *float64 `json:"aaScore,omitempty" null:"forbidden"`
 }
 
+// CockpitMainModel describes the token-ranked winner among this subscription's sessions last seen
+// within seven days. Counts describe the admitted recorded window, not all account activity.
+type CockpitMainModel struct {
+	Model              string  `json:"model"`
+	Name               string  `json:"name"`
+	Effort             *string `json:"effort" null:"coalesced"`
+	Recommended        bool    `json:"recommended"`
+	SessionCount       int     `json:"sessionCount" schema:"minimum=1"`
+	TotalTokens        int64   `json:"totalTokens" schema:"minimum=1"`
+	WindowSessionCount int     `json:"windowSessionCount" schema:"minimum=1"`
+	TokenSessionCount  int     `json:"tokenSessionCount" schema:"minimum=1"`
+	Basis              string  `json:"basis"`
+	Coverage           string  `json:"coverage"`
+}
+
 type CockpitSubscriptionDetails struct {
+	// MainModel is available with cockpitSessionsV1 when a published, observed model has known positive tokens.
+	MainModel            *CockpitMainModel   `json:"mainModel,omitempty" null:"forbidden"`
 	ResetCountsTruncated bool                `json:"resetCountsTruncated,omitempty" null:"forbidden"`
 	ResetCards           *rows.ResetCards    `json:"resetCards,omitempty" null:"forbidden"`
 	SubscriptionRef      string              `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`

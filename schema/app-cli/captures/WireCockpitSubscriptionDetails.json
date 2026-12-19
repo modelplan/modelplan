@@ -1,4 +1,16 @@
 {
+  "mainModel": {
+    "model": "synthetic",
+    "name": "synthetic",
+    "effort": "synthetic",
+    "recommended": false,
+    "sessionCount": 1,
+    "totalTokens": 1,
+    "windowSessionCount": 1,
+    "tokenSessionCount": 1,
+    "basis": "synthetic",
+    "coverage": "synthetic"
+  },
   "resetCards": {
     "state": "complete",
     "count": 1,

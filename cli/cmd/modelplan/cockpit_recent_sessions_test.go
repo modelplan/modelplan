@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -176,5 +177,102 @@ func TestCockpitUsageOlderRuleSessionHasAPublishedKind(t *testing.T) {
 		if s.ProjectKind != wire.ProjectKindNone || s.ProjectRef != nil || s.ProjectLabel != nil {
 			t.Fatalf("session row: %+v", s)
 		}
+	}
+}
+
+// The widget result must include a subscription whose sessions all fall outside the tape.
+func TestCockpitMainModelRanksBeyondRecentSessionLimit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	epoch := &speed.GrantEpoch{StoreEpoch: state.StoreEpoch}
+	refs := []string{"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"}
+	ledger := speed.PerfLedger{SchemaVersion: 1, Since: now.Add(-8 * 24 * time.Hour)}
+	tokens := int64(100)
+	for i := 0; i < 405; i++ {
+		ref, model := refs[0], "new-model"
+		if i >= 200 {
+			model = "old-model"
+		}
+		if i >= 401 {
+			ref = refs[1]
+		}
+		ledger.Sessions = append(ledger.Sessions, speed.PerfSession{
+			Ref: fmt.Sprintf("%016x", i+1), Key: fmt.Sprintf("synthetic-%d", i), Source: "codex", SubscriptionRef: ref,
+			GrantEpoch: epoch, LastAt: now.Add(-time.Duration(i+1) * time.Minute),
+			Days: []speed.SessionDay{{Day: now.Format("2006-01-02"), Model: model, Effort: "high", EffortStatus: "reported", Kinds: &speed.TokenKinds{TotalTokens: &tokens}}},
+		})
+	}
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(speed.PerfPath(cache)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(speed.PerfPath(cache), payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	admission := queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: state.StoreEpoch, Generation: state.Generation}, Scopes: []string{consent.ScopeCodexLocalHistory}}
+	view := appserver.View{PublicModels: []digest.Model{{ID: "new-model", Name: "New model"}, {ID: "old-model", Name: "Old model", Recommended: "high"}}}
+	groups := map[string][]wire.CockpitAccount{refs[0]: {}, refs[1]: {}}
+	got, err := (sharedCockpit{cache: cache}).cockpitDetails(appserver.WithCockpitSessionsForTest(context.Background()), view, admission, groups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.RecentSessions) != 200 {
+		t.Fatalf("recent tape count = %d", len(got.RecentSessions))
+	}
+	for i, sub := range got.Subscriptions {
+		raw, err := json.Marshal(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded struct {
+			MainModel *struct {
+				Model              string
+				SessionCount       int
+				TotalTokens        int64
+				WindowSessionCount int
+				TokenSessionCount  int
+				Basis              string
+				Coverage           string
+			}
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		counts := []int{201, 4}
+		windowCounts := []int{401, 4}
+		m := decoded.MainModel
+		if m == nil || m.Model != "old-model" || m.SessionCount != counts[i] || m.TotalTokens != int64(counts[i])*tokens || m.WindowSessionCount != windowCounts[i] || m.TokenSessionCount != windowCounts[i] || m.Basis != "total-tokens" {
+			t.Fatalf("subscription %d main model = %+v", i, m)
+		}
+	}
+}
+
+func TestCockpitMainModelCoverageAndEffort(t *testing.T) {
+	ref := "aaaaaaaaaaaaaaaa"
+	tokens := int64(10)
+	high := "high"
+	models := []digest.Model{{ID: "a", Name: "A", Recommended: high}, {ID: "b", Name: "B"}}
+	sessions := []wire.CockpitRecentSession{
+		{SessionRef: "1111111111111111", SubscriptionRef: &ref, Model: "a", Effort: &high},
+		{SessionRef: "2222222222222222", SubscriptionRef: &ref, Model: "a", TotalTokens: &tokens},
+		{SessionRef: "3333333333333333", SubscriptionRef: &ref, Model: "b", TotalTokens: &tokens},
+		{SessionRef: "4444444444444444", SubscriptionRef: &ref, Model: "b", TotalTokens: &tokens, ModelApprox: true},
+		{SessionRef: "5555555555555555", Model: "b", TotalTokens: &tokens},
+	}
+	verified := map[string]*wire.CockpitSubscriptionDetails{ref: {}}
+	cockpitMainModels(sessions, verified, models)
+	got := verified[ref].MainModel
+	if got == nil || got.Model != "a" || got.Coverage != "partial" || got.WindowSessionCount != 4 || got.TokenSessionCount != 2 || got.TotalTokens != 10 || got.SessionCount != 1 || got.Effort == nil || *got.Effort != high || !got.Recommended {
+		t.Fatalf("rank, coverage and latest effort: %+v", got)
 	}
 }

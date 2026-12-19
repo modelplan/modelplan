@@ -277,6 +277,18 @@ while project labels are on, a subscription only under a verified binding, and `
 which is a last sighting, never an end time. There are no titles or token counts. Without the
 capability the field is omitted.
 
+The same capability adds `details.subscriptions[].mainModel` when an observed,
+published model has positive known tokens. The engine ranks every admitted
+recorded session last seen within the same seven-day window for each verified
+subscription. The basis is `total-tokens` (the whole recorded session's token
+total). Approximate/unlisted models and unknown totals are excluded from the
+ranking. `sessionCount` and `totalTokens` describe the winner;
+`windowSessionCount` and `tokenSessionCount` describe all bound sessions and
+the sessions eligible for ranking respectively. Coverage is `complete` when
+all recorded sessions in that window qualify, and `partial` otherwise.
+The result carries the winner's public name and newest recorded effort with
+its recommendation flag. The 200-row tape limit does not affect this result.
+
 A live session in `details.sessions` carries `fast: true` when the engine recorded its speed
 mode as the harness's Fast mode, so the comparison measures it as Fast. The field is absent
 otherwise: the ledger does not tell an unreported mode from the standard one.

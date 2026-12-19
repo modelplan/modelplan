@@ -297,12 +297,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified)
 	}
 	if appserver.CockpitSessionsEnabled(ctx) {
-		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
+		sessions := cockpitWindowSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
 		var pricer speed.Pricer
 		if publishesPrices(view.PublicModels) {
 			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 		}
-		enrichRecentSessions(result.RecentSessions, perf, pricer)
+		applyRecentSessionTotals(sessions, perf.SessionTotals(pricer))
+		cockpitMainModels(sessions, byRef, view.PublicModels)
+		result.RecentSessions = sessions[:min(len(sessions), cockpitRecentSessionLimit)]
 	}
 	inUse := map[string]bool{}
 	for _, session := range result.Sessions {
