@@ -7,13 +7,28 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
-import { appReviewVerdict, isReviewerApp, REVIEWER_APP } from "../merge-gates/rules.mjs";
-import { appJobProblem, appReviewRequest } from "./app.mjs";
+import { appReviewVerdict, isReviewerApp, isTrusted, REVIEWER_APP } from "../merge-gates/rules.mjs";
+import { translate } from "./translator.mjs";
+import { appJobProblem, appReviewRequest, appReviewSelected } from "./app.mjs";
 
 const env = process.env;
 const dir = join(env.RUNNER_TEMP ?? "", "pr-review-sol");
 const fail = (why) => { console.error(`app-review: not submitted: ${why}`); process.exit(1); };
 const say = (s) => { console.log(`app-review: ${s}`); if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, s + "\n"); };
+
+if (env.TRANSLATE_CONNECTOR === "true") {
+  if (!env.GH_TOKEN || !env.FALLBACK_TOKEN) fail("translator credentials missing");
+  const repo = env.GITHUB_REPOSITORY;
+  const api = env.GITHUB_API_URL || "https://api.github.com";
+  const gh = client({ token: env.GH_TOKEN, repo, api });
+  const fallback = client({ token: env.FALLBACK_TOKEN, repo, api });
+  if (!isTrusted(await fallback.get(`${api}/user`))) fail("fallback token does not belong to the trusted account");
+  const open = await gh.all("/pulls?state=open", null, 3000);
+  for (const pr of open.filter((p) => !p.draft && appReviewSelected(env.REVIEWER_APP_PRS, p.number))) {
+    say(`#${pr.number}: ${await translate({ gh, fallback, repo, number: pr.number })}`);
+  }
+  process.exit(0);
+}
 
 const jobFile = join(dir, "app-review.json");
 if (!existsSync(jobFile)) fail("no job file (sol-post.mjs posted no verdict for an App-selected PR)");
