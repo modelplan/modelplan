@@ -64,6 +64,10 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
   const force = only !== null && env.FORCE === "true";
   const required = requiredChecks(await gh.get("/rules/branches/main"));
   const readOne = async (number) => (await gh.graphql(ONE, { owner, name, number })).repository.pullRequest;
+  if (env.AUTO_MERGE_ASYNC === "on") {
+    const { runAsync } = await import("./async.mjs");
+    return runAsync({ env, gh, now, out, repo, sw, required, only, force, owner, name });
+  }
   let prs = [];
   if (only !== null) prs = [await readOne(only)].filter(Boolean);
   else if (sw.mode === "canary") prs = (await Promise.all([...sw.prs].map(readOne))).filter(Boolean);
