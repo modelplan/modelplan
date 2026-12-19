@@ -280,7 +280,8 @@ function decisionTestsApply(headSha) {
       G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
       decisionTestsSince = G.decisionTestsIntroduction(cwd, MAIN);
     }
-    const apply = !!decisionTestsSince && G.ensure(cwd, headSha) && G.isAncestor(cwd, decisionTestsSince, headSha);
+    if (decisionTestsSince && !G.ensure(cwd, headSha)) throw new Error("PR head unavailable");
+    const apply = !!decisionTestsSince && G.isAncestor(cwd, decisionTestsSince, headSha);
     log({ decisionTests: apply, since: decisionTestsSince });
     return apply;
   } catch (e) { if (e instanceof RateLimitError) throw e;

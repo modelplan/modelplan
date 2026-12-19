@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
@@ -869,7 +869,7 @@ test("#1738: a desktop dispatch on the PR head keeps the group pending while nat
   assert.equal(result({ ...desktop, status: "completed", conclusion: "success", jobs }).state, R.SUCCESS);
 });
 
-async function gateReplay(check) {
+async function gateReplay(check, { decisionTestRollout = false } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -901,7 +901,13 @@ async function gateReplay(check) {
     git("config", "user.email", "test@example.test");
     git("config", "user.name", "Gate test");
     git("remote", "add", "origin", ".");
-    const tree = git("mktree");
+    if (decisionTestRollout) {
+      const path = "scripts/merge-gates/decision-tests.mjs";
+      mkdirSync(join(dir, dirname(path)), { recursive: true });
+      writeFileSync(join(dir, path), "// Decision-test rollout fixture\n");
+      git("add", path);
+    }
+    const tree = git("write-tree");
     const commit = (name, ...parents) => git("commit-tree", tree, "-m", name, ...parents.flatMap((p) => ["-p", p]));
     const base = commit("main");
     git("update-ref", "refs/heads/main", base);
@@ -981,7 +987,7 @@ async function gateReplay(check) {
       return result;
     };
     const headRun = run(".github/workflows/repo-checks.yml", "success", 20, "completed", { head_sha: first, head_branch: "feature/7" });
-    await check({ replay, headRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other,
+    await check({ replay, headRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir,
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; } });
@@ -1256,6 +1262,41 @@ test("2311: batch reuses only validated green evidence and falls back on changed
     assert.doesNotMatch(await batch(), skipped, "a new head cannot use an old entry");
     assert.ok(requests.some((path) => path.endsWith("..." + pulls[0].head.sha)));
   });
+});
+
+test("2311: an unreadable PR head cannot cache a green result that bypasses D493", async () => {
+  await gateReplay(async ({ replay, headRun, statuses, posts, pulls, first, setRefs, intercept, evaluationFile, dir }) => {
+    setRefs([]);
+    pulls.splice(1);
+    const comments = [comment(v("merge", first))];
+    intercept((path) => {
+      if (path === "/issues/7/comments") return comments;
+      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
+        totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
+      } } } } };
+      if (path === "/pulls/7/comments") return [];
+      if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
+      if (path.startsWith("/compare/")) return { files: [
+        patchFile("scripts/tests/a.test.mjs", '@@ -1 +0,0 @@\n-test("D337 approved decision", () => {});'),
+      ] };
+      if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
+    });
+    const batch = () => replay(headRun, "workflow_run", undefined, evaluationFile);
+    const object = join(dir, ".git", "objects", first.slice(0, 2), first.slice(2));
+    const offline = join(dir, "offline-head");
+    renameSync(object, offline);
+    const initial = await batch();
+    assert.equal(initial.code, 0, initial.out);
+    assert.equal(posts.get(first), R.SUCCESS, initial.out);
+    const unavailable = await batch();
+    assert.equal(unavailable.code, 0, unavailable.out);
+    assert.match(unavailable.out, /"unchanged":true/);
+    renameSync(offline, object);
+    const recovered = await batch();
+    assert.equal(recovered.code, 0, recovered.out);
+    assert.equal(posts.get(first), R.FAILURE, recovered.out);
+    assert.match(statuses.get(first).description, /D493.*D337/);
+  }, { decisionTestRollout: true });
 });
 
 test("AUD-03: the rerun expiry wake on main refreshes the named group and the later group", async () => {
