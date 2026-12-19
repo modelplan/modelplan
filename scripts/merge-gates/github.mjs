@@ -15,7 +15,23 @@ export function rateLimitNote(headers) {
 
 export const firstCompletedAttempt = (run) => run?.run_attempt === 1 && run.status === "completed";
 
-export function client({ token, repo, api = "https://api.github.com", observe }) {
+// Use fixed labels so IDs, queries and externally supplied URLs never enter the summary.
+const ENDPOINT_FAMILIES = [
+  ["rate-limit", /^\/rate_limit$/],
+  ["graphql", /^\/graphql$/],
+  ["actions-jobs", /^\/actions\/runs\/\d+\/(?:attempts\/\d+\/)?jobs$/],
+  ["actions", /^\/actions\//],
+  ["checks", /^(?:\/check-runs\/|\/commits\/[^/]+\/check-runs$)/],
+  ["pr-reviews", /^\/pulls\/\d+\/(?:reviews|comments)$/],
+  ["issue-comments", /^\/issues\/\d+\/comments$/],
+  ["pulls", /^\/pulls(?:\/|$)/],
+  ["issues", /^\/issues(?:\/|$)/],
+  ["statuses", /^(?:\/statuses\/|\/commits\/[^/]+\/status(?:es)?$)/],
+  ["contents", /^\/(?:contents|git\/blobs)(?:\/|$)/],
+  ["git-evidence", /^\/(?:git|commits|compare)(?:\/|$)/],
+];
+
+export function client({ token, repo, api = "https://api.github.com", observe, requestCounts }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
   const stats = { requests: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
@@ -25,10 +41,14 @@ export function client({ token, repo, api = "https://api.github.com", observe })
   const jobUses = new Map();
   async function request(method, path, body, retry, etag) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
+    const endpoint = requestCounts && new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+    const family = requestCounts && (ENDPOINT_FAMILIES.find(([, match]) => match.test(endpoint))?.[0] ?? "other");
     for (let attempt = 0, waited = false; ; attempt++) {
-      stats.requests++;
       const requestHeaders = etag ? { ...headers, "if-none-match": etag } : headers;
-      const r = await fetch(url, { method, headers: requestHeaders, body: body ? JSON.stringify(body) : undefined });
+      const requestBody = body ? JSON.stringify(body) : undefined;
+      stats.requests++;
+      if (family) requestCounts.set(family, (requestCounts.get(family) ?? 0) + 1);
+      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody });
       if (retry && r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
       if (r.status === 304 && etag) return { unchanged: true };
       if (!r.ok) {

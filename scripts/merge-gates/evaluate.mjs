@@ -31,11 +31,14 @@ const flag = (name) => { const i = argv.indexOf(name); return i < 0 ? null : arg
 const dryRun = argv.includes("--dry-run");
 const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
 const cwd = flag("--repo-dir") ?? process.cwd();
-const githubOptions = { token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined };
+const evaluatorCounts = new Map();
+const issuesCounts = new Map();
+const githubOptions = { token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts };
+const issuesOptions = { ...githubOptions, token: env.GATE_ISSUES_TOKEN || githubOptions.token, requestCounts: issuesCounts };
 const batchGh = client(githubOptions);
 let gh = batchGh;
 let invalidateEvidence;
-const issuesGh = env.GATE_ISSUES_TOKEN ? client({ token: env.GATE_ISSUES_TOKEN, repo, api: env.GITHUB_API_URL || undefined }) : gh;
+const issuesGh = client(issuesOptions);
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 const MAIN = "refs/remotes/origin/main";
@@ -47,6 +50,25 @@ function log(obj) {
   const line = JSON.stringify(obj);
   console.log(line);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, "`" + line.replaceAll("`", "'") + "`\n\n");
+}
+
+function apiUsage(token, counts) {
+  return { token, requests: counts.size ? Object.fromEntries(counts) : "unknown" };
+}
+
+async function reportApiUsage() {
+  // Keep the probe to its single authenticated read.
+  const budget = probe ? null : await batchGh.rateLimit().catch(() => null);
+  const evaluatorToken = !githubOptions.token ? "none"
+    : (env.GATE_ISSUES_TOKEN && githubOptions.token === env.GATE_ISSUES_TOKEN) || env.GATE_TOKEN_SOURCE === "fallback" ? "github.token"
+    : env.GATE_TOKEN_SOURCE === "app" ? "GitHub App token" : "unknown";
+  log({
+    apiBudget: Number.isFinite(budget?.remaining) ? { remaining: budget.remaining, limit: budget.limit, reset: budget.reset } : "unavailable",
+    apiRequests: {
+      evaluator: apiUsage(evaluatorToken, evaluatorCounts),
+      hostedRetryIssues: apiUsage(env.GATE_ISSUES_TOKEN ? "github.token" : evaluatorToken, issuesCounts),
+    },
+  });
 }
 
 if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs evidence` });
@@ -685,8 +707,5 @@ try {
   console.error(String(e?.stack || e));
   process.exitCode = 1;
 } finally {
-  if (env.GITHUB_STEP_SUMMARY && !probe) {
-    const budget = await batchGh.rateLimit().catch(() => null);
-    log({ apiBudget: Number.isFinite(budget?.remaining) ? { remaining: budget.remaining, limit: budget.limit, reset: budget.reset } : "unavailable" });
-  }
+  if (env.GITHUB_STEP_SUMMARY) await reportApiUsage();
 }

@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
 import * as C from "../merge-gates/codex.mjs";
+import { client } from "../merge-gates/github.mjs";
 import { readQueueJobs } from "../merge-gates/queue-mac.mjs";
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
@@ -955,7 +956,7 @@ async function gateReplay(check) {
       if (kind === "pulls" && suffix === "reviews") return [];
     };
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-    const replay = async (wr = headRun, name = "workflow_run", inputs, evaluationFile) => {
+    const replay = async (wr = headRun, name = "workflow_run", inputs, evaluationFile, extraEnv) => {
       eventRun = wr;
       posts.clear();
       requests.length = 0;
@@ -967,8 +968,9 @@ async function gateReplay(check) {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
           cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
             GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan",
-            GITHUB_TOKEN: "test", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port,
-            ...(evaluationFile && { GATE_PR_EVALUATIONS_FILE: evaluationFile, GITHUB_RUN_ID: "99", GITHUB_STEP_SUMMARY: join(dir, "summary.md") }) },
+            GITHUB_TOKEN: "test-gate-token", GATE_TOKEN_SOURCE: "app", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port,
+            ...(evaluationFile && { GATE_PR_EVALUATIONS_FILE: evaluationFile, GITHUB_RUN_ID: "99", GITHUB_STEP_SUMMARY: join(dir, "summary.md") }),
+            ...extraEnv },
         });
         let out = "";
         child.stdout.on("data", (d) => { out += d; });
@@ -988,6 +990,27 @@ async function gateReplay(check) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+function apiReport(output) {
+  return JSON.parse(output.trimEnd().split("\n").findLast((line) => line.startsWith('{"apiBudget":')));
+}
+
+test("2311: API counts include retries, pagination and conditional responses", async (t) => {
+  const next = "https://api.github.com/repos/modelplan/modelplan/pulls/7/reviews?page=2";
+  const responses = [
+    new Response(null, { status: 429, headers: { "retry-after": "0" } }),
+    Response.json([1], { headers: { link: `<${next}>; rel="next"` } }),
+    Response.json([2]),
+    new Response(null, { status: 304 }),
+  ];
+  const fetch = t.mock.method(globalThis, "fetch", async () => responses.shift());
+  const requestCounts = new Map();
+  const gh = client({ repo: "modelplan/modelplan", requestCounts });
+  assert.deepEqual(await gh.all("/pulls/7/reviews"), [1, 2]);
+  assert.deepEqual(await gh.revalidate("/issues/7/comments", '"prior"'), { unchanged: true });
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.deepEqual(Object.fromEntries(requestCounts), { "pr-reviews": 3, "issue-comments": 1 });
+});
 
 test("CI duplicate cancellation #1965: the PR evaluator reads strict visual evidence from the selected run", async () => {
   await gateReplay(async ({ replay, posts, requests, statuses, pulls, intercept, first, group, base, setRefs }) => {
@@ -1048,7 +1071,7 @@ test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evid
 });
 
 test("a hosted Mac capacity miss waits and expires on the selected run beside a cancelled sibling", async () => {
-  await gateReplay(async ({ replay, posts, requests, statuses, intercept, first, setRefs }) => {
+  await gateReplay(async ({ replay, posts, requests, statuses, intercept, first, setRefs, summary }) => {
     setRefs([]);
     const now = new Date().toISOString();
     const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
@@ -1058,21 +1081,33 @@ test("a hosted Mac capacity miss waits and expires on the selected run beside a 
     const duplicate = { ...miss, id: 22, conclusion: "cancelled", run_attempt: HOSTED_ATTEMPTS };
     const incident = (id) => ({ title: `Hosted Mac retry exhausted for run ${id}`, user: { id: 41898282 } });
     let incidents = [incident(duplicate.id)];
-    intercept((path, query) => {
+    intercept((path, query, req) => {
       if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, miss, duplicate] };
       if (path === `/actions/runs/21/attempts/${miss.run_attempt}/jobs`) return { jobs: [{
         id: 51, status: "completed", conclusion: "cancelled", labels: ["macos-latest"], steps: [], run_attempt: miss.run_attempt,
       }] };
       if (path === "/check-runs/51/annotations") return [{ message: NOT_ACQUIRED }];
-      if (path === "/issues") return incidents;
+      if (path === "/issues") {
+        assert.equal(req.headers.authorization, "Bearer test-issues-token");
+        return incidents;
+      }
     });
     const check = async (state, reason) => {
-      const result = await replay();
+      const result = await replay(undefined, undefined, undefined, undefined, {
+        GATE_ISSUES_TOKEN: "test-issues-token", GITHUB_STEP_SUMMARY: summary,
+      });
       assert.equal(result.code, 0, result.out);
       assert.equal(posts.get(first), state, result.out);
       assert.match(statuses.get(first).description, reason);
       assert.ok(requests.includes("/check-runs/51/annotations"));
       assert.ok(!requests.some((path) => path.startsWith("/actions/runs/22/")));
+      const { evaluator, hostedRetryIssues } = apiReport(result.out).apiRequests;
+      assert.equal(evaluator.token, "GitHub App token");
+      assert.equal(evaluator.requests.issues, undefined);
+      assert.equal(evaluator.requests.checks, requests.filter((path) => /check-runs/.test(path)).length);
+      const issues = requests.filter((path) => path === "/issues").length;
+      assert.deepEqual(hostedRetryIssues, { token: "github.token", requests: issues ? { issues } : "unknown" });
+      assert.doesNotMatch(readFileSync(summary, "utf8"), /test-(gate|issues)-token/);
     };
     await check(R.PENDING, /waiting for a hosted Mac/);
     incidents = [incident(miss.id)];
@@ -1191,6 +1226,13 @@ test("2311: batch reuses only validated green evidence and falls back on changed
     const batch = async () => {
       const result = await replay(headRun, "workflow_run", undefined, evaluationFile);
       assert.equal(result.code, 0, result.out);
+      const { apiBudget, apiRequests } = apiReport(result.out);
+      assert.equal(apiBudget.remaining, 5000);
+      assert.equal(apiRequests.evaluator.token, "GitHub App token");
+      assert.equal(Object.values(apiRequests.evaluator.requests).reduce((sum, count) => sum + count, 0), requests.length);
+      assert.equal(apiRequests.evaluator.requests["issue-comments"], requests.filter((path) => path === "/issues/7/comments").length);
+      assert.equal(apiRequests.evaluator.requests["rate-limit"], requests.filter((path) => path === "/rate_limit").length);
+      assert.deepEqual(apiRequests.hostedRetryIssues, { token: "GitHub App token", requests: "unknown" });
       return result.out;
     };
     const skipped = /validated unchanged green PR evidence/;
@@ -4567,20 +4609,28 @@ test("D547: evaluate.mjs with runner_probe reads one commit status with the job 
   try {
     for (const inputs of [{ runner_probe: true }, { runner_probe: "true", probe_id: "gp1" }, { runner_probe: true, pr: "5", group_sha: "b".repeat(40) }]) {
       calls.length = 0;
-      const r = await probe(inputs);
+      const r = await probe(inputs, { GATE_TOKEN_SOURCE: "fallback" });
       assert.equal(r.code, 0, r.out);
       assert.match(r.out, /"runnerProbe":"ok"/);
       assert.doesNotMatch(r.out, /Synthetic-Host-Xyz/, "the runner name is never logged (macrevb-1456-3)");
       assert.doesNotMatch(readFileSync(join(dir, "summary.md"), "utf8"), /Synthetic-Host-Xyz/, "nor written to the job summary");
       if (inputs.probe_id) assert.match(r.out, /"probeId":"gp1"/);
       assert.deepEqual(calls, ["GET /repos/modelplan/modelplan/commits/" + sha + "/status Bearer tkn"], "one authenticated read, nothing else (no status post, no PR read)");
+      assert.deepEqual(apiReport(r.out), { apiBudget: "unavailable", apiRequests: {
+        evaluator: { token: "github.token", requests: { statuses: 1 } },
+        hostedRetryIssues: { token: "github.token", requests: "unknown" },
+      } });
     }
     // the API path failing fails the probe (a runner that can start Node but not reach the API must not look healthy)
     status = 403; calls.length = 0;
-    assert.equal((await probe({ runner_probe: true })).code, 1);
+    const failed = await probe({ runner_probe: true });
+    assert.equal(failed.code, 1);
+    assert.deepEqual(apiReport(failed.out).apiRequests.evaluator, { token: "unknown", requests: { statuses: 1 } });
     assert.ok(calls.every((c) => c.startsWith("GET ")));
     status = 200;
-    assert.equal((await probe({ runner_probe: true }, { GITHUB_TOKEN: "" })).code, 1, "no token");
+    const noToken = await probe({ runner_probe: true }, { GITHUB_TOKEN: "" });
+    assert.equal(noToken.code, 1, "no token");
+    assert.deepEqual(apiReport(noToken.out).apiRequests.evaluator, { token: "none", requests: "unknown" });
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
