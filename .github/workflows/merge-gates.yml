@@ -103,6 +103,8 @@ permissions:
   issues: read
 jobs:
   gates:
+    # Keep the jobs-API name used by merge-gates-wake, including matrix jobs.
+    name: gates
     # Decided before a runner is taken; an event that cannot change a gate starts no job.
     # - issue_comment: a trusted comment that carries (or, edited or deleted, carried) a gate marker. rules.mjs
     #   reads markers on any line of a comment (VERDICT, VERDICT-CARRY, VERIFIED, EVIDENCE-DEFERRED), AUTO-VERIFIED (D97,
@@ -139,11 +141,16 @@ jobs:
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
       && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))
       || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
-    # PR event batches and targeted PR-head evaluations share one replaceable waiting slot. The schedule and each
-    # immutable group SHA have their own slots so targeted PR wakes cannot replace them.
+    # Split the scheduled queue sweep from the PR-head catch-up. Only PR publishers
+    # share the event slot; targeted PR wakes cannot replace the queue sweep.
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ github.event_name == 'schedule' && fromJSON('["sweep","pr"]') || fromJSON('["event"]') }}
+    # Group-only evaluations and runner probes retain their independent slots.
     # Keep concurrency on the job so skipped events cannot replace pending work.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || github.event_name == 'schedule' && 'scheduled-catch-up' || github.ref }}
+      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
       cancel-in-progress: false
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
@@ -188,7 +195,7 @@ jobs:
       # from the original prefix, which also keeps pre-rollout event caches readable.
       - name: Restore PR evaluation times
         id: evaluation_times
-        if: github.ref == 'refs/heads/main' && !inputs.runner_probe && !inputs.group_sha && !inputs.queue_head && github.event.workflow_run.event != 'merge_group'
+        if: matrix.mode != 'sweep' && github.ref == 'refs/heads/main' && !inputs.runner_probe && !inputs.group_sha && !inputs.queue_head && github.event.workflow_run.event != 'merge_group'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         timeout-minutes: 1
         continue-on-error: true
@@ -217,6 +224,7 @@ jobs:
         timeout-minutes: ${{ (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
         env:
           GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
+          GATE_SCHEDULE_MODE: ${{ matrix.mode }}
           GATE_TOKEN_SOURCE: ${{ steps.gates_app.outcome == 'success' && 'app' || 'fallback' }}
           GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
