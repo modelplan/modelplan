@@ -14,7 +14,7 @@ import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SH
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { expireWake } from "../rerun-once.mjs";
-import { parseWakeNote } from "../merge-gates/budget.mjs";
+import { parseWakeNote, PR_HANDOFF_NOTICE } from "../merge-gates/budget.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -1389,7 +1389,7 @@ test("2331 item 5: the next sweep prioritizes a deferred group beyond the batch 
   }, { extraGroup: true });
 });
 
-test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive cache-save failures", async () => {
+test("interrupted sweeps resume without cache and hand off PR work without publishing PR statuses", async () => {
   await gateReplay(async ({ replay, posts, intercept, refs, evaluationFile, first: prHead }) => {
     const [first, blocked, ...unvisited] = refs.map((ref) => ref.object.sha);
     const reset = Math.floor(Date.now() / 1000) + 3600;
@@ -1411,6 +1411,7 @@ test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive
     const limited = await sweep();
     assert.equal(limited.code, 1, limited.out);
     assert.deepEqual([...posts.keys()], [first]);
+    assert.ok(!limited.out.includes(PR_HANDOFF_NOTICE));
     const [next, batch] = parseWakeNote(limited.out).targets;
     assert.equal(next.recovery, [...unvisited, first, blocked].join("."));
     assert.deepEqual(batch, { batch: true });
@@ -1420,14 +1421,19 @@ test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive
     assert.equal(retry.code, 1, retry.out);
     assert.deepEqual([...posts.keys()], [...unvisited, first]);
     assert.match(retry.out, /queue recovery interrupted/);
+    assert.ok(!retry.out.includes(PR_HANDOFF_NOTICE));
 
     failure = null;
     const recovered = await sweep(parseWakeNote(retry.out).targets[0].recovery);
     assert.equal(recovered.code, 0, recovered.out);
     assert.equal(posts.get(blocked), R.SUCCESS, recovered.out);
-    const published = [...posts.keys()];
-    assert.ok(published.includes(prHead), recovered.out);
-    assert.ok(published.indexOf(blocked) < published.indexOf(prHead));
+    assert.ok([...posts.keys()].every((sha) => refs.some((ref) => ref.object.sha === sha)), recovered.out);
+    const handoff = recovered.out.split("\n").find((line) => line.includes(PR_HANDOFF_NOTICE));
+    assert.deepEqual(parseWakeNote(handoff), { after: null, targets: [{ batch: true }], hop: 1 });
+
+    const batchRun = await replay(undefined, "workflow_dispatch", { wake: "1" });
+    assert.equal(batchRun.code, 0, batchRun.out);
+    assert.ok(posts.has(prHead), batchRun.out);
   }, { extraGroup: true });
 });
 

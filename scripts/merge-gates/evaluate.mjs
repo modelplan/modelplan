@@ -12,7 +12,7 @@ import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
-import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
+import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
@@ -754,10 +754,9 @@ async function fromEvent() {
     const batch = String(retryPr) === "true" ? [{ batch: true }] : [];
     wake = [{ recovery }, ...batch];
     await sweepQueue(recovery, preferred, batch);
-    wake = batch;
-    // Use the same budget and admission checks after the queue has finished.
-    if (batch.length) await evaluatePrHeads(record, undefined, name);
-    if (error) throw error;
+    wake = [];
+    // The wake dispatches this batch into the event slot, which serializes PR status writes.
+    if (batch.length) console.log(`::notice title=merge-gates PR handoff::${PR_HANDOFF_NOTICE} [${wakeNote(undefined, batch, wakeHops)}]`);
     return;
   }
   const wr = name === "workflow_run" ? ev.workflow_run : null;
