@@ -7,23 +7,24 @@ import { decide, higherPriorityWaiting, parseSwitch, queueHold, requiredChecks, 
 import { ARM, DISARM, ENQUEUE, errorCode, run } from "../auto-merge/arm.mjs";
 import os from "node:os";
 import path from "node:path";
-import { autoMergeProblems, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
+import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
+import { QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 
 const REPO = "modelplan/modelplan";
 const H = "a".repeat(40), H2 = "b".repeat(40);
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const gate = (state = "SUCCESS") => ({ __typename: "StatusContext", context: "modelplan-gates", state });
 function pr(over = {}) {
-  const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = ["priority:P1"], ...rest } = over;
+  const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = ["priority:P1"], pageInfo = { hasNextPage: false }, ...rest } = over;
   return {
     id: "PR_x", number: 7, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, isCrossRepository: false,
     isInMergeQueue: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: null, headRepository: { nameWithOwner: REPO },
     author: { login: "guanbear", databaseId: 11829005 }, labels: { nodes: labels.map((name) => ({ name })) }, autoMergeRequest: null,
-    commits: { nodes: [{ commit: { oid: rest.headRefOid ?? H, committedDate, statusCheckRollup: { contexts: { nodes: contexts } } } }] },
+    commits: { nodes: [{ commit: { oid: rest.headRefOid ?? H, committedDate, statusCheckRollup: { contexts: { nodes: contexts, pageInfo } } } }] },
     timelineItems: { nodes: removals }, ...rest,
   };
 }
-const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, releaseFreeze: false, higherWaiting: false, ...o });
+const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, mainRed: false, releaseSet: false, releaseFreeze: false, higherWaiting: false, ...o });
 const armed = { autoMergeRequest: { enabledAt: "2026-12-04T11:00:00Z", enabledBy: { login: "guanbear" } } };
 
 test("the switch is off unless it says on or canary:<pr>; malformed fails closed", () => {
@@ -166,23 +167,264 @@ test("a head the queue removed is retried once after the wait, then held; a manu
 });
 
 // ---- run(): reads, fresh re-read, mutations ----
-function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }], fresh = null } = {}) {
+const greenPush = QUEUE_WORKFLOWS.map((path, i) => ({
+  path, id: i + 1, head_sha: H2, head_branch: "main", head_repository: { full_name: REPO },
+  event: "push", status: "completed", conclusion: "success",
+}));
+function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }], fresh = null, push = greenPush, main = { commit: { sha: H2 } }, diff, nextRollup, rollupOid } = {}) {
   const calls = [];
   return {
     calls,
-    get: async (path) => { calls.push(["GET", path]); return rules; },
+    get: async (path) => {
+      calls.push(["GET", path]);
+      if (path === "/branches/main") {
+        if (main instanceof Error) throw main;
+        return main;
+      }
+      if (path === `/compare/${H}...${H2}`) return diff;
+      assert.equal(path, "/rules/branches/main");
+      return rules;
+    },
+    pages: async (path, key) => {
+      assert.equal(path, `/actions/runs?head_sha=${H2}&branch=main&event=push`);
+      assert.equal(key, "workflow_runs");
+      return { items: push ?? [], complete: push !== null };
+    },
     graphql: async (q, v) => {
       if (q === ARM) { calls.push(["ARM", v]); if (armError) throw new Error(armError); return {}; }
       if (q === ENQUEUE) { calls.push(["ENQUEUE", v]); return {}; }
       if (q === DISARM) { calls.push(["DISARM", v]); return {}; }
+      if (q.includes("object(oid:")) {
+        calls.push(["ROLLUP", v.head, v.after]);
+        if (nextRollup instanceof Error) throw nextRollup;
+        return { repository: { object: { oid: rollupOid ?? v.head, statusCheckRollup: { contexts: nextRollup } } } };
+      }
       if (v.number !== undefined) { calls.push(["ONE", v.number]); const p = (fresh ?? prs).find((x) => x.number === v.number); return { repository: { pullRequest: p ?? null } }; }
       calls.push(["LIST", v.after]);
       return { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: prs } } };
     },
   };
 }
-const env = (sw, more = {}) => ({ GITHUB_REPOSITORY: REPO, AUTO_MERGE_ON_APPROVAL: sw, ...more });
+const env = (sw, more = {}) => ({ GITHUB_REPOSITORY: REPO, AUTO_MERGE_ON_APPROVAL: sw, RELEASE_FREEZE: "", ...more });
 const quiet = () => {};
+
+test("#2342 red main allows only queue-unblock, fix-main and pipeline PRs", async () => {
+  const failed = { ...greenPush[0], id: 99, conclusion: "failure" };
+  const gh = fakeGh([
+    pr({ labels: ["priority:P0"] }), pr({ number: 8, labels: ["queue-unblock"] }),
+    pr({ number: 9, labels: ["fix-main"] }), pr({ number: 10, labels: ["pipeline"] }),
+    pr({ number: 11, labels: ["pipeline", "hold"] }),
+  ], { push: [...greenPush, failed] });
+  const result = await run(env("on"), { gh, out: quiet });
+  assert.deepEqual(result.acted.map(a => a.number), [8, 9, 10]);
+  assert.deepEqual(decide(pr(), ctx({ mainRed: true })), { action: "none", why: "main-red" });
+  assert.deepEqual(decide(pr(armed), ctx({ mainRed: true })), { action: "none", why: "main-red" });
+});
+
+test("#2342 a freeze permits only the declared release set", async () => {
+  const prs = [pr(), pr({ number: 8 }), pr({ number: 9, labels: ["queue-unblock"] })];
+  for (const [value, expected] of [["only:7,8", [7, 8]], ["on", []], ["only:7,typo", []], ["only:7\n", []], ["off", [7, 8, 9]]]) {
+    const result = await run(env("on", { RELEASE_FREEZE: value }), { gh: fakeGh(prs), out: quiet });
+    assert.deepEqual(result.acted.map(a => a.number), expected, value);
+  }
+  assert.deepEqual(decide(pr(), ctx({ releaseSet: new Set([8]) })), { action: "none", why: "freeze" });
+  assert.deepEqual(decide(pr(armed), ctx({ releaseSet: new Set([8]) })), { action: "none", why: "freeze" });
+});
+
+test("#2342 a sweep withdraws pending P2/P3 arms when an eligible higher-priority PR appears", async () => {
+  const pending = [
+    pr({ ...armed, number: 7, id: "p2", labels: ["priority:P2"] }),
+    pr({ ...armed, number: 8, id: "p3", labels: ["priority:P3"] }),
+    pr({ ...armed, number: 9, isInMergeQueue: true, labels: ["priority:P3"] }),
+  ];
+  const high = pr({ number: 11, labels: ["priority:P1"] });
+  const first = fakeGh([...pending, { ...high, reviewDecision: "REVIEW_REQUIRED" }]);
+  assert.deepEqual((await run(env("on"), { gh: first, out: quiet })).acted, []);
+
+  const gh = fakeGh([...pending, high]);
+  const result = await run(env("on"), { gh, out: quiet });
+  assert.deepEqual(result.acted.map(a => [a.number, a.action]), [[7, "disarm"], [8, "disarm"], [11, "arm"]]);
+  assert.deepEqual(gh.calls.filter(c => c[0] === "DISARM"), [["DISARM", { id: "p2" }], ["DISARM", { id: "p3" }]]);
+
+  const moving = fakeGh([...pending, high], { fresh: [{ ...pending[0], isInMergeQueue: true }, ...pending.slice(1), high] });
+  assert.deepEqual((await run(env("on"), { gh: moving, out: quiet })).acted.map(a => a.number), [8, 11]);
+
+  const withdrawn = pending.slice(0, 2).map(p => ({ ...p, autoMergeRequest: null }));
+  const waiting = fakeGh([...withdrawn, { ...high, ...armed }]);
+  assert.deepEqual(await run(env("on"), { gh: waiting, out: quiet }), { acted: [], failed: 0 });
+  assert.deepEqual(decide(withdrawn[0], ctx({ higherWaiting: true })), { action: "none", why: "waits-for-higher-priority" });
+
+  const queued = fakeGh([...withdrawn, { ...high, isInMergeQueue: true }]);
+  assert.deepEqual((await run(env("on"), { gh: queued, out: quiet })).acted.map(a => [a.number, a.action]), [[7, "arm"], [8, "arm"]]);
+});
+
+test("#2342 unreadable main evidence permits only queue-unblock", async () => {
+  const prs = [pr(), pr({ number: 8, labels: ["queue-unblock"] }), pr({ number: 9, labels: ["pipeline"] }), pr({ number: 10, labels: ["fix-main"] })];
+  const failedPush = { ...greenPush[0], conclusion: "failure" };
+  for (const evidence of [{ push: null }, { push: [] }, { push: [failedPush] }]) {
+    const result = await run(env("on"), { gh: fakeGh(prs, evidence), out: quiet });
+    assert.deepEqual(result.acted.map(a => a.number), [8]);
+  }
+});
+
+test("#2342 the push metadata workflow has no runnable job or repository permissions", () => {
+  const path = ".github/workflows/lander-main-push.yml";
+  const text = fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const { doc } = parseWorkflowYaml(text);
+  assert.deepEqual(doc.on, { push: { branches: ["main"] } });
+  assert.deepEqual(doc.permissions, {});
+  assert.equal(doc["run-name"], "${{ format('lander main push from {0}', github.event.before) }}");
+  assert.deepEqual(doc.jobs, { metadata: { if: "${{ false }}", "runs-on": "ubuntu-24.04", steps: [{ run: ":" }] } });
+  assert.deepEqual(workflowProblems(text, path), []);
+});
+
+test("#2342 the live lander verifies a missing push workflow against the exact push diff", async () => {
+  const workflow = ".github/workflows/u11a-aggregate.yml";
+  const push = [...greenPush.filter(run => run.path !== workflow), {
+    ...greenPush[0], path: ".github/workflows/lander-shadow.yml", id: 99,
+    display_title: `lander shadow main push from ${H}`,
+  }];
+  const diff = { status: "ahead", total_commits: 2, files: [{ filename: "docs/unrelated.md" }] };
+  const gh = fakeGh([pr()], { push, diff });
+  const reads = [];
+  const result = await run(env("on"), {
+    gh,
+    out: quiet,
+    readWorkflow: (sha, path) => {
+      reads.push([sha, path]);
+      return fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+    },
+  });
+  assert.deepEqual(reads, [[H2, workflow]]);
+  assert.deepEqual(result.acted.map(a => a.number), [7]);
+  const failedPush = [...push, { ...greenPush[0], id: 100, conclusion: "failure" }];
+  const repair = pr({ labels: ["pipeline"] });
+  const knownRed = await run(env("on"), {
+    gh: fakeGh([repair], { push: failedPush, diff }),
+    out: quiet,
+    readWorkflow: (_sha, path) => fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"),
+  });
+  assert.deepEqual(knownRed.acted.map(a => a.number), [7]);
+  const unavailable = await run(env("on"), {
+    gh: fakeGh([repair], { push: failedPush, diff }),
+    out: quiet,
+    readWorkflow: () => { throw new Error("unreadable workflow"); },
+  });
+  assert.deepEqual(unavailable.acted, []);
+});
+
+test("#2342 main push metadata proves path skips without the shadow workflow", async () => {
+  const workflow = ".github/workflows/u11a-aggregate.yml";
+  const push = greenPush.filter(run => run.path !== workflow);
+  const diff = { status: "ahead", total_commits: 2, files: [{ filename: "docs/unrelated.md" }] };
+  const expectedContentPath = `/contents/${workflow}?ref=${H2}`;
+  const prList = [pr()];
+  assert.deepEqual((await run(env("on"), { gh: fakeGh(prList, { push, diff }), out: quiet })).acted, []);
+
+  const marker = { ...greenPush[0], path: ".github/workflows/lander-main-push.yml", id: 99,
+    display_title: `lander main push from ${H}` };
+  const base = fakeGh(prList, { push: [...push, marker], diff });
+  const gh = { ...base, get: async (path) => {
+    if (path !== expectedContentPath) return base.get(path);
+    base.calls.push(["GET", path]);
+    const content = fs.readFileSync(new URL(`../../${workflow}`, import.meta.url)).toString("base64");
+    return { type: "file", encoding: "base64", content };
+  } };
+  assert.deepEqual((await run(env("on"), { gh, out: quiet })).acted.map(a => a.action), ["arm"]);
+  assert.ok(base.calls.some(([method, path]) => method === "GET" && path === expectedContentPath));
+});
+
+test("#2342 a moving main defers the arm and the direct enqueue separately", async () => {
+  const clean = "graphql: Pull request is in clean status";
+  for (const [moveOn, armError, priorMutations, deferred] of [[2, null, [], "arm"], [3, clean, ["ARM"], "enqueue"]]) {
+    const base = fakeGh([pr()], { armError });
+    let reads = 0;
+    const gh = { ...base, get: async (path) => {
+      if (path === "/branches/main" && ++reads === moveOn) return { commit: { sha: "c".repeat(40) } };
+      return base.get(path);
+    } };
+    const lines = [];
+    assert.deepEqual(await run(env("on"), { gh, out: line => lines.push(line) }), { acted: [], failed: 0 });
+    assert.deepEqual(base.calls.filter(([action]) => ["ARM", "ENQUEUE"].includes(action)).map(([action]) => action), priorMutations);
+    assert.ok(lines.some(line => line.includes(`${deferred} deferred (main changed since the sweep)`)));
+  }
+});
+
+test("#2342 an unverified main SHA prevents even queue-unblock mutations", async () => {
+  for (const unreadableOn of [1, 2]) {
+    const base = fakeGh([pr({ labels: ["queue-unblock"] })]);
+    let reads = 0;
+    const gh = { ...base, get: async (path) => {
+      if (path === "/branches/main" && ++reads >= unreadableOn) return {};
+      return base.get(path);
+    } };
+    const lines = [];
+    assert.deepEqual(await run(env("on"), { gh, out: line => lines.push(line) }), { acted: [], failed: 0 });
+    assert.ok(lines.some(line => line.includes("arm deferred (main SHA unavailable)")));
+  }
+});
+
+test("#2342 unreadable freeze state permits only queue-unblock", async () => {
+  const prs = [pr(), pr({ number: 8, labels: ["queue-unblock"] }), pr({ number: 9, labels: ["pipeline"] })];
+  const result = await run(env("on", { RELEASE_FREEZE: undefined }), { gh: fakeGh(prs), out: quiet });
+  assert.deepEqual(result.acted.map(a => a.number), [8]);
+});
+
+const filler = (count) => Array.from({ length: count }, (_, i) => ({ ...gate(), context: `other-${i}` }));
+const firstRollup = { hasNextPage: true, endCursor: "second" };
+const lastRollup = (nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
+
+test("#2344 reads all 176 contexts at the PR head, including on the fresh arm read", async () => {
+  const p = pr({ contexts: filler(100), pageInfo: firstRollup });
+  const gh = fakeGh([p], { nextRollup: lastRollup([...filler(75), gate()]) });
+  const result = await run(env("on"), { gh, out: quiet });
+  assert.deepEqual(result.acted.map(a => a.action), ["arm"]);
+  assert.deepEqual(gh.calls.filter(c => c[0] === "ROLLUP"), [["ROLLUP", H, "second"], ["ROLLUP", H, "second"]]);
+  const lines = [];
+  const missing = await run(env("canary:7"), {
+    gh: fakeGh([p], { nextRollup: lastRollup(filler(76)) }), out: line => lines.push(line),
+  });
+  assert.deepEqual(missing, { acted: [], failed: 0 });
+  assert.ok(lines.some(line => line.includes("modelplan-gates has not reported at the head")));
+});
+
+test("#2344 a newer failing rerun on page two wins for the required integration", async () => {
+  const check = (conclusion, startedAt, databaseId = 42) => ({
+    __typename: "CheckRun", name: "modelplan-gates", status: "COMPLETED", conclusion, startedAt,
+    checkSuite: { app: { databaseId } },
+  });
+  const older = check("SUCCESS", "2026-12-04T10:00:00Z");
+  const failed = check("FAILURE", "2026-12-04T11:00:00Z");
+  const otherApp = check("SUCCESS", "2026-12-04T12:00:00Z", 43);
+  const gh = fakeGh([pr({ contexts: [...filler(99), older], pageInfo: firstRollup })], {
+    rules: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates", integration_id: 42 }] } }],
+    nextRollup: lastRollup([failed, otherApp]),
+  });
+  const lines = [];
+  assert.deepEqual(await run(env("canary:7"), { gh, out: line => lines.push(line) }), { acted: [], failed: 0 });
+  assert.ok(lines.some(line => line.includes("modelplan-gates is failure")));
+});
+
+test("#2344 an unreadable continuation fails closed even with a passing first page", async () => {
+  const partial = pr({ contexts: [...filler(99), gate()], pageInfo: firstRollup });
+  for (const [prs, fresh] of [[[partial], null], [[pr()], [partial]]]) {
+    const gh = fakeGh(prs, { fresh, nextRollup: new Error("read failed") });
+    const lines = [];
+    assert.deepEqual(await run(env("on"), { gh, out: line => lines.push(line) }), { acted: [], failed: 1 });
+    assert.ok(lines.some(line => line.includes("incomplete status rollup evidence")));
+    assert.ok(!gh.calls.some(c => ["ARM", "ENQUEUE", "DISARM"].includes(c[0])));
+  }
+});
+
+test("#2344 a repeated cursor or a different commit on page two fails closed", async () => {
+  const p = pr({ contexts: [...filler(99), gate()], pageInfo: firstRollup });
+  for (const response of [{ nextRollup: { ...lastRollup([gate()]), pageInfo: firstRollup } },
+    { nextRollup: lastRollup([gate()]), rollupOid: H2 }]) {
+    const gh = fakeGh([p], response);
+    assert.deepEqual(await run(env("on"), { gh, out: quiet }), { acted: [], failed: 1 });
+    assert.equal(gh.calls.filter(c => c[0] === "ROLLUP").length, 1);
+  }
+});
 
 test("switch off reads nothing and arms nothing", async () => {
   const gh = fakeGh([pr()]);
@@ -212,7 +454,7 @@ test("the active sweep holds low priorities for ready higher PRs until they reac
     assert.deepEqual(r.acted.map(a => a.number), [7, 9]);
   }
   const gh = fakeGh([low, otherLow, pr({ number: 8 })]);
-  const frozen = await run(env("on", { RELEASE_FREEZE: "on" }), { gh, out: quiet, now: NOW });
+  const frozen = await run(env("on", { RELEASE_FREEZE: "only:7,8,9" }), { gh, out: quiet, now: NOW });
   assert.deepEqual(frozen.acted.map(a => a.number), [8]);
 });
 
@@ -227,6 +469,15 @@ test("canary and direct dispatch check higher priorities outside their mutation 
     assert.ok(lines.includes("#7: none (waits-for-higher-priority)"));
     assert.ok(gh.calls.some(c => c[0] === "LIST"));
   }
+});
+
+test("#2344 unreadable higher-tier rollups hold lower-tier canary candidates", async () => {
+  const low = pr({ number: 7, labels: ["priority:P2"] });
+  const high = pr({ number: 8, contexts: filler(100), pageInfo: firstRollup });
+  const gh = fakeGh([low, high], { nextRollup: new Error("read failed") });
+  const lines = [];
+  assert.deepEqual(await run(env("canary:7"), { gh, out: line => lines.push(line) }), { acted: [], failed: 1 });
+  assert.ok(lines.includes("#7: none (waits-for-higher-priority)"));
 });
 
 test("a higher priority that becomes ready before direct enqueue blocks the low PR", async () => {
@@ -279,6 +530,23 @@ test("canary reads only the named PRs; a dispatch reads only its PR and may forc
   assert.deepEqual((await run(env("on", { PR: "8" }), { gh, out: quiet, now: NOW })).acted, []);
   gh = fakeGh([removed]);
   assert.deepEqual((await run(env("on", { PR: "8", FORCE: "true" }), { gh, out: quiet, now: NOW })).acted.map((a) => a.action), ["arm"]);
+});
+
+test("the live workflow requires the pinned YAML parser before the token-bearing step", () => {
+  const readWorkflow = name => parseWorkflowYaml(fs.readFileSync(
+    new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8",
+  )).doc;
+  const live = readWorkflow("auto-merge-on-approval").jobs.arm;
+  const shadow = readWorkflow("lander-shadow").jobs.shadow.steps;
+  const python = shadow.findIndex(step => step.uses?.startsWith("actions/setup-python@"));
+  const arm = live.steps.findIndex(step => step.run === "node scripts/auto-merge/arm.mjs");
+  assert.ok(python >= 0 && arm >= 3);
+  assert.deepEqual(live.steps.slice(arm - 3, arm), [
+    shadow[python],
+    shadow[python + 1],
+    { name: "Verify the YAML parser", run: "python3 -I -c 'import yaml'" },
+  ]);
+  assert.equal(live.steps[arm].if, undefined);
 });
 
 test("the workflow keeps its trust boundary", () => {
