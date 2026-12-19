@@ -93,8 +93,32 @@ export function queueHold(removals, headCommittedAt, now, force = false, head = 
   return null;
 }
 
+// Queue-unblock and pipeline precede P0/P1; P2/P3 may fill otherwise free places.
+export function priority(pr) {
+  const labels = (pr.labels?.nodes ?? []).map(l => l?.name);
+  if (labels.includes("queue-unblock")) return -2;
+  if (labels.includes("pipeline")) return -1;
+  return Math.min(4, ...labels.map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
+}
+
+export function releaseFrozen(raw) {
+  return !['', 'off', 'false'].includes(String(raw ?? ''));
+}
+
+// A ready higher-priority PR still waits until it actually enters the queue, even if already armed.
+export function higherPriorityWaiting(prs, ctx) {
+  return prs.some(pr => {
+    if (priority(pr) > 1 || pr.isInMergeQueue) return false;
+    const candidate = decide({ ...pr, autoMergeRequest: null }, { ...ctx, sw: parseSwitch("on"), force: false });
+    if (candidate.action === "arm") return true;
+    // A truncated rollup may hide a required successful context. Do not admit a low priority on that uncertainty.
+    return pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.pageInfo?.hasNextPage === true &&
+      candidate.why.endsWith(" has not reported at the head");
+  });
+}
+
 // pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
-export function decide(pr, { sw, required, now = Date.now(), force = false, repo }) {
+export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);
   if (pr.state !== "OPEN") return none(`PR is ${String(pr.state).toLowerCase()}`);
@@ -117,6 +141,13 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   else if (!SHA.test(head) || commit?.oid !== head) notReady = "head unreadable";
   else if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.reviewDecision === "REVIEW_REQUIRED") notReady = `review decision ${pr.reviewDecision.toLowerCase()}`;
   else notReady = requiredNotGreen(commit?.statusCheckRollup?.contexts?.nodes, required);
+  const rank = priority(pr);
+  if (!notReady && rank > 3) notReady = "priority-unset";
+  if (!notReady && rank >= 2 && rank <= 3) {
+    if (pr.mergeStateStatus !== "CLEAN") notReady = "not clean";
+    else if (releaseFreeze !== false) notReady = "freeze";
+    else if (higherWaiting !== false) notReady = "waits-for-higher-priority";
+  }
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
