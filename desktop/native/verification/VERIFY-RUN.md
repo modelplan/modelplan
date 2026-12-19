@@ -224,6 +224,10 @@ is gone and still no reservation exists, as `subject: never-started`, so the SKI
 finishes the booking as cleaned instead of leaving it held. Without the proof it still reports
 `subject: none`.
 
+## Pid-addressed pointer mode
+
+`pointer_drive --plan` has two input modes, named by the plan field `inputMode` and by `inputMode` on every record row. Absent or `"global"` is the original mode: events go to the global HID tap, and the input monitor reads them as a person. `"pid"` posts only to the registered subject with `CGEvent.postToPid`; the real pointer does not move and the monitor sees nothing. It needs `subjectStartSeconds`, `subjectStartMicroseconds` (as launch.py registers the process) and `subjectWindowNumber` next to `subjectPID`; before every event the pid, start time and window number are observed again and any difference stops the run, with no fallback to the global tap. Steps may then use `press`, `drag`, `release`, `scroll` (`scrollX`/`scrollY` pixels), `keyDown` and `keyUp` (`keyCode`); a plan must end with nothing held, and a termination signal releases a held button to the same pid. Never mix rows of the two modes in one piece of evidence.
+
 ## Outputs
 
 - `preflight.json`, `README.md` (candidate identity, layout, segments and closure, system settings before
