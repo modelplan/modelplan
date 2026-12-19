@@ -4423,6 +4423,30 @@ test("D901: an exact-head local block holds a connector-only PR after a clean Co
   }
 });
 
+test("D901: connector fallback preserves unresolved binding blocks at the exact head (#2263)", () => {
+  const files = [file("scripts/merge-gates/rules.mjs", { patch: "@@ -1 +1 @@\n-old\n+new" })];
+  for (const localScope of ["minimal", "off"]) {
+    const decide = (comments) => R.evaluatePr({
+      pr: pr({ body: PORTED_BODY }), files, items: R.feed(comments), runs: greenCi, statuses: [compileOk],
+      conf, portRefs: PORTED_REFS, localScope, codex: { state: "pending", why: "timeout" }, verifiedEdge: () => true,
+    });
+    const marker = () => comment(C.fallbackBody("timeout", H));
+    const approve = () => comment(v("merge", H, "ghglm"));
+    for (const lane of ["macrev2", "macrevb", "macrevd", "ghsol", "macrevc", "gh-terra", ""]) {
+      const block = comment(v("block", H, lane));
+      const result = decide([block, marker(), approve()]);
+      assert.equal(result.state, R.FAILURE, `${localScope}: ${lane || "unnamed"} block survives fallback`);
+      assert.ok(result.why.startsWith(`VERDICT block (${lane || "unnamed"})`), result.why);
+    }
+    assert.equal(decide([comment(v("block", OLD, "macrevb")), marker(), approve()]).state, R.SUCCESS);
+    assert.equal(decide([comment(v("block", H, "ghglm")), marker(), approve()]).state, R.SUCCESS);
+    assert.equal(decide([comment(v("block", H, "macrevb")), comment(v("merge", H, "macrevb")), marker()]).state, R.PENDING);
+    assert.equal(decide([comment(v("block", H, "macrevb")), marker(), comment(v("merge", H, "macrevb"))]).state, R.SUCCESS);
+    const mixed = comment(`${v("block", H, "macrevc")}\n${v("merge", H, "ghglm")}`);
+    assert.equal(decide([mixed, marker(), comment(v("merge", H, "macrevc"))]).state, R.PENDING, "stale mixed-comment approval stays advisory");
+  }
+});
+
 test("D901: a delayed requester marker cannot strand a counting hosted fallback verdict", async () => {
   const owner = pr({ number: 7, body: PORTED_BODY });
   const bot = pr({ number: 7, user: { ...R.DATA_SYNC.bot, type: "Bot" } });
