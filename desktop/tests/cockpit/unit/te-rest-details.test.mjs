@@ -44,6 +44,8 @@ test('#2233: an actual tier change cancels a held comparison before the next pai
 
 test('#2233: keyboard focus uses the native one-point contrasting ink', () => {
   assert.match(css, /--te-focus-dark:#414244; --te-focus-light:#fff1de/);
-  assert.match(css, /button:focus-visible \{ outline:1px solid var\(--te-focus-light\)/);
-  assert.match(css, /:focus-visible \{ outline-color:var\(--te-focus-dark\)/);
+  assert.match(css, /--te-focus-ink:var\(--te-focus-dark\)/);
+  assert.match(css, /\[data-finish=black\] \{\s*--te-focus-ink:var\(--te-focus-light\)/);
+  assert.match(css, /\.te-screen \{ --te-focus-ink:var\(--te-focus-light\)/);
+  assert.match(css, /button:focus-visible \{ outline:1px solid var\(--te-focus-ink\)/);
 });

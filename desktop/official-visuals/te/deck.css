@@ -35,6 +35,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-quota-row-height:48px;
   --te-accent:#df604c;
   --te-focus-dark:#414244; --te-focus-light:#fff1de;
+  --te-focus-ink:var(--te-focus-dark);
   --te-plate:#dcdddd; --te-plate-base:#d1d2d2; --te-plate-light:.20;
   --te-plate-light-edge:rgba(255,255,255,.75); --te-plate-dark-edge:rgba(0,0,0,.09);
   --te-plate-outline:rgba(0,0,0,.42); --te-plate-drop:rgba(40,40,40,.28); --te-plate-grain:.62;
@@ -69,6 +70,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   font:500 11px/1.25 var(--te-font);
 }
 #cockpit.te-deck[data-finish=black] {
+  --te-focus-ink:var(--te-focus-light);
   --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label);
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.10);
   --te-range-thumb-shadow:inset 0 .5px 0 rgba(255,255,255,.12),0 .5px 1px rgba(0,0,0,.5);
@@ -114,10 +116,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck:not(.te-panel) * { -webkit-user-drag:none; cursor:default!important }
 .te-deck:not(.te-panel) :focus { outline:none }
-/* Match the native shell focus stroke and ink; the dark glass and dark keys use light ink. */
-#cockpit.te-deck[data-kbd-nav] button:focus-visible { outline:1px solid var(--te-focus-light); outline-offset:1px }
-#cockpit.te-deck[data-kbd-nav] .te-pages button:focus-visible,
-#cockpit.te-deck[data-kbd-nav][data-finish=silver] :is(.te-models button,.te-dial,.te-detent-key):focus-visible { outline-color:var(--te-focus-dark) }
+/* The outline sits on the plate or glass outside the button. */
+#cockpit.te-deck .te-screen { --te-focus-ink:var(--te-focus-light) }
+#cockpit.te-deck[data-kbd-nav] button:focus-visible { outline:1px solid var(--te-focus-ink); outline-offset:1px }
 .te-deck:not(.te-panel) :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number])) {
   -webkit-user-select:text; user-select:text; cursor:text!important
 }
@@ -634,8 +635,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-status i { display:inline-block; width:4px; height:4px; margin-right:4px; border-radius:50%; background:var(--te-ink) }
 .te-deck .te-where-projects ul { padding:0; margin:5px 0 0; list-style:none }
 .te-deck .te-where-projects li { display:grid; grid-template-columns:minmax(0,1fr) minmax(80px,max-content) 64px; gap:6px; line-height:16px }
-.te-deck .te-lock-hint { animation:te-lock-hint 3s linear both }
-@keyframes te-lock-hint { 0%,100% { opacity:0 } 3%,97% { opacity:1 } }
+.te-deck .te-lock-hint { animation:te-lock-hint 3090ms linear both }
+@keyframes te-lock-hint { 0%,100% { opacity:0 } 2.912621%,97.087379% { opacity:1 } }
 .te-deck[data-reduce-motion=true] .te-lock-hint { animation:none }
 .te-deck .te-where-projects li b, .te-deck .te-where-projects li strong {
   color:var(--te-ink); font:700 11px/16px var(--te-font); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }

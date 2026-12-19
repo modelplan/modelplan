@@ -397,7 +397,7 @@ export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
   if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
   c.lockHintTimer?.cancel();
   c.lockHint = reason;
-  c.lockHintTimer = after(c, c.root, 3000, () => { c.lockHint = ''; c.refresh(); });
+  c.lockHintTimer = after(c, c.root, 3000 + 90, () => { c.lockHint = ''; c.refresh(); });
   c.refresh();
 }
 

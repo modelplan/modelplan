@@ -73,8 +73,14 @@ export function refresh(c: TE, deliveredAt: number) {
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
-    const hint = `<h2 class="te-lock-hint" role="status" data-timer="${c.lockHintTimer}">${html(c.lockHint)}</h2>`;
-    lowerHTML = /<h2\b[^>]*>/.test(lowerHTML) ? lowerHTML.replace(/<h2\b[^>]*>[\s\S]*?<\/h2>/, () => hint) : hint + lowerHTML;
+    const hint = `class="te-lock-hint" role="status">${html(c.lockHint)}`;
+    const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
+    if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
+      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
+    } else {
+      const line = `<h2 ${hint}</h2>`;
+      lowerHTML = heading.test(lowerHTML) ? lowerHTML.replace(heading, () => line) : line + lowerHTML;
+    }
   }
   c.top.setAttribute('aria-label', heading);
   c.top.dataset.single = String(!!selected || !!focusedTool);
