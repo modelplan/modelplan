@@ -372,28 +372,46 @@ func TestD559_PublicationLaterConfirmsWithoutDuplicate(t *testing.T) {
 // macrev2-1484-4: a Retry-After longer than the two-hour backoff cap is AIhot's stated minimum
 // and wins over the cap, for 429 and 503 alike.
 func TestRetryAfterBeyondTheBackoffCapIsHonoured(t *testing.T) {
+	cases := []struct {
+		header      string
+		wantSeconds int64
+	}{
+		{"10800", 3 * 60 * 60},
+		{"604800", 7 * 24 * 60 * 60},
+		{"2592000", 30 * 24 * 60 * 60},
+		{"9223372036", 9223372036}, // largest whole-second time.Duration
+		{"9223372037", 9223372036}, // one second more would overflow time.Duration
+	}
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
-		now := now0
-		fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Retry-After", "10800")
-			w.WriteHeader(status)
-		})
-		f := newFallback(fs, &now)
-		f.Records(true, all)
-		settle(t, f)
-		for _, step := range []time.Duration{MaxBackoff + time.Minute, 50 * time.Minute} {
-			now = now.Add(step)
-			f.Records(true, all)
-			settle(t, f)
-			if fs.total() != 4 {
-				t.Fatalf("%d: hits = %d at %v, before Retry-After (3h) elapsed", status, fs.total(), now.Sub(now0))
-			}
-		}
-		now = now.Add(10 * time.Minute)
-		f.Records(true, all)
-		settle(t, f)
-		if fs.total() != 8 {
-			t.Fatalf("%d: hits = %d after Retry-After, want 8", status, fs.total())
+		for _, c := range cases {
+			t.Run(fmt.Sprintf("%d/%s", status, c.header), func(t *testing.T) {
+				now := now0
+				fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Retry-After", c.header)
+					w.WriteHeader(status)
+				})
+				f := newFallback(fs, &now)
+				f.Records(true, all)
+				settle(t, f)
+
+				deadline := time.Unix(now0.Unix()+c.wantSeconds, int64(now0.Nanosecond()))
+				if got, ok := f.NextDue(); !ok || !got.Equal(deadline) {
+					t.Fatalf("NextDue = %v, %t, want %v, true", got, ok, deadline)
+				}
+				now = deadline.Add(-time.Nanosecond)
+				f.Records(true, all)
+				settle(t, f)
+				if got := fs.total(); got != len(Feeds) {
+					t.Fatalf("hits = %d before Retry-After elapsed, want %d", got, len(Feeds))
+				}
+
+				now = deadline
+				f.Records(true, all)
+				settle(t, f)
+				if got := fs.total(); got != 2*len(Feeds) {
+					t.Fatalf("hits = %d at the Retry-After deadline, want %d", got, 2*len(Feeds))
+				}
+			})
 		}
 	}
 }
