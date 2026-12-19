@@ -96,6 +96,7 @@ type Server struct {
 	credentialReads                                 map[string]int
 	credentialReadEnded                             map[string]time.Time
 	credentialGrants                                map[string]int
+	deferredCredentialGrants                        map[string]deferredCredentialGrant
 }
 
 func New(config Config) *Server {
@@ -235,6 +236,7 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 func (s *Server) cancelAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	clear(s.deferredCredentialGrants)
 	for _, a := range s.active {
 		a.cancel()
 	}
@@ -401,11 +403,12 @@ func (s *Server) dispatch(r wire.Request) {
 			}
 			// Even a canceled request returns a committed receipt, including cleanup.
 			reply := Reply{Stamp: result.Stamp, Data: result.Receipt}
+			deadline, _ := ctx.Deadline()
 			for _, need := range result.Credentials {
 				if need.Interactive && p.Keychain[need.Scope] != wire.KeychainAllow {
 					continue
 				}
-				_, _ = s.requestCredential(need, true)
+				s.requestGrantedCredential(need, result.Stamp, deadline)
 			}
 			s.scheduleRefresh()
 			return reply, nil
@@ -982,6 +985,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	s.mu.Unlock()
 	if consentChanged {
 		s.out.controlMessage(notification(session, "consent/changed", v.Stamp, nil, v.Consent))
+		s.resumeDeferredCredentials()
 	}
 	if healthChanged {
 		s.out.controlMessage(notification(session, "engine/health", v.Stamp, nil, v.Health))
