@@ -151,8 +151,8 @@ test("a queued PR, a PR outside the switch and a held PR are never touched or ar
   assert.equal(decide(pr({ state: "CLOSED" }), ctx()).action, "none");
 });
 
-test("a head the queue removed is retried once after the wait, then held; a manual removal holds", () => {
-  const at = (ms, reason = "failed_checks") => ({ createdAt: new Date(NOW - ms).toISOString(), reason });
+test("other queue removals retain a single delayed retry and manual removals hold", () => {
+  const at = (ms, reason = "unknown") => ({ createdAt: new Date(NOW - ms).toISOString(), reason });
   assert.equal(decide(pr({ removals: [at(60_000)] }), ctx()).action, "none");
   assert.equal(decide(pr({ removals: [at(RETRY_AFTER_MS + 1000)] }), ctx()).action, "arm");
   assert.match(decide(pr({ removals: [at(RETRY_AFTER_MS * 3), at(RETRY_AFTER_MS * 2)] }), ctx()).why, /2 times/);
@@ -192,6 +192,31 @@ function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks
 }
 const env = (sw, more = {}) => ({ GITHUB_REPOSITORY: REPO, AUTO_MERGE_ON_APPROVAL: sw, RELEASE_FREEZE: "", ...more });
 const quiet = () => {};
+
+test("legacy sweep never re-arms a failed queue head, but a new head or force can arm", async () => {
+  const group = "c".repeat(40);
+  const removals = [{ reason: "failed_checks", createdAt: new Date(NOW - 3600_000).toISOString(), beforeCommit: { oid: group } }];
+  for (const [candidate, force, expected] of [
+    [pr({ removals }), {}, []],
+    [pr({ removals, ...armed }), {}, ["disarm"]],
+    [pr({ removals, headRefOid: H2 }), {}, ["arm"]],
+    [pr({ removals }), { PR: "7", FORCE: "true" }, ["arm"]],
+  ]) {
+    const gh = fakeGh([candidate]);
+    const get = gh.get;
+    gh.get = async path => path === `/commits/${group}` ? { parents: [{ sha: "d".repeat(40) }, { sha: H }] } : get(path);
+    gh.pages = async path => {
+      assert.equal(path, `/actions/runs?head_sha=${group}`);
+      return { complete: true, items: [{ head_sha: group, event: "merge_group", head_repository: { full_name: REPO },
+        head_branch: `gh-readonly-queue/main/pr-7-${"d".repeat(40)}` }] };
+    };
+    const result = await run(env("on", force), { gh, out: quiet, now: NOW });
+    assert.equal(result.failed, 0);
+    assert.deepEqual(result.acted.map(a => a.action), expected);
+    assert.deepEqual(gh.calls.filter(([action]) => ["ARM", "ENQUEUE"].includes(action)).map(([, args]) => args.head),
+      expected.includes("arm") ? [candidate.headRefOid] : []);
+  }
+});
 
 test("pending and red newest main trains are irrelevant to the live sweep", async () => {
   for (const train of [{ status: "in_progress" }, { status: "completed", conclusion: "failure" }]) {
@@ -497,7 +522,7 @@ test("a queue removal holds only the head it removed (keyed by SHA, not by date)
   assert.equal(decide(pr({ removals: [at(60_000, "manual", H2)] }), ctx()).action, "arm");
   assert.match(decide(pr({ removals: [at(60_000, "manual", H)] }), ctx()).why, /by hand/);
   assert.equal(decide(pr({ removals: [at(60_000, "failed_checks", H2), at(120_000, "failed_checks", H2)] }), ctx()).action, "arm");
-  assert.match(decide(pr({ removals: [at(RETRY_AFTER_MS * 3, "failed_checks", H), at(RETRY_AFTER_MS * 2, "failed_checks", H)] }), ctx()).why, /2 times/);
+  assert.match(decide(pr({ removals: [at(RETRY_AFTER_MS * 3, "failed_checks", H)] }), ctx()).why, /checks failed at this head/);
 });
 
 test("the workflow condition keeps its main-ref guard", () => {

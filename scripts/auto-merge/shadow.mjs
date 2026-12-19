@@ -4,7 +4,8 @@ import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
-import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
+import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
+import { all, bindQueueRemoval } from './queue-removals.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -47,7 +48,7 @@ export function admission(pr, ctx) {
   // Never propose withdrawal for an untrusted PR or an already queued entry.
   const existing = decide(pr, readiness);
   const failure = repeatedFailure(ctx.failures, pr.headRefOid);
-  if (failure && trusted) return block('repeated queue failure; changed head required', { failure });
+  if (!ctx.force && failure && trusted) return block('repeated queue failure; changed head required', { failure });
   if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
   if (!gateGreen(ctx.statuses)) return block('modelplan-gates missing trusted success');
   if (labels(pr).includes('overlap')) return block('overlap label');
@@ -93,36 +94,13 @@ export function report(records) {
   };
 }
 
-export async function all(gh, path, key) {
-  const page = await gh.pages(path, key, 3000);
-  if (!page.complete) throw new Error('incomplete evidence');
-  return page.items;
-}
-
-// GitHub's removal event beforeCommit can name the combined queue commit. Bind its second parent to the PR head
-// and require a matching queue branch run. This distinguishes a retry of the same head from a new head.
 export async function queueEvidence(gh, pr, repo) {
   const failures = [];
   const nodes = [];
   for (const removal of pr.timelineItems?.nodes ?? []) {
+    const { event, runs } = await bindQueueRemoval(gh, pr, removal, repo);
+    nodes.push(event);
     const group = removal.beforeCommit?.oid;
-    if (removal.reason === 'merged' || !SHA.test(group) || group === pr.headRefOid) {
-      nodes.push(removal);
-      continue;
-    }
-    const commit = await gh.get(`/commits/${group}`);
-    if (commit.parents?.length !== 2 || commit.parents[1].sha !== pr.headRefOid) {
-      nodes.push(removal);
-      continue;
-    }
-    const runs = (await all(gh, `/actions/runs?head_sha=${group}`, 'workflow_runs')).filter(r =>
-      r.head_sha === group && r.event === 'merge_group' && r.head_repository?.full_name === repo && queuePrOf(r.head_branch) === pr.number);
-    if (!runs.length) {
-      // Without GitHub evidence of a queue group, preserve the conservative date fallback for a removal.
-      nodes.push({ ...removal, beforeCommit: null });
-      continue;
-    }
-    nodes.push({ ...removal, beforeCommit: { oid: pr.headRefOid } });
     if (removal.reason !== 'failed_checks') continue;
     for (const r of runs) {
       if (r.status !== 'completed' || r.conclusion !== 'failure' || !QUEUE_WORKFLOWS.includes(r.path)) continue;

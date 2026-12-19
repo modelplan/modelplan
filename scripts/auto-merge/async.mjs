@@ -2,7 +2,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { completeRollup, errorCode, LIST, ONE, DISARM } from "./arm.mjs";
 import { decide, inScope, priority } from "./decide.mjs";
-import { admission, all, fix, queueEvidence } from "./shadow.mjs";
+import { admission, fix, queueEvidence } from "./shadow.mjs";
+import { all } from "./queue-removals.mjs";
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
@@ -175,7 +176,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
       const contexts = await completeRollup(gh, { owner, name }, commit.oid, commit.statusCheckRollup.contexts);
       pr = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup: { contexts } } }] } };
     }
-    const { pr: current, failures } = await queueEvidence(gh, pr, repo);
+    const { pr: current, failures } = scoped.force ? { pr, failures: [] } : await queueEvidence(gh, pr, repo);
     const statuses = await all(gh, `/commits/${pr.headRefOid}/statuses`);
     return asyncDecision(current, { ...scoped, failures, statuses });
   }

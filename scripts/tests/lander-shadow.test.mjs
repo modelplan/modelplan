@@ -26,9 +26,10 @@ test('#1907 repeated Linux native-partition failure requires a new head', () => 
   assert.equal(repeatedFailure(failures, head).step, 'native-partition');
   assert.equal(repeatedFailure([failures[0], failures[0]], head), null);
   assert.equal(repeatedFailure(failures, 'b'.repeat(40)), null);
-  const d = admission(pr, { ...ctx, failures, force: true });
+  const d = admission(pr, { ...ctx, failures });
   assert.equal(d.action, 'none');
   assert.equal(d.failure.step, 'native-partition');
+  assert.equal(admission(pr, { ...ctx, failures, force: true }).action, 'arm');
 });
 test('report deduplicates heads and exposes differences and incomplete samples', () => {
   const rows = Array.from({ length: 52 }, (_, i) => shadowRecord(

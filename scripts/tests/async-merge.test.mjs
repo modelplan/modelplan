@@ -34,11 +34,12 @@ async function land(initial, { reads = [], closed = [], candidates = [initial], 
         assert.ok(asyncResults.length, "unexpected async result read");
         return asyncResults.shift();
       }
+      if (path === `/commits/${head}`) return { parents: [{ sha: "d".repeat(40) }] };
       assert.equal(path, "/rules/branches/main");
       return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: gate.context }] } }];
     },
     async pages(path) {
-      assert.equal(path, `/commits/${head}/statuses`);
+      assert.match(path, new RegExp(`^/commits/(?:${head}|${changed})/statuses$`));
       return { items: statuses, complete: true };
     },
     async graphql(query, args) {
@@ -126,6 +127,22 @@ test("a pending response is checked again and an enqueued result is successful",
   assert.equal(result.failed, 0);
   assert.ok(lines.includes("#7: merge request reconciled (enqueued)"));
   assert.ok(!lines.some(line => line.startsWith("::error::")));
+});
+
+test("async sweep skips a failed queue head and submits a new head or a forced retry", async () => {
+  const createdAt = new Date(now - 3600_000).toISOString();
+  const timelineItems = { nodes: [{ reason: "failed_checks", createdAt, beforeCommit: { oid: head } }] };
+  const original = pr().commits.nodes[0].commit;
+  const commit = { ...original, committedDate: new Date(now - 7200_000).toISOString() };
+  const failed = pr({ timelineItems, commits: { nodes: [{ commit }] } });
+  // The new commit predates the removal, so the SHA decides which head failed.
+  const changedPr = pr({ timelineItems, headRefOid: changed, commits: { nodes: [{ commit: { ...commit, oid: changed } }] } });
+  const blocked = await land(failed, { env: { PR: "7" } });
+  assert.deepEqual(blocked.writes, []);
+  assert.match(blocked.lines.join("\n"), /merge queue checks failed at this head/);
+  assert.equal(blocked.result.failed, 0);
+  assert.deepEqual((await land(changedPr)).writes.map(([, , body]) => body.sha), [changed]);
+  assert.deepEqual((await land(failed, { env: { PR: "7", FORCE: "true" } })).writes.map(([, , body]) => body.sha), [head]);
 });
 
 test("reconciliation records a manual dequeue without resubmitting and observes a missed close", async () => {

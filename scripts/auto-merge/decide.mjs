@@ -15,8 +15,8 @@ import { TRUSTED } from "../merge-gates/rules.mjs";
 
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 export const HOLD_LABEL = "hold";
-// A head the queue removed for failing checks is re-armed once, after this wait (one retry, like a rerun of a failed
-// job); a second removal at the same head, or a manual removal, holds it until a new head or a dispatch with force.
+// Failed checks and manual removals hold a head until a new head or a dispatch with force.
+// Other removal reasons retain the existing retry limit and delay.
 export const RETRY_AFTER_MS = 20 * 60 * 1000;
 export const MAX_QUEUE_FAILURES = 1;
 const SHA = /^[0-9a-f]{40}$/;
@@ -88,6 +88,7 @@ export function queueHold(removals, headCommittedAt, now, force = false, head = 
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   if (!mine.length) return null;
   if (mine.some((r) => r.reason === "manual")) return "removed from the merge queue by hand at this head (new head or dispatch with force)";
+  if (mine.some(r => r.reason === "failed_checks")) return "merge queue checks failed at this head (new head or dispatch with force)";
   if (mine.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${mine.length} times at this head (new head or dispatch with force)`;
   const wait = Date.parse(mine.at(-1).createdAt) + RETRY_AFTER_MS - now;
   if (wait > 0) return `removed from the merge queue (${safe(mine.at(-1).reason)}); one retry in ${Math.ceil(wait / 60000)} min`;
@@ -113,7 +114,7 @@ export function higherPriorityWaiting(prs, ctx) {
     const candidate = decide({ ...pr, autoMergeRequest: null }, { ...ctx, sw: parseSwitch("on"), force: false });
     if (candidate.action === "arm") return true;
     // An unreadable rollup can hide ready higher-tier work.
-    return candidate.why === "incomplete status rollup evidence";
+    return candidate.why === "incomplete status rollup evidence" || candidate.why === "incomplete queue removal evidence";
   });
 }
 
@@ -150,9 +151,10 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
     else if (higherWaiting !== false) notReady = "waits-for-higher-priority";
   }
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
+  if (pr.queueRemovalIncomplete && !force) return none("incomplete queue removal evidence");
+  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
+  if (held) return armed ? { action: "disarm", why: held } : none(held);
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
-  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
-  if (held) return none(held);
   return { action: "arm", why: `approved and green at ${head.slice(0, 12)}` };
 }

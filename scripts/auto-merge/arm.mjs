@@ -10,6 +10,7 @@
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
+import { bindQueueRemoval } from "./queue-removals.mjs";
 import { SWITCH, decide, higherPriorityWaiting, parseSwitch, priority, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
@@ -139,14 +140,30 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
       return { ...pr, statusRollupIncomplete: true };
     }
   };
-  const readOne = async (number) => withCompleteRollup((await gh.graphql(ONE, { ...vars, number })).repository.pullRequest);
+  const prepare = async pr => {
+    const candidate = await withCompleteRollup(pr);
+    const removals = candidate?.timelineItems?.nodes;
+    if (releaseFreeze || candidate?.isInMergeQueue || (force && candidate?.number === only)
+      || !removals?.some(event => event.reason === "failed_checks")) return candidate;
+    const nodes = [];
+    try {
+      for (const event of removals) {
+        nodes.push(event.reason === "failed_checks" ? (await bindQueueRemoval(gh, candidate, event, repo)).event : event);
+      }
+      return { ...candidate, timelineItems: { ...candidate.timelineItems, nodes } };
+    } catch (e) {
+      failures.record(pr.number, "queue removal evidence read", e);
+      return { ...candidate, queueRemovalIncomplete: true };
+    }
+  };
+  const readOne = async (number) => prepare((await gh.graphql(ONE, { ...vars, number })).repository.pullRequest);
   const readAll = async () => {
     const prs = [];
     const seen = new Set();
     for (let after = null; ;) {
       const page = (await gh.graphql(LIST, { owner, name, after })).repository.pullRequests;
       if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new Error("incomplete PR listing");
-      for (const pr of page.nodes) prs.push(await withCompleteRollup(pr));
+      for (const pr of page.nodes) prs.push(await prepare(pr));
       if (!page.pageInfo.hasNextPage) return prs;
       after = page.pageInfo.endCursor;
       if (!after || seen.has(after)) throw new Error("incomplete PR listing");
