@@ -504,7 +504,7 @@ public actor ProcessEngineClient: EngineClient {
         }
     }
 
-    func request<T: Encodable & Sendable>(_ method: String, _ params: T, timeout: Duration?, grant: WireConsentGrantParams? = nil, userAction: EngineUserAction? = nil, pluginTool: WirePluginTool? = nil, prepared: (@Sendable (WireRequestID) async -> Void)? = nil) async throws -> EngineRequestCompletion {
+    func request<T: Encodable & Sendable>(_ method: String, _ params: T, timeout: Duration?, grant: WireConsentGrantParams? = nil, userAction: EngineUserAction? = nil, pluginTool: WirePluginTool? = nil, prepared: (@Sendable (WireRequestID) async -> Void)? = nil, purpose: ClientPending.Purpose = .request) async throws -> EngineRequestCompletion {
         guard handshaken, child != nil, epochProbe == nil, !epochUncertain else { throw EngineClientError.notReady }
         if let capability = ["rows/subscribe": "rows", "consent/get": "consent", "consent/grant": "consent", "history/query": "history", "cockpit/query": "cockpit", "unread/acknowledge": "unreadRecordsV1", "publication/get": "publication", "plugin/install": "plugin_install", "readerkey/set": "reader_key", "readerkey/test": "reader_key", "readerkey/remove": "reader_key", "readerkey/status": "reader_key", "history/import_start": "history_import_v1", "history/import_status": "history_import_v1", "history/import_cancel": "history_import_v1", "history/import_remove": "history_import_v1", "refresh/request": "refresh", "diagnostics/get": "diagnostics"][method], !capabilities.contains(capability) { throw EngineClientError.unsupportedCapability }
         if Task.isCancelled { throw EngineClientError.interrupted(.notSent) }
@@ -552,7 +552,7 @@ public actor ProcessEngineClient: EngineClient {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 do {
-                    let key = try enqueue(method, params: parameters, purpose: .request, grant: grant, pluginTool: pluginTool, timeout: bound, reservedID: reservedID, continuation: continuation)
+                    let key = try enqueue(method, params: parameters, purpose: purpose, grant: grant, pluginTool: pluginTool, timeout: bound, reservedID: reservedID, continuation: continuation)
                     cancellation.install { [weak self] in Task { await self?.cancelRequest(key) } }
                 } catch {
                     if let grant { retireIntent(requestID: grant.requestId, unlessCommitted: false) }

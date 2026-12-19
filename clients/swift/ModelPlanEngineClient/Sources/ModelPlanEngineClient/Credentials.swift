@@ -192,14 +192,13 @@ extension ProcessEngineClient {
     func credentialIsCurrent(_ operation: String) -> Bool {
         credentialRequests.values.contains { $0.request.operationId == operation && $0.session == sessionID && $0.stamp == floor && runtime.now() < $0.expires }
     }
-    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result: WireCredentialResult) {
+    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result: WireCredentialResult) async {
         guard let worker = credentialWorkers[provider], worker.operation == operation.request.operationId else { return }
-        credentialWorkers.removeValue(forKey: provider)
-        guard !worker.retired, credentialIsCurrent(worker.operation), !gateClosed else { return }
-        // Actor-atomic transition before enqueueing: facts/clear acknowledgements
-        // may retry admission before nextWrite/writeCompleted runs. The worker
-        // has ended, but this operation already owns its sole result.
-        credentialRequests[provider]?.resultQueued = true
+        defer { credentialWorkers.removeValue(forKey: provider) }
+        guard !worker.retired, credentialIsCurrent(worker.operation), !gateClosed else {
+            denyRetiredCredential(worker, deadline: operation.deadline)
+            return
+        }
         guard result.operationId == worker.operation,
               ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error"].contains(result.outcome.rawValue),
               (result.outcome.rawValue == "ok" ? validCredentialToken(result) : result.accessToken == nil && result.expiresAt == nil) else {
@@ -207,8 +206,30 @@ extension ProcessEngineClient {
             if let waiting = credentialRequests.removeValue(forKey: provider) { waiting.timer?.cancel() }
             return
         }
+        var reply = result
+        if result.outcome.rawValue == "ok" {
+            // A durable revoke can precede its Swift notification. Ask the engine for fresh
+            // consent after the OS read and before encoding any credential on the pipe.
+            let remaining = ContinuousClock.now.duration(to: operation.deadline)
+            let checked = (try? await request("consent/get", WireEmpty(), timeout: remaining, purpose: .credentialProbe)) != nil
+            guard credentialIsCurrent(worker.operation), !gateClosed, context == operation.delivery else {
+                denyRetiredCredential(worker, deadline: operation.deadline)
+                return
+            }
+            if !checked {
+                reply = try! WireCredentialResult(operationId: worker.operation, outcome: .error)
+            } else if facts?.storeEpoch != worker.stamp.storeEpoch || facts?.consentGeneration != worker.stamp.generation || facts?.data.scopes.contains(where: {
+                $0.scope == operation.request.scope && $0.state.rawValue == "allowed" &&
+                    $0.keychain?.rawValue == "allow" && !$0.cleanupPending && $0.disabledReason == nil
+            }) != true {
+                reply = try! WireCredentialResult(operationId: worker.operation, outcome: .denied)
+            }
+        }
+        // Claim the sole result before dropping the worker. A later facts or clear
+        // acknowledgement may try to admit the same operation again.
+        credentialRequests[provider]?.resultQueued = true
         do {
-            let key = try enqueue("credentials/result", params: wireJSON(result), purpose: .credentialResult, timeout: runtime.requestTimeout)
+            let key = try enqueue("credentials/result", params: wireJSON(reply), purpose: .credentialResult, timeout: runtime.requestTimeout)
             pending[key]?.credentialOperation = worker.operation
             // Revalidate before the writer begins this frame, not just at callback.
             if let index = controlWrites.firstIndex(where: { $0.key == key }) {
@@ -217,6 +238,11 @@ extension ProcessEngineClient {
         } catch { sendCredentialOutcome(worker.operation, outcome: "error") }
         intents.removeValue(forKey: operation.request.scope)
         // Keep matching metadata until writer admission, but never retain result.
+    }
+    private func denyRetiredCredential(_ worker: CredentialWorker, deadline: ContinuousClock.Instant) {
+        guard handshaken, sessionID == worker.session, ContinuousClock.now < deadline,
+              floor != worker.stamp || epochUncertain else { return }
+        sendCredentialOutcome(worker.operation, outcome: "denied")
     }
     func validCredentialToken(_ result: WireCredentialResult) -> Bool {
         guard let token = result.accessToken, !token.isEmpty, token.utf8.count <= 64 << 10 else { return false }
