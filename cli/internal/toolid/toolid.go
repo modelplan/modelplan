@@ -7,18 +7,33 @@ import (
 	"strings"
 )
 
-// ZCodeSource is the key stored by the ZCode history ledger.
-const ZCodeSource = "zcode"
+// Canonical provider IDs used by the engine.
+const (
+	Claude  = "claude"
+	Codex   = "codex"
+	Copilot = "copilot"
+	Cursor  = "cursor"
+	Grok    = "grok"
+	Kimi    = "kimi"
+	Qwen    = "qwen"
+)
+
+// Source keys stored by the history ledgers when they differ from the provider ID.
+const (
+	ClaudeCodeSource = "claude-code"
+	OpenCodeSource   = "opencode"
+	ZCodeSource      = "zcode"
+)
 
 var aliases = map[string]struct {
 	tool   string
 	ledger bool
 }{
-	"codex":       {"codex", true},
-	"claude-code": {"claude", true},
-	"opencode":    {"opencodego", true},
-	ZCodeSource:   {"zai", true},
-	"glm":         {"zai", false},
+	Codex:            {Codex, true},
+	ClaudeCodeSource: {Claude, true},
+	OpenCodeSource:   {"opencodego", true},
+	ZCodeSource:      {"zai", true},
+	"glm":            {"zai", false},
 }
 
 // Canonical resolves an engine source or tool ID. Unknown names pass through

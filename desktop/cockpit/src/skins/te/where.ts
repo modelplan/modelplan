@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from './label.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
@@ -10,6 +11,9 @@ import { PAGE_SIZE, publishedModelLookup, STALE_MS, type QuotaRow } from './quot
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
 import { usageModelRows, usageSourceBindings } from './usage-data.js';
+
+const zcodeHistorySource = providerCatalogue.providers.find(provider =>
+  provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const tokenHTML = (total: number) => formatTokens.formatToParts(total).map(part =>
@@ -129,11 +133,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   }
   if (currentDay && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
-    const zcodeOwner = bindings.owner('zcode');
+    const zcodeOwner = zcodeHistorySource ? bindings.owner(zcodeHistorySource) : null;
     if (zcodeOwner && belongs(zcodeOwner) && (!pagedAll || visibleRefs.has(zcodeOwner)) && usageModelRows(bindings, range)
-      .some(entry => entry.source === 'zcode' && entry.pricedTokens + entry.unpricedTokens > 0)) {
+      .some(entry => entry.source === zcodeHistorySource && entry.pricedTokens + entry.unpricedTokens > 0)) {
       const unbound = usage?.sessions.filter(session =>
-        session.source === 'zcode' && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
+        session.source === zcodeHistorySource && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
       const countLabel = usage?.otherSessions.count ? words.unboundAtLeast :
         unbound === 1 ? words.unboundOne : words.unboundCount;
       sessionNotice = words.unboundZCode + (unbound ? ' · ' + countLabel.replace('{n}', String(unbound)) : '');
