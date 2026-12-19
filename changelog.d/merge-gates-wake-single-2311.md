@@ -1,1 +1,1 @@
-Merge-gate recovery now keeps a single pending wake, retries confirmed rate-limit failures, and frees hosted runners while the API budget resets.
+Merge-gate recovery now keeps a single pending wake and frees hosted runners while the API budget resets. The retry worker ignores merge-gate completions and concurrency cancellations, PR batches reuse verified unchanged evidence, and gate summaries report the remaining API budget.

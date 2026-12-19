@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -872,13 +873,13 @@ async function gateReplay(check) {
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
   const git = (...args) => G.git(dir, args).trim();
-  const posts = new Map(), statuses = new Map(), requests = [];
+  const posts = new Map(), statuses = new Map(), requests = [], conditional = [];
   let reply;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(/^\/repos\/modelplan\/modelplan/, "");
     requests.push(path);
-    if (req.method === "POST") {
+    if (req.method === "POST" && path.startsWith("/statuses/")) {
       let body = "";
       for await (const chunk of req) body += chunk;
       const sha = path.split("/").at(-1);
@@ -886,8 +887,12 @@ async function gateReplay(check) {
       posts.set(sha, status.state);
       statuses.set(sha, status);
     }
-    const data = req.method === "POST" ? {} : reply(path, url.searchParams);
-    res.writeHead(data === "rate limit" ? 429 : data == null ? 404 : 200, { "content-type": "application/json" });
+    const data = req.method === "POST" && path.startsWith("/statuses/") ? {} : reply(path, url.searchParams, req);
+    const etag = '"' + createHash("sha256").update(JSON.stringify(data ?? null)).digest("hex") + '"';
+    const matched = data != null && data !== "rate limit" && req.headers["if-none-match"] === etag;
+    if (req.headers["if-none-match"]) conditional.push({ path, matched });
+    res.writeHead(matched ? 304 : data === "rate limit" ? 429 : data == null ? 404 : 200,
+      { "content-type": "application/json", etag });
     res.end(JSON.stringify(data ?? {}));
   });
   try {
@@ -912,8 +917,8 @@ async function gateReplay(check) {
       sha, R.QUEUE_WORKFLOWS.map((path, j) => qrun(path, "success", 100 * (i + 1) + j, "completed", { head_sha: sha, head_branch: ref.slice(11) })),
     ]));
     let eventRun, active = refs, override;
-    reply = (path, query) => {
-      const injected = override?.(path, query);
+    reply = (path, query, req) => {
+      const injected = override?.(path, query, req);
       if (injected !== undefined) return injected;
       if (path === "/rate_limit") return { resources: { core: { remaining: 5000 } } };
       if (path === "/git/matching-refs/heads/gh-readonly-queue/main/") return active;
@@ -954,6 +959,7 @@ async function gateReplay(check) {
       eventRun = wr;
       posts.clear();
       requests.length = 0;
+      conditional.length = 0;
       const ev = join(dir, "event.json");
       writeFileSync(ev, JSON.stringify(name === "workflow_dispatch" ? { inputs }
         : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: 7 } }));
@@ -962,7 +968,7 @@ async function gateReplay(check) {
           cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
             GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan",
             GITHUB_TOKEN: "test", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port,
-            ...(evaluationFile && { GATE_PR_EVALUATIONS_FILE: evaluationFile, GITHUB_RUN_ID: "99" }) },
+            ...(evaluationFile && { GATE_PR_EVALUATIONS_FILE: evaluationFile, GITHUB_RUN_ID: "99", GITHUB_STEP_SUMMARY: join(dir, "summary.md") }) },
         });
         let out = "";
         child.stdout.on("data", (d) => { out += d; });
@@ -973,7 +979,8 @@ async function gateReplay(check) {
       return result;
     };
     const headRun = run(".github/workflows/repo-checks.yml", "success", 20, "completed", { head_sha: first, head_branch: "feature/7" });
-    await check({ replay, headRun, posts, statuses, requests, pulls, refs, group, descendant, unrelated, base, first, second, other,
+    await check({ replay, headRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other,
+      summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; } });
   } finally {
@@ -1158,8 +1165,54 @@ test("macrev2-1941-2: batches serve missing and oldest PR heads across limited b
       assert.deepEqual([...posts.keys()], unchanged ? [] : [sha]);
       if (unchanged) assert.match(result.out, /"unchanged":true/);
       const times = JSON.parse(readFileSync(evaluationFile, "utf8"));
-      assert.ok(times[sha] > (before[sha] ?? 0));
+      assert.ok(times.entries[sha].at > (before.entries?.[sha]?.at ?? before[sha] ?? 0));
     }
+  });
+});
+
+test("2311: batch reuses only validated green evidence and falls back on changed or unreadable inputs", async () => {
+  await gateReplay(async ({ replay, headRun, statuses, requests, conditional, pulls, first, setRefs, intercept, evaluationFile, summary }) => {
+    setRefs([]);
+    pulls.splice(1);
+    let checkRuns = [], comments = [comment(v("merge", first))], failConditional = false;
+    intercept((path, _query, req) => {
+      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
+        totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
+      } } } } };
+      if (path === "/pulls/7/comments") return [];
+      if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
+      if (path === "/issues/7/comments") {
+        if (failConditional && req.headers["if-none-match"]) return "rate limit";
+        return comments;
+      }
+      if (path.endsWith("/check-runs")) return { check_runs: checkRuns };
+      if (path.endsWith("/status")) return { statuses: statuses.has(pulls[0].head.sha) ? [statuses.get(pulls[0].head.sha)] : [] };
+    });
+    const batch = async () => {
+      const result = await replay(headRun, "workflow_run", undefined, evaluationFile);
+      assert.equal(result.code, 0, result.out);
+      return result.out;
+    };
+    const skipped = /validated unchanged green PR evidence/;
+    assert.doesNotMatch(await batch(), skipped, "cold cache evaluates");
+    assert.match(await batch(), /"unchanged":true/, "establish a baseline that includes the published status");
+    assert.match(await batch(), skipped);
+    assert.ok(conditional.some((r) => r.path === "/issues/7/comments" && r.matched));
+    assert.match(readFileSync(summary, "utf8"), /"apiBudget":\{"remaining":5000/);
+
+    checkRuns = [{ id: 10, conclusion: "success" }];
+    assert.doesNotMatch(await batch(), skipped, "changed checks require evaluation");
+    assert.ok(requests.filter((path) => path === "/pulls/7").length >= 2);
+    comments = [...comments, comment("new comment")];
+    assert.doesNotMatch(await batch(), skipped, "changed comments require evaluation");
+    failConditional = true;
+    assert.doesNotMatch(await batch(), skipped, "failed validation requires evaluation");
+    assert.ok(requests.filter((path) => path === "/issues/7/comments").length >= 2);
+    failConditional = false;
+
+    pulls[0].head.sha = "a".repeat(40);
+    assert.doesNotMatch(await batch(), skipped, "a new head cannot use an old entry");
+    assert.ok(requests.some((path) => path.endsWith("..." + pulls[0].head.sha)));
   });
 });
 

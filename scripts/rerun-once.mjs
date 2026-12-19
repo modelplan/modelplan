@@ -154,6 +154,7 @@ export async function main(env, io = {}) {
   // AUD-08: the first lookup is also an API call that can run out of retries. The workflow_run event this job was triggered by is trusted
   // data from GitHub (main's definition, same run id) and carries what the expiry wake needs, so a failed lookup still schedules it.
   const trigger = io.event ?? eventRun(env, runId);
+  if (trigger?.name === "merge-gates" || String(trigger?.path).split("@")[0] === ".github/workflows/merge-gates.yml") return;
   let run;
   try { run = await gh.get(`/actions/runs/${runId}`); }
   catch (e) {
@@ -173,7 +174,10 @@ export async function main(env, io = {}) {
   try {
     // Bind the jobs to the attempt that triggered this worker.
     const all = await gh.runJobs(run);
+    // A cancelled run is eligible only with positive acquisition evidence. Concurrency
+    // cancellations lack that annotation, and a superseded run cannot enter the backoff.
     if (await readCapacityOnly(gh, all)) {
+      if (run.conclusion === "cancelled" && !(await mayRerun(gh, run))) return;
       realRetry = false;
       return await retryHostedMac(gh, run, io);
     }

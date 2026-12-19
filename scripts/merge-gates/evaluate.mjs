@@ -11,6 +11,7 @@
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
+import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
@@ -30,7 +31,10 @@ const flag = (name) => { const i = argv.indexOf(name); return i < 0 ? null : arg
 const dryRun = argv.includes("--dry-run");
 const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
 const cwd = flag("--repo-dir") ?? process.cwd();
-const gh = client({ token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined });
+const githubOptions = { token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined };
+const batchGh = client(githubOptions);
+let gh = batchGh;
+let invalidateEvidence;
 const issuesGh = env.GATE_ISSUES_TOKEN ? client({ token: env.GATE_ISSUES_TOKEN, repo, api: env.GITHUB_API_URL || undefined }) : gh;
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
@@ -54,6 +58,7 @@ async function post(sha, { previousGate, ...result }) {
     && previousGate.target_url?.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1));
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
   if (!dryRun && !unchanged) await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: text, target_url: runUrl });
+  return Boolean(unchanged);
 }
 
 const carryCache = new Map();
@@ -119,6 +124,7 @@ const supportsHostedRetry = (r) => RETRY_WORKFLOWS.includes(r.path);
 async function readHostedRetries(runs) {
   await Promise.all(runs.filter((r) => canHaveCapacityMiss(r) && supportsHostedRetry(r) && Array.isArray(r.jobs)).map(async (r) => {
     try {
+      invalidateEvidence?.();
       await readHostedRetry(gh, r, Date.now(), issuesGh);
     } catch (e) {
       if (e instanceof RateLimitError) throw e;
@@ -256,6 +262,7 @@ function decisionTestsApply(headSha) {
     log({ decisionTests: apply, since: decisionTestsSince });
     return apply;
   } catch (e) { if (e instanceof RateLimitError) throw e;
+    invalidateEvidence?.();
     log({ decisionTests: `rollout unreadable: ${String(e?.message || e).split("\n")[0]}` });
     return false;
   }
@@ -321,6 +328,7 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
   const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
+  if (guiMapError || codex?.state === "incomplete") invalidateEvidence?.();
   const result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
@@ -334,8 +342,8 @@ async function evaluatePrAndPost(number, expectedHead) {
   // Never publish a verdict for a head that moved while we were reading: the newer event re-evaluates it.
   const now = await gh.get(`/pulls/${number}`);
   if (!ready(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
-  await post(result.head, { pr: number, ...result });
-  return result.head;
+  const unchanged = await post(result.head, { pr: number, ...result });
+  return { head: result.head, state: result.state, unchanged, autoCarried: result.autoCarried };
 }
 
 // One merge-queue commit's own CI evidence: its merge_group runs, commit statuses, check runs, desktop jobs and GUI cover.
@@ -529,7 +537,7 @@ async function runnerProbe() {
 }
 
 const SHA = /^[0-9a-f]{40}$/;
-let wake = [], wakeHops = 0;
+let wake = [], wakeHops = 0, probe = false;
 
 // PR CI can release a group waiting on that exact member, including CI dispatched on a PR branch.
 function queueHeadOfRun(wr) {
@@ -545,7 +553,8 @@ function queueHeadOfRun(wr) {
 async function fromEvent() {
   const name = env.GITHUB_EVENT_NAME;
   const ev = name === "schedule" ? {} : JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-  if (name === "workflow_dispatch" && String(ev.inputs?.runner_probe) === "true") return runnerProbe();
+  probe = name === "workflow_dispatch" && String(ev.inputs?.runner_probe) === "true";
+  if (probe) return runnerProbe();
   wakeHops = wakeHop(name, ev);
   const wr = name === "workflow_run" ? ev.workflow_run : null;
   if (wr?.event === "merge_group" && !queueRunScope(repo)(wr))
@@ -592,18 +601,64 @@ async function evaluatePrBatch(record) {
     try { saved = JSON.parse(readFileSync(file, "utf8")); }
     catch (e) { if (e.code !== "ENOENT") log({ warning: "PR evaluation times could not be read" }); }
   }
-  // Retain only current heads. A missing timestamp sorts before every completed evaluation.
-  const last = Object.fromEntries(pulls.map(({ head: { sha } }) => [sha, Number.isFinite(saved?.[sha]) ? saved[sha] : 0]));
-  const ordered = orderPrBatch(pulls.filter(ready), last);
-  for (const pr of ordered) {
+  // Namespaced by the checked-out policy and effective configuration. Legacy timestamps still order the batch.
+  let revision;
+  if (file && !dryRun && !env.GLM_FALLBACK_UNTIL) {
+    try { revision = G.git(cwd, ["rev-parse", "HEAD"]).trim(); }
+    catch { /* A missing checkout identity disables evidence reuse. */ }
+  }
+  const policy = revision
+    ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
+      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS]) : null;
+  const entries = saved?.policy === policy ? saved?.entries : null;
+  const last = Object.fromEntries(pulls.map(({ head: { sha } }) => [sha,
+    entries?.[sha]?.at ?? saved?.entries?.[sha]?.at ?? (Number.isFinite(saved?.[sha]) ? saved[sha] : 0)]));
+  const current = {};
+  for (const pr of pulls.filter(ready)) {
+    const entry = entries?.[pr.head.sha];
+    if (entry?.number === pr.number) current[pr.head.sha] = entry;
+  }
+  const save = () => {
+    writeFileSync(`${file}.tmp`, JSON.stringify({ policy, entries: current }));
+    renameSync(`${file}.tmp`, file);
+  };
+  for (const pr of orderPrBatch(pulls.filter(ready), last)) {
+    const head = pr.head.sha;
+    const prior = current[head];
     try {
+      if (policy && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
+        log({ pr: pr.number, head, skipped: "validated unchanged green PR evidence" });
+        continue;
+      }
+      // Invalidate before evaluating so errors and interruptions cannot bless a prior entry.
+      if (file && prior?.reads) {
+        current[head] = { number: pr.number, at: prior.at };
+        save();
+      }
       await admit();
-      const sha = await evaluatePrAndPost(pr.number, pr.head.sha);
-      if (!sha || !file) continue;
-      last[sha] = Date.now();
-      writeFileSync(`${file}.tmp`, JSON.stringify(last));
-      renameSync(`${file}.tmp`, file);
+      const evidence = policy && batchEvidence(githubOptions, pr);
+      if (evidence) {
+        gh = client({ ...githubOptions, observe: evidence.observe });
+        invalidateEvidence = evidence.invalidate;
+      }
+      const result = await evaluatePrAndPost(pr.number, head);
+      if (!result || !file) continue;
+      let reads;
+      if (evidence && result.state === SUCCESS && result.unchanged && !result.autoCarried) {
+        // Check runs can change independently of the combined commit status.
+        await gh.pages(`/commits/${head}/check-runs`, "check_runs", 100).catch(() => null);
+        reads = evidence.reads();
+      }
+      current[head] = { number: pr.number, at: Date.now(), reads };
+      save();
     } catch (e) { record(e); }
+    finally {
+      if (gh !== batchGh) {
+        for (const key of Object.keys(batchGh.stats)) batchGh.stats[key] += gh.stats[key];
+      }
+      gh = batchGh;
+      invalidateEvidence = undefined;
+    }
   }
 }
 
@@ -625,4 +680,9 @@ try {
   // An evaluator error never turns into a pass; the status stays as it was and the run fails visibly.
   console.error(String(e?.stack || e));
   process.exitCode = 1;
+} finally {
+  if (env.GITHUB_STEP_SUMMARY && !probe) {
+    const budget = await batchGh.rateLimit().catch(() => null);
+    log({ apiBudget: Number.isFinite(budget?.remaining) ? { remaining: budget.remaining, limit: budget.limit, reset: budget.reset } : "unavailable" });
+  }
 }
