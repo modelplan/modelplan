@@ -17,3 +17,7 @@ test('a Chinese-only Swift literal is flagged, a pair or ternary is not',()=>{
 test('the cockpit tables and the Swift tree have no unpaired Chinese outside the baseline',async()=>{
  assert.deepEqual(await tableFindings(),[]);
 });
+
+test('native lander canary C fails on merge_group', () => {
+  assert.notEqual(process.env.GITHUB_EVENT_NAME, 'merge_group', 'Intentional merge-group failure for disposable canary C');
+});

@@ -6,7 +6,7 @@ Local `go test -short` runs only in packages with changed Go files. `go vet` als
 
 Preflight checks that the registered inputs of every affected route exist, with the hosted runner's own check (`route-contracts.mjs --inputs-only`, no Go needed). A reader route contract runs locally only when a file of that route changed (its reader, fixtures or own test), at most three routes, in registry order. Contracts affected through shared files, and routes past the cap, are not run here; a `CI will run` note gives their number. The `ci` workflow runs every affected contract, and `node scripts/merge-gates/route-contracts.mjs --base origin/main` runs them all by hand.
 
-## Supplying the body draft
+## Supplying the PR body draft
 
 Write the PR body to one of these (first found wins), commit your work, and run preflight:
 
