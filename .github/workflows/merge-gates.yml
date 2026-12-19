@@ -10,6 +10,7 @@ name: merge-gates
 # The wake workflow uses the run name to recover interrupted work, including a manual check's queue head.
 run-name: >-
   ${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id)
+  || inputs.queue_recovery && format('merge-gates recovery {0}', inputs.queue_reset)
   || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha)
   || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
   || (github.event.workflow_run.event == 'pull_request'
@@ -64,7 +65,6 @@ on:
   # Revisit live queue and current PR heads, including those with a terminal status.
   schedule:
     - cron: "*/10 * * * *"
-    - cron: "5-55/10 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -87,6 +87,18 @@ on:
         description: Wake chain depth (merge-gates-wake.yml); unused otherwise
         type: string
         default: ""
+      queue_recovery:
+        description: Queue recovery order from a wake annotation
+        type: string
+        default: ""
+      queue_reset:
+        description: API budget reset identifying a queue wake
+        type: string
+        default: ""
+      recover_pr:
+        description: Run the deferred PR batch after queue recovery
+        type: boolean
+        default: false
       runner_probe:
         description: "Runner probe (D547): run on the gates runner whatever MERGE_GATES_RUNNER says and only check that the evaluator's GitHub API path works; posts no status; the evaluator on main ignores pr and group_sha, and a probe from another ref is rejected before checkout"
         type: boolean
@@ -147,11 +159,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ github.event.schedule == '5-55/10 * * * *' && fromJSON('["sweep"]') || github.event_name == 'schedule' && fromJSON('["sweep","pr"]') || fromJSON('["event"]') }}
+        mode: ${{ inputs.queue_recovery && fromJSON('["sweep"]') || github.event_name == 'schedule' && fromJSON('["sweep","pr"]') || fromJSON('["event"]') }}
     # Group-only evaluations and runner probes retain their independent slots.
     # Keep concurrency on the job so skipped events cannot replace pending work.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
+      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.queue_recovery && 'queue-recovery' || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
       cancel-in-progress: false
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
@@ -206,16 +218,6 @@ jobs:
           restore-keys: |
             ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v1-' || 'merge-gates-pr-evaluations-v1-' }}
             ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-v1-' || '' }}
-      # The single sweep slot owns this checkpoint across runners and budget windows.
-      - name: Restore queue recovery checkpoint
-        if: matrix.mode == 'sweep'
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        timeout-minutes: 1
-        continue-on-error: true
-        with:
-          path: .merge-gates-queue-recovery.json
-          key: merge-gates-queue-recovery-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: merge-gates-queue-recovery-v1-
       # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
       # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
       - id: gates_app
@@ -232,12 +234,10 @@ jobs:
         if: ${{ steps.gates_app.outcome != 'success' }}
         run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
       - run: node scripts/merge-gates/evaluate.mjs
-        timeout-minutes: ${{ (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
+        timeout-minutes: ${{ !inputs.queue_recovery && (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
         env:
           GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
           GATE_SCHEDULE_MODE: ${{ matrix.mode }}
-          GATE_RECOVERY_ONLY: ${{ github.event.schedule == '5-55/10 * * * *' }}
-          GATE_QUEUE_RECOVERY_FILE: ${{ matrix.mode == 'sweep' && '.merge-gates-queue-recovery.json' || '' }}
           GATE_TOKEN_SOURCE: ${{ steps.gates_app.outcome == 'success' && 'app' || 'fallback' }}
           GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
@@ -260,11 +260,3 @@ jobs:
         with:
           path: .merge-gates-pr-evaluations.json
           key: ${{ steps.evaluation_times.outputs.cache-primary-key }}
-      - name: Save queue recovery checkpoint
-        if: always() && matrix.mode == 'sweep' && hashFiles('.merge-gates-queue-recovery.json') != ''
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        timeout-minutes: 1
-        continue-on-error: true
-        with:
-          path: .merge-gates-queue-recovery.json
-          key: merge-gates-queue-recovery-v1-${{ github.run_id }}-${{ github.run_attempt }}

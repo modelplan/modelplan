@@ -12,7 +12,7 @@ import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
-import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
+import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
@@ -667,55 +667,40 @@ async function failedGroupRuns() {
   return items.map((r) => /^merge-gates group ([0-9a-f]{40})(?: \(wake \d\))?$/.exec(r.display_title)?.[1]).filter(Boolean);
 }
 
-async function sweepQueue() {
-  const file = !dryRun && env.GATE_QUEUE_RECOVERY_FILE;
-  let saved = {};
-  if (file) {
-    try { saved = JSON.parse(readFileSync(file, "utf8")) ?? {}; }
-    catch (e) { if (e.code !== "ENOENT") log({ warning: "queue recovery checkpoint could not be read" }); }
-  }
-  const save = (state) => {
-    if (!file) return;
-    writeFileSync(`${file}.tmp`, JSON.stringify(state));
-    renameSync(`${file}.tmp`, file);
-  };
-  // A missing or rate-limited budget read defers the sweep (the next tick retries).
-  const budget = await gh.rateLimit().catch(() => null);
-  if (!Number.isFinite(budget?.remaining) || (file && !Number.isFinite(budget.reset))) {
-    save({ ...saved, pending: true });
+async function sweepQueue(recovery, preferred, retryPr = []) {
+  // An explicit wake covers the live queue. Ordinary catch-up stays bounded,
+  // including on a fresh runner with no cache.
+  const budget = await gh.rateLimit().catch((error) => {
+    if (error instanceof RateLimitError) throw error;
+    return null;
+  });
+  if (!Number.isFinite(budget?.remaining)) {
+    if (recovery) throw new Error("queue recovery: request budget unreadable");
     return log({ sweep: "skipped", why: "request budget unreadable" });
   }
   if (budget.remaining < SWEEP_MIN_REMAINING) {
-    save({ ...saved, pending: true });
-    return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
+    throw new RateLimitError(`only ${budget.remaining} requests left for the queue sweep`,
+      Number.isFinite(budget.reset) ? new Date(budget.reset * 1000).toISOString() : null);
   }
-  // Check the entire live queue after a reset, even if no sweep observed the exhausted budget.
-  const recovery = Boolean(file && (saved.pending || saved.reset !== budget.reset));
-  if (!recovery && env.GATE_RECOVERY_ONLY === "true") return;
-  save({ ...saved, pending: true });
   const { items: refs, complete } = await gh.pages(`/git/matching-refs/heads/${QUEUE_BRANCH}`, undefined, 3000);
   if (!complete || refs.some((ref) => !SHA.test(ref?.object?.sha ?? ""))) throw new Error("queue sweep: incomplete or invalid queue refs");
   const live = sweepTargets(refs, recovery ? refs.length : 3, recovery ? 0 : Math.floor(Date.now() / SWEEP_TICK_MS));
-  const failed = recovery && live.length ? await failedGroupRuns().catch(() => {
+  const failed = recovery === "start" && live.length ? await failedGroupRuns().catch(() => {
     log({ warning: "failed group runs unreadable; sweeping all live groups" });
     return [];
   }) : [];
-  const deferred = Array.isArray(saved.deferred) ? saved.deferred : [];
-  // Failed-run hints seed recovery. Once a sweep starts, its saved order takes
-  // precedence so a persistent failure cannot reclaim the first slot every tick.
-  const targets = [...new Set([...deferred, ...failed, ...live])].filter((sha) => live.includes(sha));
-  log({ sweep: "queue", heads: refs.length, targets, recovery });
+  const deferred = recovery && recovery !== "start" ? recovery.split(".") : [preferred, ...failed];
+  const targets = [...new Set([...deferred, ...live])].filter((sha) => live.includes(sha));
+  log({ sweep: "queue", heads: refs.length, targets, recovery: Boolean(recovery) });
   const retryOrder = new Set(targets);
-  const saveOrder = () => save({ ...saved, pending: true, deferred: [...retryOrder] });
+  const saveOrder = () => { wake = [{ recovery: recoveryOrder(retryOrder) }, ...retryPr]; };
   saveOrder();
   if (targets.length) await evaluateStack(targets, (sha) => {
-    // Advance before the first read so the next sweep can reach other groups
-    // even if this read repeatedly fails or the evaluator times out.
+    // Carry the unvisited prefix forward in the failure annotation.
     retryOrder.delete(sha);
     retryOrder.add(sha);
     saveOrder();
   });
-  save({ reset: budget.reset });
 }
 
 // Ordinary (event) evaluations keep EVENT_RESERVE requests of the shared hourly budget free for the sweep: below it they
@@ -757,6 +742,24 @@ async function fromEvent() {
   probe = name === "workflow_dispatch" && String(ev.inputs?.runner_probe) === "true";
   if (probe) return runnerProbe();
   wakeHops = wakeHop(name, ev);
+  let error;
+  function record(e) {
+    if (e instanceof RateLimitError) throw e;
+    error ??= e;
+    console.error(String(e?.stack || e));
+  }
+  if (name === "workflow_dispatch" && ev.inputs?.queue_recovery) {
+    const { queue_recovery: recovery, group_sha: preferred, recover_pr: retryPr } = ev.inputs;
+    if (!validRecovery(recovery)) throw new Error("invalid queue recovery order");
+    const batch = String(retryPr) === "true" ? [{ batch: true }] : [];
+    wake = [{ recovery }, ...batch];
+    await sweepQueue(recovery, preferred, batch);
+    wake = batch;
+    // Use the same budget and admission checks after the queue has finished.
+    if (batch.length) await evaluatePrHeads(record, undefined, name);
+    if (error) throw error;
+    return;
+  }
   const wr = name === "workflow_run" ? ev.workflow_run : null;
   if (wr?.event === "merge_group" && !queueRunScope(repo)(wr))
     return log({ skipped: `queue branch ${wr.head_branch}` });
@@ -790,12 +793,6 @@ async function fromEvent() {
   const queueHead = queueHeadOfRun(wr);
   if (queueHead) wake.push({ queue_head: queueHead });
   if (name !== "schedule") await admit();
-  let error;
-  function record(e) {
-    if (e instanceof RateLimitError) throw e;
-    error ??= e;
-    console.error(String(e?.stack || e));
-  }
   // Keep the original bounded queue sweep and targeted PR-CI refresh ahead of PR work.
   try {
     if (name === "schedule" && env.GATE_SCHEDULE_MODE !== "pr") await sweepQueue();
@@ -911,10 +908,12 @@ try {
   log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
 } catch (e) {
   log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
-  if (e instanceof RateLimitError) {
-    const note = wake.length ? ` [${wakeNote(e.resetAt, wake, wakeHops)}]` : "";
-    const msg = `merge-gates: GitHub API rate limit exceeded.${note}`;
-    console.log(`::error title=merge-gates rate limited::${msg}`);
+  const limited = e instanceof RateLimitError;
+  if (limited || wake.some((target) => target.recovery)) {
+    const targets = wake.length ? wake : [{ recovery: "start" }];
+    const after = limited ? e.resetAt : new Date().toISOString();
+    const msg = `${limited ? RATE_WAKE_NOTICE : QUEUE_WAKE_NOTICE} [${wakeNote(after, targets, wakeHops)}]`;
+    console.log(`::error title=merge-gates retry::${msg}`);
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, msg + "\n\n");
   }
   // An evaluator error never turns into a pass; the status stays as it was and the run fails visibly.

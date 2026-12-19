@@ -1328,10 +1328,12 @@ test("2323: scheduled recovery re-evaluates the exact green group after the budg
     const { main: wake } = await import("../merge-gates-wake.mjs");
     const run = { id: 9, path: ".github/workflows/merge-gates.yml", head_branch: "main", conclusion: "failure",
       run_attempt: 1, head_repository: { full_name: R.REPO } };
+    let waited = false;
     await wake({ RUN_ID: "9", GITHUB_REPOSITORY: R.REPO }, { event: run, now: () => note.after - 1,
+      wait: async () => { waited = true; },
       gh: { get: async (path) => path.includes("/jobs?") ? { jobs: [{ id: 10, name: "gates", conclusion: "failure" }] }
         : [{ message: limited.out.split("\n").find((line) => line.startsWith("::error")).split("::").at(-1) }],
-      post: async () => assert.fail("the wake must defer before the reset") } });
+      post: async () => assert.equal(waited, true, "the wake must wait for the reset") } });
     await replay(undefined, "schedule");
     assert.equal(posts.has(group), false, "the sweep respects the budget floor");
 
@@ -1349,13 +1351,11 @@ test("2323: scheduled recovery re-evaluates the exact green group after the budg
 });
 
 test("2331 item 5: the next sweep prioritizes a deferred group beyond the batch and preserves recovery on an unreadable queue", async () => {
-  await gateReplay(async ({ replay, posts, statuses, intercept, refs, requests, dir }) => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, refs }) => {
     const live = refs.map((ref) => ref.object.sha);
     const deferred = live.at(-1);
-    const checkpoint = join(dir, "queue-recovery.json");
-    const env = { GATE_SCHEDULE_MODE: "sweep", GATE_RECOVERY_ONLY: "true", GATE_QUEUE_RECOVERY_FILE: checkpoint, GATE_ISSUES_TOKEN: "workflow-token" };
+    const env = { GATE_SCHEDULE_MODE: "sweep", GATE_ISSUES_TOKEN: "workflow-token" };
     let reset = Math.floor(Date.now() / 1000), remaining = 0, unreadable = true;
-    writeFileSync(checkpoint, JSON.stringify({ reset }));
     statuses.set(deferred, { state: R.PENDING, context: R.CONTEXT });
     intercept((path, query, req) => {
       if (path === "/rate_limit") return { resources: { core: { remaining, reset } } };
@@ -1375,31 +1375,25 @@ test("2331 item 5: the next sweep prioritizes a deferred group beyond the batch 
 
     remaining = 5000;
     reset += 3600;
-    const unread = await replay(undefined, "schedule", undefined, undefined, env);
+    const unread = await replay(undefined, "workflow_dispatch", { queue_recovery: "start", group_sha: deferred, wake: "1" }, undefined, env);
     assert.equal(unread.code, 1, unread.out);
     assert.doesNotMatch(unread.out, /"heads":0/);
     assert.equal(posts.size, 0);
-    assert.deepEqual(JSON.parse(readFileSync(checkpoint)), { reset: reset - 3600, pending: true });
+    assert.deepEqual(parseWakeNote(unread.out).targets, [{ recovery: "start" }]);
 
     unreadable = false;
-    const recovered = await replay(undefined, "schedule", undefined, undefined, env);
+    const recovered = await replay(undefined, "workflow_dispatch", { queue_recovery: "start", group_sha: deferred, wake: "2" }, undefined, env);
     assert.equal(recovered.code, 0, recovered.out);
     assert.deepEqual([...posts.keys()], [deferred, ...live.slice(0, -1)]);
     assert.equal(posts.get(deferred), R.SUCCESS, recovered.out);
-    assert.deepEqual(JSON.parse(readFileSync(checkpoint)), { reset });
-
-    const idle = await replay(undefined, "schedule", undefined, undefined, env);
-    assert.equal(idle.code, 0, idle.out);
-    assert.deepEqual(requests, ["/rate_limit"], "the extra tick only checks budget after recovery");
   }, { extraGroup: true });
 });
 
-test("2331 item 5: an interrupted sweep gives unvisited groups the next recovery slots", async () => {
-  await gateReplay(async ({ replay, posts, intercept, refs, dir }) => {
+test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive cache-save failures", async () => {
+  await gateReplay(async ({ replay, posts, intercept, refs, evaluationFile, first: prHead }) => {
     const [first, blocked, ...unvisited] = refs.map((ref) => ref.object.sha);
     const reset = Math.floor(Date.now() / 1000) + 3600;
-    const checkpoint = join(dir, "queue-recovery.json");
-    const env = { GATE_SCHEDULE_MODE: "sweep", GATE_RECOVERY_ONLY: "true", GATE_QUEUE_RECOVERY_FILE: checkpoint };
+    const env = { GATE_SCHEDULE_MODE: "sweep" };
     let failure = "rate limit";
     intercept((path, query) => {
       if (path === "/rate_limit") return { resources: { core: { remaining: 5000, reset } } };
@@ -1409,23 +1403,48 @@ test("2331 item 5: an interrupted sweep gives unvisited groups the next recovery
         return failure === "rate limit" ? failure : null;
       }
     });
-    const sweep = () => replay(undefined, "schedule", undefined, undefined, env);
+    const sweep = (order = "start") => {
+      // A fresh runner after each failed save receives only the wake inputs.
+      rmSync(evaluationFile, { force: true });
+      return replay(undefined, "workflow_dispatch", { queue_recovery: order, recover_pr: true, wake: "1" }, evaluationFile, env);
+    };
     const limited = await sweep();
     assert.equal(limited.code, 1, limited.out);
     assert.deepEqual([...posts.keys()], [first]);
-    assert.deepEqual(JSON.parse(readFileSync(checkpoint)).deferred, [...unvisited, first, blocked]);
+    const [next, batch] = parseWakeNote(limited.out).targets;
+    assert.equal(next.recovery, [...unvisited, first, blocked].join("."));
+    assert.deepEqual(batch, { batch: true });
 
     failure = "unreadable";
-    const retry = await sweep();
+    const retry = await sweep(next.recovery);
     assert.equal(retry.code, 1, retry.out);
     assert.deepEqual([...posts.keys()], [...unvisited, first]);
-    assert.equal(JSON.parse(readFileSync(checkpoint)).pending, true);
+    assert.match(retry.out, /queue recovery interrupted/);
 
     failure = null;
-    const recovered = await sweep();
+    const recovered = await sweep(parseWakeNote(retry.out).targets[0].recovery);
     assert.equal(recovered.code, 0, recovered.out);
     assert.equal(posts.get(blocked), R.SUCCESS, recovered.out);
-    assert.deepEqual(JSON.parse(readFileSync(checkpoint)), { reset });
+    const published = [...posts.keys()];
+    assert.ok(published.includes(prHead), recovered.out);
+    assert.ok(published.indexOf(blocked) < published.indexOf(prHead));
+  }, { extraGroup: true });
+});
+
+test("2331 item 5: consecutive scheduled cache misses stay within the ordinary sweep cap", async () => {
+  await gateReplay(async ({ replay, posts, evaluationFile, dir, intercept }) => {
+    const missingQueueCache = join(dir, "queue-recovery.json");
+    intercept((path) => {
+      if (path === "/rate_limit") return { resources: { core: { remaining: 5000, reset: 1 } } };
+    });
+    for (let tick = 0; tick < 2; tick++) {
+      rmSync(evaluationFile, { force: true });
+      rmSync(missingQueueCache, { force: true });
+      const result = await replay(undefined, "schedule", undefined, evaluationFile,
+        { GATE_SCHEDULE_MODE: "sweep", GATE_QUEUE_RECOVERY_FILE: missingQueueCache });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.size, 3, result.out);
+    }
   }, { extraGroup: true });
 });
 
@@ -2470,8 +2489,9 @@ test("merge-gates: PR events and scheduled catch-up share a non-cancelling slot;
   assert.equal(key({ ...github, event_name: "schedule" }, {}, format, { mode: "pr" }), "refs/heads/main");
   assert.equal(key({ ...github, event_name: "schedule" }, {}, format, { mode: "sweep" }), "scheduled-catch-up");
   assert.match(gates, /mode: .*fromJSON\('\["sweep","pr"\]'\)/);
-  assert.match(gates, /- cron: "5-55\/10 \* \* \* \*"/);
-  assert.match(gates, /github\.event\.schedule == '5-55\/10 \* \* \* \*' && fromJSON\('\["sweep"\]'\)/);
+  assert.equal(key(github, { queue_recovery: "start", group_sha: H }, format, { mode: "sweep" }), "queue-recovery");
+  assert.match(gates, /inputs\.queue_recovery && fromJSON\('\["sweep"\]'\)/);
+  assert.doesNotMatch(gates, /merge-gates-queue-recovery|GATE_QUEUE_RECOVERY_FILE/);
   assert.equal(key(github, { runner_probe: true, group_sha: H }, format), "probe-9");
   assert.equal(key(github, { group_sha: H }, format), H);
   assert.equal(key(github, { queue_head: H }, format), `queue-head-retry-${H}`);
