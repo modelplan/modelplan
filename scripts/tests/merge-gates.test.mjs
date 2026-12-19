@@ -1394,6 +1394,41 @@ test("2331 item 5: the next sweep prioritizes a deferred group beyond the batch 
   }, { extraGroup: true });
 });
 
+test("2331 item 5: an interrupted sweep gives unvisited groups the next recovery slots", async () => {
+  await gateReplay(async ({ replay, posts, intercept, refs, dir }) => {
+    const [first, blocked, ...unvisited] = refs.map((ref) => ref.object.sha);
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const checkpoint = join(dir, "queue-recovery.json");
+    const env = { GATE_SCHEDULE_MODE: "sweep", GATE_RECOVERY_ONLY: "true", GATE_QUEUE_RECOVERY_FILE: checkpoint };
+    let failure = "rate limit";
+    intercept((path, query) => {
+      if (path === "/rate_limit") return { resources: { core: { remaining: 5000, reset } } };
+      if (path === "/actions/workflows/merge-gates.yml/runs") return { workflow_runs: [first, blocked]
+        .map((sha) => ({ display_title: `merge-gates group ${sha}` })) };
+      if (path === "/actions/runs" && query.get("head_sha") === blocked && failure) {
+        return failure === "rate limit" ? failure : null;
+      }
+    });
+    const sweep = () => replay(undefined, "schedule", undefined, undefined, env);
+    const limited = await sweep();
+    assert.equal(limited.code, 1, limited.out);
+    assert.deepEqual([...posts.keys()], [first]);
+    assert.deepEqual(JSON.parse(readFileSync(checkpoint)).deferred, [...unvisited, first, blocked]);
+
+    failure = "unreadable";
+    const retry = await sweep();
+    assert.equal(retry.code, 1, retry.out);
+    assert.deepEqual([...posts.keys()], [...unvisited, first]);
+    assert.equal(JSON.parse(readFileSync(checkpoint)).pending, true);
+
+    failure = null;
+    const recovered = await sweep();
+    assert.equal(recovered.code, 0, recovered.out);
+    assert.equal(posts.get(blocked), R.SUCCESS, recovered.out);
+    assert.deepEqual(JSON.parse(readFileSync(checkpoint)), { reset });
+  }, { extraGroup: true });
+});
+
 test("gate batch never publishes PR evidence for a head that moved", async () => {
   await gateReplay(async ({ replay, posts, base, first, pulls, intercept, setRefs, commit }) => {
     setRefs([]);

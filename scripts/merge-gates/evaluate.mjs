@@ -532,10 +532,10 @@ async function readQueueVisual(sha, queueRuns) {
 
 // macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing. group-pass.mjs settleStack
 // keeps that contract for a stack of commits: the first pass shares one read set, every settling round reads everything again.
-async function evaluateStack(shas) {
+async function evaluateStack(shas, onGroupStart) {
   await settleStack(shas, (sha, reads) => groupResult(sha, reads), (sha, r) => post(sha, r), undefined,
     (pass, stats) => log({ groupReads: pass, loads: stats.loads, reused: stats.reused }),
-    (sha) => log({ groupRecheck: sha, why: "green on a reused read: evaluated again on its own reads (macrevb-1510-1)" }));
+    (sha) => log({ groupRecheck: sha, why: "green on a reused read: evaluated again on its own reads (macrevb-1510-1)" }), onGroupStart);
 }
 const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 
@@ -701,10 +701,20 @@ async function sweepQueue() {
     return [];
   }) : [];
   const deferred = Array.isArray(saved.deferred) ? saved.deferred : [];
-  const targets = [...new Set([...failed, ...deferred, ...live])].filter((sha) => live.includes(sha));
+  // Failed-run hints seed recovery. Once a sweep starts, its saved order takes
+  // precedence so a persistent failure cannot reclaim the first slot every tick.
+  const targets = [...new Set([...deferred, ...failed, ...live])].filter((sha) => live.includes(sha));
   log({ sweep: "queue", heads: refs.length, targets, recovery });
-  save({ ...saved, pending: true, deferred: targets });
-  if (targets.length) await evaluateStack(targets);
+  const retryOrder = new Set(targets);
+  const saveOrder = () => save({ ...saved, pending: true, deferred: [...retryOrder] });
+  saveOrder();
+  if (targets.length) await evaluateStack(targets, (sha) => {
+    // Advance before the first read so the next sweep can reach other groups
+    // even if this read repeatedly fails or the evaluator times out.
+    retryOrder.delete(sha);
+    retryOrder.add(sha);
+    saveOrder();
+  });
   save({ reset: budget.reset });
 }
 
