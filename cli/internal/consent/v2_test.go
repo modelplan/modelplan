@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -365,6 +366,11 @@ func TestRegrantWaitsForDisconnectCleanup(t *testing.T) {
 	if !state.Scopes[ScopeClaudeLocalHistory].Allowed || state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || state.Allows("claude", Local, Automatic) || admission.State().AllowsScope(ScopeClaudeLocalHistory, Automatic) || admission.Allows("claude", Local) || !admission.CleanupPending("claude") {
 		t.Fatal("regrant did not preserve the committed choice and block reads during cleanup")
 	}
+	if !slices.ContainsFunc(admission.ScopeFacts(nil), func(fact ScopeFact) bool {
+		return fact.Scope == ScopeClaudeLocalHistory && fact.State == "allowed" && fact.CleanupPending
+	}) {
+		t.Fatal("regranted scope did not report pending Disconnect cleanup")
+	}
 	failed := false
 	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
 		if err := guard.Check(); err != nil {
@@ -397,7 +403,13 @@ func TestRegrantWaitsForDisconnectCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || NewAdmission(state, Automatic).CleanupPending("claude") {
+	admission = NewAdmission(state, Automatic)
+	if !state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || admission.CleanupPending("claude") {
 		t.Fatal("regrant after cleanup did not restore permission")
+	}
+	if !slices.ContainsFunc(admission.ScopeFacts(nil), func(fact ScopeFact) bool {
+		return fact.Scope == ScopeClaudeLocalHistory && fact.State == "allowed" && !fact.CleanupPending
+	}) {
+		t.Fatal("regranted scope still reported pending after Disconnect cleanup")
 	}
 }
