@@ -107,9 +107,14 @@ func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]Q
 			if len(changes) == 0 || changes[len(changes)-1].hold != *held {
 				changes = append(changes, windowHoldChange{at: at, hold: *held})
 			}
-			if until := held.since.Add(quotaHoldDuration).UTC(); held.id != "" && until.After(at) {
-				if i, exists := slices.BinarySearchFunc(instants, until, time.Time.Compare); !exists {
-					instants = slices.Insert(instants, i, until)
+			if held.id != "" {
+				for _, deadline := range [...]time.Time{held.since.Add(quotaHoldDuration).UTC(), held.resetsAt.UTC()} {
+					if !deadline.After(at) {
+						continue
+					}
+					if i, exists := slices.BinarySearchFunc(instants, deadline, time.Time.Compare); !exists {
+						instants = slices.Insert(instants, i, deadline)
+					}
 				}
 			}
 		}
@@ -179,8 +184,8 @@ func limits(a, b judged) bool {
 	return a.state == QuotaStateUsedUp && b.state != a.state
 }
 
-// planWideQuotaWindow: the window limits the whole plan, not one model or pool.
-func planWideQuotaWindow(w Window) bool {
+// PlanWide: the window limits the whole plan, not one model or pool.
+func PlanWide(w Window) bool {
 	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
 }
 
@@ -203,7 +208,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
-		j := judged{Window: w, horizon: math.Inf(1), planWide: planWideQuotaWindow(w)}
+		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w)}
 		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
 			if *w.RemainingPercent <= 0 {

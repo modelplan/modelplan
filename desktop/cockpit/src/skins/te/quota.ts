@@ -14,6 +14,7 @@ export const STALE_MS = 10 * 60_000;
 export interface QuotaWindow {
   wire: WireWindow;
   remaining: number | null;
+  /** A kept window can be stale even when the account has a current reading in another window. */
   stale: boolean;
   reset: number;
   runOut: number | null;

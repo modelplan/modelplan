@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
-# Retries interrupted PR batches and merge-group evaluations. A rate-limited run includes the API reset time
-# in its failure annotation. The wait runs on a hosted runner.
+# Retries confirmed rate-limit failures once the budget has reset. The existing merge-gates
+# schedule catches up work deferred because the reset is still in the future.
 #
 # Trust boundary: workflow_run runs main's definition; main's scripts only (checkout of main, no PR code). The default token needs
 # actions: write (the merge-gates workflow_dispatch) and checks: read (annotations); it is a separate budget from the gates App's.
@@ -14,13 +14,13 @@ permissions:
   actions: write
   checks: read
 concurrency:
-  group: merge-gates-wake-${{ github.event.workflow_run.id }}
+  group: merge-gates-wake
   cancel-in-progress: false
 jobs:
   wake:
-    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && contains(fromJSON('["failure","cancelled","timed_out"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 75   # waits for the hourly API budget reset (at most 65 minutes), then dispatches
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

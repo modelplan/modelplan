@@ -134,6 +134,21 @@ test('Q2: Glance names the weekly forecast even when the session window is held'
  assert.ok(html.includes('Weekly'), html);
 });
 
+test('Q2: mixed window verdicts keep stale quota out of the current reading and pace', () => {
+ const base = table.cases.find(c => c.name === 'the cells hold the short and the long window');
+ const weekly = base.account.windows.find(window => window.role === 'weekly');
+ const verdict = {...base.display[0], windows: base.display[0].windows.map(window => window.id === weekly.id
+  ? {...window, state: 'stale'} : window)};
+ const row = rowOf({...base, display: [verdict]});
+ const window = row.windows.find(candidate => candidate.wire.id === weekly.id);
+ const c = surface([row]);
+ assert.equal(row.stale, false);
+ assert.match(value(c, window, row, now, false, true), /te-secondary/);
+ assert.doesNotMatch(value(c, window, row, now, false, true), /data-reading-value/);
+ assert.equal(quotaPace(c, window, row, now), '');
+ assert.match(value(c, displayedWindow(row), row, now, false, true), /data-reading-value/);
+});
+
 test('Q2: the available list follows the engine order, billed per use last',()=>{
  const names=['an empty wallet is used up','a wallet is available and billed per use','an overage window at 0 % is billed per use','runs_out over runs_out','normal over normal'];
  const rows=names.map(name=>rowOf(table.cases.find(x=>x.name===name)));
