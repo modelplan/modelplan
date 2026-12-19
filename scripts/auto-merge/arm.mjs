@@ -9,13 +9,13 @@
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { SWITCH, decide, parseSwitch, requiredChecks } from "./decide.mjs";
+import { SWITCH, decide, higherPriorityWaiting, parseSwitch, priority, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 export const ROLLUP_NODES = `nodes { __typename
     ... on StatusContext { context state }
     ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } }`;
 export const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
-const fields = (pageRollup = false) => `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable reviewDecision
+const fields = (pageRollup = false) => `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable mergeStateStatus reviewDecision
   headRepository { nameWithOwner }
   author { login ... on User { databaseId } }
   labels(first: 50) { nodes { name } }
@@ -24,7 +24,7 @@ const fields = (pageRollup = false) => `id number state isDraft baseRefName head
   timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } } }`;
 export const listQuery = (pageRollup = false) => `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields(pageRollup)} } } } }`;
-export const LIST = listQuery();
+export const LIST = listQuery(true);
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { ${fields()} } } }`;
 export const ARM = `mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $head }) {
@@ -67,16 +67,41 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
   const force = only !== null && env.FORCE === "true";
   const required = requiredChecks(await gh.get("/rules/branches/main"));
   const readOne = async (number) => (await gh.graphql(ONE, { owner, name, number })).repository.pullRequest;
+  const readAll = async () => {
+    const prs = [];
+    const seen = new Set();
+    for (let after = null; ;) {
+      const page = (await gh.graphql(LIST, { owner, name, after })).repository.pullRequests;
+      if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new Error("incomplete PR listing");
+      prs.push(...page.nodes);
+      if (!page.pageInfo.hasNextPage) return prs;
+      after = page.pageInfo.endCursor;
+      if (!after || seen.has(after)) throw new Error("incomplete PR listing");
+      seen.add(after);
+    }
+  };
   let prs = [];
   if (only !== null) prs = [await readOne(only)].filter(Boolean);
   else if (sw.mode === "canary") prs = (await Promise.all([...sw.prs].map(readOne))).filter(Boolean);
-  else for (let after = null; ;) {
-    const page = (await gh.graphql(LIST, { owner, name, after })).repository.pullRequests;
-    prs.push(...page.nodes);
-    if (!page.pageInfo.hasNextPage) break;
-    after = page.pageInfo.endCursor;
-  }
-  const ctx = { sw, required, now, force, repo };
+  else prs = await readAll();
+  const ctx = { sw, required, now, force, repo, releaseFreeze: releaseFrozen(env.RELEASE_FREEZE) };
+  const low = pr => priority(pr) >= 2 && priority(pr) <= 3;
+  const needsPriority = prs.some(p => low(p) && !p.isInMergeQueue);
+  const all = needsPriority && (only !== null || sw.mode === "canary") ? await readAll() : prs;
+  ctx.higherWaiting = higherPriorityWaiting(all, ctx);
+  const freshDecision = async pr => {
+    const freshCtx = { ...ctx, now: Date.now() };
+    if (low(pr)) {
+      const all = await readAll();
+      freshCtx.higherWaiting = higherPriorityWaiting(all, freshCtx);
+      const listed = all.find(p => p.number === pr.number && p.headRefOid === pr.headRefOid);
+      if (!listed) return { action: "none", why: "PR changed during priority read" };
+      const listedDecision = decide(listed, freshCtx);
+      const fresh = decide(pr, freshCtx);
+      return listedDecision.action === fresh.action ? fresh : { action: "none", why: "PR changed during priority read" };
+    }
+    return decide(pr, freshCtx);
+  };
   out(`${SWITCH}=${sw.mode}${sw.mode === "canary" ? ` (${[...sw.prs].join(",")})` : ""}; required: ${safe(required.map((c) => c.context).join(", ")) || "none"}; ${prs.length} PR(s)`);
   const acted = [];
   let failed = 0;
@@ -85,7 +110,7 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
     if (d.action === "none") { if (only !== null || sw.mode === "canary") out(`#${p.number}: none (${safe(d.why)})`); continue; }
     try {
       const fresh = await readOne(p.number);
-      const again = fresh ? decide(fresh, { ...ctx, now: Date.now() }) : { action: "none", why: "PR unreadable" };
+      const again = fresh ? await freshDecision(fresh) : { action: "none", why: "PR unreadable" };
       if (again.action !== d.action) { out(`#${p.number}: ${d.action} dropped on a fresh read (${safe(again.why)})`); continue; }
       d = again;
       if (d.action === "arm") {
@@ -96,7 +121,7 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
           if (!CLEAN.test(String(e.message))) throw e;
           // The direct queue entry is a new decision: read the PR again (a hold label may have arrived since).
           target = await readOne(p.number);
-          const last = target ? decide(target, { ...ctx, now: Date.now() }) : { action: "none", why: "PR unreadable" };
+          const last = target ? await freshDecision(target) : { action: "none", why: "PR unreadable" };
           if (last.action !== "arm") { out(`#${p.number}: enqueue dropped on a fresh read (${safe(last.why)})`); continue; }
           await gh.graphql(ENQUEUE, { id: target.id, head: target.headRefOid });
         }
