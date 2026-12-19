@@ -24,7 +24,7 @@ if (env.TRANSLATE_CONNECTOR === "true") {
   const fallback = client({ token: env.FALLBACK_TOKEN, repo, api });
   if (!isTrusted(await fallback.get(`${api}/user`))) fail("fallback token does not belong to the trusted account");
   const open = await gh.all("/pulls?state=open", null, 3000);
-  for (const pr of open.filter((p) => !p.draft && appReviewSelected(env.REVIEWER_APP_PRS, p.number))) {
+  for (const pr of open.filter((p) => !p.draft && appReviewSelected(env.CODEX_TRANSLATOR_PRS, p.number))) {
     say(`#${pr.number}: ${await translate({ gh, fallback, repo, number: pr.number })}`);
   }
   process.exit(0);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { connectorDecision } from "../pr-review/app.mjs";
+import { appReviewSelected, connectorDecision } from "../pr-review/app.mjs";
 import { translate } from "../pr-review/translator.mjs";
 import { CODEX_BOT, requestBody } from "../merge-gates/codex.mjs";
 import { REVIEWER_APP, TRUSTED } from "../merge-gates/rules.mjs";
@@ -27,13 +27,22 @@ test("translator decision table and connector identity", () => {
   }
 });
 
+test("unresolved summary requires readable current-head findings before approval", () => {
+  const comments = [summary(head, "completed", true)];
+  const older = { ...finding("P1"), original_commit_id: old };
+  assert.equal(decide({ comments, reviewComments: [older], threads: [thread(true)] }), null);
+  assert.equal(decide({ comments, reviewComments: [older], threads: [{ ...thread(true), outdated: true }] }), null);
+  assert.equal(decide({ comments, reviewComments: [finding("P2")], threads: [thread(), { firstCommentId: 456, resolved: false }] }), null, "a missing root may conceal another finding");
+  assert.equal(decide({ comments, reviewComments: [finding("P1")], threads: [thread(true)] }).event, "APPROVE", "current-head finding resolved after the summary");
+});
+
 function world(comments = [summary()]) {
-  const reviews = [], writes = [];
+  const reviews = [], writes = [], reviewComments = [], threads = [];
   const pr = { state: "open", head: { sha: head, repo: { full_name: repo } }, base: { ref: "main", sha: old, repo: { full_name: repo } } };
   const gh = {
     get: async () => structuredClone(pr),
-    pages: async (path) => ({ complete: true, items: path.includes("/issues/") ? comments : path.endsWith("/reviews") ? reviews : [] }),
-    graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } }),
+    pages: async (path) => ({ complete: true, items: path.includes("/issues/") ? comments : path.endsWith("/reviews") ? reviews : reviewComments }),
+    graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: threads.length, nodes: threads.map((t) => ({ isResolved: t.resolved, isOutdated: t.outdated, comments: { nodes: [{ databaseId: t.firstCommentId }] } })), pageInfo: { hasNextPage: false } } } } }),
     post: async (path, body) => {
       writes.push({ path, body });
       if (path.includes("/issues/")) { const marker = { ...body, user: TRUSTED }; comments.push(marker); return marker; }
@@ -43,7 +52,7 @@ function world(comments = [summary()]) {
       return review;
     },
   };
-  return { gh, pr, writes, reviews, run: () => translate({ gh, fallback: gh, repo, number: 1 }) };
+  return { gh, pr, writes, reviews, reviewComments, threads, run: () => translate({ gh, fallback: gh, repo, number: 1 }) };
 }
 
 test("native review publication is idempotent, even after dismissal, and never reuses a changed head", async () => {
@@ -55,6 +64,22 @@ test("native review publication is idempotent, even after dismissal, and never r
   w.pr.head.sha = old;
   assert.equal(await w.run(), "wait");
   assert.equal(w.writes.length, 1);
+});
+
+test("P1 opened, resolved, reopened at the same head replaces the effective approval", async () => {
+  const w = world([summary(head, "completed", true)]);
+  w.reviewComments.push(finding("P1"));
+  w.threads.push(thread());
+  assert.equal(await w.run(), "REQUEST_CHANGES");
+  assert.equal(await w.run(), "duplicate");
+  w.threads[0].resolved = true;
+  assert.equal(await w.run(), "APPROVE");
+  assert.equal(await w.run(), "duplicate");
+  w.threads[0].resolved = false;
+  assert.equal(await w.run(), "REQUEST_CHANGES");
+  assert.equal(await w.run(), "duplicate");
+  assert.deepEqual(w.reviews.map((r) => r.state), ["CHANGES_REQUESTED", "APPROVED", "CHANGES_REQUESTED"]);
+  assert.equal(w.reviews[0].body, w.reviews[2].body, "identical evidence reoccurs after an intervening verdict");
 });
 
 test("head movement during reads and unreadable evidence wait", async () => {
@@ -79,6 +104,18 @@ test("confirmed quota exhaustion dispatches exactly once at the bound head", asy
   assert.equal(await world([quota]).run(), "wait");
   assert.equal(await world([{ user: TRUSTED, created_at: at, body: requestBody(old) }, quota]).run(), "wait");
   assert.equal(await world([{ user: TRUSTED, created_at: at, body: requestBody(head) }, { ...quota, user: TRUSTED }]).run(), "wait");
+});
+
+test("translator pilot selection is opt-in independently of the existing App selection", () => {
+  for (const value of [undefined, "", "off", "typo"]) assert.equal(appReviewSelected(value, 7), false);
+  assert.equal(appReviewSelected("7", 7), true);
+  assert.equal(appReviewSelected("7", 8), false);
+  assert.equal(appReviewSelected("all", 8), true);
+  const workflow = readFileSync(new URL("../../.github/workflows/review-translator.yml", import.meta.url), "utf8");
+  assert.match(workflow, /vars\.CODEX_TRANSLATOR_PRS != '' && vars\.CODEX_TRANSLATOR_PRS != 'off'/);
+  assert.doesNotMatch(workflow, /vars\.REVIEWER_APP_PRS/);
+  const legacy = readFileSync(new URL("../../.github/workflows/codex-review.yml", import.meta.url), "utf8");
+  assert.match(legacy, /CODEX_TRANSLATOR_PRS: \$\{\{ vars\.CODEX_TRANSLATOR_PRS \}\}/);
 });
 
 test("translator credential boundary rejects added permissions and extra token consumers", () => {

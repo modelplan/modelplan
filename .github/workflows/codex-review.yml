@@ -55,6 +55,7 @@ jobs:
           PR_INPUT: ${{ github.event.workflow_run.pull_requests[0].number }}
           TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}
           CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}

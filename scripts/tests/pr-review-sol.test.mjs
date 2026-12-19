@@ -1892,12 +1892,14 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     res.setHeader("content-type", "application/json");
     const send = (x) => res.end(JSON.stringify(x));
     if (u === "/user") return send(ME);
-    if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(state.pr);
-    if (u === `/repos/${repo}/pulls/7/files`) return send(state.files);
-    if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
-    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/${state.pr.number}`) return send(state.pr);
+    if (u === `/repos/${repo}/pulls/${state.pr.number}/files`) return send(state.files);
+    if (u === `/repos/${repo}/pulls/${state.pr.number}/reviews` || u === `/repos/${repo}/pulls/${state.pr.number}/comments`) return send([]);
+    if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } });
+    if (req.method === "GET" && u === `/repos/${repo}/issues/${state.pr.number}/comments`) return send(state.comments);
     if (u === `/repos/${repo}/pulls`) return send([state.pr]);
     if (u === `/repos/${repo}/actions/runs/42`) return send(syncEvidence);
+    if (u === `/repos/${repo}/actions/runs/43`) return send({ id: 43, status: "in_progress", run_attempt: 1 });
     if (u === `/repos/${repo}/commits/${H}`) return send({ sha: H, author: syncBot, parents: [{ sha: OLD }] });
     if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{
       created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci, head_sha: H, head_repository: repoRecord,
@@ -1905,7 +1907,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     }] });
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
-      if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
+      if (req.method === "POST" && u === `/repos/${repo}/issues/${state.pr.number}/comments`) { const posted = { user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }; state.comments.push(posted); return send(posted); }
       if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
         const dispatch = JSON.parse(b);
         state.dispatched.push(dispatch);
@@ -1917,8 +1919,8 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     });
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  const run = (env = {}) => new Promise((ok) => {
-    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: TOKEN, CODEX_NOW: "2026-12-04T01:00:00Z", CODEX_REVIEW_MODE: "on", ...env } });
+  const run = (env = {}, script = "codex-request.mjs") => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review", script)], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: TOKEN, CODEX_NOW: "2026-12-04T01:00:00Z", CODEX_REVIEW_MODE: "on", ...env } });
     let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
     c.on("close", (code) => ok({ code, log }));
   });
@@ -1939,6 +1941,47 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     r = await run({ CODEX_NOW: "2026-12-04T02:30:00Z" });
     assert.equal(state.dispatched.length, 1, "one fallback per head");
     assert.ok(!r.log.includes(TOKEN));
+    await t.test("pilot owns quota fallback across sweeps; other PRs retain legacy fallback", async () => {
+      const quotaComments = () => [
+        { user: ME, body: C.requestBody(H), created_at: "2026-12-04T00:50:00Z" },
+        { user: C.CODEX_BOT, body: "Usage limit reached", created_at: "2026-12-04T00:55:00Z" },
+      ];
+      state.comments = quotaComments();
+      state.dispatched = [];
+      const pilot = { CODEX_TRANSLATOR_PRS: "7", LOCAL_REVIEW_SCOPE: "off" };
+      const translator = (selection = "7") => run({ ...pilot, CODEX_TRANSLATOR_PRS: selection, TRANSLATE_CONNECTOR: "true", FALLBACK_TOKEN: TOKEN }, "app-review.mjs");
+      for (const selection of ["", "off"]) {
+        const disabled = await translator(selection);
+        assert.equal(disabled.code, 0, disabled.log);
+        assert.equal(state.dispatched.length, 0, "translator defaults to disabled");
+      }
+      for (let sweep = 0; sweep < 2; sweep++) {
+        const legacy = await run(pilot);
+        assert.equal(legacy.code, 0, legacy.log);
+        assert.match(legacy.log, /translator owns review and fallback/);
+        const translated = await translator();
+        assert.equal(translated.code, 0, translated.log);
+      }
+      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" }, return_run_details: true }]);
+      assert.equal(state.comments.filter((c) => C.fallbackMarked([c], H)).length, 1);
+      const direct = await run({ ...pilot, PR_INPUT: "7", TRIGGER_SHA: H });
+      assert.match(direct.log, /translator owns review and fallback/);
+      state.pr = pr({ number: 8 });
+      state.comments = quotaComments();
+      for (let sweep = 0; sweep < 2; sweep++) {
+        const translated = await translator();
+        assert.equal(translated.code, 0, translated.log);
+        const legacy = await run(pilot);
+        assert.equal(legacy.code, 0, legacy.log);
+      }
+      assert.deepEqual(state.dispatched.map((d) => d.inputs), [
+        { pr: "7", fallback_head: H, fallback_reason: "quota" },
+        { pr: "8", fallback_head: H, fallback_reason: "quota" },
+      ]);
+      state.pr = pr();
+      state.comments = [];
+      state.dispatched = [];
+    });
     // D870: a risk-path (sensitive) PR is asked of the connector under every switch value: off (connector alone), sensitive and
     // the default product (the connector and the local Sol), whoever already holds a local verdict.
     for (const scope of ["off", "minimal", "sensitive", "product", undefined]) {

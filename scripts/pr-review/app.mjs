@@ -10,7 +10,7 @@ import { APP_REVIEW_LANES, isShadowLane, isTrusted } from "../merge-gates/rules.
 const SHA = /^[0-9a-f]{40}$/;
 const LANE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-// vars.REVIEWER_APP_PRS: unset, empty or "off" = off; "all" = every PR the workflow reviews; otherwise a comma or space
+// PR selection switches: unset, empty or "off" = off; "all" = every PR the workflow reviews; otherwise a comma or space
 // separated list of PR numbers (the acceptance runs on one named PR). Anything unreadable selects nothing (fail closed).
 export function appReviewSelected(setting, pr) {
   const s = String(setting ?? "").trim().toLowerCase();
@@ -73,6 +73,10 @@ export function connectorDecision({ head, comments, reviewComments, threads }) {
   }
   if (typeof state.unresolved !== "boolean" || typeof state.any !== "boolean" || (state.unresolved && !state.any)) return null;
   const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id);
+  // A complete thread read must also have its root comments. Without those,
+  // a missing connector finding could be mistaken for a clean review.
+  const commentIds = new Set(reviewComments.map((c) => c.id));
+  if (threads.some((t) => !commentIds.has(t.firstCommentId))) return null;
   const evidence = [];
   for (const finding of findings) {
     const thread = threads.find((t) => t.firstCommentId === finding.id);
@@ -84,6 +88,10 @@ export function connectorDecision({ head, comments, reviewComments, threads }) {
   const open = evidence.filter((f) => !f[2]);
   if (state.any && !evidence.length) return null;
   const event = open.some((f) => ["P0", "P1"].includes(f[1])) ? "REQUEST_CHANGES" : "APPROVE";
+  // The summary names the current head. An older finding alone cannot account
+  // for its unresolved flag, even if that older thread has been resolved. A
+  // current-head finding can be resolved after Codex last updated the flag.
+  if (event === "APPROVE" && state.unresolved && !findings.some((c) => c.original_commit_id === head)) return null;
   const fingerprint = createHash("sha256").update(JSON.stringify([head, state.unresolved, evidence.sort((a, b) => a[0] - b[0])])).digest("hex");
   return { commit_id: head, event, body: `CODEX-TRANSLATOR: ${fingerprint}\n\nCodex connector completed its review of ${head}. ${event === "APPROVE" ? "No unresolved P0/P1 findings." : "Unresolved P0/P1 findings remain."}` };
 }

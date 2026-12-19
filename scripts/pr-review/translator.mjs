@@ -38,8 +38,14 @@ export async function translate({ gh, fallback, repo, number }) {
     return "fallback";
   }
   const marker = request.body.split("\n")[0];
-  if (reviews.some((r) => isReviewerApp(r.user) && r.commit_id === head && String(r.body).split("\n")[0] === marker)) return "duplicate";
+  // GitHub returns reviews in chronological order. The latest effective review
+  // controls the verdict; a matching older fingerprint cannot hide a reopening.
+  const appReviews = reviews.filter((r) => isReviewerApp(r.user) && r.commit_id === head);
+  const effective = appReviews.findLast((r) => ["APPROVED", "CHANGES_REQUESTED"].includes(r.state));
+  const latest = effective ?? appReviews.findLast((r) => r.state === "DISMISSED");
+  const expectedState = request.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED";
+  if (latest && (latest.state === expectedState || latest.state === "DISMISSED") && String(latest.body).split("\n")[0] === marker) return "duplicate";
   const review = await gh.post(`/pulls/${number}/reviews`, request, { retry: false });
-  if (!isReviewerApp(review?.user) || review.commit_id !== head || review.state !== (request.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED")) throw new Error("native review unconfirmed");
+  if (!isReviewerApp(review?.user) || review.commit_id !== head || review.state !== expectedState) throw new Error("native review unconfirmed");
   return request.event;
 }

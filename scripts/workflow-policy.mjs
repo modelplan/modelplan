@@ -412,7 +412,7 @@ const TRANSLATOR_WORKFLOW = [
   "  cancel-in-progress: false",
   "jobs:",
   "  translate:",
-  "    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.REVIEWER_APP_PRS != '' && vars.REVIEWER_APP_PRS != 'off' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')",
+  "    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.CODEX_TRANSLATOR_PRS != '' && vars.CODEX_TRANSLATOR_PRS != 'off' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')",
   "    runs-on: ubuntu-24.04",
   "    timeout-minutes: 15",
   "    environment: pr-review",
@@ -437,7 +437,7 @@ const TRANSLATOR_WORKFLOW = [
   "      - run: node scripts/pr-review/app-review.mjs",
   "        env:",
   "          TRANSLATE_CONNECTOR: 'true'",
-  "          REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}",
+  "          CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}",
   "          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}",
   "          FALLBACK_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}",
 ].join("\n");
