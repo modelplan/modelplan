@@ -44,10 +44,82 @@ const (
 )
 
 // The independent places the Antigravity IDE, CLI and variants keep conversations
-// (ccusage paths.rs). No environment override is read.
+// (ccusage paths.rs).
 var antigravityRoots = []string{
 	".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide",
 	".gemini/antigravity-backup", ".gemini/antigravity-acp", ".config/antigravity",
+}
+
+// ACP hosts keep one provider profile per instance. MATCH Pulse 19a629a
+// (AntigravityFolders.discover/profiles) and Token Monitor 296f15ba (acpPaths.js).
+// Overrides select only the corresponding session layout; custom folders may be a
+// profile, its conversations directory, or a parent of profiles.
+type agLayout struct {
+	root, suffix string
+	custom       bool
+}
+
+func agFolders(home string) (direct []string, layouts []agLayout) {
+	for _, root := range antigravityRoots {
+		direct = append(direct, filepath.Join(home, filepath.FromSlash(root), "conversations"))
+	}
+	orca := []string{
+		filepath.Join(home, "Library", "Application Support", "orca"),
+		filepath.Join(home, "AppData", "Roaming", "orca"),
+		filepath.Join(home, ".config", "orca"),
+	}
+	t3 := []string{filepath.Join(home, ".t3")}
+	// A caller scanning a different home must not inherit the host's overrides.
+	if userHome, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == filepath.Clean(userHome) {
+		for _, name := range []string{"APPDATA", "XDG_CONFIG_HOME"} {
+			if p := os.Getenv(name); filepath.IsAbs(p) {
+				orca = append(orca, filepath.Join(p, "orca"))
+			}
+		}
+		if p := os.Getenv("ORCA_USER_DATA_PATH"); filepath.IsAbs(p) {
+			orca = append(orca, p)
+		}
+		if p := os.Getenv("T3CODE_HOME"); filepath.IsAbs(p) {
+			t3 = append(t3, p)
+		}
+		for _, p := range filepath.SplitList(os.Getenv("MODELPLAN_ANTIGRAVITY_FOLDERS")) {
+			if !filepath.IsAbs(p) {
+				continue
+			}
+			p = filepath.Clean(p)
+			if filepath.Base(p) == "conversations" {
+				direct = append(direct, p)
+			} else {
+				direct = append(direct, filepath.Join(p, "conversations"))
+				layouts = append(layouts, agLayout{root: p, suffix: "conversations", custom: true})
+			}
+		}
+	}
+	for _, p := range orca {
+		layouts = append(layouts, agLayout{root: filepath.Join(p, "agy-sessions"), suffix: "conversations"})
+	}
+	for _, p := range t3 {
+		for _, state := range []string{"userdata", "dev"} {
+			layouts = append(layouts, agLayout{root: filepath.Join(p, state, "providers", "antigravity"), suffix: filepath.Join("antigravity-acp", "conversations")})
+		}
+	}
+	return direct, layouts
+}
+
+// agRootLive checks metadata only. Enumerating profiles happens during admitted discovery.
+func agRootLive(home string) bool {
+	direct, layouts := agFolders(home)
+	for _, dir := range direct {
+		if safePath(dir, true) == nil {
+			return true
+		}
+	}
+	for _, layout := range layouts {
+		if safePath(layout.root, true) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // agListHook observes every enumeration of an Antigravity conversation store; tests use it to
@@ -56,8 +128,8 @@ var agListHook func(home string)
 
 const agMaxScan = 20000
 
-// AntigravityDatabases resolves candidate conversation databases below home, newest first by
-// modification time, never following a symlink and opening none. It returns at most
+// AntigravityDatabases resolves candidate conversation databases from known and configured folders,
+// newest first by modification time, never following a symlink and opening none. It returns at most
 // agMaxDatabases+1 paths: one more than the read budget tells ReadAntigravityUsage that
 // databases were left out. It lists the store, so call it only after the
 // antigravity.local_history scope is granted.
@@ -77,15 +149,45 @@ func antigravityDatabases(home string, stillValid func() bool) []string {
 		mod  time.Time
 	}
 	var found []candidate
-	scanned := 0
-	for _, root := range antigravityRoots {
+	profilesScanned := 0
+	dirs, layouts := agFolders(home)
+	for _, layout := range layouts {
 		if !historyDiscoveryAllowed(stillValid) {
 			return nil
 		}
-		dir := filepath.Join(home, filepath.FromSlash(root), "conversations")
-		if safePath(dir, true) != nil {
+		if profilesScanned >= agMaxScan || safePath(layout.root, true) != nil {
 			continue
 		}
+		if layout.custom && safePath(filepath.Join(layout.root, "conversations"), true) == nil {
+			continue
+		}
+		parent, err := os.Open(layout.root)
+		if err != nil {
+			continue
+		}
+		entries, _ := parent.ReadDir(agMaxScan - profilesScanned)
+		parent.Close()
+		for _, entry := range entries {
+			if !historyDiscoveryAllowed(stillValid) {
+				return nil
+			}
+			profilesScanned++
+			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+				dirs = append(dirs, filepath.Join(layout.root, entry.Name(), layout.suffix))
+			}
+		}
+	}
+	scanned := 0
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		if !historyDiscoveryAllowed(stillValid) {
+			return nil
+		}
+		dir = filepath.Clean(dir)
+		if seen[dir] || safePath(dir, true) != nil {
+			continue
+		}
+		seen[dir] = true
 		walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if !historyDiscoveryAllowed(stillValid) {
 				return errHistoryDiscoveryRevoked
@@ -102,7 +204,10 @@ func antigravityDatabases(home string, stillValid func() bool) []string {
 			}
 			if d.Type().IsRegular() && filepath.Ext(p) == ".db" {
 				if info, err := d.Info(); err == nil {
-					found = append(found, candidate{p, info.ModTime()})
+					if !seen[p] {
+						seen[p] = true
+						found = append(found, candidate{p, info.ModTime()})
+					}
 				}
 			}
 			return nil
