@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const workflow = ".github/workflows/ci.yml";
+const macTail = ".github/workflows/mac-tail.yml";
+const sha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const evidenceJobs = {
+  "queue-reuse": ["success", "skipped"],
+  cli: ["success"],
+  codex: ["success"],
+  checks: ["success"],
+  "mac-tail": ["skipped"],
+  "claude-code-macos": ["skipped"],
+  result: ["success"],
+};
+
+export function matchingJobs({ total_count, jobs }) {
+  const names = Object.keys(evidenceJobs);
+  return total_count === names.length && jobs?.length === names.length && names.every((name) => {
+    const records = jobs.filter((job) => job.name === name);
+    return records.length === 1 && records[0].status === "completed"
+      && evidenceJobs[name].includes(records[0].conclusion);
+  });
+}
+
+export function findDraftProof({ api, repo, pr, base, head, tree, revision, runNumber }) {
+  if (!positive(pr) || !positive(runNumber) || ![base, head, tree, revision].every(sha)) return null;
+  try {
+    const runs = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`).workflow_runs;
+    const prior = runs.filter((run) => run.path === workflow && run.event === "pull_request"
+      && run.head_repository?.full_name === repo && run.head_sha === head
+      && positive(run.run_number) && run.run_number < runNumber
+      && run.pull_requests?.some((pull) => pull.number === pr && pull.head?.sha === head
+        && pull.base?.ref === "main" && pull.base.sha === base))
+      .sort((a, b) => b.run_number - a.run_number)[0];
+    if (prior?.status !== "completed" || prior.conclusion !== "success"
+      || !positive(prior.id) || !positive(prior.run_attempt)) return null;
+
+    // GitHub binds a local reusable workflow to the caller's commit. Its API
+    // record identifies the tested PR merge commit even when the leg skipped.
+    const refs = prior.referenced_workflows?.filter((ref) => ref.ref === `refs/pull/${pr}/merge`
+      && sha(ref.sha) && ref.path === `${repo}/${macTail}@${ref.sha}`);
+    if (refs?.length !== 1) return null;
+    const merge = refs[0].sha;
+    const commit = api(`git/commits/${merge}`);
+    // The CLI includes base-relative route tests, so bind the base too.
+    if (commit.sha !== merge || commit.tree?.sha !== tree || commit.parents?.length !== 2
+      || commit.parents[0].sha !== base || commit.parents[1].sha !== head) return null;
+
+    const file = api(`contents/${workflow}?ref=${merge}`);
+    if (file.type !== "file" || file.sha !== revision) return null;
+
+    const jobs = api(`actions/runs/${prior.id}/attempts/${prior.run_attempt}/jobs?per_page=100`);
+    return matchingJobs(jobs) ? prior.id : null;
+  } catch {
+    return null;
+  }
+}
+
+function main() {
+  const env = process.env;
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const api = (path) => JSON.parse(execFileSync("gh", ["api", `repos/${env.GITHUB_REPOSITORY}/${path}`],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }));
+  let proof = null;
+  try {
+    const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+    const pr = event.pull_request;
+    if (event.action === "ready_for_review" && pr?.draft === false && pr.base?.ref === "main"
+      && pr.head?.repo?.full_name === env.GITHUB_REPOSITORY && sha(env.GITHUB_SHA)
+      && env.WORKFLOW_SHA === env.GITHUB_SHA && git("rev-parse", "HEAD") === env.GITHUB_SHA) {
+      const [base, head, ...extra] = git("rev-list", "--parents", "-n", "1", "HEAD").split(" ").slice(1);
+      if (base === pr.base.sha && head === pr.head.sha && extra.length === 0) {
+        proof = findDraftProof({ api, repo: env.GITHUB_REPOSITORY, pr: pr.number, base, head,
+          tree: git("rev-parse", "HEAD^{tree}"), revision: git("rev-parse", `HEAD:${workflow}`),
+          runNumber: Number(env.GITHUB_RUN_NUMBER) });
+      }
+    }
+  } catch {
+    // Missing event, checkout or workflow metadata leaves the full job set on.
+  }
+  console.log(proof ? `Reusing directly tested CI jobs from run ${proof}` : "No matching CI proof; running the full job set");
+  appendFileSync(env.GITHUB_OUTPUT, `reuse=${proof !== null}\n`);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main();

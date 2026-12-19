@@ -400,8 +400,12 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
       if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
       const e = required.get(key);
       assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_REQUIRED`);
-      if (e.gate === "always") assert.ok(!cond || /^    if: \$\{\{ github\.event_name == 'merge_group' \}\}$/.test(cond), `${wf} ${key}: always-run scope job`);
-      else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
+      if (e.gate === "always") {
+        const groupGuard = /^    if: \$\{\{ github\.event_name == 'merge_group' \}\}$/;
+        const ciReuseGuard = /^    if: \$\{\{ github\.event_name == 'merge_group' \|\| \(github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft\) \}\}$/;
+        const guard = wf === ".github/workflows/ci.yml" && key === "queue-reuse" ? ciReuseGuard : groupGuard;
+        assert.ok(!cond || guard.test(cond), `${wf} ${key}: always-run scope job`);
+      } else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
     }
     for (const key of required.keys()) assert.ok(jobs.has(key), `${wf}: TRAIN_REQUIRED job ${key} exists`);
   }

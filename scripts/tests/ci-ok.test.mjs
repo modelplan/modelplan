@@ -515,17 +515,17 @@ const jobBlock = (text, id) => new RegExp("^  " + id.replace(/[-]/g, "\\-") + ":
 const jobIds = (text) => [...text.slice(text.indexOf("\njobs:\n")).matchAll(/^ {2}([a-z][\w-]*):\s*$/gm)].map((m) => m[1]);
 const needsOf = (block) => (/^ {4}needs: \[([^\]]*)\]/m.exec(block)?.[1] ?? /^ {4}needs: (\S+)/m.exec(block)?.[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const expectOf = (block) => { const m = /EXPECT: >-\n((?: {12}.*\n)+)/.exec(block); return m ? m[1].split("\n").map((l) => l.trim()).join(" ").trim() : null; };
-// The GitHub expression subset the EXPECT values use (==, !=, &&, ||, parentheses, strings, needs.<job>.outputs.<o>, github.event_name),
+// The GitHub expression subset the EXPECT values use (==, !=, &&, ||, parentheses, strings, needs.<job>.outputs.<o>, github.event_name, draft status),
 // evaluated with the language's value semantics (&& and || return an operand).
 function ghExpr(src, ctx) {
-  const js = src.replace(/'((?:[^']|'')*)'|(needs\.[\w-]+\.outputs\.[\w-]+|github\.event_name)|(==|!=)/g, (m, s, id, op) =>
+  const js = src.replace(/'((?:[^']|'')*)'|(needs\.[\w-]+\.outputs\.[\w-]+|github\.event_name|github\.event\.pull_request\.draft)|(==|!=)/g, (m, s, id, op) =>
     s !== undefined ? JSON.stringify(s.replace(/''/g, "'")) : id ? "ctx(" + JSON.stringify(id) + ")" : op + "=");
   return new Function("ctx", "return (" + js + ");")((k) => ctx[k] ?? "");
 }
 // The EXPECT JSON of a workflow's result job, for an event and the scope job's outputs.
 function expectFor(text, event, outputs = {}) {
   const raw = expectOf(jobBlock(text, "result"));
-  const ctx = { "github.event_name": event };
+  const ctx = { "github.event_name": event, "github.event.pull_request.draft": false };
   for (const [k, v] of Object.entries(outputs)) ctx[k] = v;
   return JSON.parse(raw.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => String(ghExpr(e, ctx))));
 }
@@ -609,10 +609,22 @@ test("WP3.1 canary: the real EXPECT of every producer, per event and scope outpu
     // a missing scope output (the scope job failed or printed nothing) is unreadable, never "skipped"
     const none = expectFor(text, "merge_group", {});
     for (const j of tests) assert.equal(none[j], "unreadable", f + " " + j + " with no scope output");
-    // ci.yml keeps its PR behaviour: queue-reuse runs only in the queue, the tests always run on a PR
     if (f === "ci.yml") {
-      assert.equal(expectFor(text, "pull_request", {})["queue-reuse"], "skipped");
-      for (const j of tests) assert.equal(expectFor(text, "pull_request", {})[j], "success");
+      const draft = expectFor(text, "pull_request", { "github.event.pull_request.draft": true });
+      const ready = expectFor(text, "pull_request");
+      const reuse = expectFor(text, "pull_request", { "needs.queue-reuse.outputs.draft-reuse": "true" });
+      assert.equal(draft["queue-reuse"], "skipped");
+      assert.equal(ready["queue-reuse"], "success");
+      assert.equal(reuse["queue-reuse"], "success");
+      for (const j of tests) {
+        assert.equal(draft[j], "success");
+        assert.equal(ready[j], "success");
+        assert.equal(reuse[j], "skipped");
+      }
+      const needs = Object.fromEntries(Object.entries(reuse).map(([job, result]) => [job, { result }]));
+      assert.equal(finalVerdict(needs, reuse).ok, true);
+      needs["queue-reuse"].result = "failure";
+      assert.equal(finalVerdict(needs, reuse).ok, false, "the ready-only scope failure blocks reuse");
     } else {
       const prOut = expectFor(text, "pull_request", scopeOut(f, "false", { visual: "false" }));
       for (const j of tests) assert.equal(prOut[j], "skipped", f + ": an out-of-scope PR skips " + j);
