@@ -234,17 +234,13 @@ test("queue-scope: the visual path list is the gate's; the visual job runs on th
   assert.doesNotMatch(visualJob.split("\n").slice(0, 6).join("\n"), /outputs\.run/, "the visual job never follows the tree-equal reuse");
 });
 
-test("queue-scope replay: tree-equal group whose head reverts a cockpit change main made since -> visual runs, checks reuse", () => {
+test("queue-scope replay: tree-equal group whose head reverts a cockpit change main made since -> visual and tests run", () => {
   const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
   const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
-  // Astra r1 finding 4 on #1516: the scope step reuses only with a green pull_request result at the head; this stand-in for gh
-  // answers that it has one (queue-parity.test.mjs covers the cases without it).
-  const bin = mkdtempSync(join(tmpdir(), "gh-green-"));
-  writeFileSync(join(bin, "gh"), '#!/usr/bin/env bash\ncase "$*" in *"/jobs?"*) echo success ;; *) echo 5 ;; esac\n', { mode: 0o755 });
   const scope = (base) => {
     const out = join(dir, ".out");
     writeFileSync(out, "");
-    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, PATH: bin + ":" + process.env.PATH, GITHUB_REPOSITORY: "modelplan/modelplan", WORKFLOW_PATH: ".github/workflows/u11-cockpit.yml", BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
   };
   try {
@@ -259,7 +255,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
     g("commit", "-qam", "H: PR reverts the grip"); const H = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", H);
     assert.equal(g("rev-parse", "HEAD^{tree}"), g("rev-parse", `${H}^{tree}`), "tree-equal group");
-    assert.deepEqual(scope(B), { visual: "true", run: "false", reuse: "true" }, "other checks reuse the head (linux-ok verifies it); the visual job runs against B");
+    assert.deepEqual(scope(B), { visual: "true", run: "true" }, "both checks run against the queue base");
     // a group whose head changes no watched path against its base skips the visual job
     g("checkout", "-q", "--detach", B); writeFileSync(join(dir, "README.md"), "b\n"); g("commit", "-qam", "docs"); const D = g("rev-parse", "HEAD");
     g("checkout", "-q", "--detach", B); g("merge", "-q", "--no-ff", "--no-edit", D);

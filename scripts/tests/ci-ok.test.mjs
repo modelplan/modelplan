@@ -530,14 +530,14 @@ function expectFor(text, event, outputs = {}) {
   return JSON.parse(raw.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => String(ghExpr(e, ctx))));
 }
 
-test("WP3.1: every Linux queue workflow is a producer with a result job that runs unless cancelled over all its Linux jobs", () => {
+test("WP3.1: every Linux queue workflow is a producer with a result job that runs on admission events over all its Linux jobs", () => {
   assert.deepEqual(producers().sort(), requiredQueue("linux").sort());
   for (const f of producerFiles) {
     const text = wfText(f), spec = TABLE.producers[".github/workflows/" + f];
     const block = jobBlock(text, "result");
     assert.ok(block, f + ": result job");
-    assert.match(block, /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/m, f + ": the result job runs unless the run was cancelled (a superseded run must not leave a failed result)");
-    assert.match(block, /^ {6}- name: Every expected job ended as expected\n {8}if: \$\{\{ !cancelled\(\) \}\}$/m, f + ": its verdict step runs unless the run was cancelled");
+    assert.match(block, /^ {4}if: \$\{\{ always\(\) && .*merge_group.*\}\}$/m, f + ": the result job runs after failed and cancelled dependencies");
+    assert.doesNotMatch(block, /^ {8}if:/m, f + ": the verdict step must run after checkout");
     assert.match(block, /NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
     assert.match(block, /run: node scripts\/ci-ok\/final\.mjs/);
     const others = jobIds(text).filter((j) => j !== "result" && !spec.mac.includes(j));

@@ -897,7 +897,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       return
     }
     // A second open during the rack-first entrance lets it finish.
-    if entering, !wasClosing { panel.makeKeyAndOrderFront(nil); return }
+    if entering, !wasClosing { bringToFront(panel); return }
     if wasClosing {
       // Re-opened during the close: stop the running close motion or fade (a zero-length group replaces it) and
       // present at the layout frame with the rack out, instead of leaving the window where the close had taken it.

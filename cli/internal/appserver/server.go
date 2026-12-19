@@ -491,6 +491,7 @@ func (s *Server) dispatch(r wire.Request) {
 		reply, err := handler.Handle(context.WithValue(ctx, boundViewKey{}, func(ctx context.Context) (View, error) {
 			v, captured, err := s.viewWithUnread(ctx)
 			unread = captured
+			v.Unread = captured
 			return v, err
 		}), r.Params, stamp)
 		if err != nil {

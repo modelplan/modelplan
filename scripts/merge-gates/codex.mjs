@@ -47,7 +47,7 @@ const SUMMARY_MARK = "<!-- codex-pull-request-review-summary -->";
 const STATE_RE = /<!-- codex-review-state:v1 (\{[\s\S]*?\}) -->/;
 const when = (c) => String(c?.updated_at ?? c?.created_at ?? "");
 
-// The newest Codex summary comment's code-review state: null (none), { unreadable } or { sha, status, unresolved }.
+// The newest Codex summary comment's code-review state: null (none), { unreadable } or { sha, status, any, unresolved }.
 export function codexState(comments = []) {
   const mine = comments.filter((c) => isCodexBot(c.user) && String(c.body ?? "").includes(SUMMARY_MARK));
   if (!mine.length) return null;
@@ -57,7 +57,7 @@ export function codexState(comments = []) {
   try { s = m ? JSON.parse(m[1]) : null; } catch { s = null; }
   const cr = s?.code_review;
   if (!cr || typeof cr !== "object") return { unreadable: true, at: when(c) };
-  return { sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, unresolved: cr.has_unresolved_findings, at: when(c) };
+  return { sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, any: cr.has_any_findings, unresolved: cr.has_unresolved_findings, at: when(c) };
 }
 
 const cleanState = (state, head) => SHA.test(head) && state?.sha === head &&
@@ -139,7 +139,7 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
 export const REVIEW_THREADS_QUERY = "query($o:String!,$r:String!,$n:Int!,$cursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{id isOutdated isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
 
 // The same thread read feeds the gate and the outdated-thread cleanup. Reject partial results.
-async function readThreads(gh, repo, number) {
+export async function readThreads(gh, repo, number) {
   const [owner, name] = String(repo).split("/");
   const threads = [];
   let cursor;

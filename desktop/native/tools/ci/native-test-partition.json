@@ -64,6 +64,7 @@
         "ConsentCoreQ2Tests",
         "ConsentHostDisplayTests",
         "D380ZCodeKeychainJourneyTests",
+        "D726ReaderRouteJourneys",
         "DockCodexRuntimeRealServerTests",
         "DockFaceIdleBudgetTests",
         "DockHoverExplanationTests",
@@ -316,6 +317,10 @@
         "S1GalleryTests/testProduceOffscreenGallery": {
           "leg": "headless",
           "reason": "gallery producer runs only with MODELPLAN_S1_GOLDEN_DIR and MODELPLAN_S1_GALLERY_DIR"
+        },
+        "D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute": {
+          "leg": "headless",
+          "reason": "the desktop workflow's hosted cockpit-spi-tests job supplies the fixture-enabled app server and requires this test to pass"
         },
         "DockCodexRuntimeRealServerTests/testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime": {
           "leg": "headless",
