@@ -1466,14 +1466,14 @@ test("macrev2-1254-2: a GLM fallback never counts on an IMPORTANT PR: no marker 
 test("macrev2-1254 r2: GPT-quota fallback + GLM merge on IMPORTANT counts only when the tier is in REVIEW_GLM_TIERS; REVIEWER: ghsol still admits the advisory post", () => {
   const pin = comment("REVIEWER: ghsol");
   const conf = { include: [], exclude: [], pinonly: [] };
-  const lock = [{ filename: "cli/internal/advise/lock_unix.go" }];
-  const ev = (items, glmTiers, p = pr()) => R.evaluatePr({ pr: p, items: R.feed(items), files: lock, runs: [], statuses: [], verifiedEdge: () => false, conf, glmTiers });
+  const ev = (items, glmTiers, p = pr()) => R.evaluatePr({ pr: p, items: R.feed(items), files: t1, runs: [], statuses: [], verifiedEdge: () => false, conf, glmTiers });
   const glm = comment(v("merge", H, "ghglm"));
   for (const items of [[glm], [pin, glm]]) {
     assert.notEqual(ev(items, []).state, R.SUCCESS, "tier not listed: a GLM merge never counts");
     assert.notEqual(ev(items, [2]).state, R.SUCCESS, "other tier listed: never counts");
     assert.equal(R.eligibleLanes(1, [2], R.IMPORTANT).includes("(ghglm)"), false);
   }
+  assert.equal(ev([glm, comment(v("merge", H, "ghsol"))], []).state, R.SUCCESS, "a Sol verdict admits the IMPORTANT head");
   assert.equal(R.eligibleLanes(1, [1], R.IMPORTANT).includes("(ghglm)"), false, "D482: no REVIEW_GLM_TIERS window on an IMPORTANT PR");
   assert.equal(R.eligibleLanes(1, [1]).includes("(ghglm)"), true, "a caller without a class keeps the listed tier");
   // the advisory post is admitted with the tier not listed, whatever is assigned, and once per head
