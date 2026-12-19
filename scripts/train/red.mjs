@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // D587 WP3 (merge-pipeline-v3.md "Red train to attributed revert"). train-ok.yml runs this from main after publish:
 //   1. The oldest train commit newer than green whose train failed is the first red. Its failed legs are rerun ONCE on
-//      the same commit (rerun-failed-jobs, attempt 2). Nothing is attributed before that rerun has finished. The rerun is
+//      the same commit after any acquisition-only reruns. Nothing is attributed before that rerun has finished. The rerun is
 //      requested only after a fresh read shows no train waiting in the one concurrency group (it would replace it).
 //   2. A leg green on the rerun is a flake: the train passes, nothing is reverted.
 //   3. A failure counts as reproduced only when both attempts failed the same legs, every one a product failure, each in
@@ -30,7 +30,9 @@ import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
+import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
+import { SHARED_MAC_LEGS } from "./shared-mac.mjs";
+import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -40,6 +42,8 @@ export const REVERT_BRANCH = (pr, sha) => "train-revert/pr-" + pr + "-" + sha.sl
 // Owner legs and the shared Mac checks. Independently routed hosted jobs have their own report.
 export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false, sharedMain: true });
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
+const trainLegs = allLegs(POLICY, true);
+const sharedJobs = new Set(Object.values(SHARED_MAC_LEGS).map((leg) => leg.job));
 
 export const inert = (path) => INERT.some((re) => re.test(path));
 export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-revert/");
@@ -114,7 +118,7 @@ export function attribute({ failed, previous = null, attempt, range }) {
   if (!suspects.length) return { ...out, kind: "ambiguous", why: "every merge in the range is inert: the cause is outside the code (runner, toolchain, time)" };
   if (suspects.length > 1) return { ...out, kind: "ambiguous", why: "more than one merge can reach a Mac build (" + suspects.map((c) => "#" + c.pr).join(", ") + "): an interaction is not excluded" };
   if (isTrainRevert(suspects[0])) return { ...out, kind: "ambiguous", why: "the only candidate is itself a train revert" };
-  return { ...out, kind: "culprit", culprit: { sha: suspects[0].sha, pr: suspects[0].pr }, why: "only #" + suspects[0].pr + " changes a non-inert path between green and the first red, which failed the same way (" + failed.map((f) => f.key + ": " + f.step).join(", ") + ") on attempts " + (attempt - 1) + " and " + attempt };
+  return { ...out, kind: "culprit", culprit: { sha: suspects[0].sha, pr: suspects[0].pr }, why: "only #" + suspects[0].pr + " changes a non-inert path between green and the first red, whose attempt " + attempt + " reproduced the earlier failure (" + failed.map((f) => f.key + ": " + f.step).join(", ") + ")" };
 }
 
 export function parseState(body) {
@@ -191,7 +195,7 @@ export function plan({ green, records, open, isAncestor }) {
   }));
   if (!first) return { rerun: null, incident: null, close };
   const failed = first.train.failed;
-  if (first.train.attempt < 2 && failed.length) {
+  if ((first.train.attempt < 2 || first.train.acquisitionOnlyRetries) && failed.length) {
     const waiting = records.some((e) => e.train.state === "pending" && WAITING.has(e.train.status));
     return { rerun: waiting ? null : first.train.run, rerunSha: first.sha, rerunAttempt: first.train.attempt, incident: null, close, wait: waiting ? "a newer train is waiting; rerun after it starts" : null };
   }
@@ -239,8 +243,35 @@ export async function verifyRange(gh, range) {
 export async function judgeAttempt(gh, run, sha, n) {
   const jobs = await gh.all("/actions/runs/" + run.id + "/attempts/" + n + "/jobs", "jobs", 1000);
   const attempt = { ...run, run_attempt: n };
-  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY, carried: await earlierAttemptJobs(gh, attempt) });
-  return { verdict, jobs };
+  const carried = await earlierAttemptJobs(gh, attempt);
+  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY, carried });
+  return { verdict, jobs: [...jobs, ...carried] };
+}
+
+// Only give back the ordinary retry when every intervening attempt proves a
+// physical acquisition rerun. Dependent result jobs may also run again.
+async function acquisitionOnlyRetries(gh, run, cache) {
+  const previous = new Map();
+  const seen = new Set();
+  for (let n = 1; n <= run.run_attempt; n++) {
+    const jobs = cache.get(run.id + "#" + n) ?? [];
+    const current = jobs.filter((j) => !seen.has(j.id));
+    if (!current.length || current.some((j) => j.run_id !== run.id || j.head_sha !== run.head_sha || j.run_attempt !== n
+        || j.status !== "completed" || !Number.isSafeInteger(j.id) || !j.name)
+        || new Set(current.map((j) => j.name)).size !== current.length) return false;
+    if (n > 1) {
+      const rerun = current.map((j) => previous.get(j.name)).filter(Boolean);
+      if (rerun.some((j) => j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
+          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))))) return false;
+      const notes = await capacityNotes(gh, rerun, trainUnstarted);
+      if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+    }
+    for (const j of current) {
+      seen.add(j.id);
+      previous.set(j.name, j);
+    }
+  }
+  return true;
 }
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
 export async function assess({ gh, green, red, run, readRange = rangeOf, recordTests = false }) {
@@ -258,7 +289,12 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
   }
   const previous = before ? evidence(before.verdict, before.jobs) : null;
   const range = await verifyRange(gh, readRange(green, red));
-  const attribution = attribute({ failed, previous, attempt: n, range });
+  const separateExecutions = failed.every(({ key }) => {
+    const current = cur.verdict.legs.find((leg) => leg.key === key);
+    const earlier = before?.verdict.legs.find((leg) => leg.key === key);
+    return current?.id != null && earlier?.id != null && current.attempt === n && current.id !== earlier.id;
+  });
+  const attribution = attribute({ failed, previous: separateExecutions ? previous : null, attempt: n, range });
   if (cur.verdict.state === "scoped-fail" && attribution.kind === "culprit") {
     return { run: run.id, attempt: n, failed, previous, range, attribution: {
       ...attribution, kind: "ambiguous", culprit: null, why: "the failure reproduced in scoped coverage; automatic revert requires full coverage",
@@ -288,6 +324,10 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     if (!run || (run.status === "completed" && run.conclusion === "cancelled")) continue;
     records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
       : { sha, train: { state: "pending", run: run.id, status: run.status } });
+  }
+  const firstRed = records.findLast(isRed);
+  if (firstRed?.train.attempt > 1) {
+    firstRed.train.acquisitionOnlyRetries = await acquisitionOnlyRetries(gh, runs.get(firstRed.sha), cache);
   }
   const issues = (await gh.all("/issues?state=open&labels=" + LABEL, null, 300)).filter((i) => !i.pull_request);
   const open = issues.map((i) => ({ ...(parseState(i.body) ?? {}), number: i.number })).filter((s) => s.fingerprint);

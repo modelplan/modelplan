@@ -12,7 +12,7 @@ const unassigned = (job) => job?.status === "completed"
   && !job.runner_id && !job.runner_name && Array.isArray(job.steps) && job.steps.length === 0 && onHostedMac(job);
 
 export const unstarted = (job) => unassigned(job) && job.conclusion === "cancelled";
-const trainUnstarted = (job) => unassigned(job) && ["cancelled", "failure"].includes(job.conclusion);
+export const trainUnstarted = (job) => unassigned(job) && ["cancelled", "failure"].includes(job.conclusion);
 
 export async function capacityNotes(gh, jobs, eligible = unstarted) {
   const candidates = new Set(jobs.filter(eligible).map((job) => job.id));

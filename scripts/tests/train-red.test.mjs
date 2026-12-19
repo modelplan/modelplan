@@ -14,6 +14,7 @@ import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
+import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
@@ -249,6 +250,49 @@ function world(over = {}) {
 const trainRun = (id, s, attempt, status = "completed", conclusion = "failure") => ({ id, path: POLICY.workflow, head_sha: s, head_branch: "main", event: "push", status, conclusion, run_attempt: attempt });
 const tools = (shas) => ({ firstParent: (_ref, n) => shas.slice(0, n), isAncestor, tree: () => "t" });
 const posts = (w, re) => w.writes.filter(([m, p]) => m === "POST" && re.test(p));
+
+test("a job-specific acquisition retry preserves the untouched test failure and its ordinary retry", async () => {
+  const run = (n, conclusion = "failure") => trainRun(41, R1, n, "completed", conclusion);
+  const job = (key, n, failure = {}) => attemptJobs(R1, n, failure).find((j) => j.name === POLICY.legs.find((l) => l.key === key).job);
+  const miss = { ...job("transport", 1), conclusion: "cancelled", runner_name: null, runner_group_name: null, labels: ["macos-15"], steps: [] };
+  const first = attemptJobs(R1, 1, { native: STEP }).map((j) => j.name === miss.name ? miss : j);
+  const native = first.find((j) => j.name === POLICY.legs[0].job);
+  const transportRetry = job("transport", 2);
+  const withRun = (jobs) => jobs.map((j) => ({ ...j, run_id: 41 }));
+
+  for (const outcome of ["pass", "reproduced", "unconfirmed acquisition"]) {
+    const failsAgain = outcome === "reproduced";
+    const w = world({ runs: [run(2)], jobs: { "41#1": withRun(first), "41#2": withRun([transportRetry]) },
+      commitPulls: { [R1]: [merged(12, R1, "seed-gui-regression")] } });
+    const get = w.gh.get;
+    if (outcome !== "unconfirmed acquisition") {
+      w.gh.get = (url) => url === "/check-runs/" + miss.id + "/annotations" ? [{ message: NOT_ACQUIRED }] : get(url);
+    }
+    const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true,
+      readRange: () => [{ sha: R1, files: culpritPr.files }] };
+
+    assert.equal(await runRed(input), null);
+    if (outcome === "unconfirmed acquisition") {
+      assert.equal(posts(w, /\/rerun-failed-jobs$/).length, 0, "an unconfirmed rerun does not restore the budget");
+      const incident = parseState(Object.values(w.issues)[0].body);
+      assert.deepEqual(incident.failed.map(({ key, cls }) => [key, cls]), [["native", "product"]]);
+      assert.equal(incident.attribution.kind, "ambiguous", "the two attempt listings carry one physical failure");
+      continue;
+    }
+    assert.deepEqual(posts(w, /\/rerun-failed-jobs$/).map(([, url]) => url), ["/actions/runs/41/rerun-failed-jobs"]);
+    assert.equal(posts(w, /^\/issues$/).length, 0, "the acquisition rerun did not reproduce the test failure");
+    const { train } = await evaluateSha({ gh: w.gh, git: input.tools, sha: R1, run: run(2), policy: RED_POLICY });
+    assert.deepEqual(train.failed.map(({ key, cls }) => [key, cls]), [["native", "product"]]);
+    assert.equal(train.legs.find((leg) => leg.key === "native").id, native.id);
+
+    w.runs[0] = run(3, failsAgain ? "failure" : "success");
+    w.jobs["41#3"] = withRun([job("native", 3, failsAgain ? { native: STEP } : {})]);
+    const result = await runRed(input);
+    assert.equal(posts(w, /\/rerun-failed-jobs$/).length, 1);
+    assert.equal(posts(w, /^\/issues$/).length, failsAgain ? 1 : 0);
+    assert.equal(result?.pr ?? null, failsAgain ? 12 : null, "only a reproduced product failure can attribute a revert");
+  }
+});
 
 test("a scoped product failure gets its reproduction retry and incident without a revert", async () => {
   const status = (name) => ({ name, id: ++jobId, head_sha: R1, run_attempt: 1, status: "completed", conclusion: "success" });
