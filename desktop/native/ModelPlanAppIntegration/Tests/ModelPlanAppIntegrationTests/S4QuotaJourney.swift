@@ -545,6 +545,8 @@ actor S4RowsClient: EngineClient {
         var row=(projection["rows"] as! [[String:Any]])[0]
         row["state"]="fresh";row["surfaces"]=["dock","menu"];row["expiresAt"]="2099-01-01T00:00:00Z"
         var account=(row["accounts"] as! [[String:Any]])[0]
+        // This fixture rewrites the window IDs and tests the presentation fallback for engines without a verdict.
+        row.removeValue(forKey:"quotaDisplay");account.removeValue(forKey:"quotaDisplay")
         account["valueState"]="current";account["freshUntil"]="2099-01-01T00:00:00Z"
         let original=(account["windows"] as! [[String:Any]])[0]
         func window(_ id:String,_ role:String,_ remaining:Double,_ duration:Int) -> [String:Any] {

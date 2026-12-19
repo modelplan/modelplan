@@ -11,6 +11,7 @@ const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {availableRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {glanceConclusion}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
 const table=read('cli/internal/rows/testdata/quota-display.json'),now=Date.parse(table.now);
@@ -70,6 +71,24 @@ test('Q2: the overview keeps two cells, the short one first',()=>{
  const c=table.cases.find(x=>x.name==='the cells hold the short and the long window'),{fields,tightest}=quotaCells(rowOf(c));
  assertChartOrder(fields.map((w,pos)=>({id:w.wire.role,pos})),['session','weekly'],'quota cells');
  assert.equal(tightest.wire.role,'session');
+});
+
+test('Q2: Glance names the weekly forecast even when the session window is held', () => {
+ const base = table.cases.find(c => c.name === 'the cells hold the short and the long window');
+ const short = base.account.windows.find(window => window.role === 'session');
+ const weekly = base.account.windows.find(window => window.role === 'weekly');
+ const account = {...base.account, windows: base.account.windows.map(window => window === weekly
+  ? {...window, label: {en: 'Weekly', zh: '每周'}} : window)};
+ const runOut = new Date(now + 5 * 60_000).toISOString();
+ const verdict = {...base.display[0], state: 'runs_out', limitingWindowId: short.id,
+  windows: base.display[0].windows.map(window => window.id === weekly.id
+   ? {...window, state: 'runs_out', runsOutAt: runOut} : window)};
+ const row = rowOf({...base, account, display: [verdict]});
+ const c = {appearance: {locale: 'en'}, local: text => text.en, page: 0, rows: [row]};
+ const html = glanceConclusion(c, row, [row], now);
+ assert.equal(displayedWindow(row)?.wire.id, short.id);
+ assert.match(html, /data-estimate="true"/);
+ assert.ok(html.includes('Weekly'), html);
 });
 
 test('Q2: the available list follows the engine order, billed per use last',()=>{

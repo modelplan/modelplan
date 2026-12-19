@@ -87,6 +87,9 @@ enum WP15Rows {
         var forecasts: [[String: Any]] = []
         func makeRow(_ order: Int, _ member: Member) -> [String: Any] {
             var row = template, account = accountTemplate
+            // These synthetic windows and forecasts exercise the legacy wire path, without a captured display verdict.
+            row.removeValue(forKey: "quotaDisplay")
+            account.removeValue(forKey: "quotaDisplay")
             row["id"] = member.rawValue.lowercased(); row["order"] = order + 1; row["vendorKey"] = "openai"
             row["name"] = ["en": member.name, "zh": member.name]; row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
             account["subscriptionRef"] = member.ref; account["accountLocator"] = member.ref; account["route"] = "runtime_rpc"
