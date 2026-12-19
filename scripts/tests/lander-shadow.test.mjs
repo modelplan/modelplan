@@ -9,7 +9,8 @@ const mainSha = 'b'.repeat(40);
 const before = 'd'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
-const pr = { number: 1907, state: 'OPEN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [{ __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' }] } } } }] } };
+const gateContext = { __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' };
+const pr = { number: 1907, state: 'OPEN', isDraft: false, baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
 const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, fixFirst: false, failures: [] };
 const withLabel = name => ({ ...pr, labels: { nodes: [{ name }] } });
 const mainPush = {
@@ -39,14 +40,39 @@ test('#1907 repeated Linux native-partition failure requires a new head', () => 
   assert.equal(d.failure.step, 'native-partition');
 });
 test('report deduplicates heads and exposes differences and incomplete samples', () => {
-  const rows = Array.from({ length: 50 }, (_, i) => shadowRecord({ ...pr, number: i + 1, headRefOid: (i + 1).toString(16).padStart(40, '0') }, { action: 'arm', why: 'green' }, i === 0 ? 'waiting' : 'admitted'));
+  const rows = Array.from({ length: 52 }, (_, i) => shadowRecord(
+    { ...pr, number: i + 1, isDraft: i === 50, headRefOid: (i + 1).toString(16).padStart(40, '0') },
+    { action: i < 50 ? 'arm' : 'none', why: 'comparison fixture' },
+    i === 0 || i === 50 ? 'waiting' : 'admitted',
+    new Date(Date.UTC(2026, 11, 18, 0, i)).toISOString(),
+  ));
   assert.equal(report([rows[0], rows[0]]).heads, 1);
-  assert.equal(report(rows).heads, 50);
-  assert.equal(report(rows).differences, 1);
+  assert.equal(report(rows.slice(0, 49)).complete, false);
+  const laterDuplicate = { ...rows[0], observed: 'admitted', at: '2026-12-19T00:00:00.000Z' };
+  const legacy = { ...rows[1], isDraft: undefined };
+  const result = report([laterDuplicate, rows[0], legacy, ...rows.slice(2)]);
+  assert.equal(result.heads, 52);
+  assert.equal(result.complete, true);
+  assert.equal(result.admissions, 50);
+  assert.equal(result.drafts, 1);
+  assert.equal(result.unknownDraftState, 1);
+  assert.equal(result.differences, 2);
+  assert.deepEqual(result.mismatchDirections, {
+    'shadow-allows/current-blocks': 1,
+    'shadow-blocks/current-allows': 1,
+  });
+  assert.deepEqual(result.mismatches.map(row => [row.pr, row.direction]), [
+    [1, 'shadow-allows/current-blocks'],
+    [52, 'shadow-blocks/current-allows'],
+  ]);
+  const legacyDraft = { ...rows[50], isDraft: undefined, reason: 'draft' };
+  assert.equal(report([legacyDraft]).drafts, 1);
+  assert.equal(report([legacyDraft]).unknownDraftState, 0);
 });
 
-async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate } = {}) {
-  const { LIST, ONE } = await import('../auto-merge/arm.mjs');
+async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate, rollupPages = {} } = {}) {
+  const rollupReads = [];
+  const statusReads = [];
   const gh = {
     get: async path => {
       if (path === '/rules/branches/main') return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
@@ -54,10 +80,22 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
       assert.equal(path, '/branches/main');
       return { commit: { sha: mainSha } };
     },
-    pages: async path => ({ complete: true, items: path.startsWith('/actions/runs') ? runs : [gate] }),
+    pages: async path => {
+      if (path.startsWith('/actions/runs')) return { complete: true, items: runs };
+      statusReads.push(path);
+      return { complete: true, items: [gate] };
+    },
     graphql: async (query, vars) => {
-      assert.ok([LIST, ONE].includes(query), 'no mutation is allowed');
-      return { repository: query === LIST ? { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } : { pullRequest: fresh(nodes.find(p => p.number === vars.number)) } };
+      assert.match(query, /^query\b/, 'no mutation is allowed');
+      if (query.includes('object(oid:')) {
+        rollupReads.push([vars.head, vars.after]);
+        assert.ok(rollupPages[vars.after], 'requested an unexpected rollup cursor');
+        return { repository: { object: { statusCheckRollup: { contexts: rollupPages[vars.after] } } } };
+      }
+      if (query.includes('pullRequests(')) {
+        return { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } };
+      }
+      return { repository: { pullRequest: fresh(nodes.find(p => p.number === vars.number)) } };
     },
   };
   const lines = [];
@@ -66,8 +104,24 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
     return readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
   };
   const rows = await runShadow({ GITHUB_REPOSITORY: repo }, { gh, readWorkflow, out: l => lines.push(l) });
-  return { rows, lines };
+  return { rows, lines, rollupReads, statusReads };
 }
+
+test('shadow sweep reads the full rollup once for a head shared by two PRs', async () => {
+  const page = (offset, endCursor) => ({
+    nodes: Array.from({ length: 100 }, (_, i) => ({ ...gateContext, context: `other-check-${offset + i}` })),
+    pageInfo: { hasNextPage: true, endCursor },
+  });
+  const commit = { ...pr.commits.nodes[0].commit, statusCheckRollup: { contexts: page(0, 'second') } };
+  const candidate = { ...pr, commits: { nodes: [{ commit }] } };
+  const { rows, rollupReads, statusReads } = await sweep({
+    nodes: [candidate, { ...candidate, number: 1908 }],
+    rollupPages: { second: page(100, 'third'), third: { nodes: [gateContext], pageInfo: { hasNextPage: false } } },
+  });
+  assert.deepEqual(rows.map(row => row.decision), ['arm', 'arm']);
+  assert.deepEqual(rollupReads, [[head, 'second'], [head, 'third']]);
+  assert.deepEqual(statusReads, [`/commits/${head}/statuses`]);
+});
 
 test('shadow sweep uses reads only and skips a head changed during collection', async () => {
   const { rows, lines } = await sweep({
@@ -94,6 +148,23 @@ test('main needs successful exact push runs for every applicable queue workflow'
     const { rows: [row] } = await sweep({ runs: evidence });
     assert.equal(row.decision, 'none');
     assert.equal(row.reason, 'main red or unknown main state');
+  }
+});
+
+test('main accepts a skipped standalone macOS push covered by the train', async () => {
+  const path = '.github/workflows/macos-distribution.yml';
+  const skip = { ...mainPush, path, id: 99, conclusion: 'skipped' };
+  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'failure' };
+  for (const [evidence, expected] of [
+    [[skip, train], 'arm'],
+    [[skip], 'none'],
+    [[skip, { ...train, conclusion: 'skipped' }], 'none'],
+    [[{ ...skip, path: '.github/workflows/desktop.yml' }, train], 'none'],
+    [[{ ...skip, path: '.github/workflows/repo-checks.yml' }, train], 'none'],
+    [[{ ...skip, conclusion: 'failure' }, train], 'none'],
+  ]) {
+    const { rows: [row] } = await sweep({ runs: [...greenRuns, ...evidence] });
+    assert.equal(row.decision, expected, evidence.map(run => `${run.path} ${run.conclusion}`).join(', '));
   }
 });
 
