@@ -62,6 +62,35 @@ func runWidgetLogicChecks() throws {
         try expect(snap(d.move(to: CGPoint(x: 12, y: 300), displays: [A])) == .left, "12 re-arms")
         try expect(snap(d.move(to: CGPoint(x: 13, y: 300), displays: [A])) == .left, "13 held")
     }
+    try test("D831 S14 M5 docked drag keeps its starting snap regardless of the first sample") {
+        for edge in [DockWidgetSide.left, .right] {
+            let start = DockWidgetPlace(display: A.id, edge: edge, ratio: 0.5)
+            let frame = DockWidgetGeometry.frame(of: start, size: size, on: A)
+            let direction: CGFloat = edge == .left ? 1 : -1
+            let near = CGPoint(x: frame.minX + direction * 3, y: frame.minY)
+            let inside = CGPoint(x: frame.minX + direction * 15, y: frame.minY)
+            let outside = CGPoint(x: frame.minX + direction * 19, y: frame.minY)
+            var direct = DockWidgetDrag(start: start, home: A.id, widgetFrame: frame, press: frame.origin)
+            var sampled = direct
+            try expect(snap(sampled.move(to: near, displays: [A])) == edge, "\(edge): a 3 pt sample holds the snap")
+            let sampledMove = sampled.move(to: inside, displays: [A])
+            let directMove = direct.move(to: inside, displays: [A])
+            try expect(directMove == sampledMove && snap(directMove) == edge, "\(edge): 15 pt holds the snap with either sample sequence")
+            try expect(direct.release(at: inside, displays: [A]) == .ended(start, .released), "\(edge): release saves the docked placement")
+            try expect(snap(sampled.move(to: outside, displays: [A])) == nil, "\(edge): 19 pt releases the snap")
+        }
+
+        let start = DockWidgetPlace(display: A.id, edge: .left, ratio: 0.5)
+        let frame = DockWidgetGeometry.frame(of: start, size: size, on: A)
+        var cross = DockWidgetDrag(start: start, home: A.id, widgetFrame: frame, press: frame.origin)
+        let moved = cross.move(to: CGPoint(x: B.usableFrame.minX + 15, y: frame.minY), displays: [A, B])
+        try expect(carrying(moved) && snap(moved) == nil, "15 pt on the new display does not inherit the old snap")
+
+        let saved = DockWidgetPlace(display: B.id, edge: .left, ratio: 0.5)
+        var fallback = DockWidgetDrag(start: saved, home: A.id, widgetFrame: frame, press: frame.origin)
+        let onFallback = fallback.move(to: CGPoint(x: frame.minX + 15, y: frame.minY), displays: [A])
+        try expect(snap(onFallback) == .left, "the starting snap belongs to the display where the drag began")
+    }
     try test("D831 S14 drag start 3 pt, and a drag that began stays a drag") {
         var d = floating().drag
         try expect(d.move(to: CGPoint(x: 502.9, y: 317.5), displays: [A]) == .pending, "2.9 pt is a press")

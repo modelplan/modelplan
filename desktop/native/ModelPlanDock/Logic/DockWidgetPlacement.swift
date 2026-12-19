@@ -139,13 +139,15 @@ public enum DockWidgetDragUpdate: Equatable, Sendable {
 public struct DockWidgetDrag: Sendable {
     public private(set) var finished = false
     public private(set) var snapped: DockWidgetSide?
-    private let start: DockWidgetPlace, size: CGSize, press: CGPoint, grab: CGPoint, home: String
+    private let start: DockWidgetPlace, size: CGSize, press: CGPoint, grab: CGPoint
     private var began = false
-    private var current: String?
+    private var current: String
 
     /// `home` is the display the widget is on at press time (it can differ from `start.display` after a fallback).
     public init(start: DockWidgetPlace, home: String, widgetFrame: CGRect, press: CGPoint) {
-        self.start = start; self.home = home; size = widgetFrame.size; self.press = press
+        self.start = start; size = widgetFrame.size; self.press = press
+        current = home
+        snapped = start.edge == .floating ? nil : start.edge
         grab = CGPoint(x: press.x - widgetFrame.minX, y: press.y - widgetFrame.minY)
     }
 
@@ -162,7 +164,7 @@ public struct DockWidgetDrag: Sendable {
     /// The unplugged display ends the drag and keeps the start place; the host restores it on what is left.
     public mutating func displaysChanged(_ displays: [DockDisplayArea]) -> DockWidgetDragUpdate {
         guard !finished else { return .ignored }
-        if displays.contains(where: { $0.id == (current ?? home) }) { return .ignored }
+        if displays.contains(where: { $0.id == current }) { return .ignored }
         return end(start, .displayLost)
     }
 
@@ -174,7 +176,7 @@ public struct DockWidgetDrag: Sendable {
             began = true
         }
         let sorted = displays.sorted { $0.id < $1.id }
-        guard let d = sorted.first(where: { $0.frame.contains(pointer) }) ?? sorted.first(where: { $0.id == (current ?? home) }) else { return .pending }
+        guard let d = sorted.first(where: { $0.frame.contains(pointer) }) ?? sorted.first(where: { $0.id == current }) else { return .pending }
         if current != d.id { current = d.id; snapped = nil }
         let u = d.usableFrame
         let originX = pointer.x - grab.x, originY = pointer.y - grab.y
