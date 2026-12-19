@@ -34,6 +34,21 @@ export function inScope(sw, number) {
   return sw.mode === "on" || (sw.mode === "canary" && sw.prs.has(Number(number)));
 }
 
+// False means off, null means unreadable. An active freeze carries its exact PR-number allowlist.
+export function releaseAllowlist(raw) {
+  if (typeof raw !== "string") return null;
+  if (["", "off", "false"].includes(raw)) return false;
+  const match = /^only:([1-9]\d*(?:,[1-9]\d*)*)$/.exec(raw);
+  const numbers = match?.[0] === raw ? match[1].split(",").map(Number) : [];
+  return new Set(numbers.every(Number.isSafeInteger) ? numbers : []);
+}
+
+const prLabels = pr => (pr.labels?.nodes ?? []).map(l => l?.name);
+const higherTierLabels = ["queue-unblock", "pipeline", "priority:P0", "priority:P1"];
+export function hasHigherTier(pr) {
+  return prLabels(pr).some(label => higherTierLabels.includes(label));
+}
+
 // GET /repos/{repo}/rules/branches/main -> the contexts the active rulesets require. Empty means unknown: never arm.
 export function requiredContexts(rules) {
   return [...new Set(requiredChecks(rules).map((c) => c.context))].sort();
@@ -94,7 +109,7 @@ export function queueHold(removals, headCommittedAt, now, force = false, head = 
 }
 
 // pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
-export function decide(pr, { sw, required, now = Date.now(), force = false, repo }) {
+export function decide(pr, { sw, required, now = Date.now(), force = false, repo, mainRed, releaseSet, higherTierWaiting = false }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);
   if (pr.state !== "OPEN") return none(`PR is ${String(pr.state).toLowerCase()}`);
@@ -107,7 +122,7 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
     && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo;
   if (pr.baseRefName !== "main") return none(`base is ${pr.baseRefName}`);
   if (!trusted) return none("not a trusted same-repository PR");
-  const labels = (pr.labels?.nodes ?? []).map((l) => l?.name);
+  const labels = prLabels(pr);
   const commit = pr.commits?.nodes?.[0]?.commit;
   // Reasons that withdraw an existing arm: the PR is held, a draft, or its current head is not approved and green
   // (after a push the new head has no passing gate yet, so this is "disarm on push").
@@ -118,6 +133,13 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   else if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.reviewDecision === "REVIEW_REQUIRED") notReady = `review decision ${pr.reviewDecision.toLowerCase()}`;
   else notReady = requiredNotGreen(commit?.statusCheckRollup?.contexts?.nodes, required);
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
+  const hold = why => armed ? { action: "disarm", why } : none(why);
+  const unblock = labels.includes("queue-unblock");
+  if (releaseSet instanceof Set ? !releaseSet.has(pr.number) : releaseSet !== false && !unblock) return hold("freeze");
+  if (mainRed !== false && !unblock && !(mainRed === true && (labels.includes("fix-main") || labels.includes("pipeline"))))
+    return hold("main-red");
+  if (armed && higherTierWaiting && !hasHigherTier(pr) && labels.some(label => label === "priority:P2" || label === "priority:P3"))
+    return hold("waits-for-higher-priority");
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
   const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);

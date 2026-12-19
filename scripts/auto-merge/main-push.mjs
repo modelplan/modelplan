@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+import { execFileSync } from 'node:child_process';
+import { ciState, QUEUE_WORKFLOWS, SUCCESS } from '../merge-gates/rules.mjs';
+import { HOSTED_MAC_LEGS, legSkip } from '../merge-gates/hosted.mjs';
+import { parseWorkflowYaml } from '../workflow-policy.mjs';
+
+const SHADOW_WORKFLOW = '.github/workflows/lander-shadow.yml';
+const TRAIN_WORKFLOW = '.github/workflows/train.yml';
+const PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
+
+// Cover the literal, segment wildcard and recursive suffix patterns used by the queue workflows.
+// An unsupported filter cannot prove that an absent run was legitimately skipped.
+function pathPattern(pattern) {
+  if (typeof pattern !== 'string' || !/^[\w./*-]+$/.test(pattern)) return null;
+  const recursive = pattern.endsWith('/**');
+  const prefix = recursive ? pattern.slice(0, -3) : pattern;
+  if (prefix.includes('**')) return null;
+  const source = prefix.split('*').map(part => RegExp.escape(part)).join('[^/]*');
+  return new RegExp(`^${source}${recursive ? '/.+' : ''}$`, 's');
+}
+
+function skippedByPaths(text, paths) {
+  const push = parseWorkflowYaml(text).doc?.on?.push;
+  const includes = push?.paths;
+  const excludes = push?.['paths-ignore'];
+  if (!!includes === !!excludes) return false;
+  const filters = includes ?? excludes;
+  if (!Array.isArray(filters) || !filters.length) return false;
+  const patterns = filters.map(pathPattern);
+  if (patterns.some(pattern => !pattern)) return false;
+  const matches = path => patterns.some(pattern => pattern.test(path));
+  return includes ? !paths.some(matches) : paths.every(matches);
+}
+
+function readWorkflowAt(sha, path) {
+  return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+}
+
+function trainCoversPush(path, sha, readWorkflow) {
+  const legs = HOSTED_MAC_LEGS.filter(leg => leg.workflow === path && !leg.keepsPush);
+  if (!legs.length) return false;
+  try {
+    const jobs = parseWorkflowYaml(readWorkflow(sha, path)).doc?.jobs ?? {};
+    return legs.every(leg => Object.hasOwn(jobs, leg.key)) && Object.entries(jobs).every(([key, job]) => {
+      const condition = String(job?.if ?? '').replace(/^\s*\$\{\{\s*|\s*}}\s*$/g, '');
+      // Queue-only bookkeeping has no push job to cover.
+      if (key === 'queue-scope') return condition === "github.event_name == 'merge_group'";
+      if (key === 'mac-tail') return condition === "!cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train'";
+      return legs.some(leg => leg.key === key && condition.endsWith(` && ${legSkip(leg)}`));
+    });
+  } catch {
+    return false;
+  }
+}
+
+// A complete successful push is green, a reported non-success holds, and unavailable evidence is unknown.
+export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) {
+  const page = await gh.pages(`/actions/runs?head_sha=${sha}&branch=main&event=push`, 'workflow_runs', 3000);
+  if (!page.complete) return null;
+  const runs = page.items
+    .filter(run => run.head_sha === sha && run.head_branch === 'main' && run.event === 'push' && run.head_repository?.full_name === repo)
+    .sort((a, b) => a.id - b.id);
+  const latest = new Map(runs.map(run => [run.path, run]));
+  const train = latest.get(TRAIN_WORKFLOW);
+  const missing = [];
+  for (const path of QUEUE_WORKFLOWS) {
+    const run = latest.get(path);
+    if (!run) missing.push(path);
+    else if (run.status !== 'completed' || run.conclusion !== 'success') {
+      if (!(train && train.conclusion !== 'skipped' && run.conclusion === 'skipped' &&
+        trainCoversPush(path, sha, readWorkflow) && ciState([run], [], { required: [path] }).state === SUCCESS)) return true;
+    }
+  }
+  if (!missing.length) return false;
+
+  // The push payload supplies the actual base, which can precede several first-parent commits.
+  const before = PUSH_TITLE.exec(latest.get(SHADOW_WORKFLOW)?.display_title)?.[1];
+  if (!before || /^0+$/.test(before)) return null;
+  const diff = await gh.get(`/compare/${before}...${sha}`);
+  // GitHub caps compare filenames at 300. A truncated diff cannot prove a workflow was out of scope.
+  if (diff.status !== 'ahead' || !Number.isSafeInteger(diff.total_commits) || diff.total_commits > 1000 ||
+      !Array.isArray(diff.files) || diff.files.length >= 300 || diff.files.some(file => typeof file?.filename !== 'string')) return null;
+  const paths = diff.files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  const unproven = missing.some(path => {
+    try {
+      return !skippedByPaths(readWorkflow(sha, path), paths);
+    } catch {
+      return true;
+    }
+  });
+  return unproven ? null : false;
+}

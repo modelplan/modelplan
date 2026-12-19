@@ -6,10 +6,12 @@
 // decided on (expectedHeadOid): a push between the read and the arm makes GitHub refuse it.
 //
 // Env: GH_TOKEN (author token), GITHUB_REPOSITORY, AUTO_MERGE_ON_APPROVAL (off | on | canary:<pr>[,<pr>]),
+// RELEASE_FREEZE (off | only:<pr>[,<pr>...] | on),
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { SWITCH, decide, parseSwitch, requiredChecks } from "./decide.mjs";
+import { SWITCH, decide, hasHigherTier, parseSwitch, releaseAllowlist, requiredChecks } from "./decide.mjs";
+import { mainPushRed } from "./main-push.mjs";
 
 export const ROLLUP_NODES = `nodes { __typename
     ... on StatusContext { context state }
@@ -49,7 +51,7 @@ export function errorCode(e) {
 }
 const safe = (v) => String(v ?? "").replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120);
 
-export async function run(env, { gh = null, now = Date.now(), out = console.log } = {}) {
+export async function run(env, { gh = null, now = Date.now(), out = console.log, readWorkflow } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -76,7 +78,17 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
     if (!page.pageInfo.hasNextPage) break;
     after = page.pageInfo.endCursor;
   }
-  const ctx = { sw, required, now, force, repo };
+  let mainRed = null;
+  try {
+    const sha = (await gh.get("/branches/main"))?.commit?.sha;
+    if (typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)) mainRed = await mainPushRed(gh, repo, sha, readWorkflow);
+  } catch (e) {
+    out(`::warning::main push state unavailable (${errorCode(e)})`);
+  }
+  const ctx = { sw, required, now, force, repo, mainRed, releaseSet: releaseAllowlist(env.RELEASE_FREEZE) };
+  // A pending higher-tier arm is still waiting for the queue. Evaluate it as a candidate with the same holds and checks.
+  ctx.higherTierWaiting = prs.some(p => hasHigherTier(p) &&
+    decide({ ...p, autoMergeRequest: null }, { ...ctx, force: false }).action === "arm");
   out(`${SWITCH}=${sw.mode}${sw.mode === "canary" ? ` (${[...sw.prs].join(",")})` : ""}; required: ${safe(required.map((c) => c.context).join(", ")) || "none"}; ${prs.length} PR(s)`);
   const acted = [];
   let failed = 0;
