@@ -1,1 +1,1 @@
-Merge-gates event evaluations restore the latest evidence snapshot and publish under a distinct per-run cache key, allowing unchanged heads to reuse their five-minute evaluation window.
+Merge-gates uses the latest per-head gate status and verified evidence to coalesce unchanged events within five minutes without an Actions cache.

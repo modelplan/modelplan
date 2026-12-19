@@ -8,10 +8,10 @@
 //   node scripts/merge-gates/evaluate.mjs --group <sha> [--dry-run]
 // Needs GITHUB_TOKEN (statuses: write to post) and GITHUB_REPOSITORY; the working directory is a clone
 // of the repository (blobless is enough; objects are fetched on demand).
-import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
+import { readFileSync, appendFileSync } from "node:fs";
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
-import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
+import { batchEvidence, canSkipPr, evidenceMarker } from "./pr-evidence.mjs";
 import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
@@ -73,13 +73,19 @@ async function reportApiUsage() {
 
 if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs evidence` });
 
-async function post(sha, { previousGate, ...result }) {
+async function post(sha, { previousGate, ...result }, marker) {
   const text = description(result.why);
-  // Repeated full batches must not fill GitHub's per-SHA status history with identical writes.
-  const unchanged = runUrl && previousGate?.state === result.state && previousGate.description === text
-    && previousGate.target_url?.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1));
+  // Refresh an expired marker on an event evaluation, even if the verdict is unchanged.
+  // Scheduled and dispatched evaluations with identical evidence keep the existing status
+  // to avoid filling GitHub's per-SHA history with periodic identical writes.
+  const event = env.GITHUB_EVENT_NAME === "workflow_run" || env.GITHUB_EVENT_NAME === "issue_comment";
+  const refresh = marker && event && !withinEventWindow(env.GITHUB_EVENT_NAME, Date.parse(previousGate?.created_at));
+  const unchanged = runUrl && !refresh && previousGate?.state === result.state && previousGate.description === text
+    && typeof previousGate.target_url === "string" && previousGate.target_url.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1))
+    && evidenceMarker(previousGate.target_url) === marker;
+  const targetUrl = marker ? `${runUrl}#gate-evidence-v1=${marker}` : runUrl;
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
-  if (!dryRun && !unchanged) await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: text, target_url: runUrl });
+  if (!dryRun && !unchanged) await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: text, target_url: targetUrl });
   return Boolean(unchanged);
 }
 
@@ -343,7 +349,7 @@ const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D
 const readCodexHere = (number, comments, head, requireReadable = false) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, loopMode: env.CODEX_LOOP_MODE, log });
 
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
-const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
+const gateStatus = (statuses) => Array.isArray(statuses) ? statuses.find((s) => s?.context === CONTEXT) ?? null : null;
 
 async function filesAtPrHead(pr) {
   const base = pr.base.sha, head = pr.head.sha;
@@ -439,7 +445,10 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
 // D576 (Astra 02:24Z): a green verdict only on job lists of attempts their runs still name (group-pass.mjs greenOnCurrentAttempts).
 const attemptsMoved = (target) => (moved) => log({ ...target, jobAttemptsMoved: moved, why: "re-evaluated on fresh reads (D576)" });
 
-async function evaluatePrAndPost(number, expectedHead) {
+async function evaluatePrAndPost(number, expectedHead, evidence) {
+  // Record check-run evidence before evaluating the verdict. A check change
+  // during evaluation must invalidate the next event, not mark it as evaluated.
+  if (evidence) await gh.pages(`/commits/${expectedHead}/check-runs`, "check_runs", 100).catch(() => null);
   let evaluated;
   const result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => {
     evaluated = await prResult(number, { expectedHead });
@@ -472,7 +481,8 @@ async function evaluatePrAndPost(number, expectedHead) {
       verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
-  const unchanged = await post(verdict.head, { pr: number, ...verdict });
+  const marker = evidence && !verdict.autoCarried ? evidence.marker(verdict) : undefined;
+  const unchanged = await post(verdict.head, { pr: number, ...verdict }, marker);
   return { head: verdict.head, state: verdict.state, unchanged, autoCarried: verdict.autoCarried };
 }
 
@@ -756,95 +766,67 @@ async function fromEvent() {
     else if (queueHead) await refreshGroupsForPrHead(queueHead);
     wake = batchWake;
   } catch (e) { record(e); }
-  await evaluatePrHeads(record, prHead, name);
+  await evaluatePrHeads(record, prHead, name, ev);
   if (error) throw error;
 }
 
-async function evaluatePrHeads(record, prHead, name) {
+// A newer completion on this head (including the label/hold probe) is direct
+// evidence of a new event. Verdict edits/deletions and manual reruns also require
+// a full evaluation even when the live read set has returned to its old values.
+function eventInvalidates(name, ev, pr, at) {
+  if (Number(env.GITHUB_RUN_ATTEMPT) > 1) return true;
+  if (name === "issue_comment" && ev.issue?.number === pr.number && ["edited", "deleted"].includes(ev.action)) return true;
+  const wr = ev.workflow_run;
+  if (name !== "workflow_run" || wr?.head_sha !== pr.head.sha) return false;
+  const updated = Date.parse(wr.updated_at);
+  return updated > at || !Number.isFinite(updated) && String(wr.path).split("@")[0] === ".github/workflows/merge-gates-probe.yml";
+}
+
+async function evaluatePrHeads(record, prHead, name, ev) {
   const pulls = prHead ? (await gh.all(`/commits/${prHead}/pulls`)).filter((pr) => pr.head.sha === prHead)
     : await gh.all("/pulls?state=open");
-  const file = env.GATE_PR_EVALUATIONS_FILE;
-  let saved;
-  if (file) {
-    try { saved = JSON.parse(readFileSync(file, "utf8")); }
-    catch (e) { if (e.code !== "ENOENT") log({ warning: "PR evaluation times could not be read" }); }
-  }
-  // Namespaced by the checked-out policy and effective configuration. Legacy timestamps still order the batch.
+  // A marker is tied to the checked-out policy and effective configuration. The
+  // fallback review window depends on wall-clock time and is never coalesced.
   let revision;
-  if (file && !dryRun && !env.GLM_FALLBACK_UNTIL) {
+  if (runUrl && !dryRun && !env.GLM_FALLBACK_UNTIL && (!env.GITHUB_REF || env.GITHUB_REF === "refs/heads/main")) {
     try { revision = G.git(cwd, ["rev-parse", "HEAD"]).trim(); }
     catch { /* A missing checkout identity disables evidence reuse. */ }
   }
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
       env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS]) : null;
-  const candidates = [];
-  let invalidated = false;
-  const last = {};
-  const current = {};
-  const savedEntries = saved?.entries ?? saved ?? {};
-  if (prHead) {
-    // A targeted wake may update one entry. Preserve other heads' order and carry forward only same-policy evidence.
-    for (const [sha, entry] of Object.entries(savedEntries)) {
-      const at = entry?.at ?? entry;
-      if (!SHA.test(sha) || !Number.isFinite(at)) continue;
-      current[sha] = entry?.number && saved?.policy === policy ? entry : { number: entry?.number, at };
-    }
+  const candidates = pulls.filter(ready);
+  const last = {}, statuses = new Map();
+  // Old unchanged statuses need not be continually republished. Rotate stale
+  // heads across hourly budget windows so those timestamps cannot starve others.
+  const oldest = Date.now() - 3_600_000;
+  // Use GitHub's per-head publication time for both batch order and the event window.
+  // An unreadable status leaves the head eligible for a full evaluation.
+  for (const pr of candidates) {
+    const head = pr.head.sha;
+    const combined = runUrl ? await batchGh.revalidate(`/commits/${head}/status`).catch(() => null) : null;
+    const gate = gateStatus(combined?.json?.statuses);
+    const at = Date.parse(gate?.created_at);
+    if (Number.isFinite(at)) last[head] = Math.max(at, oldest);
+    statuses.set(head, { combined, gate, at });
   }
-  for (const pr of pulls) {
-    const { number, head: { sha } } = pr;
-    const entry = savedEntries[sha];
-    const at = entry?.number === number ? entry.at : entry?.number == null ? entry?.at ?? entry : undefined;
-    if (!ready(pr)) {
-      // A release can restore the original PR metadata. Discard reusable evidence when an event sees the hold.
-      if (saved?.policy === policy && entry?.number === number && entry.reads && withinEventWindow(name, at)) {
-        current[sha] = { number, at };
-        invalidated = true;
-      }
-      continue;
-    }
-    candidates.push(pr);
-    if (!Number.isFinite(at)) continue;
-    last[sha] = at;
-    // Keep each head's place in the batch even if its evidence cannot be reused or
-    // the budget runs out before this evaluation reaches it.
-    current[sha] = entry?.number === number && saved?.policy === policy ? entry : { number, at };
-  }
-  const save = () => {
-    writeFileSync(`${file}.tmp`, JSON.stringify({ policy, entries: current }));
-    renameSync(`${file}.tmp`, file);
-  };
-  if (invalidated) save();
   for (const pr of orderPrBatch(candidates, last)) {
     const head = pr.head.sha;
-    const prior = current[head];
+    const { combined, gate, at } = statuses.get(head);
     try {
-      if (policy && withinEventWindow(name, prior?.at) && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
+      if (policy && withinEventWindow(name, at) && !eventInvalidates(name, ev, pr, at)
+          && typeof gate?.target_url === "string" && gate.target_url.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1))
+          && await canSkipPr(batchGh, githubOptions, pr, policy, gate, combined)) {
         log({ pr: pr.number, head, skipped: "validated unchanged PR evidence inside event window" });
         continue;
       }
-      // Invalidate before evaluating so errors and interruptions cannot bless a prior entry.
-      if (file && prior?.reads) {
-        current[head] = { number: pr.number, at: prior.at };
-        save();
-      }
       await admit();
-      const evidence = policy && batchEvidence(githubOptions, pr);
+      const evidence = policy && batchEvidence(githubOptions, pr, policy);
       if (evidence) {
         gh = client({ ...githubOptions, observe: evidence.observe });
         invalidateEvidence = evidence.invalidate;
       }
-      const result = await evaluatePrAndPost(pr.number, head);
-      if (!result || !file) continue;
-      let reads;
-      if (evidence && !result.autoCarried) {
-        if (!result.unchanged) await gh.get(`/commits/${head}/status`).catch(() => null);
-        // Check runs can change independently of the combined commit status.
-        await gh.pages(`/commits/${head}/check-runs`, "check_runs", 100).catch(() => null);
-        reads = evidence.reads();
-      }
-      current[head] = { number: pr.number, at: Date.now(), reads };
-      save();
+      await evaluatePrAndPost(pr.number, head, evidence);
     } catch (e) { record(e); }
     finally {
       if (gh !== batchGh) {

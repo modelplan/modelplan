@@ -191,21 +191,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      # Look up the newest evaluation snapshot by prefix. The lookup key is never saved.
-      # Publish each snapshot under a separate, unique run/attempt key so a restore cannot reserve it.
-      # Separate the scheduled and event histories, with the event history as a fallback for the schedule.
-      - name: Restore PR evaluation times
-        id: evaluation_times
-        if: matrix.mode != 'sweep' && github.ref == 'refs/heads/main' && !inputs.runner_probe && !inputs.group_sha && !inputs.queue_head && github.event.workflow_run.event != 'merge_group'
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        timeout-minutes: 1
-        continue-on-error: true
-        with:
-          path: .merge-gates-pr-evaluations.json
-          key: merge-gates-pr-evaluations-lookup-v2
-          restore-keys: |
-            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v2-' || 'merge-gates-pr-evaluations-v2-' }}
-            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-v2-' || '' }}
       # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
       # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
       - id: gates_app
@@ -228,7 +213,6 @@ jobs:
           GATE_SCHEDULE_MODE: ${{ matrix.mode }}
           GATE_TOKEN_SOURCE: ${{ steps.gates_app.outcome == 'success' && 'app' || 'fallback' }}
           GATE_ISSUES_TOKEN: ${{ github.token }}
-          GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
@@ -240,11 +224,3 @@ jobs:
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
           # V3-4: "on" arms the WP4 review loop and, with it, the qualified-resolver rule for Codex P0/P1 threads (codex.mjs resolverRule).
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
-      - name: Save PR evaluation times
-        if: always() && steps.evaluation_times.outcome == 'success' && hashFiles('.merge-gates-pr-evaluations.json') != ''
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        timeout-minutes: 1
-        continue-on-error: true
-        with:
-          path: .merge-gates-pr-evaluations.json
-          key: ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v2-' || 'merge-gates-pr-evaluations-v2-' }}${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.mode }}
