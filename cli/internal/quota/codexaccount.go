@@ -945,7 +945,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return errors.New("disabled by MODELPLAN_CODEX_ACCOUNT")
 	}
 
-	unlock, ok := lock(cache, now)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "codex-account.lock"))
 	if !ok {
 		bb.Skip("busy")
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
@@ -1122,20 +1122,6 @@ func short(s string) string {
 		s = s[:160]
 	}
 	return s
-}
-
-func lock(cache string, now time.Time) (func(), bool) {
-	p := filepath.Join(cache, "observed", "codex-account.lock")
-	_ = os.MkdirAll(filepath.Dir(p), 0o700)
-	if fi, err := os.Stat(p); err == nil && now.Sub(fi.ModTime()) > 2*accountTimeout {
-		_ = os.Remove(p) // left behind by a killed refresh
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, false
-	}
-	f.Close()
-	return func() { _ = os.Remove(p) }, true
 }
 
 func save(cache string, s *accountSnap) error {

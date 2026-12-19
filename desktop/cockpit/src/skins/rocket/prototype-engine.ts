@@ -26,7 +26,7 @@ import {paintStrip,stripCard} from '../../calendar-page.js';
 import {mountHoverCards} from '../../hover-card.js';
 import {pageOfSubscription,type LayoutPage} from '../../plugin-layout.js';
 import {engineView,rowsTemplate,numInk,hiddenQualifier} from '../../../study/rocket-r1/engine-view.js';
-import {setLanguage,t} from '../../../study/rocket-r1/i18n.js';
+import {setLanguage,t} from '../../../shared/runtime/i18n.js';
 import {keyMonogram} from '../../key-monogram.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 // Vendor marks are the bundled official-edition files under assets/brands/ (third-party marks, SOURCES.md).

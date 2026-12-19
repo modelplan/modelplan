@@ -110,8 +110,18 @@ test('shadows follow the height of the part: the shader casts from heights and n
   const source = shader.split('shaderSource = #"""')[1];
   for (const name of ['cast5', 'shade5', 'keyZ5']) assert.match(source, new RegExp('static float3? ' + name + '\\('), name);
   assert.doesNotMatch(source, /CAST89/);
-  // Heights in points: ring 2.4, slider thumb -0.3 and track floor, main glass 2.4, cap 4.4 - 2 * press.
-  for (const height of ['cast5(C, 2.4)', 'cast5(C, 1.3)', 'cast5(C, 1.6)', 'cast5(C, 4.4 - 2. * press)', 'return -.3;', 'return .45;']) assert.ok(source.includes(height), height);
+  const parameter = name => {
+    const index = names.indexOf('shadow.' + name);
+    assert.ok(index > 222, name + ' must be appended after the existing layout');
+    return 'P[' + index + ']';
+  };
+  for (const part of ['glass.height', 'slider.thumbHeight', 'slider.lipHeight']) {
+    assert.ok(source.includes('cast5(C, ' + parameter(part) + ')'), part);
+  }
+  for (const part of ['key.thumbHeight', 'key.ringHeight', 'key.lowHeight']) {
+    assert.ok(source.includes('return ' + parameter(part) + ';'), part);
+  }
+  assert.ok(source.includes('cast5(C, ' + parameter('knob.capHeight') + ' - ' + parameter('knob.pressTravel') + ' * press)'));
   // The old parameters keep index and scene value, and nothing reads them: the buffer layout does not move.
   const retired = [23, 82, 83, 84, 85, 86, 87, 88, 132, 133, 134, 135, 136, 137, 138, 139, 171, 172, 173, 174, 175, 176, 177];
   assert.deepEqual(retired.map(i => names[i]).filter((_, k) => [0, 1, 7, 8, 15, 16, 22].includes(k)),

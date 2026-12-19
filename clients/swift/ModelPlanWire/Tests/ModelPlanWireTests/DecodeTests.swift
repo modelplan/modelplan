@@ -334,6 +334,21 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(old.windows.count, account.windows.count)
     }
 
+    /// Q2: the Go producer's display object decodes on the account, always with two cells; an older client's reply has none.
+    func testQ2QuotaDisplayDecodesAndLegacyReplyHasNone() throws {
+        let current = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-quota-display.json"))
+        let row = try XCTUnwrap(current.value.result.data.projection.rows.first { $0.id == "kimi" })
+        XCTAssertFalse(row.invalid)
+        let timeline = try XCTUnwrap(row.accounts.first?.quotaDisplay)
+        XCTAssertNil(try XCTUnwrap(timeline.first).from)
+        XCTAssertEqual(timeline.first?.state, .stale)
+        XCTAssertTrue(timeline.allSatisfy { $0.cells.count == 2 })
+        XCTAssertTrue(timeline.dropFirst().allSatisfy { $0.from != nil })
+
+        let legacy = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-window-deadlines-legacy.json"))
+        XCTAssertNil(legacy.value.result.data.projection.rows.first { $0.id == "kimi" }?.accounts.first?.quotaDisplay)
+    }
+
     /// D544: the Go producer's DeepSeek API account (cli/internal/swiftwire/captures.go apiAccountCapture) decodes with its
     /// kind and baseline and no window; the reply an older client gets has neither key and decodes as a subscription. An
     /// unknown future kind never invalidates the row.
@@ -613,5 +628,32 @@ extension DecodeTests {
             ok["accessToken"] = NSNull()
             XCTAssertThrowsError(try WireDecoder.decode(WireCredentialResult.self, from: encoded(ok)))
         }
+    }
+
+    /// P2-31 / P2-34: every scene Go wrote for the native Glance and widget decodes, each row complete in both languages,
+    /// with no value this client does not know.
+    func testEverySurfaceSceneDecodes() throws {
+        struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
+        let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
+        let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
+        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine"])
+        for scene in scenes {
+            for surface in [scene.surfaces.glance, scene.surfaces.widget] {
+                XCTAssertTrue(surface.state.isKnown, scene.name)
+                XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)
+                for row in surface.rows + surface.restRows {
+                    XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)
+                    XCTAssertTrue(row.kind.isKnown, scene.name)
+                    XCTAssertTrue(row.mark.isKnown, scene.name)
+                    XCTAssertTrue(row.emphasis.isKnown, scene.name)
+                }
+            }
+        }
+    }
+
+    func testOfflineSurfacesDecode() {
+        XCTAssertEqual(WireOfflineSurfaces.loading.glance.state, .loading)
+        XCTAssertEqual(WireOfflineSurfaces.unreadable.widget.state, .unreadable)
+        XCTAssertEqual(WireOfflineSurfaces.unreadable.widget.rows.first?.mark, .question)
     }
 }

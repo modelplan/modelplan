@@ -16,5 +16,5 @@ export function verifyRuntimeGraph(root,manifest,read=readFileSync){
   }
  }
  assert.ok(seen.has('study/rocket-r1/engine-model.js'));
- assert.ok(seen.has('study/rocket-r1/strings/mfd.js'));
+ assert.ok(seen.has('shared/runtime/strings/mfd.js'));
 }

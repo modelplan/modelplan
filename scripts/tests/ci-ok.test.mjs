@@ -183,9 +183,11 @@ test("a missing required workflow is pending, and a failure past the queued cap"
   assert.match(late.why, /timed out/);
 });
 
-test("stricter than the gate: a required queue run that ran nothing (skipped) fails", () => {
+test("a skipped repo-checks queue run leaves merge-gates pending and fails linux-ok", () => {
   const runs = queue({ ".github/workflows/repo-checks.yml": { conclusion: "skipped" } });
-  assert.equal(R.ciState(runs, [], { required: R.QUEUE_WORKFLOWS, scope: R.queueRunScope(REPO) }).state, R.SUCCESS, "the gate reads it as green");
+  const gate = R.ciState(runs, [], { required: R.QUEUE_WORKFLOWS, scope: R.queueRunScope(REPO) });
+  assert.equal(gate.state, R.PENDING);
+  assert.match(gate.why, /workflow skipped/);
   const r = commit("linux", runs);
   assert.equal(r.state, FAILURE);
   assert.match(r.why, /run skipped \(no result job ran\)/);

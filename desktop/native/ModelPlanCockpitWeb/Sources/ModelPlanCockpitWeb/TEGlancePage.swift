@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import WebKit
+import ModelPlanEngineClient
 import ModelPlanWire
 
 /// D695 / spec 1.3 (F01): what the coordinator needs from the TE Glance page. The native Glance panel (#1704) installs
@@ -23,6 +24,7 @@ import ModelPlanWire
   /// kept in a hidden Glance; the next open is fed again.
   func present(_ shown: Bool, offersDeck: Bool)
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?)
   func updateAppearance(_ appearance: CockpitAppearance)
   func updateScope(_ key: String)
   func updateRange(_ value: CockpitRange)
@@ -31,6 +33,12 @@ import ModelPlanWire
   func setDetected(_ tools: [CockpitDetectedTool], idle: Bool)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
   func discard()
+}
+
+public extension CockpitGlancePage {
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
+    display(data, ticket: ticket)
+  }
 }
 
 /// #1756: the page's freshness clock while Glance stays open. The TE renderer ages its readings only on a host `tick`,
@@ -99,6 +107,7 @@ import ModelPlanWire
   let freshness: TEGlanceFreshness
   public var onReady: (() -> Void)?
   public var onRendered: (() -> Void)?
+  private var deliveryDisplayTrace: DeliveryTrace.DisplayReceipt?
   public var onIntent: ((CockpitIntent) -> Void)?
   public var onClosed: (() -> Void)?
   public var view: NSView { web }
@@ -200,7 +209,12 @@ import ModelPlanWire
   }
 
   public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+    display(data, ticket: ticket, trace: nil)
+  }
+  public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
     guard shown, !ending, ticket == bridge.queryTicket, let raw = try? bridge.display(data, ticket: ticket) else { return }
+    deliveryDisplayTrace = trace
+    trace?.installed()
     send(raw)
   }
 
@@ -327,6 +341,9 @@ import ModelPlanWire
         onReady?()
       }
     case .rendered:
+      let trace = deliveryDisplayTrace
+      deliveryDisplayTrace = nil
+      trace?.rendered()
       if let buffered = bridge.takeBufferedDeadline() { freshness.accept(buffered.value) }
       onRendered?()
     case .action(let intent):

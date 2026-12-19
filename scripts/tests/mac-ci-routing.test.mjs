@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { jobLines, read, snapshot } from "../mac-ci-routing.mjs";
+import { NATIVE_HEADLESS_ROUTE, TRUSTED_MAC_ROUTE, TRUSTED_MAC_PATH, workflowProblems } from "../workflow-policy.mjs";
 
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } from "../train/shared-mac.mjs";
 
@@ -39,6 +40,49 @@ test("hosted jobs follow their route and no caller names a self-hosted label", (
       assert.doesNotMatch(os, /macos-latest/, label + ": matrix must not use macos-latest (owner Macs)");
     }
   }
+});
+
+test("#2130: pooled callers retain hosted fallbacks and bind native-headless selection to the run attempt", () => {
+  const expected = [
+    ["desktop.yml", "native-headless"],
+    ["u4b-engine-client.yml", "transport"],
+    ["u6-engine-store-core.yml", "sequences"],
+  ];
+  assert.deepEqual(routing.jobs.filter((e) => e.route === "pooled").map(({ workflow, job }) => [workflow, job]), expected);
+
+  assert.match(code(jobLines("desktop.yml", "native-headless")), /^\s+os: macos-latest$/m);
+  assert.match(code(jobLines("desktop.yml", "native-headless")),
+    /fallback_attempt: .*outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
+  for (const [workflow, job] of expected.slice(1)) {
+    const caller = code(jobLines(workflow, job));
+    const picker = code(jobLines(workflow, "nongui-pool"));
+    assert.match(picker, /^\s+needs: queue-scope$/m);
+    assert.match(picker, /!cancelled\(\) && !failure\(\) && \(needs\.queue-scope\.outputs\.run == 'true' \|\| needs\.queue-scope\.result == 'skipped'\)/);
+    assert.match(picker, /github\.event_name == 'push'.*github\.event_name == 'workflow_dispatch'/);
+    assert.doesNotMatch(picker, /merge_group/);
+    assert.match(picker, /github\.event_name != 'pull_request'/);
+    assert.match(caller, /outputs\.attempt == github\.run_attempt && 'macos-latest' \|\| 'macos-15'/);
+  }
+  const picker = code(jobLines("nongui-pool.yml", "pick"));
+  assert.match(picker, /LABEL: modelplan-mac-nongui/);
+  assert.match(picker, /run: node scripts\/ci-pool\/select\.mjs/);
+  assert.match(code(jobLines("ci.yml", "claude-code-macos")), /^\s+runs-on: macos-latest$/m);
+});
+
+test("#2130: workflow policy requires attempt-bound PR admission for the revised native-headless route", () => {
+  const trusted = read(TRUSTED_MAC_PATH);
+  const headless = jobLines("trusted-mac.yml", "native-headless").join("\n");
+  const currentRoute = headless.includes(NATIVE_HEADLESS_ROUTE) ? NATIVE_HEADLESS_ROUTE : TRUSTED_MAC_ROUTE;
+  assert.ok(headless.includes(currentRoute));
+  // Exercise the revised route before the workflow and its pin land.
+  const revised = trusted.replace(headless, headless.replace(currentRoute, NATIVE_HEADLESS_ROUTE));
+  assert.notEqual(NATIVE_HEADLESS_ROUTE, TRUSTED_MAC_ROUTE);
+  assert.equal(revised.split(NATIVE_HEADLESS_ROUTE).length - 1, 1, "only native-headless has the new route");
+  assert.doesNotMatch(NATIVE_HEADLESS_ROUTE, /inputs.task == 'native-headless' && github.event_name == 'merge_group'/);
+  assert.deepEqual(workflowProblems(revised, TRUSTED_MAC_PATH), []);
+  const unboundRoute = NATIVE_HEADLESS_ROUTE.replace(" && inputs.fallback_attempt == github.run_attempt", "");
+  assert.notEqual(unboundRoute, NATIVE_HEADLESS_ROUTE);
+  assert.ok(workflowProblems(revised.replace(NATIVE_HEADLESS_ROUTE, unboundRoute), TRUSTED_MAC_PATH).length);
 });
 
 test("docs/mac-ci.md lists every routed job with its route", () => {

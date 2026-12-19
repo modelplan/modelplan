@@ -48,7 +48,7 @@ import ModelPlanWire
 
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
     private func scopes(_ tool: String) -> [WireConsentScope] {
-        entry.controller.facts?.scopes.filter { $0.tool == tool && !$0.retired } ?? []
+        entry.controller.facts?.scopes.filter { $0.tool == tool } ?? []
     }
     private func admittedScopes(_ tool: String) -> [WireConsentScope] {
         scopes(tool).filter { entry.controller.isReading($0.scope) }
@@ -106,7 +106,7 @@ import ModelPlanWire
         let tools = controller.settingsTools
         let catalogue = Dictionary(grouping: tools, by: \.tool)
         var seen = Set<String>()
-        let toolIDs = (members.map(\.tool) + tools.map(\.tool)).filter {
+        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + (controller.facts?.scopes.filter { $0.state != .unset || $0.cleanupPending }.map(\.tool) ?? [])).filter {
             !$0.isEmpty && seen.insert($0).inserted
         }
         let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
@@ -124,7 +124,7 @@ import ModelPlanWire
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
                 let reading = found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
-                let attached = found != nil || reading || tool?.detected == true
+                let attached = found != nil || reading || tool?.detected == true || scopes(toolID).contains { $0.state != .unset || $0.cleanupPending }
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
                 var routes: [String] = []
@@ -151,6 +151,7 @@ import ModelPlanWire
                     if !admitted.isEmpty { actions.append("revoke") }
                     if attached && accounts.count <= 1 && scopes(toolID).count == 1 { actions.append("remove") }
                 }
+                if !scopes(toolID).isEmpty { actions.append("paths") }
                 if status == "signed-out" {
                     if controller.onRetryTool != nil { actions.append("retry") }
                 } else if status == "failed" {
@@ -260,9 +261,10 @@ import ModelPlanWire
                 pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "revoke":
-            let admitted = admittedScopes(tool)
-            let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
+            let confirmation = controller.requestToolRevoke(tool)
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
+        case "paths":
+            openOriginal?(tool)
         case "remove":
             let all = scopes(tool)
             guard window.attachedSheet == nil, all.count == 1,

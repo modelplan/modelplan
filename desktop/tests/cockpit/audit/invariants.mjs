@@ -66,7 +66,16 @@ export function snapshot() {
       getComputedStyle(el).visibility === 'visible' && !el.closest('[aria-hidden="true"], [inert]'));
   const readings = (selector, inElement = screen) => shown(selector, inElement)
     .filter(el => el.textContent.trim() && Number.isFinite(Number(el.dataset.readingValue)) && el.hasAttribute('data-reading-value'));
+  out.comparison = {
+    used: shown('.used-model', screen).length,
+    focus: shown('[data-role=te-effort-map] g.focus', screen).length,
+    selected: shown('[data-role=te-selected-cross]', screen).length,
+    names: shown('[data-role=te-effort-map] g.focus title', screen).map(el => el.textContent),
+    text: screen.textContent,
+  };
   out.provider = {
+    windowLabels: shown('.te-window-label b, .te-home-window-label b', screen).map(el => el.textContent.trim()),
+    wallet: shown('.te-payg-value b', screen).map(el => el.textContent.trim()),
     quota: readings('[data-role=quota-value]').map(el => el.dataset.reading),
     usage: readings('[data-role=te-usage-rows] [data-reading]').map(el => [el.dataset.reading, Number(el.dataset.readingValue)]),
     sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
@@ -117,6 +126,7 @@ export const INVARIANTS = [
   ['peak-only-confirmed', 'a peak band only on a row with a confirmed peak'],
   ['peak-drawn', 'a confirmed peak inside the range is drawn'],
   ['provider-name-fits', 'the compact model name fits while the full name remains available'],
+  ['provider-field-regression', 'historic provider data and quota labels retain the expected field values'],
   ['provider-data-visible', 'a provider with a reading or measured usage has evidence on every applicable surface'],
 ].map(([id, rule]) => ({ id, rule }));
 
@@ -151,8 +161,23 @@ export function judge(s, ctx) {
       if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a confirmed peak inside the range and no band' : ' has a confirmed peak inside the range and no lane'));
     }
   }
-  if (ctx.expect.provider) checkProvider(s.provider, ctx, add);
-  if (ctx.scenario === 'provider-codex-bound' && ctx.view.page === 1 && ctx.view.scope !== 'all') {
+  if (ctx.expect.provider) {
+    checkProvider(s.provider, ctx, add);
+    if (ctx.scenario === 'provider-zcode-production-quota-only' && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.scope === 0 &&
+        !s.provider.windowLabels.some(label => label === '5 hours' || label === '5 小时')) {
+      add('provider-field-regression', 'GLM five-hour window label');
+    }
+  }
+  if (ctx.scenario === 'provider-zcode-login-retained' && ctx.view.kind === 'deck' && ctx.view.page === 0 && s.provider.quota.length) {
+    add('provider-field-regression', 'Retained login quota rendered as current');
+  }
+  if (ctx.scenario === 'provider-codex-comparison' && ctx.view.kind === 'deck' && ctx.view.page === 3 && ctx.view.scope === 'all') {
+    if (s.comparison.used !== 8) add('provider-field-regression', 'Comparison eight used positions');
+    if (ctx.view.beyondCap && (s.comparison.focus !== 1 || !s.comparison.selected)) {
+      add('provider-field-regression', 'Comparison selected model beyond cap');
+    }
+  }
+  if (ctx.expect.variant === 'bound' && ctx.expect.provider?.shortModelName && ctx.view.page === 1 && ctx.view.scope !== 'all') {
     for (const detail of providerNameViolations(s.providerNames, ctx.expect.provider)) add('provider-name-fits', detail);
   }
   if (who.unknownReset.length && s.gaps && ctx.view.scope !== 'all' && who.unknownReset.includes(ctx.view.selected)) add('unknown-reset-no-recovery', 'a recovery readout is shown for ' + ctx.view.selected);
@@ -212,24 +237,84 @@ export function providerWithData(data, provider, range) {
       .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0) : 0;
   const sessions = history?.usage?.[windowKey[range]]?.sessions ?? [];
   return { ref, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+    scopedOnly: !!account?.windows.length && account.windows.every(window => !!window.modelScope),
+    wallet: account?.kind === 'api' && account.credits?.balance,
     usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
 }
 
-function checkProvider(facts, { expect: { provider, variant }, view, who: { withData } }, add) {
-  const { ref, quota, usage, bound } = withData;
+function checkProvider(facts, { expect: { provider, variant, readerModel }, view, who: { withData } }, add) {
+  const { ref, quota, usage, bound, wallet, scopedOnly } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
-  if (!ref || !quota) return missing('Wire quota');
+  if (variant === 'local-counts') {
+    const { kind, page, range, scope } = view;
+    const historyOnly = provider.id === 'qwen';
+    const regression = detail => add('provider-field-regression', detail);
+    if (historyOnly && ref) missing('Quota (unexpected history-only account)');
+    if (!historyOnly && !ref) missing('Wire quota');
+    if (kind === 'glance') {
+      if (historyOnly) return;
+      const card = facts.cards.find(card => card.member === ref);
+      if (!card || (!scopedOnly && !card.quota)) missing('Widget card');
+      if (!card?.usage) regression('Local-count Glance usage');
+      return;
+    }
+    if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+    if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
+    if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
+    if (page === 3) {
+      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
+      if (!facts.keys.includes(provider.modelName)) regression('Local-count Model keys');
+    }
+    return;
+  }
+  if (!ref || (!quota && !wallet)) return missing('Wire quota');
+  if (variant === 'comparison' || variant === 'retained') {
+    if (view.kind === 'glance' && !facts.cards.some(card => card.member === ref)) missing('Widget card');
+    if (variant === 'comparison' && view.kind === 'deck' && view.page === 0 && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+    return;
+  }
+  const historic = variant === 'imported' || variant === 'older-session';
+  if (historic) {
+    const { kind, page, range, scope } = view;
+    if (kind === 'glance' || page === 0) {
+      if (kind === 'glance' && !facts.cards.some(card => card.member === ref && card.quota)) missing('Widget card');
+      if (kind === 'deck' && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+      return;
+    }
+    if (range !== '30d') {
+      if (page === 1 && facts.usage.length) missing('Usage outside historic range');
+      if (page === 2 && facts.sessions.length) missing('Destination outside historic range');
+      if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models outside historic range');
+      return;
+    }
+    const regression = detail => add('provider-field-regression', detail);
+    if (page === 1) {
+      if (variant === 'older-session' && readerModel !== provider.model) regression('Antigravity reader model attribution');
+      const key = 'usage:30d:' + ref + (scope === 'all' ? '' : ':' + provider.model);
+      if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
+    }
+    if (page === 2) {
+      if (variant === 'older-session' && !facts.sessions.includes(ref)) regression('Historic Destination session');
+      if (variant === 'imported' && facts.sessions.includes(ref)) missing('Destination privacy (imported history attributed to account)');
+      if (variant === 'imported' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+    }
+    if (page === 3) {
+      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
+      if (!facts.keys.includes(provider.modelName)) regression('Historic Model keys');
+    }
+    return;
+  }
   if (variant !== 'quota-only' && !usage) return missing('Wire usage');
   if (variant === 'bound' && !bound) return missing('Wire session');
   if (variant !== 'bound' && bound) return missing('Wire privacy (unexpected account attribution)');
   const { kind, page, range, scope } = view;
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
-    if (!card?.quota) missing('Widget card');
+    if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
     else if (usage && !card.usage) missing('Widget card usage');
     return;
   }
-  if (page === 0 && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+  if (page === 0 && (wallet ? scope === 'all' && !facts.wallet.some(text => text.includes(String(wallet))) : (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':')))) missing('Quota');
   if (variant === 'quota-only') {
     if (page === 1 && facts.usage.length) missing('Usage (unexpected usage on quota-only input)');
     if (page === 2 && (facts.sessions.length || facts.projects)) missing('Destination (unexpected history on quota-only input)');
