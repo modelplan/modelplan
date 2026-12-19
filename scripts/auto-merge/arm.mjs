@@ -85,7 +85,7 @@ function sweepFailures(out, token) {
       };
       const code = errorCode(error);
       const graphql = raw.startsWith("graphql:");
-      const type = graphql ? field("type") : "";
+      const type = graphql ? field("type") : error?.type;
       let message = graphql ? field("message") || raw.slice("graphql:".length).replace(/^\s*\[.*/s, "") : field("message") || raw;
       if (token) message = message.replaceAll(token, "[redacted]");
       if (message.includes("::")) message = message.split("::", 1)[0];
@@ -93,7 +93,8 @@ function sweepFailures(out, token) {
         .split(/\r?\n|\\[rn]|[\s"{,](?:headers?|authorization|cookie|set-cookie|x-[\w-]+|[\w-]*token)\s*["']?\s*[:=]/i)[0]
         .replace(/\b(?:bearer|basic)\s+\S+|\b(?:gh[pousr]_|github_pat_)\w+/gi, "[redacted]")
         .trim();
-      const category = /^[A-Z][A-Z_]{0,60}$/.test(type) && type !== token ? `${code}/${type}` : code;
+      const safeType = typeof type === "string" && /^[A-Z][A-Z_]{0,60}$/i.test(type) && (!token || !type.includes(token));
+      const category = safeType ? `${code}/${type}` : code;
       out(`::error::#${number}: ${action} failed (${category}): ${safe(message) || "GitHub supplied no diagnostic"}`);
     },
     finish(acted) {

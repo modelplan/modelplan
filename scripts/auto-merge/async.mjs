@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { completeRollup, LIST, ONE, DISARM } from "./arm.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+import { completeRollup, errorCode, LIST, ONE, DISARM } from "./arm.mjs";
 import { decide, inScope, priority } from "./decide.mjs";
 import { admission, all, fix, queueEvidence } from "./shadow.mjs";
 import { TRUSTED } from "../merge-gates/rules.mjs";
@@ -50,6 +51,50 @@ export function submitMerge(env) {
   };
 }
 
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const ACCEPTED_RESULTS = new Set(["enqueued", "merged", "succeeded"]);
+
+async function reconcileRequests(gh, requests, acted, failures, out) {
+  // Give GitHub time to settle after all candidates have had a chance to submit.
+  // Poll each pending UUID once per round so one request cannot starve another.
+  for (const wait of [0, 1000, 4000, 10000]) {
+    if (!requests.length) return;
+    if (wait) await delay(wait);
+    const pending = await Promise.all(requests.map(async ({ uuid, submission }) => {
+      const { number } = submission;
+      try {
+        const result = await gh.get(`/pulls/${number}/merge-async/${uuid}`);
+        if (result?.status === "pending") return { uuid, submission };
+        if (result?.status === "failed") {
+          const { type, message } = result.details ?? {};
+          failures.record(number, "async merge", {
+            type: typeof type === "string" ? type : "FAILED",
+            message: typeof message === "string" ? message : "GitHub reported an asynchronous merge failure",
+          });
+        } else if (ACCEPTED_RESULTS.has(result?.status)) {
+          acted.push(submission);
+          out(`#${number}: merge request reconciled (${result.status})`);
+        } else {
+          failures.record(number, "async merge result", new Error("unexpected asynchronous merge status"));
+        }
+      } catch (e) {
+        failures.record(number, "async merge result", {
+          type: "RESULT_UNREADABLE",
+          message: `Could not read the GitHub result (${errorCode(e)})`,
+        });
+      }
+      return null;
+    }));
+    requests = pending.filter(Boolean);
+  }
+  for (const { submission } of requests) {
+    failures.record(submission.number, "async merge result", {
+      type: "PENDING",
+      message: "GitHub still reports the request as pending after reconciliation",
+    });
+  }
+}
+
 function asyncDecision(pr, ctx) {
   const none = why => ({ action: "none", why });
   if (pr.state !== "OPEN") return none("PR is closed");
@@ -74,6 +119,7 @@ function asyncDecision(pr, ctx) {
 export async function runAsync({ gh, submit, now, out, repo, sw, required, only, force, owner, name, releaseFreeze, failures }) {
   const readOne = async number => (await gh.graphql(ASYNC_ONE, { owner, name, number })).repository.pullRequest;
   const acted = [];
+  const requests = [];
   const record = pr => {
     const status = outcome(pr);
     if (status) out(`#${pr.number}: observed ${status}`);
@@ -187,11 +233,19 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
           if (confirmed) record(confirmed);
           continue;
         }
-        await submit(`/pulls/${pr.number}/merge-async`, {
+        const response = await submit(`/pulls/${pr.number}/merge-async`, {
           sha: fresh.headRefOid, merge_action: "merge_queue", bypass_rules: false,
         }, { retry: false });
-        acted.push({ number: pr.number, action: "submitted", head: fresh.headRefOid, why: next.why });
-        out(`#${pr.number}: merge request submitted at ${fresh.headRefOid}`);
+        const submission = { number: pr.number, action: "submitted", head: fresh.headRefOid, why: next.why };
+        if (response?.status === "pending") {
+          const uuid = response.details?.uuid;
+          if (typeof uuid !== "string" || !UUID.test(uuid)) throw new Error("GitHub accepted the request without a valid UUID");
+          requests.push({ uuid, submission });
+          out(`#${pr.number}: merge request accepted for processing at ${fresh.headRefOid}`);
+        } else {
+          acted.push(submission);
+          out(`#${pr.number}: merge request submitted at ${fresh.headRefOid}`);
+        }
         action = "observe submission";
         const after = await readOne(pr.number);
         if (after) record(after);
@@ -206,5 +260,6 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
       failures.record(pr.number, action, e);
     }
   }
+  await reconcileRequests(gh, requests, acted, failures, out);
   return failures.finish(acted);
 }

@@ -8,6 +8,7 @@ import { DEQUEUE } from "../auto-merge/async.mjs";
 
 const repo = "modelplan/modelplan";
 const head = "a".repeat(40);
+const uuid = "630b9d5e-3f2a-4f7e-8b0c-2d5f9a8c1e42";
 const changed = "b".repeat(40);
 const now = Date.parse("2026-12-19T00:00:00Z");
 const timestamp = new Date(now - 60000).toISOString();
@@ -23,10 +24,16 @@ function pr(overrides = {}) {
     ...overrides,
   };
 }
-async function land(initial, { reads = [], closed = [], candidates = [initial], submitError, statuses = [gate], env = {} } = {}) {
-  const writes = [], lines = [];
+async function land(initial, { reads = [], closed = [], candidates = [initial], submitError, asyncResults, statuses = [gate], env = {} } = {}) {
+  const writes = [], lines = [], reconciled = [];
   const gh = {
     async get(path) {
+      if (path === `/pulls/7/merge-async/${uuid}`) {
+        assert.equal(writes.length, candidates.length, "reconcile only after every candidate was attempted");
+        reconciled.push(path);
+        assert.ok(asyncResults.length, "unexpected async result read");
+        return asyncResults.shift();
+      }
       assert.equal(path, "/rules/branches/main");
       return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: gate.context }] } }];
     },
@@ -44,13 +51,14 @@ async function land(initial, { reads = [], closed = [], candidates = [initial], 
     async put(path, body, options) {
       writes.push(["put", path, body, options]);
       if (submitError && path === "/pulls/7/merge-async") throw new Error(submitError);
+      if (asyncResults && path === "/pulls/7/merge-async") return { status: "pending", details: { uuid } };
       // Even an immediate terminal-looking response cannot establish an outcome.
       return { status: "merged" };
     },
   };
   const result = await run({ GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: "canary:7,8", RELEASE_FREEZE: "", ...env },
     { gh, now, out: line => lines.push(line) });
-  return { result, writes, lines };
+  return { result, writes, lines, reconciled };
 }
 
 test("standalone submit sends the exact head with rules enforced and waits for GitHub queue evidence", async () => {
@@ -90,6 +98,36 @@ test("a rejected REST submission is logged, then the next PR is submitted before
   assert.equal(lines.at(-1), "::error::auto-merge failed for #7");
 });
 
+test("a 202 that later fails without an enqueue event is recorded and omitted from submissions", async () => {
+  const first = pr();
+  const { result, lines, reconciled } = await land(first, {
+    candidates: [first, pr({ id: "PR_8", number: 8 })],
+    asyncResults: [{ status: "failed", details: {
+      type: "RULE_VIOLATION", message: "Branch rule rejected the request fixture-secret",
+      headers: { authorization: "private-value" },
+    } }],
+    env: { GH_TOKEN: "fixture-secret" },
+  });
+  assert.deepEqual(reconciled, [`/pulls/7/merge-async/${uuid}`]);
+  assert.deepEqual(result.acted.map(a => a.number), [8]);
+  assert.equal(result.failed, 1);
+  const log = lines.join("\n");
+  assert.match(log, /#7: async merge failed \(error\/RULE_VIOLATION\).*Branch rule rejected the request/);
+  assert.doesNotMatch(log, /fixture-secret|private-value|authorization|#7: observed enqueued/);
+  assert.equal(lines.at(-1), "::error::auto-merge failed for #7");
+});
+
+test("a pending response is checked again and an enqueued result is successful", async () => {
+  const { result, lines, reconciled } = await land(pr(), {
+    asyncResults: [{ status: "pending", details: { uuid } }, { status: "enqueued" }],
+  });
+  assert.deepEqual(reconciled, Array(2).fill(`/pulls/7/merge-async/${uuid}`));
+  assert.deepEqual(result.acted.map(a => a.number), [7]);
+  assert.equal(result.failed, 0);
+  assert.ok(lines.includes("#7: merge request reconciled (enqueued)"));
+  assert.ok(!lines.some(line => line.startsWith("::error::")));
+});
+
 test("reconciliation records a manual dequeue without resubmitting and observes a missed close", async () => {
   const initial = pr({
     timelineItems: { nodes: [{ createdAt: timestamp, reason: "manual", beforeCommit: { oid: head } }] },
@@ -126,12 +164,13 @@ test("freeze withdraws legacy arms and skips readiness and new submissions", asy
   assert.equal(result.failed, 0);
 });
 
-test("the workflow entry point reports REST failure after submitting the second candidate and exits 1", () => {
+test("the workflow entry point reports a late failure after processing the second submission and exits 1", () => {
   const candidates = [pr(), pr({ number: 8, id: "PR_8" })];
   const preload = `
     import assert from "node:assert/strict";
     const candidates = ${JSON.stringify(candidates)};
     const gate = ${JSON.stringify(gate)};
+    const uuid = ${JSON.stringify(uuid)};
     const json = (body, status = 200) => Response.json(body, { status });
     globalThis.fetch = async (url, options) => {
       const { pathname } = new URL(url);
@@ -145,6 +184,14 @@ test("the workflow entry point reports REST failure after submitting the second 
         return json({ data: { repository: repo } });
       }
       if (pathname.endsWith("/statuses")) return json([gate]);
+      if (pathname.endsWith("/pulls/7/merge-async/" + uuid)) {
+        assert.equal(options.method, "GET");
+        return json({ status: "failed", details: { message: "Queue rejected fixture-secret", headers: { authorization: "header-secret" } } });
+      }
+      if (pathname.endsWith("/pulls/8/merge-async/" + uuid)) {
+        assert.equal(options.method, "GET");
+        return json({ status: "enqueued" });
+      }
       const match = pathname.match(new RegExp("pulls/(7|8)/merge-async$"));
       assert.ok(match, url);
       assert.equal(options.method, "PUT");
@@ -152,9 +199,7 @@ test("the workflow entry point reports REST failure after submitting the second 
       assert.equal(options.headers.authorization, "Bearer fixture-secret");
       assert.equal(options.headers["x-github-api-version"], "2026-03-10");
       assert.deepEqual(JSON.parse(options.body), { sha: candidates[0].headRefOid, merge_action: "merge_queue", bypass_rules: false });
-      return match[1] === "7"
-        ? json({ message: "Queue rejected fixture-secret", headers: { authorization: "header-secret" } }, 422)
-        : json({ status: "pending" }, 202);
+      return json({ status: "pending", details: { uuid } }, 202);
     };
   `;
   const script = fileURLToPath(new URL("../auto-merge/arm.mjs", import.meta.url));
@@ -162,6 +207,8 @@ test("the workflow entry point reports REST failure after submitting the second 
     encoding: "utf8", env: { GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: "canary:7,8", RELEASE_FREEZE: "", GH_TOKEN: "fixture-secret" },
   });
   assert.equal(result.status, 1, result.stderr + result.stdout);
-  assert.match(result.stdout, /#7: submit failed \(http_422\).*Queue rejected[^]*#8: merge request submitted[^]*auto-merge failed for #7/);
+  assert.match(result.stdout, /#8: merge request accepted for processing[^]*#7: async merge failed \(error\/FAILED\).*Queue rejected/);
+  assert.match(result.stdout, /#8: merge request reconciled \(enqueued\)/);
+  assert.match(result.stdout, /auto-merge failed for #7/);
   assert.doesNotMatch(result.stdout, /fixture-secret|header-secret/);
 });
