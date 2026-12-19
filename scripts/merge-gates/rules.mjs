@@ -458,11 +458,25 @@ export function withoutStaleGlm(items, head) {
   if (i < 0) return items;
   return items.filter((x, j) => j > i || !/^VERDICT: (?:merge|block) @ [0-9a-f]{40}\b \(ghglm\)/im.test(String(x.body ?? "")));
 }
-// In connector-only scope, a fallback asks for a fresh verdict. A dispatched run can
-// start preparing before the marker is written, so all existing verdicts are advisory then.
+// In connector-only scope, a fallback asks for a fresh approval, but existing binding
+// exact-head blocks still hold. A dispatched run can start preparing before the marker is written.
 export function withoutPreFallbackVerdicts(items, head) {
   const marker = items.findIndex((item) => fallbackMarked([item], head));
-  return items.filter((item, index) => (marker >= 0 && index > marker) || verdicts([item], head, []).size === 0);
+  const prior = verdicts(marker < 0 ? items : items.slice(0, marker + 1), head, []);
+  const blockers = [...SOL_LANES, ...TERRA_LANES, "(unnamed)"].filter((lane) => prior.get(lane) === "block");
+  const bindingBlock = (lanes) => blockers.some((lane) => lanes.get(lane) === "block");
+  return items.flatMap((item, index) => {
+    if (marker >= 0 && index > marker) return [item];
+    const lanes = verdicts([item], head, []);
+    if (!lanes.size) return [item];
+    if (!bindingBlock(lanes)) return [];
+    // Keep the block's context without admitting a stale approval in the same comment.
+    const body = lines(item.body).filter((line) => {
+      const onLine = verdicts([{ body: line }], head, []);
+      return !onLine.size || bindingBlock(onLine);
+    }).join("\n");
+    return [{ ...item, body }];
+  });
 }
 export function sensitiveReview({ files = [] } = {}) {
   if (!files.length) return { sensitive: true, why: "no file list" };
@@ -1017,12 +1031,40 @@ export function portProblem(pr, paths, refs = null) {
 }
 
 // ---- One body verdict (owner 2026-12-03: one source of truth for PR-body rules) ----
-// The part of the gate that reads only the PR body against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
+// The label enables approval. A live coordinator comment binds it to the admitted workflow SHA.
+function macPinPending(pr, files, items) {
+  const pins = (lines) => lines.flatMap((line) => [...line.matchAll(/trusted-mac\.yml@([0-9a-f]{40})\b/g)].map((m) => m[1]));
+  const newPins = new Set();
+  const removed = new Set();
+  for (const f of files) {
+    if (!touchesWorkflows(prPaths([f])) || typeof f.patch !== "string") continue;
+    const lines = f.patch.split("\n");
+    const before = pins(lines.filter((l) => l.startsWith("-") && !l.startsWith("--- ")));
+    const after = pins(lines.filter((l) => l.startsWith("+") && !l.startsWith("+++ ")));
+    if (before.join(",") === after.join(",")) continue;
+    for (const sha of after) newPins.add(sha);
+    if (after.length < before.length) for (const sha of before) removed.add(sha);
+  }
+  if (!newPins.size && !removed.size) return null;
+  const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === "mac-pin-allowed");
+  if (labelled) {
+    for (const item of items) {
+      if (item.kind !== "comment" || !isTrusted(item.user)) continue;
+      const approval = /^MAC-PIN-ALLOWED: ([0-9a-f]{40})(?:\r?\n|$)/.exec(item.body);
+      if (approval) newPins.delete(approval[1]);
+    }
+    if (!newPins.size) return null;
+  }
+  const refs = [...newPins, ...(!labelled ? [...removed].map((sha) => `pin removed ${sha}`) : [])].join(", ");
+  return `Ask the coordinator for mac-pin-allowed: ${refs}`;
+}
+
+// The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
-// pending (unverified citations) are what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
+// pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false } = {}) {
+export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false, items = [] } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
   const decision = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
@@ -1032,7 +1074,7 @@ export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false,
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
   const fails = [port?.fail, decision].filter(Boolean);
-  return { fail: fails[0] ?? null, fails, pending: port?.pending ?? null, advisory };
+  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
 }
 
 // ---- Trains ----
@@ -1074,15 +1116,16 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
 // superseded or re-triggered run never blocks. A cancelled duplicate yields to a run of the same workflow,
-// head and event that finished or is still running. A lone cancellation or startup_failure still reaches CI.
+// head and event that finished or is still running, unless the cancellation is a confirmed hosted capacity miss.
+// A lone cancellation or startup_failure still reaches CI.
 // statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
-export function latestRuns(runs, scope = () => true) {
+export function latestRuns(runs, scope = () => true, { keepCancelled = false } = {}) {
   const workflows = new Map();
   const newer = (run, prev) => !prev || run.id > prev.id
     || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
@@ -1100,7 +1143,7 @@ export function latestRuns(runs, scope = () => true) {
   }
   return [...workflows.values()].map((byId) => {
     const latest = [...byId.values()].reduce((prev, r) => newer(r, prev) ? r : prev);
-    if (latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
+    if (keepCancelled || latest.hostedCapacityOnly || latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
     // Keep the newest run's event authoritative when recovering from a duplicate cancellation.
     let replacement;
     for (const r of byId.values()) {
@@ -1136,7 +1179,7 @@ export const rerunPending = (r, now = Date.now()) => (r.run_attempt === 1 || r.f
   && RETRY_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
 // D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
 // waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
-export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
+export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, sharedScope = null, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
   let retryGrace = false, hostedWait = false;
@@ -1145,7 +1188,11 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
       continue;
     }
-    const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
+    if (String(r.path ?? "").split("@")[0] === DATA_SYNC.repoChecks && r.status === "completed" && r.conclusion === "skipped") {
+      waiting.push(`${r.name} (workflow skipped)`);
+      continue;
+    }
+    const v = train ? runWithoutTrainLegs(r, sharedScope) : hosted ? runWithoutHostedLegs(r) : null;
     if (r.hostedCapacityOnly && (!v || v.failed.length)) {
       const stop = hostedRetryStop(r, now);
       if (stop) failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop})`);
@@ -1340,7 +1387,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync });
+  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
@@ -1498,7 +1545,10 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
         completedOnly && (r.status !== "completed" || rerunPending(r, now) || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
-    suites.set(r.check_suite_id, rerun ? new Set(r.jobs.map((job) => job.id)) : null);
+    const ids = rerun ? new Set(r.jobs.map((job) => job.id)) : null;
+    const previous = suites.get(r.check_suite_id);
+    // Several reusable families can share one real workflow run and check suite.
+    suites.set(r.check_suite_id, ids && previous ? new Set([...previous, ...ids]) : previous === null ? null : ids);
   }
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
   for (const c of queueCheckRuns) {
@@ -1792,23 +1842,42 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   const hosted = false;
   const trainMode = queueMac === TRAIN;
   const train = trainMode && macExempt === true;
-  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, now });
+  const familyRuns = queueFamilyRuns(latestRuns(queueRuns, queueRunScope(repo)));
+  if (familyRuns.problem) return { state: FAILURE, why: `shared queue scope: ${familyRuns.problem}` };
+  if (familyRuns.runs.some((r) => r.sharedFamily)) {
+    queueRuns = familyRuns.runs;
+    const desktop = queueRuns.find((r) => r.path === DESKTOP_WORKFLOW);
+    desktopJobs = desktop?.jobs ?? null;
+    desktopRunId = desktop?.id ?? null;
+  }
+  const selected = latestRuns(queueRuns, queueRunScope(repo));
+  const shared = sharedQueueScope(selected, groupSha);
+  const sharedScope = shared?.state === SUCCESS ? shared.decisions : null;
+  let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, sharedScope, now });
+  if (shared && shared.state !== SUCCESS && ci.state !== FAILURE) ci = shared;
+  // Every actual group has a SHA. Legacy callers without one retain their whole-run
+  // contract; an exact group requires readable family scope and job evidence in both modes.
+  if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
+    const evidence = queueRequiredEvidence(selected, sharedScope, (jobs) => !trainMode && macCovered(jobs));
+    if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
+    else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
+  }
   if (ci.state !== FAILURE) {
     const checks = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train, completedOnly: ci.state === PENDING, now });
     if (ci.state === SUCCESS || checks.state === FAILURE) ci = checks;
   }
   if (!train && ci.state === SUCCESS && Array.isArray(desktopJobs)) {
-    const smoke = nativeSmokeEvidence(desktopJobs);
+    const smoke = nativeSmokeEvidence(desktopJobs, sharedScope);
     if (smoke?.unexpected.length) ci = { state: FAILURE, why: smoke.unexpected.join(", ") };
     else if (smoke?.missing.length) ci = { state: PENDING, why: smoke.missing.join(", ") };
   }
   if (!trainMode) {
     // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its
     // macOS legs never ran here: after a rollback the commit needs fresh legacy evidence (macrevb-1541-2).
-    const trainBuilt = [...(builtInTrainMode(desktopJobs) ? [`desktop ("${TRAIN_MARKER_STEP}")`] : []), ...trainBuiltRuns(latestRuns(queueRuns, queueRunScope(repo)))];
+    const trainBuilt = [...((sharedScope?.get(".github/workflows/desktop.yml:train") || builtInTrainMode(desktopJobs)) ? [`desktop ("${TRAIN_MARKER_STEP}")`] : []), ...trainBuiltRuns(latestRuns(queueRuns, queueRunScope(repo)))];
     if (ci.state !== FAILURE && trainBuilt.length)
       ci = { state: FAILURE, why: `built without macOS legs in train mode (${trainBuilt.join(", ")}) but QUEUE_MAC_MODE is legacy now: needs a fresh group` };
-    if (ci.state === SUCCESS) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
+    if (ci.state === SUCCESS && sharedScope?.get(".github/workflows/desktop.yml:gui") !== false) ci = guiLegState(desktopJobs, { cover: guiCover, groupSha, runId: desktopRunId, repo });
     if (ci.state === SUCCESS) ci = macCoversState(queueRuns, { groupSha, repo });
   }
   if (ci.state === PENDING) {
@@ -1838,10 +1907,14 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   let pendingPr;
   for (const s of steps) {
     const n = `#${s.pr}`;
-    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
+    if (!s.mergeProof.ok) {
+      const why = `${n}: ${s.mergeProof.why}`;
+      if (!s.mergeProof.unreadable) return { state: FAILURE, why };
+      pendingPr ??= { state: PENDING, why };
+    }
     if (s.prResult.state === SUCCESS) continue;
     const why = `${n}: ${s.prResult.why}`;
-    if (s.prResult.state !== PENDING || !s.prResult.checksInProgress) return { state: FAILURE, why };
+    if (s.prResult.state !== PENDING || !(s.prResult.checksInProgress || s.prResult.carryUnreadable)) return { state: FAILURE, why };
     pendingPr ??= { state: PENDING, why };
   }
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));

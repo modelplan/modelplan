@@ -41,6 +41,9 @@ func TestWindowsAreOrderedShortToLongPlanWideFirst(t *testing.T) {
 		}
 		var got []string
 		for _, w := range rowByID(t, out, "codex").Accounts[0].Windows {
+			if w.Role == RoleSession && w.ModelScope == nil && w.Label != (Text{EN: "5 hours", ZH: "5 小时"}) {
+				t.Errorf("%s: five-hour label = %+v", c.name, w.Label)
+			}
 			got = append(got, string(w.Role))
 		}
 		if strings.Join(got, " ") != c.want {
@@ -60,5 +63,29 @@ func TestWindowsAreOrderedShortToLongPlanWideFirst(t *testing.T) {
 	}
 	if want := "session/all weekly/all session/scoped weekly/scoped"; strings.Join(got, " ") != want {
 		t.Errorf("scoped: %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+// The quota role remains stable for consumers while every provider gets the duration label.
+func TestFiveHourWindowLabel(t *testing.T) {
+	for _, provider := range []string{"codex", "claude", "zai", "kimi", "minimax", "antigravity"} {
+		for _, kind := range []string{"five_hour", "session"} {
+			t.Run(provider+"/"+kind, func(t *testing.T) {
+				in := sampleInput()
+				in.Catalogue[0].ToolID = provider
+				in.Consents[0].ToolID = provider
+				in.Profiles[0].ToolID = provider
+				in.Accounts[0].ToolID = provider
+				in.Accounts[0].Windows[0].Kind = kind
+				out := Build(in)
+				if err := Validate(in, out); err != nil {
+					t.Fatal(err)
+				}
+				w := rowByID(t, out, provider).Accounts[0].Windows[0]
+				if w.Role != RoleSession || w.Label != (Text{EN: "5 hours", ZH: "5 小时"}) {
+					t.Fatalf("role and label: %s %+v", w.Role, w.Label)
+				}
+			})
+		}
 	}
 }

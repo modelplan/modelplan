@@ -21,7 +21,7 @@ import { sameLocalDay } from './usage.js';
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
-  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions, c.glance) : [];
+  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
   if (c.managedSubscriptions && c.model && !selected) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
