@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
-import { decide, parseSwitch, requiredChecks } from './decide.mjs';
+import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
 import { ROLLUP_NODES, ROLLUP_PAGE_INFO, errorCode, listQuery } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
 import { ciState, QUEUE_WORKFLOWS, queuePrOf, SUCCESS, TRUSTED } from '../merge-gates/rules.mjs';
 import { HOSTED_MAC_LEGS, legSkip } from '../merge-gates/hosted.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
+import { SHARED_MAC_LEGS, stem } from '../train/shared-mac.mjs';
 import { parseWorkflowYaml } from '../workflow-policy.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SHA = /^[0-9a-f]{40}$/;
-const LIST = listQuery(true);
+// The active lander queries main only; comparison also includes other open PRs.
+const LIST = listQuery(true).replace('baseRefName: "main", ', '');
 const ROLLUP_PAGE = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
   repository(owner: $owner, name: $name) { object(oid: $head) { ... on Commit {
     statusCheckRollup { contexts(first: 100, after: $after) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } }
@@ -25,7 +27,6 @@ const TRAIN_WORKFLOW = '.github/workflows/train.yml';
 const PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 const fix = pr => labels(pr).includes('queue-unblock');
-const priority = pr => fix(pr) ? -1 : Math.min(4, ...labels(pr).map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
 const gateGreen = statuses => {
   // REST status history is newest first. Never fall back to an older success or to another publisher.
@@ -62,8 +63,10 @@ export function admission(pr, ctx) {
   if (ctx.releaseFreeze !== false) return block('release freeze or unknown freeze state');
   if (labels(pr).includes('overlap')) return block('overlap label');
   if (ctx.mainRed !== false && !fix(pr)) return block('main red or unknown main state');
-  if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
-  if (ctx.higherPriority !== false) return block('higher priority eligible head first');
+  if (priority(pr) <= 1) {
+    if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
+    if (ctx.higherPriority !== false) return block('higher priority eligible head first');
+  }
   return base;
 }
 
@@ -152,9 +155,24 @@ function readWorkflowAt(sha, path) {
   return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
-function trainCoversPush(path, sha, readWorkflow) {
+function coveringLegStarted(leg, trainJobs) {
+  // The jobs API can report started_at even for jobs cancelled while waiting for a runner.
+  const started = job => job.runner_name && Number.isFinite(Date.parse(job.started_at)) && job.conclusion !== 'skipped';
+  const workflow = stem(leg.workflow);
+  const shared = SHARED_MAC_LEGS[`${workflow}:${leg.key}`];
+  const sharedJob = shared && trainJobs.find(job => job.name === shared.job);
+  if (sharedJob) {
+    return started(sharedJob) && sharedJob.steps?.some(step => step.name === shared.step &&
+      (step.status === 'in_progress' || step.status === 'completed') && step.conclusion !== 'skipped' &&
+      Date.parse(step.started_at) >= Date.parse(sharedJob.started_at));
+  }
+  const caller = `hosted-${workflow} / `;
+  return trainJobs.some(job => job.name?.startsWith(caller) && leg.name.test(job.name.slice(caller.length)) && started(job));
+}
+
+function trainCoversPush(path, sha, readWorkflow, trainJobs) {
   const legs = HOSTED_MAC_LEGS.filter(leg => leg.workflow === path && !leg.keepsPush);
-  if (!legs.length) return false;
+  if (!legs.length || !legs.every(leg => coveringLegStarted(leg, trainJobs))) return false;
   try {
     const jobs = parseWorkflowYaml(readWorkflow(sha, path)).doc?.jobs ?? {};
     return legs.every(leg => Object.hasOwn(jobs, leg.key)) && Object.entries(jobs).every(([key, job]) => {
@@ -175,13 +193,15 @@ async function mainPushRed(gh, repo, sha, readWorkflow) {
     .sort((a, b) => a.id - b.id);
   const latest = new Map(runs.map(run => [run.path, run]));
   const train = latest.get(TRAIN_WORKFLOW);
+  let trainJobs;
   const missing = [];
   for (const path of QUEUE_WORKFLOWS) {
     const run = latest.get(path);
     if (!run) missing.push(path);
     else if (run.status !== 'completed' || run.conclusion !== 'success') {
-      if (!(train && train.conclusion !== 'skipped' && run.conclusion === 'skipped' &&
-        trainCoversPush(path, sha, readWorkflow) && ciState([run], [], { required: [path] }).state === SUCCESS)) return true;
+      if (!train || train.conclusion === 'skipped' || run.conclusion !== 'skipped') return true;
+      trainJobs ??= await gh.runJobs(train);
+      if (!(trainCoversPush(path, sha, readWorkflow, trainJobs) && ciState([run], [], { required: [path] }).state === SUCCESS)) return true;
     }
   }
   if (!missing.length) return false;
@@ -258,8 +278,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
   const mainSha = main.commit.sha;
   // Main push failures are a stop; train-red and post-merge-red issues are advisory under their own contracts.
   const mainRed = !SHA.test(mainSha) || await mainPushRed(gh, repo, mainSha, readWorkflow);
-  const freeze = String(env.RELEASE_FREEZE ?? '');
-  const releaseFreeze = !['', 'off', 'false'].includes(freeze);
+  const releaseFreeze = releaseFrozen(env.RELEASE_FREEZE);
   const headEvidence = new Map();
   const candidates = [];
   for (const pr of prs) {
@@ -277,16 +296,17 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
       candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
     }
     const evidence = await queueEvidence(gh, candidate, repo);
-    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, mainRed, releaseFreeze, higherPriority: false, fixFirst: false };
+    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, mainRed, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);
   const fixFirst = eligible.some(c => fix(c.pr));
+  const higherWaiting = candidates.some(c => priority(c.pr) <= 1 && c.initial.action === 'arm' && !c.pr.isInMergeQueue);
   const at = new Date().toISOString();
   const records = [];
   for (const { pr, ctx } of candidates) {
     const higherPriority = eligible.some(c => priority(c.pr) < priority(pr));
-    const d = admission(pr, { ...ctx, higherPriority, fixFirst });
+    const d = admission(pr, { ...ctx, higherPriority, higherWaiting, fixFirst });
     const fresh = (await gh.graphql(OBSERVE, { ...vars, number: pr.number })).repository.pullRequest;
     // A moved head cannot be compared to the preceding decision. A later sweep will evaluate it.
     if (!fresh || fresh.headRefOid !== pr.headRefOid || fresh.state !== 'OPEN') continue;

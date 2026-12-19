@@ -123,7 +123,7 @@ test('#2005: a full window with no reset and no forecast is not evidence for the
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
   const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
   const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 0, full: true,
-    current: true, validUntil: '2099-01-01T00:00:00Z' };
+    current: true, observedAt: new Date(now).toISOString(), validUntil: '2099-01-01T00:00:00Z' };
   for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
