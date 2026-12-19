@@ -366,7 +366,7 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
     const train = new Set(Q.TRAIN_LEGS.filter((l) => l.workflow === wf).map((l) => l.key));
     const required = new Map(Q.TRAIN_REQUIRED.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
     for (const [key, lines] of jobs) {
-      if (key === "result") continue; // native result contract has its own coverage
+      if (key === "result") continue; // The producer suite covers the result job separately.
       const cond = ifOf(lines);
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
       const inGroup = !cond || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);

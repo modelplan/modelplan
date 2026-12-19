@@ -570,6 +570,48 @@ test("CI at the head: newest run per workflow, parse-time failures, statuses, an
   assert.equal(evalPr({ comments: [], runs: [run(".github/workflows/desktop.yml", "failure")] }).state, R.FAILURE, "a red Mac workflow fails before reviews arrive");
 });
 
+test("native results replace ordinary PR run evidence while custom and transition evidence remains", () => {
+  const run = (name, event = "pull_request") => ({ path: `.github/workflows/${name}.yml`, event });
+  const runs = [run("ci"), run("u10-candidate"), run("desktop"), run("ci", "workflow_dispatch"), run("mac-compile-runner-smoke")];
+  assert.deepEqual(R.prPolicyRuns(runs, ["cli/main.go"]), runs.slice(2));
+  for (const path of [".github/workflows/ci.yml", ".github/workflows/u14-harness.yml", "scripts/ci-ok/final.mjs"]) {
+    assert.equal(R.prPolicyRuns(runs, [path]), runs);
+    const verdict = evalPr({ files: [file(path)], comments: [comment(v("merge", H, "macrevb"))] });
+    assert.equal(verdict.hostedExempt, false, path + ": a queue group must independently validate workflow scope evidence");
+  }
+  assert.equal(R.prPolicyRuns(runs, ["data/published.json"], { dataSync: true }), runs);
+  assert.equal(R.prPolicyRuns(runs, ["cli/main.go"], { base: "parent" }), runs);
+});
+
+test("native smoke still requires exact-group scope and a successful Mac job when applicable", () => {
+  const groupSha = "1".repeat(40);
+  const repo = "modelplan/modelplan";
+  const desktop = {
+    id: 7, head_sha: groupSha, path: ".github/workflows/desktop.yml",
+    head_repository: { full_name: repo }, head_branch: "gh-readonly-queue/main/pr-7-base", event: "merge_group",
+    status: "completed", conclusion: "success",
+  };
+  const scope = (required) => ({ name: "queue-scope", status: "completed", conclusion: "success",
+    steps: [{ name: `Queue scope decision: smoke_mac=${required}`, conclusion: "success" }] });
+  const smoke = (conclusion) => ({ name: "native-smoke", status: "completed", conclusion });
+  const judge = (desktopJobs, queueRuns = [desktop], queueStatuses = []) => R.queueNativeSmoke({ groupSha, desktopJobs, queueRuns, queueStatuses }).state;
+  assert.equal(judge([scope(true), smoke("success")]), R.SUCCESS);
+  assert.equal(judge([scope(false), smoke("skipped")]), R.SUCCESS);
+  assert.equal(judge([scope(true), smoke("skipped")]), R.FAILURE);
+  assert.equal(judge([scope(true), smoke("cancelled")]), R.FAILURE);
+  assert.equal(judge([scope(true)]), R.PENDING);
+  assert.equal(judge([scope(true), smoke("success")], [{ ...desktop, head_sha: "2".repeat(40) }]), R.PENDING);
+  assert.equal(judge([scope(true), smoke("success")], [desktop], [{ context: "mac-compile", state: "failure" }]), R.FAILURE);
+});
+
+test("D709-3: a queued, failed or cancelled Rocket report changes neither linux-ok nor mac-ok", () => {
+  const report = ".github/workflows/rocket-widget-report.yml";
+  assert.ok(R.latestRuns([{ path: report, status: "completed", conclusion: "success" }]).length === 0);
+  for (const conclusion of [null, "failure", "cancelled"]) {
+    assert.deepEqual(R.latestRuns([{ path: report, status: conclusion ? "completed" : "queued", conclusion }]), []);
+  }
+});
+
 test("D709: the frozen Rocket report is advisory in the legacy gate", () => {
   const report = ".github/workflows/rocket-widget-report.yml";
   for (const [status, conclusion] of [

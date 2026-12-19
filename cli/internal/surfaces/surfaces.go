@@ -149,12 +149,12 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	case m.displayUsedUp() && b.in.Params.Basis != wire.SurfaceBasisUsed:
 		row.Value, row.Bar = text("用完", "Used"), b.bar(m)
-		row.Detail, row.Emphasis = b.back(m.window.ResetsAt), wire.SurfaceEmphasisDetail
+		row.Detail, row.Emphasis = b.back(m.returnsAt), wire.SurfaceEmphasisDetail
 	default:
 		row.Value, row.Unit = b.number(m)
 		row.Bar, row.Detail = b.bar(m), b.after(m.window.ResetsAt)
 		if m.displayUsedUp() {
-			row.Detail = b.back(m.window.ResetsAt)
+			row.Detail = b.back(m.returnsAt)
 		}
 		if m.overage() {
 			row.Detail = wordf("超额按量 · %s", "Overage · %s", b.back(m.window.ResetsAt))
@@ -222,9 +222,9 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	case m.displayUsedUp():
-		short := widgetWords(*m.window)
+		short := widgetWords(*m.blocker)
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
-		row.Value, row.Unit = b.compact(m.window.ResetsAt)
+		row.Value, row.Unit = b.compact(m.returnsAt)
 		row.Bar, row.MarkDimmed = b.bar(m), true
 	default:
 		short := widgetWords(*m.window)
@@ -361,7 +361,8 @@ func (b *builder) spoken(m member) rows.Text {
 		until := m.window.ResetsAt
 		switch {
 		case m.displayUsedUp():
-			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", window, b.back(until)))
+			_, blocker := windowWords(*m.blocker)
+			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", blocker, b.back(m.returnsAt)))
 		case m.overage():
 			out = plus(out, wordf("，%s额度用完，超额按量，%s", ", %s quota used up, pay as you go now, %s", window, b.back(until)))
 		default:

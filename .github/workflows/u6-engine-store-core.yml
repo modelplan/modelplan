@@ -111,7 +111,7 @@ jobs:
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: u6-engine-store-core result
+    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'u6-engine-store-core result' || 'u6-engine-store-core result (non-admission)' }}
     needs: [queue-scope, sequences-linux]
     if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
@@ -122,6 +122,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/ci-ok
       - name: Check expected job conclusions
         env:

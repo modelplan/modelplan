@@ -348,7 +348,7 @@ jobs:
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: u11-cockpit result
+    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'u11-cockpit result' || 'u11-cockpit result (non-admission)' }}
     needs: [queue-scope, webkit-shard, webkit, visual]
     if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
@@ -357,6 +357,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/ci-ok
       - name: Every expected job ended as expected
         env:

@@ -1,0 +1,1 @@
+Align Deck and Glance activity breathing with the widget, explain absent effort tiers, cancel obsolete held previews, show returns within quota, and refine focus, key and page timing and tour completion.

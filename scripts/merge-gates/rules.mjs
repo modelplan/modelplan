@@ -1301,9 +1301,11 @@ export const highRiskLabel = (labels = []) =>
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
 // The native checks cover CI on PRs into main. Keep the desktop run for its PR Mac leg,
-// the data-sync dispatch contract, and default-branch judging on changes to workflow definitions.
+// the data-sync dispatch contract, and default-branch judging on changes to workflows
+// (which also contain scope decisions) or the executable that judges their results.
+const touchesCiPolicy = (paths) => touchesWorkflows(paths) || paths.includes("scripts/ci-ok/final.mjs");
 export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
-  if (dataSync || base !== "main" || touchesWorkflows(paths) || paths.length >= FILE_LIST_LIMIT) return runs;
+  if (dataSync || base !== "main" || touchesCiPolicy(paths) || paths.length >= FILE_LIST_LIMIT) return runs;
   return runs.filter((run) => run.event !== "pull_request" || run.path === DESKTOP_WORKFLOW
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
@@ -1425,7 +1427,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
   // D314: hosted macOS legs are post-merge only, unless the PR changes a workflow (hosted.mjs explains why).
-  extra.hostedExempt = !touchesWorkflows(paths) && files.length < FILE_LIST_LIMIT;
+  extra.hostedExempt = !touchesCiPolicy(paths) && files.length < FILE_LIST_LIMIT;
   if (!extra.hostedExempt) notes.push("workflow change: hosted legs gate");
   // D481: a PR GUI run (a desktop dispatch titled "desktop PR GUI #<n> @ <sha>") is judged by prGuiState below, never by
   // ciState: as the newest desktop run at the head it would otherwise displace the PR's own pull_request desktop run.
