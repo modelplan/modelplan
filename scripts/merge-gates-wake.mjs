@@ -46,7 +46,7 @@ export async function main(env, io = {}) {
   if (!wr || String(wr.id) !== runId || !admitSource(wr, env.GITHUB_REPOSITORY)) return [];
   const gh = io.gh ?? wakeClient(env);
   const defer = (resetAt) => {
-    const message = `merge-gates-wake: run ${runId} deferred (API budget reset: ${resetAt ?? "unknown"}). Recovery continues on the merge-gates schedule.`;
+    const message = `merge-gates-wake: run ${runId} deferred (API budget reset: ${resetAt ?? "unknown"}). The merge-gates schedule revisits live queue SHAs even if they already have a green status.`;
     console.log(message);
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, message + "\n");
     return [];

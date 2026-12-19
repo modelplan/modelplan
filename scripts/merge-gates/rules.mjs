@@ -1910,15 +1910,21 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
   let pendingPr;
+  let pendingAdmission;
   for (const s of steps) {
     const n = `#${s.pr}`;
-    if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
+    if (!s.mergeProof.ok) {
+      const why = `${n}: ${s.mergeProof.why}`;
+      if (!s.mergeProof.unreadable) return { state: FAILURE, why };
+      pendingPr ??= { state: PENDING, why };
+    }
     if (s.prResult.state === SUCCESS) continue;
     const why = `${n}: ${s.prResult.why}`;
-    if (s.prResult.admissionPending) { pendingPr ??= { state: PENDING, why }; continue; }
-    if (s.prResult.state !== PENDING || !s.prResult.checksInProgress) return { state: FAILURE, why };
+    if (s.prResult.state !== PENDING || !(s.prResult.checksInProgress || s.prResult.carryUnreadable || s.prResult.admissionPending)) return { state: FAILURE, why };
+    if (s.prResult.admissionPending) pendingAdmission ??= { state: PENDING, why };
     pendingPr ??= { state: PENDING, why };
   }
+  if (pendingAdmission) return pendingAdmission;
   const order = stackOrder(steps);
   if (order) return order;
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));

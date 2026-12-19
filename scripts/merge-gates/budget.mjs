@@ -2,7 +2,7 @@
 // Request-budget helpers for the merge-queue gate (pure, unit-tested in scripts/tests/merge-gates-budget.test.mjs).
 // The installation token of a workflow gets about 1,000 REST requests per hour and repository; a gate that fails on
 // "API rate limit exceeded" leaves the merge-queue head with a stale pending status, so the evaluator (a) spends
-// fewer requests, (b) names a rate limit clearly, and (c) a scheduled sweep re-evaluates queue heads still pending.
+// fewer requests, (b) names a rate limit clearly, and (c) a scheduled sweep re-evaluates live queue heads.
 
 export class RateLimitError extends Error {
   constructor(message, resetAt) { super(message); this.name = "RateLimitError"; this.resetAt = resetAt; }
@@ -33,20 +33,11 @@ export const shouldWait = (seconds) => seconds != null && seconds <= MAX_WAIT_SE
 export const IMMUTABLE_GET = /^\/(commits\/[0-9a-f]{40}|contents\/[^?]+\?ref=[0-9a-f]{40}|check-runs\/\d+\/annotations)$/;
 export const isImmutable = (path) => IMMUTABLE_GET.test(path);
 
-// Which merge-queue heads the scheduled sweep re-evaluates: those whose modelplan-gates status is missing or pending.
-// refs: [{object:{sha}}]; statusOf(sha): the head's context state or undefined. At most `max` per sweep, oldest listed first.
-export function sweepTargets(refs, statusOf, max = 3, tick = 0) {
-  const seen = new Set();
-  const out = [];
-  for (const r of refs) {
-    const sha = r?.object?.sha;
-    if (!sha || seen.has(sha)) continue;
-    seen.add(sha);
-    const state = statusOf(sha);
-    if (state === undefined || state === "pending") out.push(sha);
-  }
-  // Rotate the start by the tick so heads past the cap are visited within ceil(n / max) sweeps, not starved by a pending prefix.
-  const k = out.length ? tick % out.length : 0;
+// The previous status may predate a throttled evaluation. Rotate through the
+// live SHAs in bounded batches without using that status to decide eligibility.
+export function sweepTargets(refs, max = 3, tick = 0) {
+  const out = [...new Set(refs.map((r) => r?.object?.sha).filter(Boolean))];
+  const k = out.length ? (tick * max) % out.length : 0;
   return [...out.slice(k), ...out.slice(0, k)].slice(0, max);
 }
 export const SWEEP_TICK_MS = 600_000;
