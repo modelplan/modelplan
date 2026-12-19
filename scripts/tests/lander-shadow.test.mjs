@@ -92,7 +92,7 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
       if (query.includes('object(oid:')) {
         rollupReads.push([vars.head, vars.after]);
         assert.ok(rollupPages[vars.after], 'requested an unexpected rollup cursor');
-        return { repository: { object: { statusCheckRollup: { contexts: rollupPages[vars.after] } } } };
+        return { repository: { object: { oid: vars.head, statusCheckRollup: { contexts: rollupPages[vars.after] } } } };
       }
       if (query.includes('pullRequests(')) {
         listQueries.push(query);
