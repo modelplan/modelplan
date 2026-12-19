@@ -195,18 +195,25 @@ function forecastConclusion(c: TE, row: QuotaRow, window: QuotaWindow, now: numb
     name ? nameHTML(name.trimEnd(), 'b') + ' ' : ''}<span data-role="deck-run-out" title="${html(detail)}" data-compact="${html(compact)}">${html(detail)}</span><small>${html(basis)}</small></h2>`;
 }
 
+/** The engine's own readers-off message, shown in the Deck while there are no rows. It is never replaced by the first-run empty state. */
+export function deckReadersOff(c: TE) {
+  if (c.glance || c.rows.length) return undefined;
+  const summary = c.model?.data.projection.rowsSummary;
+  return summary?.state === 'readers_off' ? summary.text : c.readersOffText;
+}
+
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && key && !c.holdingDial) return compare(c, key);
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
   if (selected?.failed) return unread(c, selected);
-  const summary = c.model?.data.projection.rowsSummary;
-  const readersOff = summary?.state === 'readers_off' ? summary.text : c.readersOffText;
-  if (!c.glance && !c.rows.length && readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  const readersOff = deckReadersOff(c);
+  if (readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
-  if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  // The Quota page and the Glance draw the shared empty state in the upper glass; the other pages keep this block under their bare title.
+  if (!c.rows.length) return c.glance || !c.screenPage ? '' : `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
