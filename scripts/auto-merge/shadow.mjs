@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
 import { decide, parseSwitch, requiredChecks } from './decide.mjs';
-import { ROLLUP_NODES, ROLLUP_PAGE_INFO, errorCode, listQuery } from './arm.mjs';
+import { completeRollup, errorCode, LIST } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
@@ -11,11 +11,6 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SHA = /^[0-9a-f]{40}$/;
-const LIST = listQuery(true);
-const ROLLUP_PAGE = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
-  repository(owner: $owner, name: $name) { object(oid: $head) { ... on Commit {
-    statusCheckRollup { contexts(first: 100, after: $after) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } }
-  } } } }`;
 const OBSERVE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { headRefOid state isInMergeQueue autoMergeRequest { enabledAt } } } }`;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
@@ -98,22 +93,6 @@ export function report(records) {
   };
 }
 
-async function completeRollup(gh, vars, head, first) {
-  const nodes = [];
-  const seen = new Set();
-  for (let page = first; ;) {
-    if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== 'boolean') throw new Error('incomplete status rollup');
-    nodes.push(...page.nodes);
-    if (!page.pageInfo.hasNextPage) return { nodes };
-    const after = page.pageInfo.endCursor;
-    if (typeof after !== 'string' || !after || seen.has(after)) throw new Error('incomplete status rollup');
-    seen.add(after);
-    await delay(1000);
-    const data = await gh.graphql(ROLLUP_PAGE, { ...vars, head, after });
-    page = data.repository?.object?.statusCheckRollup?.contexts;
-  }
-}
-
 async function all(gh, path, key) {
   const page = await gh.pages(path, key, 3000);
   if (!page.complete) throw new Error('incomplete evidence');
@@ -187,7 +166,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
     let candidate = pr;
     if (rollup) {
       if (!headEvidence.has(head)) headEvidence.set(head, {
-        contexts: await completeRollup(gh, vars, head, rollup),
+        contexts: await completeRollup(gh, vars, head, rollup, () => delay(1000)),
         statuses: await all(gh, `/commits/${head}/statuses`),
       });
       const statusCheckRollup = { contexts: headEvidence.get(head).contexts };

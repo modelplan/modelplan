@@ -15,12 +15,12 @@ const H = "a".repeat(40), H2 = "b".repeat(40);
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const gate = (state = "SUCCESS") => ({ __typename: "StatusContext", context: "modelplan-gates", state });
 function pr(over = {}) {
-  const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = [], ...rest } = over;
+  const { contexts = [gate()], committedDate = "2026-12-04T10:00:00Z", removals = [], labels = [], pageInfo = { hasNextPage: false }, ...rest } = over;
   return {
     id: "PR_x", number: 7, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, isCrossRepository: false,
     isInMergeQueue: false, mergeable: "MERGEABLE", reviewDecision: null, headRepository: { nameWithOwner: REPO },
     author: { login: "guanbear", databaseId: 11829005 }, labels: { nodes: labels.map((name) => ({ name })) }, autoMergeRequest: null,
-    commits: { nodes: [{ commit: { oid: rest.headRefOid ?? H, committedDate, statusCheckRollup: { contexts: { nodes: contexts } } } }] },
+    commits: { nodes: [{ commit: { oid: rest.headRefOid ?? H, committedDate, statusCheckRollup: { contexts: { nodes: contexts, pageInfo } } } }] },
     timelineItems: { nodes: removals }, ...rest,
   };
 }
@@ -126,7 +126,7 @@ const greenPush = QUEUE_WORKFLOWS.map((path, i) => ({
   path, id: i + 1, head_sha: H2, head_branch: "main", head_repository: { full_name: REPO },
   event: "push", status: "completed", conclusion: "success",
 }));
-function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }], fresh = null, push = greenPush, main = { commit: { sha: H2 } }, diff } = {}) {
+function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }], fresh = null, push = greenPush, main = { commit: { sha: H2 } }, diff, nextRollup, rollupOid } = {}) {
   const calls = [];
   return {
     calls,
@@ -149,6 +149,11 @@ function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks
       if (q === ARM) { calls.push(["ARM", v]); if (armError) throw new Error(armError); return {}; }
       if (q === ENQUEUE) { calls.push(["ENQUEUE", v]); return {}; }
       if (q === DISARM) { calls.push(["DISARM", v]); return {}; }
+      if (q.includes("object(oid:")) {
+        calls.push(["ROLLUP", v.head, v.after]);
+        if (nextRollup instanceof Error) throw nextRollup;
+        return { repository: { object: { oid: rollupOid ?? v.head, statusCheckRollup: { contexts: nextRollup } } } };
+      }
       if (v.number !== undefined) { calls.push(["ONE", v.number]); const p = (fresh ?? prs).find((x) => x.number === v.number); return { repository: { pullRequest: p ?? null } }; }
       calls.push(["LIST", v.after]);
       return { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: prs } } };
@@ -240,6 +245,62 @@ test("#2342 unreadable freeze state permits only queue-unblock", async () => {
   const prs = [pr(), pr({ number: 8, labels: ["queue-unblock"] }), pr({ number: 9, labels: ["pipeline"] })];
   const result = await run(env("on", { RELEASE_FREEZE: undefined }), { gh: fakeGh(prs), out: quiet });
   assert.deepEqual(result.acted.map(a => a.number), [8]);
+});
+
+const filler = (count) => Array.from({ length: count }, (_, i) => ({ ...gate(), context: `other-${i}` }));
+const firstRollup = { hasNextPage: true, endCursor: "second" };
+const lastRollup = (nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
+
+test("#2344 reads all 176 contexts at the PR head, including on the fresh arm read", async () => {
+  const p = pr({ contexts: filler(100), pageInfo: firstRollup });
+  const gh = fakeGh([p], { nextRollup: lastRollup([...filler(75), gate()]) });
+  const result = await run(env("on"), { gh, out: quiet });
+  assert.deepEqual(result.acted.map(a => a.action), ["arm"]);
+  assert.deepEqual(gh.calls.filter(c => c[0] === "ROLLUP"), [["ROLLUP", H, "second"], ["ROLLUP", H, "second"]]);
+  const lines = [];
+  const missing = await run(env("canary:7"), {
+    gh: fakeGh([p], { nextRollup: lastRollup(filler(76)) }), out: line => lines.push(line),
+  });
+  assert.deepEqual(missing, { acted: [], failed: 0 });
+  assert.ok(lines.some(line => line.includes("modelplan-gates has not reported at the head")));
+});
+
+test("#2344 a newer failing rerun on page two wins for the required integration", async () => {
+  const check = (conclusion, startedAt, databaseId = 42) => ({
+    __typename: "CheckRun", name: "modelplan-gates", status: "COMPLETED", conclusion, startedAt,
+    checkSuite: { app: { databaseId } },
+  });
+  const older = check("SUCCESS", "2026-12-04T10:00:00Z");
+  const failed = check("FAILURE", "2026-12-04T11:00:00Z");
+  const otherApp = check("SUCCESS", "2026-12-04T12:00:00Z", 43);
+  const gh = fakeGh([pr({ contexts: [...filler(99), older], pageInfo: firstRollup })], {
+    rules: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates", integration_id: 42 }] } }],
+    nextRollup: lastRollup([failed, otherApp]),
+  });
+  const lines = [];
+  assert.deepEqual(await run(env("canary:7"), { gh, out: line => lines.push(line) }), { acted: [], failed: 0 });
+  assert.ok(lines.some(line => line.includes("modelplan-gates is failure")));
+});
+
+test("#2344 an unreadable continuation fails closed even with a passing first page", async () => {
+  const partial = pr({ contexts: [...filler(99), gate()], pageInfo: firstRollup });
+  for (const [prs, fresh] of [[[partial], null], [[pr()], [partial]]]) {
+    const gh = fakeGh(prs, { fresh, nextRollup: new Error("read failed") });
+    const lines = [];
+    assert.deepEqual(await run(env("on"), { gh, out: line => lines.push(line) }), { acted: [], failed: 1 });
+    assert.ok(lines.some(line => line.includes("incomplete status rollup evidence")));
+    assert.ok(!gh.calls.some(c => ["ARM", "ENQUEUE", "DISARM"].includes(c[0])));
+  }
+});
+
+test("#2344 a repeated cursor or a different commit on page two fails closed", async () => {
+  const p = pr({ contexts: [...filler(99), gate()], pageInfo: firstRollup });
+  for (const response of [{ nextRollup: { ...lastRollup([gate()]), pageInfo: firstRollup } },
+    { nextRollup: lastRollup([gate()]), rollupOid: H2 }]) {
+    const gh = fakeGh([p], response);
+    assert.deepEqual(await run(env("on"), { gh, out: quiet }), { acted: [], failed: 1 });
+    assert.equal(gh.calls.filter(c => c[0] === "ROLLUP").length, 1);
+  }
 });
 
 test("switch off reads nothing and arms nothing", async () => {
