@@ -174,11 +174,17 @@ test("the async submit still requires the right gate publisher and respects rele
 });
 
 test("freeze withdraws legacy arms and skips readiness and new submissions", async () => {
-  const pending = pr({ autoMergeRequest: { enabledAt: timestamp } });
   const candidate = pr({ id: "PR_8", number: 8 });
-  const { writes, result } = await land(pending, { candidates: [pending, candidate], env: { RELEASE_FREEZE: "only:8" } });
-  assert.deepEqual(writes, [["disarm", { id: "PR_7" }]]);
-  assert.equal(result.failed, 0);
+  for (const membership of [
+    { stack: null, stackEntry: null },
+    { stack: { id: "S_1" }, stackEntry: { id: "SE_1" } },
+    { stack: undefined, stackEntry: undefined },
+  ]) {
+    const pending = pr({ ...membership, autoMergeRequest: { enabledAt: timestamp } });
+    const { writes, result } = await land(pending, { candidates: [pending, candidate], env: { RELEASE_FREEZE: "on" } });
+    assert.deepEqual(writes, [["disarm", { id: "PR_7" }]]);
+    assert.equal(result.failed, 0);
+  }
 });
 
 test("the workflow entry point reports a late failure after processing the second submission and exits 1", () => {

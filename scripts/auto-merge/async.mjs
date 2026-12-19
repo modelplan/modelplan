@@ -99,9 +99,9 @@ async function reconcileRequests(gh, requests, acted, failures, out) {
 function asyncDecision(pr, ctx) {
   const none = why => ({ action: "none", why });
   if (pr.state !== "OPEN") return none("PR is closed");
+  if (ctx.releaseFreeze) return decide(pr, ctx);
   if (pr.stack || pr.stackEntry) return none("stacked PR waits for #2304");
   if (pr.stack !== null || pr.stackEntry !== null) return none("GitHub stack membership unavailable");
-  if (ctx.releaseFreeze) return decide(pr, ctx);
   const { repo } = ctx;
   const owner = pr.author;
   const enqueuer = pr.mergeQueueEntry?.enqueuer;
