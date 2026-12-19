@@ -22,7 +22,7 @@ function readings() {
       account.valueState = 'current';
       const seed = account.windows[0];
       account.windows = [
-        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5时' } },
+        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5 小时' } },
         { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' } },
       ];
       for (const window of account.windows) {
@@ -489,7 +489,7 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   expect(readBox.x).toBe(labelBox.x);
   await expect(cells.nth(0)).toContainText('≈$410 估算');
   await expect(cells.nth(2)).toContainText('0 token');
-  await expect(cells.nth(2)).toContainText('范围内没用');
+  await expect(cells.nth(2)).toContainText('本机未用');
   await expect(cells.nth(3)).toContainText('这家不给用量');
   await expect(cells.locator('.te-bar')).toHaveCount(0);
   await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
@@ -515,8 +515,8 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
   const cells = page.locator('[data-role=quota-home-usage]');
   await expect(cells.nth(2)).toContainText('0 token');
   const emptyLabel = cells.nth(2).locator('small');
-  await expect(emptyLabel).toHaveText('None in range');
-  await expect(emptyLabel).toHaveAttribute('title', 'No use in this range');
+  await expect(emptyLabel).toHaveText('None on this Mac');
+  await expect(emptyLabel).toHaveAttribute('title', 'No use on this Mac in this range');
   // A subscription Go does not report stays unavailable, and the page never turns it into a zero.
   await expect(cells.nth(3)).toContainText('Not reported');
   await expect(cells.nth(3)).not.toContainText('0 token');
@@ -1268,7 +1268,8 @@ test('D710 N1: a single subscription reads down its windows with their cadence a
   const windows = page.getByRole('table', { name: 'Quota · Codex' }).getByRole('row')
     .filter({ has: page.locator('[data-role=quota-value]') });
   await expect(windows).toHaveCount(3);
-  await expect(windows.nth(0)).toContainText(/5 hours.*Every 5 hours.*10%.*In 1h.*Above even pace/s);
+  await expect(windows.nth(0)).toContainText(/5 hours.*10%.*In 1h.*Above even pace/s);
+  await expect(windows.nth(0)).not.toContainText('Every 5 hours');
   await expect(windows.nth(1)).toContainText(/Week.*Every 7 days.*79%.*Below even pace/s);
   await expect(windows.nth(2)).toContainText(/Extra model.*Used.*Wait for the reset/s);
   const tops = await windows.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
@@ -2073,7 +2074,7 @@ test.describe('P2-58 Deck forecasts', () => {
 
     expect(await receive('display', { data })).toBe(true);
     expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-    await expect(conclusion).toHaveText('Codex 5时额约 12:30 用完（按当前速度）');
+    await expect(conclusion).toHaveText('Codex 5 小时额约 12:30 用完（按当前速度）');
 
     if (!captureDir) return;
     for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
@@ -2113,8 +2114,8 @@ test.describe('P2-58 Deck forecasts', () => {
           appearance: { ...appearance, theme, locale, reduceMotion: true }, shell: { ...shell, range: '7d' },
         });
         expect(await receive('display', { data })).toBe(true);
-        const emptyText = language === 'zh' ? '范围内没用' : 'None in range';
-        const title = language === 'zh' ? emptyText : 'No use in this range';
+        const emptyText = language === 'zh' ? '本机未用' : 'None on this Mac';
+        const title = language === 'zh' ? '本机在此范围内未用' : 'No use on this Mac in this range';
         const allUsage = page.locator('[data-role=quota-home-usage]').first();
         await expect(allUsage.locator('b')).toHaveText(language === 'zh' ? /0/ : '0 tokens');
         const emptyLabel = allUsage.locator('small');
@@ -2179,7 +2180,7 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(value.getByText('时间未知', { exact: true })).toBeVisible();
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-zh@2x.png`);
     await page.getByRole('button', { name: /Codex/ }).click();
-    const single = page.getByRole('row').filter({ hasText: '5时' }).first();
+    const single = page.getByRole('row').filter({ hasText: '5 小时' }).first();
     await expect(single.getByText('时间未知', { exact: true })).toBeVisible();
     await expect(single).not.toContainText(/0分后|恢复|用完/);
   });

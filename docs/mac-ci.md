@@ -123,8 +123,11 @@ coordinator holds; GitHub Actions never sees it.
 
 The guard lives in `trusted-mac.yml`, so the change needs new caller pins. Before the pin PR merges, the
 owner adds the new ref (`modelplan/modelplan/.github/workflows/trusted-mac.yml@<commit>`) under the
-organization's Settings, Actions, Runner groups, `modelplan-mac`, allowed workflows. Keep the old refs
-until the PR has merged, and merge it with a merge commit so the pinned commit stays reachable.
+organization's Settings, Actions, Runner groups, `modelplan-mac`, allowed workflows. Then apply the
+`mac-pin-allowed` label and post a PR comment whose first line is `MAC-PIN-ALLOWED: <full workflow SHA>`
+for each new ref. The gate reads the current comments, so changing a pin requires approval for the
+replacement SHA and deleting an approval withdraws it. Keep the old refs until the PR has merged,
+and merge it with a merge commit so the pinned commit stays reachable.
 
 The native suite runs as two parallel legs. `task: native` keeps the GUI
 label and runs everything that may need a window server. `task: native-headless`
@@ -253,6 +256,11 @@ commit, written with the modelplan-gates App token (environment merge-gates), an
 publisher-only: creation, update, deletion and non_fast_forward rules, bypass for that App alone (read back each time).
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
+
+For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
+[release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
+the release workflow with `expected_sha`; once the dispatch head matches, ordinary landing resumes while evidence is
+collected. A newer `green` alone does not establish proof for the candidate.
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
 on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when

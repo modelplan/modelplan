@@ -11,19 +11,22 @@ import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { SWITCH, decide, parseSwitch, requiredChecks } from "./decide.mjs";
 
-const FIELDS = `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable reviewDecision
+export const ROLLUP_NODES = `nodes { __typename
+    ... on StatusContext { context state }
+    ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } }`;
+export const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
+const fields = (pageRollup = false) => `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable reviewDecision
   headRepository { nameWithOwner }
   author { login ... on User { databaseId } }
   labels(first: 50) { nodes { name } }
   autoMergeRequest { enabledAt enabledBy { login } }
-  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { nodes { __typename
-    ... on StatusContext { context state }
-    ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } } } } } } }
+  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${pageRollup ? ROLLUP_PAGE_INFO + " " : ""}${ROLLUP_NODES} } } } } }
   timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } } }`;
-export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
-  pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${FIELDS} } } } }`;
+export const listQuery = (pageRollup = false) => `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields(pageRollup)} } } } }`;
+export const LIST = listQuery();
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
-  pullRequest(number: $number) { ${FIELDS} } } }`;
+  pullRequest(number: $number) { ${fields()} } } }`;
 export const ARM = `mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $head }) {
   pullRequest { number autoMergeRequest { enabledAt } isInMergeQueue } } }`;
 // A PR that is already mergeable cannot take an auto-merge request on some API paths; it is queued directly, under

@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RateLimitError, parseWakeNote, wakeNote } from "../merge-gates/budget.mjs";
-import { WAKE_DEFAULT_MS, WAKE_MAX_MS, WAKE_SLACK_MS, admitSource, main, wakeDelay } from "../merge-gates-wake.mjs";
+import { WAKE_SLACK_MS, admitSource, main } from "../merge-gates-wake.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
 const SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -23,13 +23,6 @@ test("wake note round trip; malformed notes are ignored", () => {
   assert.equal(parseWakeNote("no note"), null);
 });
 
-test("wakeDelay: until the reset plus slack, a default when unknown, never past the hourly window", () => {
-  assert.equal(wakeDelay(1_000_000 + 600_000, 1_000_000), 600_000 + WAKE_SLACK_MS);
-  assert.equal(wakeDelay(1_000_000 - 5, 1_000_000), WAKE_SLACK_MS);
-  assert.equal(wakeDelay(null, 1), WAKE_DEFAULT_MS);
-  assert.equal(wakeDelay(1_000_000 + 10 * 3_600_000, 1_000_000), WAKE_MAX_MS);
-});
-
 const WR = { id: 9, path: ".github/workflows/merge-gates.yml", head_branch: "main", conclusion: "failure", run_attempt: 2, head_repository: { full_name: "modelplan/modelplan" } };
 const fakeGh = (annotations, limits = 0) => { const posts = []; const urls = []; let left = limits; return { posts, urls, async get(p) {
   urls.push(p);
@@ -37,35 +30,57 @@ const fakeGh = (annotations, limits = 0) => { const posts = []; const urls = [];
   if (p.includes("/jobs")) return { jobs: [{ id: 4, name: "gates", conclusion: "success" }, { id: 6, name: "other", conclusion: "failure" }, { id: 5, name: "gates", conclusion: "failure" }] };
   return p.includes("/check-runs/5/") ? annotations : [{ message: "[wake-after=unknown wake=pr:99 hop=0]" }]; }, async post(p, body) { posts.push([p, body]); return null; } }; };
 const env = { GITHUB_REPOSITORY: "modelplan/modelplan", RUN_ID: "9", GH_TOKEN: "x" };
-const noteMsg = (targets, hop = 0) => "limit [" + wakeNote("2026-12-05T01:54:22.000Z", targets, hop) + "]";
+const noteMsg = (targets, hop = 0) => "merge-gates: GitHub API rate limit exceeded. [" + wakeNote("2026-12-05T01:54:22.000Z", targets, hop) + "]";
 
-test("main: waits for the reset, then dispatches each target once, one hop deeper", async () => {
-  const gh = fakeGh([{ message: "unrelated" }, { message: noteMsg([{ group_sha: SHA }, { pr: "1446" }, { sha: SHA }, { queue_head: SHA }]) }]);
-  const slept = [];
-  const done = await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T01:37:07Z"), sleep: async (ms) => { slept.push(ms); assert.equal(gh.posts.length, 0, "no dispatch before the wait ends"); } });
-  assert.deepEqual(slept, [Date.parse("2026-12-05T01:54:22Z") + WAKE_SLACK_MS - Date.parse("2026-12-05T01:37:07Z")]);
-  assert.deepEqual(gh.posts.map((p) => p[1]), [
-    { ref: "main", inputs: { group_sha: SHA, wake: "1" } }, { ref: "main", inputs: { pr: "1446", wake: "1" } }, { ref: "main", inputs: { sha: SHA, wake: "1" } },
-    { ref: "main", inputs: { queue_head: SHA, wake: "1" } },
+test("a burst of 20 failed runs shares one pending slot and defers without sleeping", async () => {
+  const workflow = readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8");
+  // Actions retains at most one pending run per group, replacing it on arrival.
+  assert.match(workflow, /^concurrency:\n  group: merge-gates-wake\n  cancel-in-progress: false$/m);
+  assert.doesNotMatch(workflow, /\bsleep\b/);
+  assert.match(workflow, /timeout-minutes: 5$/m);
+  const script = readFileSync(new URL("../merge-gates-wake.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(script, /\b(?:sleep|setTimeout)\b/);
+
+  const dir = mkdtempSync(join(tmpdir(), "wake-summary-"));
+  try {
+    const summary = join(dir, "summary");
+    for (let id = 1; id <= 20; id++) {
+      const gh = fakeGh([{ message: noteMsg([{ group_sha: SHA }]) }]);
+      assert.deepEqual(await main({ ...env, RUN_ID: String(id), GITHUB_STEP_SUMMARY: summary }, {
+        gh, event: { ...WR, id }, now: () => Date.parse("2026-12-05T01:37:07Z"),
+      }), []);
+      assert.equal(gh.posts.length, 0);
+    }
+    assert.equal(readFileSync(summary, "utf8").match(/API budget reset: 2026-12-05T01:54:22.000Z/g)?.length, 20);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("main: after the reset, dispatches each annotation target one hop deeper", async () => {
+  const gh = fakeGh([{ message: "unrelated" }, { message: noteMsg([{ group_sha: SHA }, { pr: "1446" }, { sha: SHA }, { queue_head: SHA }], 1) }]);
+  const done = await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T01:54:22Z") + WAKE_SLACK_MS });
+  assert.deepEqual(gh.posts.map(([, body]) => body), [
+    { ref: "main", inputs: { group_sha: SHA, wake: "2" } }, { ref: "main", inputs: { pr: "1446", wake: "2" } }, { ref: "main", inputs: { sha: SHA, wake: "2" } },
+    { ref: "main", inputs: { queue_head: SHA, wake: "2" } },
   ]);
-  assert.ok(gh.urls[0].includes("/attempts/2/jobs"), "the failed attempt's own jobs");
+  assert.match(gh.urls[0], /\/attempts\/2\/jobs/);
   assert.equal(done.length, 4);
 });
 
-test("main: its own jobs read hits the rate limit first (macrevc-1509-1): waits for that reset, then still dispatches once", async () => {
+test("main: a rate-limited jobs read exits after the first request", async () => {
   const gh = fakeGh([{ message: noteMsg([{ group_sha: SHA }]) }], 1);
-  const slept = [];
-  await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T01:37:07Z"), sleep: async (ms) => { slept.push(ms); } });
-  assert.equal(slept.length, 2, "one wait for the read's reset, one for the gate's");
-  assert.deepEqual(gh.posts.map((p) => p[1].inputs), [{ group_sha: SHA, wake: "1" }]);
+  assert.deepEqual(await main(env, { gh, event: WR }), []);
+  assert.equal(gh.urls.length, 1);
+  assert.deepEqual(gh.posts, []);
 });
 
 test("main: a failure that is not a rate limit dispatches nothing; the hop limit stops a persistent limit", async () => {
   let gh = fakeGh([{ message: "Process completed with exit code 1." }]);
-  assert.deepEqual(await main(env, { gh, event: WR, sleep: async () => assert.fail("no wait") }), []);
+  assert.deepEqual(await main(env, { gh, event: WR }), []);
   assert.deepEqual(gh.posts, []);
   gh = fakeGh([{ message: noteMsg([{ pr: "3" }], 3) }]);
-  assert.deepEqual(await main(env, { gh, event: WR, sleep: async () => assert.fail("no wait") }), []);
+  assert.deepEqual(await main(env, { gh, event: WR }), []);
   assert.deepEqual(gh.posts, []);
 });
 
@@ -83,7 +98,7 @@ test("admitSource: only the canonical main gate's failed attempt (macrevc-1509-3
 test("main: a source that is not admitted, or whose event is another run, reads and dispatches nothing", async () => {
   for (const event of [{ ...WR, head_branch: "feature" }, { ...WR, id: 10 }, null]) {
     const gh = fakeGh([{ message: noteMsg([{ pr: "3" }]) }]);
-    assert.deepEqual(await main({ ...env, GITHUB_EVENT_PATH: "/nonexistent" }, { gh, event, sleep: async () => assert.fail("no wait") }), []);
+    assert.deepEqual(await main({ ...env, GITHUB_EVENT_PATH: "/nonexistent" }, { gh, event }), []);
     assert.deepEqual([gh.urls, gh.posts], [[], []]);
   }
 });
@@ -114,19 +129,13 @@ test("evaluate.mjs: a rate-limited merge group names its own SHA and reset", asy
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a cancelled group wake is recovered by SHA even when a newer PR batch is pending", async () => {
-  const event = { ...WR, run_number: 10, conclusion: "cancelled", display_title: `merge-gates group ${SHA} (wake 1)` };
-  const posts = [];
-  let next = { run_number: 11, display_title: "merge-gates batch", status: "pending" };
-  const gh = {
-    get: async (path) => path.includes("?branch=main") ? { workflow_runs: [next] } : { jobs: [] },
-    post: async (path, body) => posts.push([path, body]),
-  };
-  assert.deepEqual(await main(env, { gh, event }), [{ group_sha: SHA }]);
-  assert.deepEqual(posts, [["/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { group_sha: SHA, wake: "2" } }]]);
-  next = { ...next, display_title: `merge-gates group ${SHA}` };
-  assert.deepEqual(await main(env, { gh, event }), []);
-  assert.equal(posts.length, 1);
+test("cancelled and timed-out groups do not trigger wake API calls", async () => {
+  for (const conclusion of ["cancelled", "timed_out"]) {
+    const event = { ...WR, conclusion, display_title: `merge-gates group ${SHA} (wake 1)` };
+    const gh = fakeGh([{ message: noteMsg([{ group_sha: SHA }]) }]);
+    assert.deepEqual(await main(env, { gh, event }), []);
+    assert.deepEqual([gh.urls, gh.posts], [[], []]);
+  }
 });
 
 async function replay(name, event, handler, repoDir) {
@@ -143,7 +152,7 @@ async function replay(name, event, handler, repoDir) {
     });
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 }
-test("1946: a replaced manual repo-check completion still refreshes the group for its exact head", async () => {
+test("1946: a rate-limited manual repo-check completion still refreshes the group for its exact head", async () => {
   const dir = mkdtempSync(join(tmpdir(), "gate-group-"));
   const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   try {
@@ -163,18 +172,13 @@ test("1946: a replaced manual repo-check completion still refreshes the group fo
     const gates = readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8");
     assert.match(gates, /merge-gates batch queue head \{0\}.*github\.event\.workflow_run\.head_sha/);
     assert.match(gates, /workflow_run\.path == '\.github\/workflows\/repo-checks\.yml'/);
-    const event = { ...WR, run_number: 10, conclusion: "cancelled", display_title: `merge-gates batch queue head ${head}` };
-    const posts = [];
-    const gh = {
-      get: async (path) => path.includes("?branch=main") ?
-        { workflow_runs: [{ run_number: 11, display_title: "merge-gates batch", status: "pending" }] } : { jobs: [] },
-      post: async (_path, body) => posts.push(body),
-    };
-    assert.deepEqual(await main(env, { gh, event }), [{ queue_head: head }]);
-    assert.deepEqual(posts, [{ ref: "main", inputs: { queue_head: head, wake: "1" } }]);
+    const gh = fakeGh([{ message: noteMsg([{ queue_head: head }]) }]);
+    assert.deepEqual(await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T02:00:00Z") }), [{ queue_head: head }]);
+    const [[, dispatch]] = gh.posts;
+    assert.deepEqual(dispatch, { ref: "main", inputs: { queue_head: head, wake: "1" } });
 
     const requests = [];
-    const wake = await replay("workflow_dispatch", posts[0], (req, res) => {
+    const wake = await replay("workflow_dispatch", dispatch, (req, res) => {
       const path = new URL(req.url, "http://localhost").pathname.replace("/repos/modelplan/modelplan", "");
       requests.push(path);
       res.setHeader("content-type", "application/json");
@@ -193,13 +197,11 @@ test("1946: a replaced manual repo-check completion still refreshes the group fo
   }
 });
 
-test("1946: a non-rate-limit group failure retries the exact SHA within the hop limit", async () => {
+test("1946: a non-rate-limit group failure does not dispatch a retry", async () => {
   const event = { ...WR, display_title: `merge-gates group ${SHA} (wake 2)` };
   const gh = fakeGh([{ message: "Process completed with exit code 1." }]);
-  assert.deepEqual(await main(env, { gh, event, sleep: async () => assert.fail("no reset wait") }), [{ group_sha: SHA }]);
-  assert.deepEqual(gh.posts.map(([, body]) => body.inputs), [{ group_sha: SHA, wake: "3" }]);
-  assert.deepEqual(await main(env, { gh, event: { ...event, display_title: `merge-gates group ${SHA} (wake 3)` } }), []);
-  assert.equal(gh.posts.length, 1);
+  assert.deepEqual(await main(env, { gh, event }), []);
+  assert.deepEqual(gh.posts, []);
 });
 
 test("macrev2-1941-3: policy files stay bound to the first head during an ABA move", async (t) => {
@@ -249,14 +251,14 @@ test("evaluate.mjs: an empty PR list still wakes the full batch", async () => {
   assert.deepEqual(parseWakeNote(r.out)?.targets, [{ batch: true }], r.out);
 });
 
-test("workflow: main only, interrupted merge-gates runs only, hosted runner, minimal permissions, no PR code", () => {
+test("workflow: main only, failed merge-gates runs only, hosted runner, minimal permissions, no PR code", () => {
   const p = ".github/workflows/merge-gates-wake.yml";
   const text = readFileSync(new URL(p, root), "utf8");
   assert.ok(isWorkflowFile(p));
   assert.deepEqual(workflowProblems(text, p), []);
   assert.match(text, /head_branch == 'main'/);
   assert.match(text, /workflows: \[merge-gates\]/);
-  assert.match(text, /"failure","cancelled","timed_out"/);
+  assert.match(text, /github\.event\.workflow_run\.conclusion == 'failure'/);
   assert.match(text, /github\.ref == 'refs\/heads\/main'/);
   assert.match(text, /runs-on: ubuntu-24\.04/);
   assert.match(text, /ref: main/);

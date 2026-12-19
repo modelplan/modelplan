@@ -40,20 +40,22 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
   }
   const outcomes = new Set(failures.map((f) => f.outcome));
   const superseded = run.conclusion === "cancelled" && verdict.state === "void" && newer && !outcomes.has("acquisition miss") && jobs.every((j) => !j.runner_name && !j.runner_id && Array.isArray(j.steps) && !j.steps.length);
+  const passed = verdict.state === "pass" || verdict.state === "scoped-pass";
   const outcome = superseded ? "superseded" : outcomes.has("test failure") ? "test failure"
     : outcomes.has("runner admission failure") ? "runner admission failure"
-    : outcomes.has("incomplete evidence") || (verdict.state !== "pass" && !failures.length) ? "incomplete evidence"
+    : outcomes.has("incomplete evidence") || (!passed && !failures.length) ? "incomplete evidence"
     : outcomes.has("acquisition miss") ? "acquisition miss" : run.conclusion === "success" ? "success" : "incomplete evidence";
-  return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, failures };
+  return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, scope: verdict.scope ?? null, failures };
 }
 
 export function dailyRates(records) {
   const days = new Map();
   for (const record of records) {
-    if (!days.has(record.day)) days.set(record.day, { day: record.day, total: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) });
+    if (!days.has(record.day)) days.set(record.day, { day: record.day, total: 0, scopedSuccesses: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) });
     const day = days.get(record.day);
     day.total++;
     day.counts[record.outcome]++;
+    if (record.outcome === "success" && record.scope) day.scopedSuccesses++;
     if (record.failures.some((f) => f.outcome === "acquisition miss")) day.withAcquisitionMiss++;
   }
   return [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
@@ -84,8 +86,21 @@ if (import.meta.url === "file://" + process.argv[1]) {
   const gh = client({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY });
   const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const records = await readOutcomes(gh, day);
-  const report = dailyRates(records)[0] ?? { day, total: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) };
-  const summary = [`## Main train outcomes — ${day} UTC`, "", `Completed runs created that day, latest attempt as of this report: ${report.total}.`, "", `Runs with any confirmed acquisition miss (including mixed failures): ${report.withAcquisitionMiss}.`, "", "| Outcome | Runs | Rate |", "|---|---:|---:|", ...OUTCOMES.map((o) => `| ${o} | ${report.counts[o]} | ${report.total ? (100 * report.counts[o] / report.total).toFixed(1) + "%" : "—"} |`), "", ...records.map((r) => `- ${r.sha.slice(0, 12)} run ${r.run}, attempt ${r.attempt}: ${r.outcome}${r.failures.map((f) => `; ${f.key}: ${f.stage ?? "unknown stage"} (${f.tests.join(", ") || "unknown test"})`).join("")}`)].join("\n");
+  const report = dailyRates(records)[0] ?? { day, total: 0, scopedSuccesses: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) };
+  const summary = [
+    `## Main train outcomes — ${day} UTC`, "",
+    `Completed runs created that day, latest attempt as of this report: ${report.total}.`, "",
+    `The success total includes ${report.scopedSuccesses} scoped runs.`, "",
+    `Runs with any confirmed acquisition miss (including mixed failures): ${report.withAcquisitionMiss}.`, "",
+    "| Outcome | Runs | Rate |", "|---|---:|---:|",
+    ...OUTCOMES.map((o) => `| ${o} | ${report.counts[o]} | ${report.total ? (100 * report.counts[o] / report.total).toFixed(1) + "%" : "—"} |`),
+    "",
+    ...records.map((r) => {
+      const scope = r.scope ? ` (${r.scope} scope)` : "";
+      const failures = r.failures.map((f) => `; ${f.key}: ${f.stage ?? "unknown stage"} (${f.tests.join(", ") || "unknown test"})`).join("");
+      return `- ${r.sha.slice(0, 12)} run ${r.run}, attempt ${r.attempt}: ${r.outcome}${scope}${failures}`;
+    }),
+  ].join("\n");
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
 }
