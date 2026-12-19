@@ -39,11 +39,13 @@ import ModelPlanSettings
         }
     }
     /// The widget's rule is this one: its `isDark` answers day, night and system the same way for both macOS looks.
-    func testTheWidgetAndGlanceShareOneRule() {
+    func testTheDeckWidgetAndGlanceShareOneRule() {
         for appearance in SettingsTheme.allCases {
             for systemDark in [false, true] {
                 let finish = TEAppearanceRule.glanceFinish(preferences(appearance), systemIsDark: systemDark)
                 XCTAssertEqual(finish == .black, TEAppearanceRule.isDark(appearance, systemIsDark: systemDark), "\(appearance) \(systemDark)")
+                let deckTheme = TEAppearanceRule.deckSkin(appearance).teTheme(systemIsDark: systemDark)
+                XCTAssertEqual(deckTheme, finish == .black ? .night : .day, "Deck: \(appearance) \(systemDark)")
             }
         }
         XCTAssertTrue(TEAppearanceRule.systemIsDark(NSAppearance(named: .darkAqua)!))

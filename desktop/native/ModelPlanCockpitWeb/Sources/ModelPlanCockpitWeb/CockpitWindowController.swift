@@ -745,11 +745,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   private func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
-    switch value.skin {
-    case .teSilver: return .day
-    case .teBlack: return .night
-    default: return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .day
-    }
+    return value.skin.teTheme(systemIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
   }
   var pageURL: URL {
     let skin = usesTE ? "&skin=te" + (deck == nil ? "" : "&hardware=native") : ""
