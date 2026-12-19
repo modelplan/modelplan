@@ -68,7 +68,7 @@ private actor ReserveJourneyClient: EngineClient {
         account["lastFailure"] = NSNull(); account["plan"] = ["id": "unknown", "name": NSNull()]
         var window = (account["windows"] as! [[String: Any]])[0]
         window["id"] = "session:18000:main:main"; window["role"] = "session"; window["durationSeconds"] = 18000
-        window["label"] = ["en": "Session", "zh": "会话"]; window["limitKey"] = "main"; window["poolKey"] = "main"
+        window["label"] = ["en": "5 hours", "zh": "5 小时"]; window["limitKey"] = "main"; window["poolKey"] = "main"
         // This legacy replay controls its clock with the reset and validity fields below.
         for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt"] { window.removeValue(forKey: key) }
         window["current"] = !isRetained; window["observedAt"] = observed; window["validUntil"] = deadline
@@ -541,7 +541,7 @@ private actor ReserveJourneyClient: EngineClient {
         account["lastFailure"] = NSNull(); account["plan"] = ["id": "unknown", "name": NSNull()]
         account["credits"] = ["balance": 12.5, "unit": "credits"]
         window["id"] = "session:18000:main:main"; window["role"] = "session"; window["durationSeconds"] = 18000
-        window["label"] = ["en": "Session", "zh": "会话"]; window["limitKey"] = "main"; window["poolKey"] = "main"
+        window["label"] = ["en": "5 hours", "zh": "5 小时"]; window["limitKey"] = "main"; window["poolKey"] = "main"
         window.removeValue(forKey: "modelScope"); window["observedAt"] = "2001-01-01T00:00:00Z"
         window["resetsAt"] = "2001-02-01T00:00:00Z"; window["validUntil"] = "2001-01-02T00:00:00Z"; window["current"] = false
         account["windows"] = [window]; row["accounts"] = [account]; projection["rows"] = [row]

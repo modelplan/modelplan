@@ -11,7 +11,11 @@ runs:
       with:
         node-version: "24"
     - shell: bash
-      run: node --test claude-code/tests/*.test.mjs
+      run: |
+        set -o pipefail
+        node --test claude-code/tests/*.test.mjs 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" claude-code-macos
     - name: Native and cockpit strings follow the label rules
       shell: bash
-      run: node --test scripts/tests/lbl-coverage.test.mjs
+      run: |
+        set -o pipefail
+        node --test scripts/tests/lbl-coverage.test.mjs 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" claude-code-macos

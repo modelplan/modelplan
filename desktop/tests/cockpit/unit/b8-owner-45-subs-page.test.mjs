@@ -4,8 +4,8 @@ process.env.TZ = 'America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {plans, usageBlock, timeDots, heroState} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 globalThis.document ??= {documentElement: {}};
 const now = Date.parse('2026-12-01T20:00:00Z'), MIN = 6e4;

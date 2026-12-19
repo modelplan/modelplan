@@ -1,0 +1,1 @@
+Revoking consent for a tool in TE Subscriptions now withdraws all its saved reading permissions, including those for uninstalled tools and retired paths. Reading-path details remain available for individual revocation and Forget.
