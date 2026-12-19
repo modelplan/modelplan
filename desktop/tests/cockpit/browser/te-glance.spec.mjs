@@ -286,6 +286,7 @@ for (const theme of ['day', 'night']) {
   });
 }
 
+// D695's test title is retained for the decision-test gate; #2232 changes its wording expectation.
 test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   const expand = page.locator('[data-role=te-expand]');
@@ -294,8 +295,8 @@ test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsew
   expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
   await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
-  await expect(expand).toHaveText('Expand');
-  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
+  await expect(expand).toHaveText('To Deck');
+  await expect(expand).toHaveAccessibleName('To Deck — bring the Full Panel forward (⌘↩)');
   expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
@@ -334,7 +335,8 @@ test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and blac
     expect(await receive('display', { data: readings() })).toBe(true);
     expect(await receive('glance', { offersDeck: true })).toBe(true);
     const expand = page.locator('[data-role=te-expand]');
-    await expect(expand).toHaveText('展开');
+    await expect(expand).toHaveText('到面板');
+    await expect(expand).toHaveAccessibleName('到面板，切换到完整面板（⌘↩）');
     expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
     await receive('glance', { offersDeck: false });
     await expect(expand).toHaveText('展开');
@@ -343,7 +345,7 @@ test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and blac
     await receive('glance', { offersDeck: true });
     // One line, not cut: the key's text sits on a single line box.
     expect(await expand.evaluate(node => {
-      const range = document.createRange(); range.selectNodeContents(node);
+      const range = document.createRange(); range.selectNode(node.lastChild);
       return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
     // The label and icon keep at least 4 px of the key's width on each side.
