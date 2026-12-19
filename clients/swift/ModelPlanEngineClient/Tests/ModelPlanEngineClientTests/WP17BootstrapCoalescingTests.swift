@@ -166,23 +166,15 @@ extension RealBinaryTests {
             } catch EngineClientError.deadlineExceeded(.cancelled) {}
         }
 
-        try await step("busy retry") {
-            let retry = Task { try await deadlines.subscribe(client) }
-            defer { retry.cancel() }
-            try await eventually { await deadlines.completedCalls == 2 }
-            do {
-                _ = try await retry.value
-                XCTFail("the first retry must receive busy")
-            } catch EngineClientError.rpc(let code, let errorContext) {
-                XCTAssertEqual(code, WireErrorCode.busy)
-                XCTAssertEqual(errorContext.sessionId, context.sessionID)
-            }
-        }
-
+        // Recovery owns both the timeout retry and the subsequent busy retry.
+        // No caller needs to issue a new subscription after the initial timeout.
         try await step("background retry") {
             let success = home.appendingPathComponent("rows-success-request")
             try await eventually({ FileManager.default.fileExists(atPath: success.path) }, timeout: 4)
             XCTAssertEqual(try String(contentsOf: success, encoding: .utf8), context.sessionID)
+            let trace = try String(contentsOf: home.appendingPathComponent("rows-startup-trace"), encoding: .utf8)
+            XCTAssertTrue(trace.contains("bootstrap cancel received\nfirst retry received\nbusy reply sent\nrows request 3 waiting for release\n"),
+                          "the timeout and busy reply must precede the successful retry")
             let rowsBeforeRelease = await probe.rowCount()
             XCTAssertEqual(rowsBeforeRelease, 0)
         }

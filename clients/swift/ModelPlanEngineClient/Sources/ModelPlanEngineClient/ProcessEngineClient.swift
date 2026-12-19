@@ -67,6 +67,7 @@ public actor ProcessEngineClient: EngineClient {
     var sequence: UInt64?
     var deliveredSequence: UInt64?
     var deliveredRowRevision: UInt64?
+    var deliveredConsentRevision: UInt64?
     var capabilities: Set<String> = []
     var serverVersion: String?
     var handshaken = false
@@ -245,7 +246,7 @@ public actor ProcessEngineClient: EngineClient {
             try validateConfiguration()
             sessionID = "s-" + UUID().uuidString.lowercased()
             let token = UUID()
-            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; gateClosed = true
+            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; deliveredConsentRevision = nil; gateClosed = true
             retiredEpochs.removeAll(); capabilities.removeAll(); serverVersion = nil; facts = nil
             seenCredentialOperations.removeAll()
             emit(.connection(.starting))
@@ -487,6 +488,16 @@ public actor ProcessEngineClient: EngineClient {
     func finishRequest(_ key: String, error: EngineClientError? = nil) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timeout?.cancel()
+        if let error, entry.method == "rows/subscribe" || entry.method == "consent/get",
+           entry.purpose == .bootstrap || entry.purpose == .request {
+            switch error {
+            case .rpc(let code, _) where code == WireErrorCode.busy || code == WireErrorCode.consentChanged:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            case .deadlineExceeded, .staleValue, .localBusy, .interrupted:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            default: break
+            }
+        }
         if let grant = entry.grant { retireIntent(requestID: grant.requestId, unlessCommitted: error == nil) }
         guard let continuation = entry.continuation else { return }
         if let error {
