@@ -234,6 +234,26 @@ test('cancelled train before the covering job starts is not coverage', async () 
   }
 });
 
+test('a skipped U14 push needs its own started step in the shared macOS train job', async () => {
+  const skip = { ...mainPush, path: '.github/workflows/u14-macos.yml', id: 99, conclusion: 'skipped' };
+  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'cancelled' };
+  const covering = { name: 'u14-macos-skeleton', started_at: '2026-12-19T07:01:00Z', status: 'completed', conclusion: 'success' };
+  const unrelated = { ...covering, name: 'u10-candidate' };
+  const shared = { name: 'hosted-mac-evidence', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'cancelled' };
+  for (const [job, expected, scenario] of [
+    [{ ...shared, steps: [unrelated, covering] }, 'arm', 'covering step ran'],
+    [{ ...shared, name: 'hosted-u14-macos / macos-skeleton' }, 'arm', 'legacy reusable job ran'],
+    [{ ...shared, steps: [unrelated] }, 'none', 'only an unrelated step ran'],
+    [{ ...shared, steps: [{ ...covering, conclusion: 'skipped' }] }, 'none', 'covering step skipped'],
+    [{ ...shared, steps: [{ ...covering, started_at: null, conclusion: 'cancelled' }] }, 'none', 'covering step never started'],
+    [{ ...shared, runner_name: '', steps: [covering] }, 'none', 'shared job never got a runner'],
+  ]) {
+    const { rows: [row] } = await sweep({ runs: [...greenRuns, skip, train], trainJobs: [job] });
+    assert.equal(row.decision, expected, scenario);
+    if (expected === 'none') assert.equal(row.reason, 'main red or unknown main state', scenario);
+  }
+});
+
 test('only an observed complete push diff can excuse a path-filtered missing run', async () => {
   const path = '.github/workflows/u11a-aggregate.yml';
   const runs = greenRuns.filter(run => run.path !== path);

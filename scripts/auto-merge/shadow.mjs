@@ -7,6 +7,7 @@ import { client } from '../merge-gates/github.mjs';
 import { ciState, QUEUE_WORKFLOWS, queuePrOf, SUCCESS, TRUSTED } from '../merge-gates/rules.mjs';
 import { HOSTED_MAC_LEGS, legSkip } from '../merge-gates/hosted.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
+import { SHARED_MAC_LEGS, stem } from '../train/shared-mac.mjs';
 import { parseWorkflowYaml } from '../workflow-policy.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -154,14 +155,24 @@ function readWorkflowAt(sha, path) {
   return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
+function coveringLegStarted(leg, trainJobs) {
+  // The jobs API can report started_at even for jobs cancelled while waiting for a runner.
+  const started = job => job.runner_name && Number.isFinite(Date.parse(job.started_at)) && job.conclusion !== 'skipped';
+  const workflow = stem(leg.workflow);
+  const shared = SHARED_MAC_LEGS[`${workflow}:${leg.key}`];
+  const sharedJob = shared && trainJobs.find(job => job.name === shared.job);
+  if (sharedJob) {
+    return started(sharedJob) && sharedJob.steps?.some(step => step.name === shared.step &&
+      (step.status === 'in_progress' || step.status === 'completed') && step.conclusion !== 'skipped' &&
+      Date.parse(step.started_at) >= Date.parse(sharedJob.started_at));
+  }
+  const caller = `hosted-${workflow} / `;
+  return trainJobs.some(job => job.name?.startsWith(caller) && leg.name.test(job.name.slice(caller.length)) && started(job));
+}
+
 function trainCoversPush(path, sha, readWorkflow, trainJobs) {
   const legs = HOSTED_MAC_LEGS.filter(leg => leg.workflow === path && !leg.keepsPush);
-  if (!legs.length) return false;
-  const caller = `hosted-${path.split('/').at(-1).replace(/\.yml$/, '')} / `;
-  // The jobs API can report started_at even for jobs cancelled while waiting for a runner.
-  if (!legs.every(leg => trainJobs.some(job => job.name?.startsWith(caller) &&
-    leg.name.test(job.name.slice(caller.length)) && job.runner_name &&
-    Number.isFinite(Date.parse(job.started_at)) && job.conclusion !== 'skipped'))) return false;
+  if (!legs.length || !legs.every(leg => coveringLegStarted(leg, trainJobs))) return false;
   try {
     const jobs = parseWorkflowYaml(readWorkflow(sha, path)).doc?.jobs ?? {};
     return legs.every(leg => Object.hasOwn(jobs, leg.key)) && Object.entries(jobs).every(([key, job]) => {
