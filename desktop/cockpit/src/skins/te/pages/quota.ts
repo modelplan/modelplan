@@ -3,7 +3,7 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEarlyRunOut, teEdgeWords, teGapSpan, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
+import { teEarlyRunOut, teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -213,8 +213,25 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const affected = (selected ? [selected] : c.rows).flatMap(row => row.windows.filter(window => planWide(window) && window.runOut)
     .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
   const urgent = affected[0];
+  const overage = (selected ? [selected] : c.rows).flatMap(row => {
+    if (row.stale || row.failed || row.consent) return [];
+    const windows = row.windows.filter(window => planWide(window) && !window.stale);
+    if (windows.some(window => !window.full && window.remaining === 0)) return [];
+    return windows.filter(window => window.full && window.remaining === 0 && window.reset > now)
+      .map(window => ({ row, window }));
+  }).sort((a, b) => a.window.reset - b.window.reset)[0];
   const tape = c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '';
-  const forecast = urgent && !c.note && !c.tapeOffset ? forecastConclusion(c, urgent.row, urgent.window, now, !!selected) : '';
+  let forecast = '';
+  let returnWithinQuota = '';
+  if (!c.note && !c.tapeOffset) {
+    // Match Glance: a known reset wins over an estimated run-out within fifteen minutes.
+    if (overage && (!urgent || overage.window.reset - urgent.window.runOut! <= 15 * 60_000)) {
+      const locale = c.appearance.locale;
+      const time = tapeEventTime(locale, overage.window.reset, now, false).text;
+      const name = selected ? '' : c.local(overage.row.row.name) + ' ';
+      returnWithinQuota = name + teGlanceConclusion[locale].overage(time);
+    } else if (urgent) forecast = forecastConclusion(c, urgent.row, urgent.window, now, !!selected);
+  }
   const available = availableRows(c, now);
   const name = (row: QuotaRow) => c.local(row.row.name);
   // Go owns the notice and its priority. A clock tick can select a later entry from the same snapshot.
@@ -236,7 +253,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const noticeDetail = shownNotice?.detail ? c.local(shownNotice.detail) : '';
   const detail = forecast ? (shownNotice ? [c.local(shownNotice.heading), noticeDetail].filter(Boolean).join(' · ') : '') :
     c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
-      noticeDetail || (selected ? observe(c, selected, now) : ''));
+      noticeDetail || returnWithinQuota || (selected ? observe(c, selected, now) : ''));
   const detailLine = forecast && !detail ? '' : `<p class="te-tape-note">${html(detail)}</p>`;
   const names = !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);

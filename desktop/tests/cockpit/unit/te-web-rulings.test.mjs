@@ -344,3 +344,30 @@ test('five-hour labels carry their own cadence; named limits still show the peri
     assert.equal(teWindowPeriod(locale, 18_000, 'Opus'), period);
   }
 });
+
+test('#2233: the quota conclusion orders a factual return within quota and a forecast run-out', () => {
+  const metered = row('cursor', 'Cursor', [win(five, { remaining: 0, full: true, reset: now + HOUR })], { account: { kind: 'subscription', plan: {} } });
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [forecast, metered];
+  const all = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(all, /<h2[^>]*>Available: [^<]*<\/h2>/);
+  assert.match(all, /<p class="te-tape-note">Cursor back within quota 13:00 \(pay-as-you-go now\)<\/p>/);
+  forecast.windows[0].runOut = now + HOUR / 2;
+  assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Claude 5-hour runs out ~12:30/);
+  const selected = conclusions(stub('zh-CN', rows, { scope: 'cursor' }), metered, rows, now, false);
+  assert.match(selected, /13:00 回到额度内（现在按量）/);
+});
+
+test('#2233: a retained overage window on a fresh row does not replace a current forecast', () => {
+  const metered = row('cursor', 'Cursor', [
+    win(five, { stale: true, remaining: 0, full: true, reset: now + HOUR }),
+    win(week, { stale: false }),
+  ], { account: { kind: 'subscription', plan: {} } });
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [metered, forecast];
+  const all = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(all, /Claude 5-hour runs out ~14:00/);
+  assert.doesNotMatch(all, /back within quota/);
+  const selected = conclusions(stub('en', rows, { scope: 'cursor' }), metered, rows, now, false);
+  assert.doesNotMatch(selected, /back within quota/);
+});

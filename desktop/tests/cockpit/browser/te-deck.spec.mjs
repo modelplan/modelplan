@@ -923,6 +923,7 @@ test('D700: a full window that allows overage leaves the subscription available'
   data.projection.rows = [copilot];
   expect(await receive('display', { data })).toBe(true);
   await expect(page.getByRole('heading', { name: 'Available: Copilot' })).toBeVisible();
+  await expect(page.locator('.te-lower .te-tape-note')).toHaveText('Copilot back within quota 13:00 (pay-as-you-go now)');
 });
 
 test('D712: quota shows the complete overage reset beneath 0% on one line when there is room', async ({ page }) => {

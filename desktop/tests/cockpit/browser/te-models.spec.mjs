@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
 import { assertChartOrder } from '../chart-order.mjs';
+import { decodePng } from '../png-pixel.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
@@ -676,14 +677,67 @@ test('D766: keyboard focus shows on the effort controls and clears on pointer in
   await page.locator('[data-role=te-model-key]:enabled').last().focus();
   await page.keyboard.press('Tab');
   await expect(dial).toBeFocused();
-  await expect(dial).toHaveCSS('outline-width', '2px');
-  await expect(dial).toHaveCSS('outline-color', 'rgb(223, 96, 76)');
+  await expect(dial).toHaveCSS('outline-width', '1px');
+  await expect(dial).toHaveCSS('outline-color', 'rgb(65, 66, 68)');
   await page.keyboard.press('Tab');
   await expect(low).toBeFocused();
-  await expect(low).toHaveCSS('outline-width', '2px');
+  await expect(low).toHaveCSS('outline-width', '1px');
+  await expect(low).toHaveCSS('outline-color', 'rgb(65, 66, 68)');
   await dial.click();
   await dial.focus();
   await expect(dial).toHaveCSS('outline-width', '0px');
+});
+
+test('Deck focus ring contrasts with the silver range plate and the black page-key plate', async ({ page }) => {
+  const { data } = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  const luminance = rgb => rgb.reduce((sum, channel, i) => {
+    const v = channel / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  for (const [theme, selector, ink] of [
+    ['day', '[data-act=today]', [65, 66, 68]],
+    ['night', '[data-act=page0]', [255, 241, 222]],
+  ]) {
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+    const key = page.locator(selector);
+    await page.keyboard.press('Tab');
+    await key.focus();
+    await expect(key).toHaveCSS('outline-color', `rgb(${ink.join(', ')})`);
+    const { x, y, width } = await key.boundingBox();
+    const image = decodePng(await page.screenshot({ scale: 'css' }));
+    const rgb = (px, py) => [...image.data.subarray((py * image.width + px) * image.channels,
+      (py * image.width + px) * image.channels + 3)];
+    const middle = Math.floor(x + width / 2);
+    const top = Math.floor(y) - 2;
+    const ring = rgb(middle, top);
+    const plate = rgb(middle, top - 1);
+    const [dark, light] = [luminance(ring), luminance(plate)].sort((a, b) => a - b);
+    expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test('a disabled effort key replaces the comparison hint through its timed fade', async ({ page }) => {
+  const receive = await openOwnerModels(page, withoutCurrentEfforts(scenes.models().data));
+  expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: false })).toBe(true);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const note = page.locator('.te-compare-head small');
+  const resting = await note.textContent();
+  const key = page.getByRole('button', { name: 'MAX', exact: true });
+  await expect(key).toBeDisabled();
+  const { x, y, width, height } = await key.boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(note).toHaveText('This model has no such tier');
+  const samples = await note.evaluate(element => {
+    const animation = element.getAnimations()[0];
+    animation.pause();
+    return [0, 90, 3000, 3090].map(time => {
+      animation.currentTime = time;
+      return Math.round(Number(getComputedStyle(element).opacity));
+    });
+  });
+  expect(samples).toEqual([0, 1, 1, 0]);
+  await expect(note).toHaveText(resting);
 });
 
 test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent actions', async ({ page }, testInfo) => {
