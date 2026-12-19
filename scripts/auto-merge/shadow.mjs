@@ -4,9 +4,9 @@ import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
-import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
+import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
+import { all, bindQueueRemoval } from './queue-removals.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
-import { mainPushRed } from './main-push.mjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -16,7 +16,7 @@ const LIST = MAIN_LIST.replace('baseRefName: "main", ', '');
 const OBSERVE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { headRefOid state isInMergeQueue autoMergeRequest { enabledAt } } } }`;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
-const fix = pr => labels(pr).includes('queue-unblock');
+export const fix = pr => labels(pr).includes('queue-unblock');
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
 const gateGreen = statuses => {
   // REST status history is newest first. Never fall back to an older success or to another publisher.
@@ -39,7 +39,7 @@ export function repeatedFailure(failures, head) {
 
 export function admission(pr, ctx) {
   // Reuse the legacy readiness and trust decision with the scope enabled for observation only.
-  const readiness = { ...ctx, sw: parseSwitch('on'), force: false, mainRed: false, releaseSet: false };
+  const readiness = { ...ctx, sw: parseSwitch('on') };
   const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, readiness);
   const trusted = pr.state === 'OPEN' && pr.baseRefName === 'main' && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === ctx.repo
     && pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
@@ -48,12 +48,10 @@ export function admission(pr, ctx) {
   // Never propose withdrawal for an untrusted PR or an already queued entry.
   const existing = decide(pr, readiness);
   const failure = repeatedFailure(ctx.failures, pr.headRefOid);
-  if (failure && trusted) return block('repeated queue failure; changed head required', { failure });
+  if (!ctx.force && failure && trusted) return block('repeated queue failure; changed head required', { failure });
   if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
   if (!gateGreen(ctx.statuses)) return block('modelplan-gates missing trusted success');
-  if (ctx.releaseFreeze !== false) return block('release freeze or unknown freeze state');
   if (labels(pr).includes('overlap')) return block('overlap label');
-  if (ctx.mainRed !== false && !fix(pr)) return block('main red or unknown main state');
   if (priority(pr) <= 1) {
     if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
     if (ctx.higherPriority !== false) return block('higher priority eligible head first');
@@ -96,36 +94,13 @@ export function report(records) {
   };
 }
 
-async function all(gh, path, key) {
-  const page = await gh.pages(path, key, 3000);
-  if (!page.complete) throw new Error('incomplete evidence');
-  return page.items;
-}
-
-// GitHub's removal event beforeCommit can name the combined queue commit. Bind its second parent to the PR head
-// and require a matching queue branch run. This distinguishes a retry of the same head from a new head.
 export async function queueEvidence(gh, pr, repo) {
   const failures = [];
   const nodes = [];
   for (const removal of pr.timelineItems?.nodes ?? []) {
+    const { event, runs } = await bindQueueRemoval(gh, pr, removal, repo);
+    nodes.push(event);
     const group = removal.beforeCommit?.oid;
-    if (removal.reason === 'merged' || !SHA.test(group) || group === pr.headRefOid) {
-      nodes.push(removal);
-      continue;
-    }
-    const commit = await gh.get(`/commits/${group}`);
-    if (commit.parents?.length !== 2 || commit.parents[1].sha !== pr.headRefOid) {
-      nodes.push(removal);
-      continue;
-    }
-    const runs = (await all(gh, `/actions/runs?head_sha=${group}`, 'workflow_runs')).filter(r =>
-      r.head_sha === group && r.event === 'merge_group' && r.head_repository?.full_name === repo && queuePrOf(r.head_branch) === pr.number);
-    if (!runs.length) {
-      // Without GitHub evidence of a queue group, preserve the conservative date fallback for a removal.
-      nodes.push({ ...removal, beforeCommit: null });
-      continue;
-    }
-    nodes.push({ ...removal, beforeCommit: { oid: pr.headRefOid } });
     if (removal.reason !== 'failed_checks') continue;
     for (const r of runs) {
       if (r.status !== 'completed' || r.conclusion !== 'failure' || !QUEUE_WORKFLOWS.includes(r.path)) continue;
@@ -141,7 +116,7 @@ export async function queueEvidence(gh, pr, repo) {
   return { pr: { ...pr, timelineItems: { ...pr.timelineItems, nodes } }, failures };
 }
 
-export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), out = console.log, readWorkflow } = {}) {
+export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), out = console.log } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = repo.split('/');
   const vars = { owner, name };
@@ -153,10 +128,6 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
     if (!page.pageInfo.hasNextPage) break;
     after = page.pageInfo.endCursor;
   }
-  const main = await gh.get('/branches/main');
-  const mainSha = main.commit.sha;
-  // Main push failures are a stop; train-red and post-merge-red issues are advisory under their own contracts.
-  const mainRed = !SHA.test(mainSha) || await mainPushRed(gh, repo, mainSha, readWorkflow);
   const releaseFreeze = releaseFrozen(env.RELEASE_FREEZE);
   const headEvidence = new Map();
   const candidates = [];
@@ -175,7 +146,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
       candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
     }
     const evidence = await queueEvidence(gh, candidate, repo);
-    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, mainRed, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
+    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);
