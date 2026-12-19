@@ -19,7 +19,7 @@ import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmis
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, sharedQueueScope } from "./queue-mac.mjs";
+import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, sharedQueueScope, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
@@ -650,7 +650,12 @@ async function groupResultOnce(groupSha, reads) {
   }
   if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
   const macExempt = steps.every(({ prResult }) => prResult.hostedExempt === true);
-  const own = await readQueueCommit(groupSha, macExempt);
+  const diff = G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", c, groupSha], { allowFail: true });
+  if (diff === null) return { state: PENDING, why: "queue diff unavailable for producer scope validation" };
+  const requireProducerJobs = touchesProducerScope(diff.split("\0"));
+  const own = await readQueueCommit(groupSha, macExempt && !requireProducerJobs);
+  const producer = requireProducerJobs ? producerJobsState(latestRuns(own.queueRuns,
+    (run) => run.head_sha === groupSha && queueRunScope(repo)(run), { keepCancelled: true })) : null;
   const visual = await readQueueVisual(groupSha, own.queueRuns);
   // Earlier entries report their own required CI and Mac results. Re-read only
   // their visual evidence: a comparison for this group cannot show their changes.
@@ -659,7 +664,7 @@ async function groupResultOnce(groupSha, reads) {
     return { pr: step.pr, sha: step.sha, ...(await readQueueVisual(step.sha, runs)) };
   })));
   const mac = queueMac === TRAIN && macExempt ? queueNativeSmoke({ ...own, groupSha, repo }) : null;
-  const result = evaluateGroup({ steps, ...own, ...visual, groupSha, repo, members, queueMac, mac });
+  const result = evaluateGroup({ steps, ...own, ...visual, groupSha, repo, members, queueMac, mac, producer });
   return { steps, group: steps.map((s) => s.pr), queueMac, ...result, previousGate: gateStatus(own.queueStatuses) };
 }
 

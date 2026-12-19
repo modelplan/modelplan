@@ -970,7 +970,7 @@ function replayQueueJobs(path, extraSteps = []) {
     steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
 }
 
-async function gateReplay(check, { decisionTestRollout = false, extraGroup = false } = {}) {
+async function gateReplay(check, { decisionTestRollout = false, extraGroup = false, firstPaths = [] } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -1013,8 +1013,16 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     const base = commit("main");
     git("update-ref", "refs/heads/main", base);
     git("update-ref", "refs/remotes/origin/main", base);
-    const first = commit("PR 7", base), second = commit("PR 8", base), other = commit("PR 9", base);
-    const group = commit("group 7", base, first), descendant = commit("group 8", group, second);
+    for (const path of firstPaths) {
+      mkdirSync(join(dir, dirname(path)), { recursive: true });
+      writeFileSync(join(dir, path), "scope evidence fixture\n");
+      git("add", path);
+    }
+    const firstTree = git("write-tree");
+    const first = git("commit-tree", firstTree, "-m", "PR 7", "-p", base);
+    const second = commit("PR 8", base), other = commit("PR 9", base);
+    const group = git("commit-tree", firstTree, "-m", "group 7", "-p", base, "-p", first);
+    const descendant = git("commit-tree", firstTree, "-m", "group 8", "-p", group, "-p", second);
     const unrelated = commit("group 9", base, other);
     const branch = (n, parent) => `gh-readonly-queue/main/pr-${n}-${parent}`;
     const refs = [[7, group, base], [8, descendant, group], [9, unrelated, base]]
@@ -1108,6 +1116,51 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+async function replayProducerScope(firstPaths, expected, reason) {
+  const fuzz = ".github/workflows/transport-fuzz.yml";
+  const fuzzJobs = `/actions/runs/${100 + R.QUEUE_WORKFLOWS.indexOf(fuzz)}/jobs`;
+  await gateReplay(async ({ replay, statuses, posts, intercept, requests, setRefs, group }) => {
+    setRefs([]);
+    intercept((path) => {
+      const id = Number(/^\/actions\/runs\/(\d+)\/jobs$/.exec(path)?.[1]);
+      const workflow = R.QUEUE_WORKFLOWS[id - 100];
+      if (!workflow) return;
+      const jobs = replayQueueJobs(workflow);
+      if (workflow === fuzz) {
+        jobs.find((job) => job.name === "queue-scope").steps = [
+          { name: SCOPE_DECISION("run", false), conclusion: "success" },
+        ];
+        jobs.find((job) => job.name === "linux").conclusion = "skipped";
+        jobs.push({ name: "transport-fuzz result", status: "completed", conclusion: "success" });
+      }
+      return { jobs: jobs.flatMap((job) => {
+        if (job.name === "webkit-shard") return [1, 2, 3, 4].map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
+        if (job.name === "transport (ubuntu-latest)") return [{ ...job, name: `${job.name} / transport` }];
+        if (job.name === "sequences (ubuntu-latest)") return [{ ...job, name: `${job.name} / sequences` }];
+        return [job];
+      }) };
+    });
+    const result = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, { QUEUE_MAC_MODE: "train" });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(group), expected, result.out);
+    if (reason) {
+      assert.ok(requests.includes(fuzzJobs), result.out);
+      assert.match(statuses.get(group).description, reason);
+    } else {
+      assert.ok(!requests.includes(fuzzJobs), "ordinary groups leave the scoped Linux job to its native result");
+    }
+  }, { firstPaths });
+}
+
+test("a modified producer reporting false scope for a watched path is rejected", async () => {
+  await replayProducerScope([".github/workflows/transport-fuzz.yml", "scripts/test-transport-fuzz.sh"],
+    R.FAILURE, /transport-fuzz: linux must succeed when producer scope changes/);
+});
+
+test("an ordinary PR keeps the simplified native path and allows legitimate scope skips", async () => {
+  await replayProducerScope(["docs/unwatched.md"], R.SUCCESS);
+});
 
 function apiReport(output) {
   return JSON.parse(output.trimEnd().split("\n").findLast((line) => line.startsWith('{"apiBudget":')));

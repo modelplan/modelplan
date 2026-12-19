@@ -1924,7 +1924,7 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, desktopJobs, groupS
   return status;
 }
 
-export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy", mac = null }) {
+export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy", mac = null, producer = null }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
   let pendingPr;
@@ -1955,6 +1955,7 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   };
   const own = { queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, now, queueMac, macExempt };
   const legs = [
+    ...(producer ? [{ name: "group", ...producer }] : []),
     { name: "group", ...(mac ?? queueCommitState(own)) },
     ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];

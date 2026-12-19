@@ -168,6 +168,9 @@ jobs:
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
+      - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/ci-ok.test.mjs
       - name: "source-policy: native CI result producers"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/ci-result-producers.test.mjs
