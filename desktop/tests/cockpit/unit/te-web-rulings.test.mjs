@@ -9,9 +9,10 @@ globalThis.document ??= { documentElement: {} };
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
+const { glanceConclusion } = await import(compiled + 'skins/te/glance.js');
 const { quotaRows } = await import(compiled + 'skins/te/quota.js');
 const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
-const { teGapSpan } = await import(compiled + 'strings/te/quota.js');
+const { teGapSpan, teWindowPeriod } = await import(compiled + 'strings/te/quota.js');
 const { usageNumber } = await import(compiled + 'skins/te/usage-data.js');
 const { shareText, usageSlots } = await import(compiled + 'skins/te/usage.js');
 const { observe, readAt } = await import(compiled + 'skins/te/page.js');
@@ -38,7 +39,7 @@ const win = (wireWindow, fields) => ({ wire: wireWindow, remaining: 50, reset: n
 const row = (id, name, windows, fields = {}) => ({
   id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields,
 });
-const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5时' });
+const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5 小时' });
 const week = wire('wk', 'weekly', 604_800, { en: 'Week', zh: '周' });
 const gapText = html => /<p class="te-tape-note te-muted">([^<]*)<\/p>/.exec(html)?.[1];
 const exhausted = () => row('codex', 'Codex', [win(five, { remaining: 0, reset: now + 3 * HOUR })]);
@@ -189,7 +190,7 @@ test('#2017: a window that resets before the gap starts cannot rule a subscripti
 
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
   const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
-  assert.match(html, /Codex 5时额度已用完 · 15:00 恢复/);
+  assert.match(html, /Codex 5 小时额度已用完 · 15:00 恢复/);
   assert.match(html, /<small>空档 3时<\/small>/);
   assert.doesNotMatch(html, /先用|first|then /);
 });
@@ -326,4 +327,19 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
   act(c, 'next');
   assert.equal(c.page, 0, 'the last page cycles back to the first');
   assert.equal(c.tapeOffset, 3 * HOUR);
+});
+
+test('five-hour labels carry their own cadence; named limits still show the period', () => {
+  for (const [locale, label, period] of [['en', '5 hours', 'Every 5 hours'], ['zh-CN', '5 小时', '每 5 小时']]) {
+    assert.equal(teWindowPeriod(locale, 18_000, label), '');
+    assert.equal(teWindowPeriod(locale, 18_000, 'Opus'), period);
+  }
+});
+
+test('Glance still reports the weekly forecast alongside the five-hour window', () => {
+  const windows = [win(five, { remaining: 60 }), win(week, { remaining: 45, runOut: now + 28 * 60_000 })];
+  const current = row('codex', 'Codex', windows, { account: { kind: 'subscription', valueState: 'current' } });
+  current.row.state = 'fresh';
+  const c = stub('en', [current], { model: undefined });
+  assert.match(glanceConclusion(c, current, [current], now), /data-estimate="true"[^>]*\bWeek\b/);
 });

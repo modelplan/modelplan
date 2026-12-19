@@ -79,10 +79,11 @@ export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number
 }
 
 export function windowRow(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string {
-  const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds);
+  const label = c.local(window.wire.label);
+  const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, label);
   const pace = quotaPace(c, window, row, now);
   return `<div class="te-window-row" role="row"><span class="te-window-label" role="rowheader">
-      <b>${html(c.local(window.wire.label))}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
+      <b>${html(label)}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
       <span role="cell">${value(c, window, row, now, false, true)}</span>
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
 }
@@ -259,9 +260,9 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const reserveWindow = reserveText && row.windows.length >= 3 && weekly.length === 1 ? weekly[0] : undefined;
   const tightest = limiting(row.windows);
   const rows = row.windows.map(window => {
-    const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds);
-    const reserveNote = window === reserveWindow ? reserveText : '';
     const label = c.local(window.wire.label);
+    const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, label);
+    const reserveNote = window === reserveWindow ? reserveText : '';
     const caption = [period, reserveNote].filter(Boolean).join(' · ');
     return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
       <b class="te-home-line-one">${html(label)}</b><small class="te-home-line-two" title="${html(caption)}">${html(caption)}</small>

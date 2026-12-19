@@ -74,7 +74,7 @@ enum WP15Rows {
             var w = windowTemplate
             let weekly = id == Self.weekly
             w["id"] = id; w["role"] = weekly ? "weekly" : "session"; w["durationSeconds"] = weekly ? 604_800 : 18_000
-            w["label"] = weekly ? ["en": "Weekly", "zh": "每周"] : ["en": "Session", "zh": "会话"]
+            w["label"] = weekly ? ["en": "Weekly", "zh": "每周"] : ["en": "5 hours", "zh": "5 小时"]
             w["limitKey"] = "main"; w["poolKey"] = "main"; w["current"] = current
             // The WP-15 legacy cases derive their deadlines from the resets set here.
             for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt"] { w.removeValue(forKey: key) }
