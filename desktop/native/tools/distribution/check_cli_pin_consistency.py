@@ -14,6 +14,8 @@ from pathlib import Path
 
 PIN = 'desktop/native/consent-cli-pin.json'
 MINIMUM = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsEntry.swift'
+EXCEPTION = 'release/engine-pin-exceptions.json'
+PATH_LIMIT = 20
 VERSION = r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 
 
@@ -58,13 +60,59 @@ def assert_pin_matches(repo, pin=None):
     if tuple(map(int, version.split('.'))) < tuple(map(int, minimum.split('.'))):
         raise ValueError('pinned CLI version is older than the app minimum ' + minimum)
     tag = 'refs/tags/v' + version
-    if git(repo, 'rev-parse', '--verify', tag + '^{commit}').returncode:
+    resolved = git(repo, 'rev-parse', '--verify', tag + '^{commit}')
+    if resolved.returncode:
         raise ValueError('pinned CLI release tag is unavailable')
-    diff = git(repo, 'diff', '--quiet', tag, 'HEAD', '--', 'cli/')
-    if diff.returncode == 1:
-        raise ValueError('candidate cli/ differs from pinned CLI tag v' + version)
-    if diff.returncode:
+    pin_commit = resolved.stdout.strip()
+    tree = git(repo, 'rev-parse', '--verify', 'HEAD:cli')
+    diff = git(repo, 'diff', '--name-only', '-z', '--no-renames', pin_commit, 'HEAD', '--', 'cli/')
+    if tree.returncode or diff.returncode:
         raise ValueError('cannot compare candidate CLI with pinned tag')
+    paths = sorted(diff.stdout.split('\0')[:-1])
+    candidate_tree = tree.stdout.strip()
+    relationship = 'differs from' if paths else 'matches'
+    summary = (f'candidate cli/ {relationship} pinned CLI tag v{version} ({pin_commit})\n'
+               f'candidate CLI tree: {candidate_tree}\n'
+               f'changed paths ({len(paths)}):\n' + '\n'.join(paths[:PATH_LIMIT]))
+    if len(paths) > PATH_LIMIT:
+        summary += f'\n... and {len(paths) - PATH_LIMIT} more'
+    action = (f'Cut a CLI release and re-pin, or record the reviewed older engine in {EXCEPTION} '
+              'with pin_commit, candidate_cli_tree, changed_paths (all paths sorted), '
+              'reason and missing_claimed_fixes.')
+    try:
+        record = read_exception(repo)
+    except ValueError as error:
+        raise ValueError(f'{error}\n{summary}\n{action}') from error
+    if record is None:
+        if not paths:
+            return 'candidate CLI tree matches pinned tag'
+        raise ValueError(f'{summary}\n{action}')
+    if (not paths or not isinstance(record, dict) or record.get('pin_commit') != pin_commit
+            or record.get('candidate_cli_tree') != candidate_tree or record.get('changed_paths') != paths):
+        raise ValueError(f'stale engine pin exception in {EXCEPTION}\n{summary}\n{action}')
+    reason = record.get('reason')
+    fixes = record.get('missing_claimed_fixes')
+    if (not isinstance(reason, str) or not reason.strip() or not isinstance(fixes, list)
+            or not fixes or any(not isinstance(fix, str) or not fix.strip() for fix in fixes)):
+        raise ValueError(f'invalid engine pin exception in {EXCEPTION}\n{summary}\n{action}')
+    return (f'accepted reviewed older engine v{version} ({pin_commit}): {reason}\n'
+            'missing claimed fixes:\n' + '\n'.join(fixes))
+
+
+def read_exception(repo):
+    """Only a record committed with the candidate can authorize its older engine."""
+    entry = git(repo, 'ls-tree', 'HEAD', '--', EXCEPTION)
+    if entry.returncode:
+        raise ValueError('cannot inspect engine pin exception')
+    if not entry.stdout:
+        return None
+    record = git(repo, 'show', f'HEAD:{EXCEPTION}')
+    if record.returncode:
+        raise ValueError('cannot read engine pin exception')
+    try:
+        return json.loads(record.stdout)
+    except ValueError as error:
+        raise ValueError(f'invalid engine pin exception in {EXCEPTION}') from error
 
 
 HELPER = Path('Contents/Helpers/modelplan')
@@ -141,27 +189,29 @@ def main():
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[4])
     parser.add_argument('--event', type=Path)
     parser.add_argument('--force', action='store_true')
+    parser.add_argument('--release-candidate', action='store_true',
+                        help='enforce the source tree gate for an official release candidate')
     parser.add_argument('--app', type=Path, help='packaged App whose Contents/Helpers/modelplan must be the pin')
     parser.add_argument('--pin', type=Path, help='helper pin for --app (default: the native consent pin)')
     parser.add_argument('--require-release-identity', action='store_true',
                         help='with --app: require the release helper version/source records in Info.plist')
     args = parser.parse_args()
+    enforce = args.force or args.release_candidate
     try:
         if args.app is not None:
             version = assert_helper_matches(args.app, args.pin or args.repo / PIN,
                                             require_release_identity=args.require_release_identity)
             print(f'bundled helper is the pinned modelplan {version}')
-            if not args.force:
+            if not enforce:
                 return 0
         elif args.require_release_identity:
             raise ValueError('--require-release-identity needs --app')
-        if not args.force and args.event is None:
+        if not enforce and args.event is None:
             raise ValueError('missing pull request event')
-        if not args.force and not requires_check(args.repo, json.loads(args.event.read_text())):
+        if not enforce and not requires_check(args.repo, json.loads(args.event.read_text())):
             print('not a release candidate or native CLI pin change')
             return 0
-        assert_pin_matches(args.repo, args.pin)
-        print('candidate CLI tree matches pinned tag')
+        print(assert_pin_matches(args.repo, args.pin))
         return 0
     except (ValueError, OSError, json.JSONDecodeError) as error:
         print('CLI pin consistency: ' + str(error), file=sys.stderr)

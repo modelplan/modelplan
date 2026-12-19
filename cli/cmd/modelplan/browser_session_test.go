@@ -14,6 +14,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func accessCatalogue(t *testing.T, access string) {
@@ -198,11 +199,12 @@ func TestForgetClearsOnlyProviderCookieCacheAndRetainsFailedMarker(t *testing.T)
 	for _, p := range []string{failed, cookie, other} {
 		os.WriteFile(p, []byte("synthetic"), 0600)
 	}
-	t.Setenv("MODELPLAN_TEST_COOKIE_LOG", log)
-	t.Setenv("MODELPLAN_TEST_COOKIE_FAIL", failed)
-	t.Setenv("MODELPLAN_TEST_COOKIE_FILE", cookie)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COOKIE_LOG", log)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COOKIE_FAIL", failed)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COOKIE_FILE", cookie)
 	bin := filepath.Join(home, "fake-helper")
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 printf '%s|%s\n' "$*" "$CODEXBAR_DISABLE_KEYCHAIN_ACCESS" >> "$MODELPLAN_TEST_COOKIE_LOG"
 [ "$*" = 'cache clear --cookies --provider windsurf --format json' ] || exit 9
 [ ! -f "$MODELPLAN_TEST_COOKIE_FAIL" ] || exit 7
@@ -255,10 +257,11 @@ func TestForgetCapturesGrantCommittedBeforeRevocation(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				t.Setenv("MODELPLAN_TEST_COOKIE_LOG", log)
-				t.Setenv("MODELPLAN_TEST_COOKIE_FILE", cookie)
+				testenv.SetToolFixture(t, "MODELPLAN_TEST_COOKIE_LOG", log)
+				testenv.SetToolFixture(t, "MODELPLAN_TEST_COOKIE_FILE", cookie)
 				bin := filepath.Join(home, "helper")
 				script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 printf '%s|%s\n' "$*" "$CODEXBAR_DISABLE_KEYCHAIN_ACCESS" >> "$MODELPLAN_TEST_COOKIE_LOG"
 [ "$*" = 'cache clear --cookies --provider windsurf --format json' ] || exit 9
 /bin/rm "$MODELPLAN_TEST_COOKIE_FILE"

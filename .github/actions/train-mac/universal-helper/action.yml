@@ -14,7 +14,9 @@ runs:
       env:
         U7_TEST_HELPER_BINARY: ${{ runner.temp }}/u7-prebuilt-helper/modelplan-credential-agent
       shell: bash
-      run: python3 -B -m unittest discover -s desktop/native/ModelPlanCredentialAgent/tools/tests -v
+      run: |
+        set -o pipefail
+        python3 -B -m unittest discover -s desktop/native/ModelPlanCredentialAgent/tools/tests -v 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" universal-helper
     - name: Verify the helper hash and record checksums
       id: pin
       env:

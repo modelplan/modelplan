@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {frontierSvg,labelWidth} from '../../../cockpit/study/rocket-r1/mfd-pages/frontier.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 globalThis.document??={documentElement:{}};
 const m=(id,short,a,c)=>({id,name:short,short,rec:'Med',e:[['Low',a-4,c/2,1],['Med',a,c,1],['High',a+2,c*2,1]]});

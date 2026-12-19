@@ -50,7 +50,9 @@ func (s *suite) capturePluginInstalls(tmp string) error {
 				}
 			}
 			callsFile := filepath.Join(s.home, "plugin-calls.jsonl")
-			s.env = append(s.env, "MODELPLAN_CONTRACT_PLUGIN_MODE="+tc.name, "MODELPLAN_CONTRACT_PLUGIN_CALLS="+callsFile)
+			if err := os.WriteFile(filepath.Join(s.home, "plugin-mode"), []byte(tc.name), 0600); err != nil {
+				return err
+			}
 			args := []string{"plugin", "install", tool, "--json"}
 			if tc.offline {
 				args = append(args, "--offline")
