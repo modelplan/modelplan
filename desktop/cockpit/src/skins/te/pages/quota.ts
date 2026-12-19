@@ -241,17 +241,18 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     return !best || candidate.priority > best.priority ? candidate : best;
   }, undefined);
   const shownNotice = !selected && (notice?.showWithAvailable || !available.length) ? notice : undefined;
+  const overageHeadline = shownNotice ? returnWithinQuota : '';
   const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
     c.rows.length && c.rows.every(row => row.failed) ?
       (hasRetainedQuota(c.rows) ? teQuotaWords[c.appearance.locale].failedAll : c.text('cannotRead')) :
-    shownNotice ? c.local(shownNotice.heading) :
+    shownNotice ? overageHeadline || c.local(shownNotice.heading) :
     available.length ? c.text('available') + available.map(row => availableName(c, row, now)).join(c.text('listSeparator')) :
     c.rows.some(row => row.stale && row.display.readingUsable) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable');
   const previewPlate = c.tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${teCommonWords[c.appearance.locale].previewBadge}${html(new Date(now + c.tapeOffset).toLocaleString(c.appearance.locale,
     { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
   const noticeDetail = shownNotice?.detail ? c.local(shownNotice.detail) : '';
-  const detail = forecast ? (shownNotice ? [c.local(shownNotice.heading), noticeDetail].filter(Boolean).join(' · ') : '') :
+  const detail = forecast || overageHeadline ? (shownNotice ? [c.local(shownNotice.heading), noticeDetail].filter(Boolean).join(' · ') : '') :
     c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
       noticeDetail || returnWithinQuota || (selected ? observe(c, selected, now) : ''));
   const detailLine = forecast && !detail ? '' : `<p class="te-tape-note">${html(detail)}</p>`;

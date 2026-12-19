@@ -371,3 +371,14 @@ test('#2233: a retained overage window on a fresh row does not replace a current
   const selected = conclusions(stub('en', rows, { scope: 'cursor' }), metered, rows, now, false);
   assert.doesNotMatch(selected, /back within quota/);
 });
+
+test('#2233: the next return within quota stays visible alongside an expired-reading notice', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url), 'utf8')).result.data;
+  const [expired] = quotaRows({ ...capture, subscriptions: [] }, now);
+  const metered = row('cursor', 'Cursor', [win(five, { remaining: 0, full: true, reset: now + HOUR })]);
+  const forecast = row('claude', 'Claude Code', [win(five, { runOut: now + 2 * HOUR, pace: 'tight' })]);
+  const rows = [expired, metered, forecast];
+  const markup = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(markup, /<h2[^>]*>Cursor back within quota 13:00 \(pay-as-you-go now\)<\/h2>/);
+  assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+});
