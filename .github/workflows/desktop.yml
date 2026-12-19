@@ -410,8 +410,17 @@ jobs:
           npm run build --prefix desktop/cockpit
           npm run build:official --prefix desktop/cockpit
           python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      - name: Build the fixture-enabled reader journey engine
+        run: go -C cli build -tags modelplan_reader_journey -o "$RUNNER_TEMP/modelplan-reader-journey" ./cmd/modelplan
       - name: Require the bundled Glance page to render the engine reply
         timeout-minutes: 15
+        env:
+          MODELPLAN_READER_JOURNEY_CLI: ${{ runner.temp }}/modelplan-reader-journey
+          MODELPLAN_READER_JOURNEY_REGISTRY: ${{ github.workspace }}/cli/internal/quota/routes.registry.json
         shell: bash
         run: |
           set -o pipefail
@@ -420,7 +429,7 @@ jobs:
           # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
           swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/resource-lookup-build" --jobs 2
           swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests)" 2>&1 | tee "$log"
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
             || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
@@ -428,6 +437,8 @@ jobs:
           # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
             || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
+            || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
 
   app-smoke:
     permissions:
