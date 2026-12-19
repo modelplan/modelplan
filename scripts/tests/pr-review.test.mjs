@@ -201,9 +201,17 @@ test("runner hook admits only main's pr-review.yml review job", { skip: spawnSyn
 test("Terra full review can bind a retargeted contribution without reusing a head-only verdict", () => {
   const p = pr({ base: { ...pr().base, sha: OLD } });
   const approvalBase = OLD;
-  const d = B.decide({ pr: p, files, items: R.feed([comment(v("merge", H, "gh-terra"))]), lane: B.COUNTING_LANE, approvalBase });
+  const history = R.feed([comment(v("merge", OLD, "gh-terra")), comment(v("merge", H, "gh-terra"))]);
+  const d = B.decide({ pr: p, files, items: history, lane: B.COUNTING_LANE, approvalBase });
   assert.equal(d.mode, "full");
-  const rendered = B.renderComment({ result: result(), head: H, lane: B.COUNTING_LANE, mode: "full", tier: 1, approvalBase });
-  assert.equal(rendered.body.split("\n")[0], `VERDICT: merge @ ${H} (gh-terra) base ${OLD}`);
-  assert.equal(R.verdicts(R.scopeApprovalItems(R.feed([comment(rendered.body)]), H, OLD), H, []).get("(gh-terra)"), "merge");
+  assert.equal(d.since, null);
+  assert.equal(B.decide({ pr: p, files, items: history, lane: B.COUNTING_LANE }).review, false);
+  assert.equal(B.decide({ pr: p, files, items: history.slice(0, 1), lane: B.COUNTING_LANE }).mode, "delta");
+  const render = (answer) => B.renderComment({ result: answer, head: H, lane: B.COUNTING_LANE, mode: "full", tier: 1, approvalBase });
+  const { body } = render(result());
+  assert.equal(body.split("\n")[0], `VERDICT: merge @ ${H} (gh-terra) base ${OLD}`);
+  const decideGate = (base, body) => R.verdicts(R.scopeApprovalItems(R.feed([comment(body)]), H, base), H, []).get("(gh-terra)");
+  assert.equal(decideGate(OLD, body), "merge");
+  assert.equal(decideGate(H, body), undefined);
+  assert.equal(decideGate(H, render({ ...result(), verdict: "block" }).body), "block");
 });

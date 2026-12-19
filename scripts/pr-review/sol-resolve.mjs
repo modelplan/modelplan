@@ -9,6 +9,7 @@
 // - workflow_dispatch: the PR input, at its current head or the SHA named by a connector fallback.
 // Outputs pr (empty = nothing to review) and sha (the head the trigger was for; empty for a regular dispatch).
 import { appendFileSync } from "node:fs";
+import { reviewComparisonCurrent } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { activeCompileRuns, compileResult } from "../mac-compile/result.mjs";
 import { compileRunHead, compileRunPr, compileRunProblem, prForSha } from "./sol.mjs";
@@ -27,15 +28,19 @@ const current = async (n, sha) => {
   const pr = await gh.get(`/pulls/${n}`);
   if (pr.state !== "open") out("", "", `PR #${n} is ${pr.state}`);
   if (sha && pr.head?.sha !== sha) out("", "", `PR #${n} moved from ${sha} to ${pr.head?.sha}`);
-  return pr.head?.sha;
+  return pr;
 };
 
 if (env.EVENT === "workflow_dispatch") {
   const n = String(env.PR_INPUT ?? "");
   if (!/^[1-9][0-9]*$/.test(n)) out("", "", `bad PR number '${n}'`);
   const sha = env.FALLBACK_HEAD ?? "";
-  if (sha && !isSha(sha)) out("", "", "invalid connector fallback head");
-  await current(n, sha);
+  const approvalBase = env.FALLBACK_BASE || null;
+  if ((sha && !isSha(sha)) || (approvalBase && (!sha || !isSha(approvalBase)))) out("", "", "invalid connector fallback comparison");
+  const pr = await current(n, sha);
+  if (sha && !(await reviewComparisonCurrent(gh, { repository: repo, pr: Number(n), head: sha, approvalBase }, pr))) {
+    out("", "", "connector fallback comparison changed");
+  }
   out(n, sha);
 }
 // "review-label": the label-trigger run of a pull_request (it only records that review:gpt was added); the label itself

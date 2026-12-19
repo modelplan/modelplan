@@ -4478,7 +4478,7 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   // The evaluator reads the switch, and merge-gates.yml passes it.
   const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8"), /readCodexForLoop = .*rule: resolverRule\(loopMode\)/);
-  assert.match(ev, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, loopMode: env\.CODEX_LOOP_MODE, log, reviews \}\)/);
+  assert.match(ev, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, approvalBase, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
   const gh = { pages: async () => ({ items: [p1], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
@@ -5015,7 +5015,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, loopMode: env\.CODEX_LOOP_MODE, log, reviews \}\)/);
+  assert.match(src, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, approvalBase, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
@@ -5272,20 +5272,44 @@ test("base-bound connector evidence admits connector-only and local product rout
 test("connector scope comes from the authenticated review response, never the request alone", async () => {
   const request = comment(C.requestBody(H, OLDER));
   const summary = cxState(H);
-  const scope = `CODEX-REVIEW-BASE: ${H} base ${OLDER}`;
-  const receipt = { user: CODEX, commit_id: H, submitted_at: at(), state: "COMMENTED", body: scope };
+  const marker = `CODEX-REVIEW-BASE: ${H} base ${OLDER}`;
+  const receipt = { user: CODEX, commit_id: H, submitted_at: at(), state: "COMMENTED", body: marker };
+  const scoped = { ...summary, body: summary.body.replace(`"commit_sha":"${H}"`, `"commit_sha":"${H}","base_sha":"${OLDER}"`) };
   const gh = { pages: async () => ({ items: [], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } }) };
-  const read = (reviews = [], extra = []) => C.readCodexForLoop({ gh, repo: "modelplan/modelplan", number: 7, head: H, comments: [request, summary, ...extra], reviews });
-  assert.equal((await read()).approvalBase, undefined);
-  assert.equal((await read([receipt])).approvalBase, OLDER);
-  assert.equal((await read([{ ...receipt, user: ME }])).approvalBase, undefined);
-  assert.equal((await read([{ ...receipt, commit_id: OLD }])).approvalBase, undefined);
-  assert.equal((await read([], [comment(scope, CODEX)])).approvalBase, OLDER);
-  assert.equal((await read([], [comment(scope)])).approvalBase, undefined);
-  assert.equal((await read([], [comment(`${scope}\nCODEX-REVIEW-BASE: ${H} base ${OLD}`, CODEX)])).approvalBase, undefined);
+  const read = (comments, options = {}) => C.readCodexForLoop({ gh, repo: "modelplan/modelplan", number: 7, head: H, approvalBase: OLDER, comments, ...options });
+  assert.equal((await read([summary, request, comment(marker, CODEX)])).state, "pending", "a new authenticated marker cannot qualify the old summary");
+  assert.equal((await read([summary, request], { reviews: [receipt] })).state, "pending", "a separate review receipt cannot qualify the old summary");
+  assert.equal((await read([{ ...scoped, user: ME }])).state, "pending");
+  assert.equal((await read([{ ...scoped, body: scoped.body.replace('"completed"', '"in_progress"') }])).state, "pending");
+  const genuine = await read([scoped]);
+  assert.equal(genuine.state, "pass");
+  assert.equal(genuine.approvalBase, OLDER);
+  assert.equal((await read([summary], { approvalBase: null })).state, "pass", "ordinary main keeps its head-only summary");
+
   const p = pr({ base: { ...pr().base, sha: OLDER } });
-  const next = C.codexNext({ pr: p, comments: [summary], approvalBase: OLDER, routine: true, ciGreen: true, codex: await read() });
-  assert.equal(next.action, "request");
-  assert.match(request.body, new RegExp(`CODEX-REVIEW-BASE: ${H} base ${OLDER}`));
-  assert.equal(C.codexNext({ pr: p, comments: [summary, request], approvalBase: OLDER, routine: true, ciGreen: true, codex: await read([receipt]) }).action, "none");
+  const next = (codex, comments) => C.codexNext({ pr: p, comments, approvalBase: OLDER, routine: true, ciGreen: true, codex });
+  assert.equal(next(await read([summary]), [summary]).action, "request");
+  assert.equal(next(genuine, [scoped, request]).action, "none");
+});
+
+test("only the current comparison's fallback can waive the connector", () => {
+  const p = pr({ base: { ...pr().base, sha: OLDER } });
+  const head = p.head.sha;
+  const approvalBase = OLDER;
+  const decide = (comments, localScope = "off") => R.evaluatePr({ pr: p, files: [file("scripts/merge-gates/rules.mjs")],
+    admission: { state: R.SUCCESS, stack: null, approvalBase }, codex: { state: "pending" }, localScope,
+    items: R.feed(comments), runs: greenCi, statuses: [compileOk], conf });
+  const local = comment(`${v("merge", head, "macrevb")} base ${approvalBase}`);
+  for (const old of [null, OLD]) {
+    const marker = comment(C.fallbackBody("timeout", head, "", 41, old));
+    const hosted = comment(`${v("merge", head, "ghglm")} base ${approvalBase}`);
+    assert.equal(decide([marker, hosted]).state, R.PENDING);
+    assert.equal(decide([marker, local], "product").state, R.PENDING);
+  }
+  const fresh = comment(C.fallbackBody("timeout", head, "", 42, approvalBase));
+  const hosted = comment(`${v("merge", head, "ghglm")} base ${approvalBase}`);
+  assert.equal(decide([fresh, hosted]).state, R.SUCCESS);
+  assert.equal(decide([hosted, comment(fresh.body)]).state, R.PENDING, "an earlier verdict is not the fallback review");
+  assert.equal(decide([local, fresh], "product").state, R.SUCCESS);
+  assert.equal(decide([local, fresh, comment(v("block", head, "macrevb"))], "product").state, R.FAILURE);
 });

@@ -72,6 +72,9 @@ on:
       fallback_head:
         description: Exact SHA for a connector fallback dispatched before its marker is posted
         type: string
+      fallback_base:
+        description: Exact approval base SHA for a scoped connector fallback
+        type: string
       fallback_reason:
         description: Connector fallback reason (timeout or quota)
         type: string
@@ -123,6 +126,7 @@ jobs:
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           FALLBACK_HEAD: ${{ inputs.fallback_head }}
+          FALLBACK_BASE: ${{ inputs.fallback_base }}
           PR_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || github.event.workflow_run.pull_requests[0].number }}
           TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
         run: node scripts/pr-review/sol-resolve.mjs
@@ -134,9 +138,9 @@ jobs:
     environment: pr-review
     timeout-minutes: 45
     # A newer ordinary job can replace a pending job even with cancel-in-progress off.
-    # Keep the counting fallback in its own group for the exact PR head.
+    # Keep the counting fallback in its own group for the exact PR comparison.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && inputs.fallback_head != '' && format('pr-review-sol-fallback-{0}-{1}', needs.resolve.outputs.pr, needs.resolve.outputs.sha) || format('pr-review-sol-{0}', needs.resolve.outputs.pr) }}
+      group: ${{ github.event_name == 'workflow_dispatch' && inputs.fallback_head != '' && format('pr-review-sol-fallback-{0}-{1}-{2}', needs.resolve.outputs.pr, needs.resolve.outputs.sha, inputs.fallback_base) || format('pr-review-sol-{0}', needs.resolve.outputs.pr) }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -149,6 +153,7 @@ jobs:
       PR: ${{ needs.resolve.outputs.pr }}
       TRIGGER_SHA: ${{ needs.resolve.outputs.sha }}
       FALLBACK_HEAD: ${{ inputs.fallback_head }}
+      FALLBACK_BASE: ${{ inputs.fallback_base }}
       FALLBACK_REASON: ${{ inputs.fallback_reason }}
       FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
       LANE: ${{ (vars.PR_REVIEW_SOL_MODE == 'count' || (github.event_name == 'workflow_dispatch' && (vars.LOCAL_REVIEW_SCOPE == 'off' || vars.LOCAL_REVIEW_SCOPE == 'minimal') && inputs.fallback_head != '')) && 'ghsol' || 'ghsolshadow' }}

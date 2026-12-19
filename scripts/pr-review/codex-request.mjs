@@ -14,7 +14,7 @@
 // only from the owner. It is used for the API only and never printed.
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
-import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
+import { readReviewComparison, reviewComparisonCurrent } from "../merge-gates/native-stacks.mjs";
 import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm, scopeApprovalItems } from "../merge-gates/rules.mjs";
 import { closeOutdatedCodexThreads, codexNext, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
@@ -48,7 +48,8 @@ async function one(n, triggerSha = "") {
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = autoReview && highRiskLabel(pr.labels);
-  const approvalBase = await readApprovalBase(gh, pr);
+  const comparison = await readReviewComparison(gh, repo, pr);
+  const { approvalBase } = comparison;
   const items = scopeApprovalItems(feed(comments, reviews), head, approvalBase);
   const syncCandidate = (highRisk || connectorScope) && dataSyncRunId(pr);
   // A bot-opened, labelled PR is eligible only through the same admission proof as the merge gate.
@@ -56,10 +57,10 @@ async function one(n, triggerSha = "") {
     !dataSyncProblem({ pr, files, items, sync: await readDataSyncEvidence(gh, pr), requireVerdict: !connectorScope });
   if (syncCandidate && !admittedDataSync) return say(`#${n}: waiting for data-sync admission and its local review`);
   if (autoReview) {
-    const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync });
+    const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync, approvalBase });
     if (resolved) say(`#${n} @ ${head.slice(0, 8)}: resolved ${resolved} outdated Codex thread(s)`);
   }
-  const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codexOn, admittedDataSync && !connectorScope ? null : localScope);
+  const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codexOn, admittedDataSync && !connectorScope ? null : localScope, false, approvalBase);
   let ciGreen = !!triggerSha;
   if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
     const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
@@ -69,10 +70,10 @@ async function one(n, triggerSha = "") {
     ciGreen = !!last && last.status === "completed" && last.conclusion === "success";
   }
   // Verdict watch (every tier and class): a review at this head without a machine-readable verdict.
-  if (watchOn && !connectorOnly) {
+  if (watchOn && !connectorOnly && !approvalBase) {
     const w = verdictWatch({ pr, comments, items, now });
     if (w.action !== "none") {
-      if ((await gh.get(`/pulls/${n}`))?.head?.sha !== head) return say(`#${n}: head moved; nothing posted`);
+      if (!(await reviewComparisonCurrent(gh, comparison))) return say(`#${n}: head moved; nothing posted`);
       if (w.action === "rerequest") {
         // AUD-07: a workflow lane answers a dispatch, not a comment, and the request note is what later sweeps read as "asked": it is
         // posted only after the dispatch was accepted, so a failed dispatch leaves nothing behind and the next sweep asks again.
@@ -92,15 +93,15 @@ async function one(n, triggerSha = "") {
   // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
   const settled = (entries) => {
     entries = scopeApprovalItems(entries, head, approvalBase);
-    if (connectorFallback) entries = withoutPreFallbackVerdicts(entries, head);
-    else if (codexDecided && cls === "normal") entries = withoutStaleGlm(entries, head);
+    if (connectorFallback) entries = withoutPreFallbackVerdicts(entries, head, approvalBase);
+    else if (codexDecided && cls === "normal") entries = withoutStaleGlm(entries, head, approvalBase);
     return (!highRisk || connectorScope) && !localOnly && !connectorOnly &&
       reviewSettled(verdicts(entries, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
   };
   const routine = highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2);
   // A timed-out head can have findings even without a completed summary.
   const codex = routine && ciGreen
-    ? await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)), reviews })
+    ? await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)), approvalBase })
     : null;
   const next = codexNext({ pr, comments, routine, ciGreen, admittedDataSync, reviewed: settled(items), codex, localOnly, now, approvalBase });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
@@ -109,7 +110,7 @@ async function one(n, triggerSha = "") {
     if (highRisk && !connectorScope) return;
     fallbackRun = `/actions/runs/${next.runId}`;
     const run = await gh.get(fallbackRun);
-    if (!firstCompletedAttempt(run) || run.path?.split("@")[0] !== reviewerWorkflow || run.event !== "workflow_dispatch")
+    if (run.id !== next.runId || !firstCompletedAttempt(run) || run.path?.split("@")[0] !== reviewerWorkflow || run.event !== "workflow_dispatch")
       return say(`#${n}: fallback run ${next.runId} is active, exhausted, or unrecognized`);
     // The attempt may have posted a verdict after the first comment read, before it finished.
     const latest = await Promise.all([gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
@@ -118,7 +119,7 @@ async function one(n, triggerSha = "") {
   }
   // Re-read right before writing: a newer head makes this action stale.
   const current = await gh.get(`/pulls/${n}`);
-  if (current?.head?.sha !== head || (approvalBase && current.base?.sha !== approvalBase) || current.base?.ref !== pr.base?.ref || admittedDataSync && !connectorScope && !highRiskLabel(current.labels)) return say(`#${n}: review target changed; nothing posted`);
+  if (!(await reviewComparisonCurrent(gh, comparison, current)) || admittedDataSync && !connectorScope && !highRiskLabel(current.labels)) return say(`#${n}: review target changed; nothing posted`);
   if (fallbackRun) {
     await gh.post(fallbackRun + "/rerun", {});
     return say(`#${n}: reran fallback run ${next.runId} once`);
@@ -129,8 +130,14 @@ async function one(n, triggerSha = "") {
   }
   // AUD-07: record the fallback only after GitHub accepts the dispatch. The returned run id also lets later sweeps check its attempt.
   if (highRisk && !connectorScope) return say(`#${n} @ ${head.slice(0, 8)}: Codex ${next.reason}, high-risk review still required`);
-  const run = await dispatchReviewer(n, localOnly ? undefined : { fallback_head: head, fallback_reason: next.reason });
-  await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl, run?.workflow_run_id) });
+  const run = await dispatchReviewer(n, localOnly && !approvalBase ? undefined : {
+    fallback_head: head, ...(approvalBase && { fallback_base: approvalBase }), fallback_reason: next.reason,
+  });
+  const runId = run?.workflow_run_id;
+  if (approvalBase && (!Number.isSafeInteger(runId) || runId <= 0)) {
+    return say(`#${n}: fallback dispatch did not return a run ID; waiting for the workflow to record it`);
+  }
+  await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl, runId, approvalBase) });
   say(`#${n} @ ${head.slice(0, 8)}: Codex fallback (${next.reason}); dispatched the workflow reviewer`);
 }
 

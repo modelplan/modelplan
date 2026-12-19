@@ -15,7 +15,7 @@ import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
-import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readApprovalBase, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
+import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readReviewComparison, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
@@ -114,7 +114,7 @@ async function readAdmission(pr, pulls) {
   } });
   if (admission.state !== SUCCESS) return admission;
   try {
-    return { ...admission, approvalBase: await readApprovalBase(gh, pr, admission.stack) };
+    return { ...admission, approvalBase: (await readReviewComparison(gh, repo, pr, admission.stack)).approvalBase };
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
     return { state: PENDING, why: "PR base-change history could not be established" };
@@ -347,7 +347,7 @@ function decisionTestsApply(headSha) {
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
 const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D870: product (default) | sensitive | minimal | off
-const readCodexHere = (number, comments, head, requireReadable = false, reviews = []) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, loopMode: env.CODEX_LOOP_MODE, log, reviews });
+const readCodexHere = (number, comments, head, requireReadable = false, approvalBase = null) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, approvalBase, loopMode: env.CODEX_LOOP_MODE, log });
 
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
@@ -425,7 +425,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   const now = Date.now();
   if (current.some((run) => rerunPending(run, now))) invalidateEvidence?.();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = localScope || codexDecides ? await readCodexHere(number, comments, head, false, reviews) : null;
+  const codex = localScope || codexDecides ? await readCodexHere(number, comments, head, false, admission.approvalBase) : null;
   if (codex) log({ pr: number, codex });
   if (guiMapError || codex?.state === "incomplete") invalidateEvidence?.();
   let carryUnreadable = false;
@@ -458,8 +458,8 @@ async function evaluatePrAndPost(number, expectedHead) {
   let verdict = result;
   if (result.state === SUCCESS) {
     const fresh = await readReviewEvidence(number);
-    const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true, fresh.reviews) : null;
     const admission = await readAdmission(now);
+    const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true, admission.approvalBase) : null;
     const current = await gh.get(`/pulls/${number}`);
     if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
     const combined = await gh.get(`/commits/${result.head}/status`);
@@ -612,6 +612,13 @@ async function groupResult(groupSha, reads) {
     if (moved >= 0) {
       const a = admissions[moved];
       return { ...verdict, state: a.state === FAILURE ? FAILURE : PENDING, why: `#${current[moved].number}: ${a.why ?? "stack membership changed during evaluation"}` };
+    }
+    if (admissions.some((a) => a.approvalBase !== null)) {
+      const latest = await Promise.all(current.map((pr, i) =>
+        admissions[i].approvalBase ? gh.get(`/pulls/${pr.number}`) : pr));
+      const changed = latest.findIndex((pr, i) => !samePr(pr, current[i]) ||
+        (admissions[i].approvalBase && pr.base.sha !== admissions[i].approvalBase));
+      if (changed >= 0) return { ...verdict, state: PENDING, why: `#${current[changed].number}: review comparison changed during evaluation` };
     }
     if (admissions.some((a) => a.stack)) {
       try {

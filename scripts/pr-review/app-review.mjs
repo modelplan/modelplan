@@ -6,6 +6,7 @@
 // carry the API's status and message only.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { reviewComparisonCurrent } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { appReviewVerdict, isReviewerApp, REVIEWER_APP } from "../merge-gates/rules.mjs";
 import { appJobProblem, appReviewRequest } from "./app.mjs";
@@ -21,6 +22,7 @@ let job;
 try { job = JSON.parse(readFileSync(jobFile, "utf8")); } catch { fail("unreadable job file"); }
 const problem = appJobProblem(job);
 if (problem) fail(problem);
+if (job.repository !== env.GITHUB_REPOSITORY) fail("the job repository is not the reviewed repository");
 if (job.head !== env.HEAD_SHA) fail("the job's head is not the reviewed head");
 if (!env.GH_TOKEN) fail("no App token (the mint step did not run or failed)");
 
@@ -28,7 +30,6 @@ const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY, ...(env.GI
 const req = appReviewRequest(job, env.RUN_URL ?? "");
 const pr = await gh.get(`/pulls/${job.pr}`);
 if (pr?.head?.sha !== job.head) { say(`#${job.pr}: head moved from ${job.head} to ${pr?.head?.sha}; no native review`); process.exit(0); }
-if (job.approvalBase && pr?.base?.sha !== job.approvalBase) { say("review base moved; no native review"); process.exit(0); }
 if (pr?.state !== "open") { say(`#${job.pr}: not open; no native review`); process.exit(0); }
 // A second delivery of the same run step (or a re-run) never stacks a duplicate review for the same commit and verdict.
 const first = req.body.split("\n")[0];
@@ -37,6 +38,7 @@ if (reviews.some((r) => isReviewerApp(r.user) && r.commit_id === job.head && r.s
   say(`#${job.pr}: modelplan-reviewer already reviewed ${job.head} as "${first}"`);
   process.exit(0);
 }
+if (!(await reviewComparisonCurrent(gh, job))) { say("review comparison moved; no native review"); process.exit(0); }
 const r = await gh.post(`/pulls/${job.pr}/reviews`, req);
 // The acceptance facts, checked on the API's answer: the author is the App's bot user and the review is bound to the head.
 if (!isReviewerApp(r?.user)) fail(`the review was submitted as ${r?.user?.login ?? "?"} (id ${r?.user?.id ?? "?"}), not ${REVIEWER_APP.login}`);

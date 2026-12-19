@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,12 +79,13 @@ async function fixture(t) {
   const bySha = new Map(prs.map((pr) => [pr.head.sha, [action(ANCHOR_WORKFLOW, pr.head.sha, pr, false)]]));
   for (const [sha, pr] of groups) bySha.set(sha, QUEUE_WORKFLOWS.map((path) => action(path, sha, pr, true)));
 
-  const state = { membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null, timeline: [], comments: [], files: [{ filename: "README.md" }] };
+  const state = { membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null, timeline: [], comments: [], parentComments: [], files: [{ filename: "README.md" }] };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(`/repos/${repo}`, "");
     requests.push(path);
     const send = (data, code = 200) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
+    if (path === "/user") return send(TRUSTED);
     if (path === "/pulls") {
       if (state.listIncomplete) {
         res.setHeader("Link", `<http://127.0.0.1:${server.address().port}/repos/${repo}/unreadable>; rel="next"`);
@@ -104,9 +105,20 @@ async function fixture(t) {
     const m = /^\/pulls\/(\d+)$/.exec(path);
     if (m) return send(prs.find((p) => p.number === Number(m[1])));
     if (/^\/issues\/\d+\/timeline$/.test(path)) return send(state.timeline);
+    if (path === "/pulls/11/files") return send(state.files);
+    if (path === "/issues/11/comments" && req.method === "POST") {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      return req.on("end", () => {
+        const comment = { ...JSON.parse(body), user: TRUSTED, created_at: new Date().toISOString() };
+        state.comments.push(comment);
+        send(comment);
+      });
+    }
+    if (path === "/actions/workflows/ci.yml/runs") return send({ workflow_runs: [{ status: "completed", conclusion: "success" }] });
     if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) {
       if (path.endsWith("/reviews")) state.onPrReviews?.(path);
-      return send(path === "/issues/11/comments" ? state.comments : []);
+      return send(path === "/issues/11/comments" ? state.comments : path === "/issues/10/comments" ? state.parentComments : []);
     }
     if (path.startsWith("/compare/")) return send({ files: state.files });
     if (path === "/rate_limit") return send({ resources: { core: { remaining: 5000 } } });
@@ -123,6 +135,7 @@ async function fixture(t) {
     if (c) {
       const [, sha, kind] = c;
       if (kind === "pulls") return send(state.associationMissing ? [] : prs.filter((p) => p.head.sha === sha));
+      if (kind === "statuses") return send([]);
       if (kind === "status") return send({ statuses: [] });
       if (kind === "check-runs") return send({ check_runs: [] });
       return send({ commit: { verification: { verified: true } } });
@@ -332,6 +345,7 @@ test("merged parent retarget requires a fresh base-bound approval even at the sa
   f.parent.merged_at = new Date().toISOString();
   f.child.base = ref("main", f.lowerGroup);
   f.git("update-ref", "refs/heads/main", f.lowerGroup);
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"], "landed membership scopes the comparison even without a timeline event");
   f.state.timeline = [{ event: "base_ref_changed" }];
   assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
   f.state.comments.push({ user: TRUSTED, body: `VERDICT: merge @ ${f.child.head.sha} (macrev2) base ${f.lowerGroup}` });
@@ -347,4 +361,46 @@ test("ordinary main PR retains head-only approval with readable history", async 
   f.state.files = [{ filename: "scripts/tool.mjs" }];
   f.state.comments = [{ user: TRUSTED, body: `VERDICT: merge @ ${f.child.head.sha} (macrev2)` }];
   assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+});
+
+
+test("Sol prepares the native three-dot diff, rejects a parent push during review, and its posted verdict reaches both gates", async (t) => {
+  const f = await fixture(t);
+  const head = f.child.head.sha;
+  const base = f.parent.head.sha;
+  f.state.files = [{ filename: "child.txt" }];
+  f.state.parentComments = [{ user: TRUSTED, body: `VERDICT: merge @ ${base} (macrev2)` }];
+  f.git("update-ref", "refs/pull/11/head", head);
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stack-sol-run-"));
+  t.after(() => rmSync(runnerTemp, { recursive: true, force: true }));
+  const out = join(runnerTemp, "output");
+  const env = { ...f.env, PR: "11", RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: out, GH_TOKEN: "test-reviewer", LANE: "ghsol" };
+  const review = (step, extra = {}) => run(process.execPath,
+    [fileURLToPath(new URL(`../pr-review/sol-${step}.mjs`, import.meta.url))], { cwd: f.cwd, env: { ...env, ...extra }, timeout: 30_000 });
+  await review("prepare");
+  const prepared = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
+  assert.equal(prepared.review, "true");
+  assert.equal(prepared.mode, "full");
+  const request = readFileSync(join(runnerTemp, "pr-review-sol", "request.md"), "utf8");
+  assert.match(request, /\+child contribution/);
+  assert.doesNotMatch(request, /parent contribution/);
+  writeFileSync(join(runnerTemp, "pr-review-sol", "answer.md"), `Reviewed the child change.\nRecord: ${head}\nVERDICT: merge\n`);
+  const post = () => review("post", { HEAD_SHA: head, MODE: prepared.mode, BASE: prepared.base, TIER: prepared.tier, CLS: prepared.cls });
+
+  f.git("switch", "lower");
+  f.parent.head = ref("lower", f.commit("parent push while Sol reviews"));
+  f.child.base = f.parent.head;
+  assert.match((await post()).stdout, /review comparison changed/);
+  assert.deepEqual(f.state.comments, []);
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
+
+  f.git("update-ref", "refs/heads/lower", base, f.parent.head.sha);
+  f.parent.head = ref("lower", base);
+  f.child.base = f.parent.head;
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
+  await post();
+  assert.ok(f.state.comments[0].body.endsWith(`VERDICT: merge @ ${head} (ghsol) base ${base}`));
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+  const group = await f.evaluate("--group", f.upperGroup);
+  assert.deepEqual(states(group), ["success"], group[0].description);
 });

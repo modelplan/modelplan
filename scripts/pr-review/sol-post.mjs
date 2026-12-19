@@ -4,7 +4,7 @@
 // comment quotes the model's answer and ends with the one VERDICT line this workflow vouches for (R19 format).
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
+import { reviewComparisonCurrent } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { fallbackMarked, readDataSyncEvidence, recordDispatchedFallback } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, isShadowLane, parseGlmTiers, parseLocalScope, TRUSTED } from "../merge-gates/rules.mjs";
@@ -19,9 +19,10 @@ const say = (s) => { console.log(`pr-review-sol: ${s}`); if (env.GITHUB_STEP_SUM
 const read = (p) => (existsSync(p) ? readFileSync(p, "utf8") : "");
 const head = String(env.HEAD_SHA ?? "");
 if (!/^[0-9a-f]{40}$/.test(head)) fail("no head sha");
-const approvalBaseFile = join(dir, "approval-base");
-if (!existsSync(approvalBaseFile)) fail("no reviewed base evidence");
-const approvalBase = read(approvalBaseFile).trim() || null;
+const comparison = JSON.parse(read(join(dir, "comparison.json")) || "null");
+if (!comparison || comparison.repository !== env.GITHUB_REPOSITORY || comparison.pr !== Number(env.PR) ||
+    comparison.head !== head) fail("no matching reviewed comparison");
+const { approvalBase } = comparison;
 const provider = read(join(dir, "provider")).trim() || "openai";
 const waiting = provider === "waiting";
 const oversize = provider === "oversize";   // sol-prepare.mjs: the own delta is over the request budget (D428)
@@ -34,8 +35,9 @@ if (answer && !answer.ok) fail(answer.why);
 const lane = postLane(env.LANE, provider);
 
 if (!env.GH_TOKEN) fail("PR_REVIEW_COMMENT_TOKEN is not set in the pr-review environment");
-const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY });
-const me = await gh.get("https://api.github.com/user");
+const api = env.GITHUB_API_URL || "https://api.github.com";
+const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY, api });
+const me = await gh.get(`${api}/user`);
 if (me?.id !== TRUSTED.id || me?.login !== TRUSTED.login) fail("the comment token does not belong to the trusted account");
 const n = Number(env.PR);
 // Re-check right before posting: a newer head makes this review stale; a verdict this lane already posted at the head
@@ -49,25 +51,25 @@ let comments = await gh.all(`/issues/${n}/comments`);
 const reviews = await gh.all(`/pulls/${n}/reviews`);
 const files = await gh.all(`/pulls/${n}/files`);
 let prAfter = await gh.get(`/pulls/${n}`);
-const dispatchedFallback = env.FALLBACK_HEAD === head;
-const admittedDataSync = connectorReviewScope(localScope, files) && (dispatchedFallback || fallbackMarked(comments, head)) && !!dataSyncRunId(pr) &&
-  !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
-if (dispatchedFallback && !fallbackMarked(comments, head)) {
-  comments = await recordDispatchedFallback({ gh, repo: env.GITHUB_REPOSITORY, pr: prAfter, comments,
-    head, reason: env.FALLBACK_REASON, runUrl: env.RUN_URL, runId: env.GITHUB_RUN_ID, admittedDataSync });
-  prAfter = await gh.get(`/pulls/${n}`);
+if (!(await reviewComparisonCurrent(gh, comparison, prAfter))) {
+  say("review comparison changed; no verdict posted"); process.exit(0);
 }
-if (await readApprovalBase(gh, pr) !== approvalBase || await readApprovalBase(gh, prAfter) !== approvalBase || pr.base.ref !== prAfter.base.ref) {
-  say("review base changed; no verdict posted"); process.exit(0);
+const dispatchedFallback = env.FALLBACK_HEAD === head && (env.FALLBACK_BASE || null) === approvalBase;
+const admittedDataSync = connectorReviewScope(localScope, files) && (dispatchedFallback || fallbackMarked(comments, head, approvalBase)) && !!dataSyncRunId(pr) &&
+  !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
+if (dispatchedFallback && !fallbackMarked(comments, head, approvalBase)) {
+  comments = await recordDispatchedFallback({ gh, repo: env.GITHUB_REPOSITORY, pr: prAfter, comments,
+    head, reason: env.FALLBACK_REASON, runUrl: env.RUN_URL, runId: env.GITHUB_RUN_ID, admittedDataSync, approvalBase });
+  prAfter = await gh.get(`/pulls/${n}`);
 }
 const items = feed(comments, reviews);
 const check = { admittedDataSync, items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope, approvalBase };
 const late = postProblem({ pr, ...check }) ?? postProblem({ pr: prAfter, ...check });
-const tierNow = prRoute(pr, files, items, codexOn, localScope).tier;   // fresh, as postProblem used it
+const tierNow = prRoute(pr, files, items, codexOn, localScope, false, approvalBase).tier;   // fresh, as postProblem used it
 if (late?.startsWith(SCOPE_CHANGED)) {
   // The prepared scope no longer fits the trusted tier: post a non-counting notice once, never a verdict.
   if (!scopeNoted(items, head)) {
-    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, preparedCls: env.CLS || null, cls: prClass(pr, files, items, codexOn, localScope), runUrl: env.RUN_URL });
+    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, preparedCls: env.CLS || null, cls: prClass(pr, files, items, codexOn, localScope, approvalBase), runUrl: env.RUN_URL });
     await gh.post(`/issues/${n}/comments`, { body: note });
     console.log(`::warning::${note.split("\n")[0]}`);
   }
@@ -116,17 +118,18 @@ const meta = { why, model: read(join(dir, "model")).trim() || env.MODEL, effort:
 const agreeNow = isShadowLane(lane) ? agreement([...items, { kind: "comment", user: TRUSTED, body: `VERDICT: ${answer.verdict} @ ${head} (${lane})`, at: "~" }], head, lane, tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) : null;
 const body = renderSolComment({ answer, head, lane, mode: env.MODE, base: env.BASE, tier: tierNow, meta, agree: agreeNow?.text ?? "", approvalBase });
 if (secretHits(body)) fail("the comment looks like it contains a credential");
+if (!(await reviewComparisonCurrent(gh, comparison))) { say("review comparison changed; no verdict posted"); process.exit(0); }
 const posted = await gh.post(`/issues/${n}/comments`, { body });
 // WP4 (D552): when vars.REVIEWER_APP_PRS selects this PR, hand the posted verdict to the next steps, which mint the
 // reviewer App's token and submit the same verdict as a native review bound to this head (app-review.mjs). Only a posted
 // verdict is handed over: waiting, oversize, no-verdict and late runs never reach here.
 if (appReviewSelected(env.REVIEWER_APP_PRS, n)) {
-  writeFileSync(join(dir, "app-review.json"), JSON.stringify({ pr: n, head, approvalBase, verdict: answer.verdict, lane, comment: String(posted?.html_url ?? "") }));
+  writeFileSync(join(dir, "app-review.json"), JSON.stringify({ ...comparison, verdict: answer.verdict, lane, comment: String(posted?.html_url ?? "") }));
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "app_review=true\n");
 }
 // macrev2-1254: a GLM answer where GLM may not decide is advice; the head still waits for a Sol/GPT verdict, so raise the
 // waiting event once (the same coordinator event as when every provider is out).
-if (provider === "glm" && lane === "ghglm" && glmAdvisory(prClass(pr, files, items, codexOn, localScope), tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) && !waitNoted(items, head)) {
+if (provider === "glm" && lane === "ghglm" && glmAdvisory(prClass(pr, files, items, codexOn, localScope, approvalBase), tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) && !waitNoted(items, head)) {
   const note = renderWaitNote({ head, lane: env.LANE, tier: tierNow, who: ["openai"], why: read(join(dir, "why")).trim() || "GPT quota out; GLM answered as advice", runUrl: env.RUN_URL });
   await gh.post(`/issues/${n}/comments`, { body: note });
 }

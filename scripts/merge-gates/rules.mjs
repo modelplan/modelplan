@@ -113,10 +113,10 @@ const lines = (body) => body.split("\n").map((l) => l.replace(/\r$/, ""));
 
 // Only exact comparison approvals count for a scoped PR. Blocks remain binding.
 export function scopeApprovalItems(items, head, approvalBase) {
-  if (approvalBase == null) return items;
   return items.map((item) => ({ ...item, body: lines(item.body).filter((line) => {
     if (!/^VERDICT: merge @ /i.test(line)) return true;
     const scoped = /^VERDICT: merge @ ([0-9a-f]{40}) \([a-z0-9]+(?:-[a-z0-9]+)*\) base ([0-9a-f]{40})$/i.exec(line);
+    if (approvalBase == null) return !scoped;
     return scoped?.[1].toLowerCase() === head && scoped[2].toLowerCase() === approvalBase;
   }).join("\n") }));
 }
@@ -464,15 +464,22 @@ const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write
 // D567: at the Codex fallback an earlier advisory (ghglm) verdict (posted while the head was IMPORTANT) never becomes binding: the
 // fallback review runs fresh. The feed without the (ghglm) verdict comments that precede the newest CODEX-FALLBACK marker of
 // this head; unchanged when there is none.
-export function withoutStaleGlm(items, head) {
-  const i = items.findLastIndex((x) => fallbackMarked([x], head));
+export function withoutStaleGlm(items, head, approvalBase = null) {
+  const marksComparison = (item) => fallbackMarked([item], head, approvalBase);
+  const i = approvalBase ? items.findIndex(marksComparison) : items.findLastIndex(marksComparison);
   if (i < 0) return items;
+  if (approvalBase) {
+    return items.map((item, index) => index > i ? item : {
+      ...item,
+      body: lines(item.body).filter((line) => !/^VERDICT: merge @ [0-9a-f]{40} \(ghglm\)/i.test(line)).join("\n"),
+    });
+  }
   return items.filter((x, j) => j > i || !/^VERDICT: (?:merge|block) @ [0-9a-f]{40}\b \(ghglm\)/im.test(String(x.body ?? "")));
 }
 // In connector-only scope, a fallback asks for a fresh approval, but existing binding
 // exact-head blocks still hold. A dispatched run can start preparing before the marker is written.
-export function withoutPreFallbackVerdicts(items, head) {
-  const marker = items.findIndex((item) => fallbackMarked([item], head));
+export function withoutPreFallbackVerdicts(items, head, approvalBase = null) {
+  const marker = items.findIndex((item) => fallbackMarked([item], head, approvalBase));
   const prior = verdicts(marker < 0 ? items : items.slice(0, marker + 1), head, []);
   const blockers = [...SOL_LANES, ...TERRA_LANES, "(unnamed)"].filter((lane) => prior.get(lane) === "block");
   const bindingBlock = (lanes) => blockers.some((lane) => lanes.get(lane) === "block");
@@ -1336,10 +1343,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // approval (including a carried or connector approval) cannot prove that comparison.
   // Trusted reviewers can bind a merge verdict with `VERDICT: merge @ <head> (lane) base <base>`.
   // Preserve blocking verdicts even if their contribution is no longer current.
-  if (approvalBase !== null) {
-    if (!SHA.test(approvalBase) || approvalBase !== pr.base.sha) return res(PENDING, "review contribution unavailable");
-    items = scopeApprovalItems(items, head, approvalBase);
-    if (codex?.state === "pass" && codex.approvalBase !== approvalBase) codex = { state: "pending", why: "connector review has no matching reviewed base SHA" };
+  if (approvalBase !== null && (!SHA.test(approvalBase) || approvalBase !== pr.base.sha)) return res(PENDING, "review contribution unavailable");
+  items = scopeApprovalItems(items, head, approvalBase);
+  if (approvalBase !== null && codex?.state === "pass" && codex.approvalBase !== approvalBase) {
+    codex = { state: "pending", why: "connector review has no matching reviewed base SHA" };
   }
   // Only the trusted account's own same-repository PRs land; a stranger's or a fork PR waits for the coordinator.
   // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
@@ -1355,13 +1362,13 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const fallback = (codexDecides || !!localScope) && fallbackMarked(items, head);
+  const fallback = (codexDecides || !!localScope) && fallbackMarked(items, head, approvalBase);
   const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback, localScope: dataSync && !connectorScope ? null : localScope });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
   const lo = !!rv.localOnly, only = rv.connectorOnly ? "connector" : lo ? "local" : false;
-  const exact = lo || rv.connectorOnly || rv.connectorFallback;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
-  if (rv.connectorFallback) items = withoutPreFallbackVerdicts(items, head);
-  else if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
+  const exact = approvalBase !== null || lo || rv.connectorOnly || rv.connectorFallback;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
+  if (rv.connectorFallback) items = withoutPreFallbackVerdicts(items, head, approvalBase);
+  else if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head, approvalBase);   // D567
   const chain = exact ? [] : carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
   // labelled tier-0 GLM block never vetoes)

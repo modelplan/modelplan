@@ -46,8 +46,8 @@ export const REVIEW_TIERS = Object.freeze([0, 1, 2]);
 // prRoute: { tier, cls } exactly as the gate computes them (rules.mjs prReview: an IMPORTANT PR is at least tier 1).
 // codexDecides (D566): vars.CODEX_REVIEW_MODE is "on", so a non-sensitive IMPORTANT head is routed like a NORMAL one.
 // Before the Codex fallback marker (fallbackMarked, a CODEX-FALLBACK note for this head) a codexDecided head is still IMPORTANT for lane purposes.
-export const prRoute = (pr, files, items = [], codexDecides = false, localScope = null, fallback = false) => prReview({ localScope, paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: (codexDecides || !!localScope) && (fallback || fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase())) });
-export const prClass = (pr, files, items = [], codexDecides = false, localScope = null) => prRoute(pr, files, items, codexDecides, localScope).cls;
+export const prRoute = (pr, files, items = [], codexDecides = false, localScope = null, fallback = false, approvalBase = null) => prReview({ localScope, paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: (codexDecides || !!localScope) && (fallback || fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase(), approvalBase)) });
+export const prClass = (pr, files, items = [], codexDecides = false, localScope = null, approvalBase = null) => prRoute(pr, files, items, codexDecides, localScope, false, approvalBase).cls;
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
 // The paths themselves live in rules.mjs: the merge gate needs them too (a native PR cannot merge without mac-compile).
@@ -91,7 +91,7 @@ export const blockerIds = (body) => [...new Set(String(body).replace(/\r/g, "").
 // (ghsol) is assigned).
 // codex (WP4b): vars.CODEX_REVIEW_MODE is "on"; dispatched: the run is a workflow_dispatch (the owner's, or the Codex fallback's).
 // comments: the PR's raw issue comments (for the CODEX-FALLBACK marker, which only the trusted account's comments carry).
-export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [], localScope = null, fallbackHead = "", admittedDataSync = false, approvalBase = null }) {
+export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [], localScope = null, fallbackHead = "", fallbackBase = null, admittedDataSync = false, approvalBase = null }) {
   if (lane !== SOL_LANE && lane !== SOL_SHADOW_LANE) return skip(`unknown lane ${lane}`);
   if (pr.state !== "open") return skip(`PR is ${pr.state}`);
   if (pr.draft) return skip("draft");
@@ -107,21 +107,22 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   items = scopeApprovalItems(items, head, approvalBase);
   const paths = prPaths(files);
+  if (fallbackHead && (fallbackHead !== head || fallbackBase !== approvalBase)) return skip("the fallback dispatch names a different comparison");
   const dispatchedFallback = codex && dispatched && fallbackHead === head;
-  const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codex, localScope, dispatchedFallback);
+  const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codex, localScope, dispatchedFallback, approvalBase);
   if (connectorOnly && !outside) return skip("the connector decides this head before fallback");
-  if (connectorFallback) items = withoutPreFallbackVerdicts(items, head);
-  else if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
+  if (connectorFallback) items = withoutPreFallbackVerdicts(items, head, approvalBase);
+  else if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head, approvalBase);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
   if (!REVIEW_TIERS.includes(tier)) return skip(`tier ${tier} is unknown`);
   // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
   // fallback (no Codex review within 30 min, or Codex quota out: codex-review.yml posts CODEX-FALLBACK and dispatches this
   // workflow) or on a dispatch. IMPORTANT heads that are sensitive (D566: credentials, privacy/consent, CI trust) keep the Sol review; tier 0 keeps its advisory GLM review.
   // Verdict watch: after a VERDICT-FALLBACK note for this head the workflow reviewer is the fallback reviewer, whoever is assigned.
-  const watchFallback = watchFallbackMarked(comments, head);
+  const watchFallback = !approvalBase && watchFallbackMarked(comments, head);
   // D870: where the local Sol verdict is required (localScope), the hosted reviewer never reviews the head and its (ghsol) or (ghglm) verdict
   // would not count: the connector reviews it, and the local lane decides alongside it (after the connector's own timeout, alone).
   if (localOnly && !outside) return skip("local Sol review required: the hosted reviewer does not review this head");
-  if (codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
+  if (codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head, approvalBase) && !watchFallback && !outside)
     return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success
   // no longer gates the review; the merge gate (rules.mjs evaluatePr) still requires it for a native head before merge.
@@ -475,13 +476,13 @@ export function postProblem({ pr, items, head, lane, posted = lane, force = fals
   items = scopeApprovalItems(items, head, approvalBase);
   // The tier is read again from the fresh feed and files (a trusted REVIEW-TIER while the model ran changes which lanes
   // may decide); the prepared tier is only the fallback when the caller has no file list.
-  const route = files ? prRoute(pr, files, items, codex, localScope) : null;
-  if (route?.connectorFallback) items = withoutPreFallbackVerdicts(items, head);
-  else if (route?.codexDecided && route.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
+  const route = files ? prRoute(pr, files, items, codex, localScope, false, approvalBase) : null;
+  if (route?.connectorFallback) items = withoutPreFallbackVerdicts(items, head, approvalBase);
+  else if (route?.codexDecided && route.cls === NORMAL) items = withoutStaleGlm(items, head, approvalBase);   // D567
   const tier = route ? route.tier : Number(preparedTier);
   if (!REVIEW_TIERS.includes(tier)) return `tier ${tier} is unknown`;
   // D395: the class is read again too; without a file list it is IMPORTANT (fail closed: GLM decides nothing).
-  const cls = files ? prClass(pr, files, items, codex, localScope) : IMPORTANT;
+  const cls = route?.cls ?? IMPORTANT;
   if (route?.connectorOnly && !outsidePr(pr)) return "the connector decides this head before fallback";
   if (route?.localOnly && !outsidePr(pr) && lane === SOL_LANE) return "local Sol review required: the hosted reviewer does not post on this head (D870)";
   const gpt = wantsGpt(pr) && !(route?.codexDecided && route.cls === NORMAL);   // D663: GLM counts at the Codex fallback

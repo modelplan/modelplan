@@ -24,16 +24,42 @@ export async function completeList(gh, path) {
 
 // This read is also used by reviewers before they prepare an immutable comparison.
 export async function readApprovalBase(gh, pr, stack = undefined) {
+  if (typeof pr.base?.ref !== "string" || !pr.base.ref) throw new Error("review base unavailable");
   const timeline = await completeList(gh, `/issues/${pr.number}/timeline`);
   if (timeline.some((event) => typeof event?.event !== "string")) throw new Error("unreadable PR timeline");
   let scoped = pr.base.ref !== "main" || timeline.some((event) => event.event === "base_ref_changed");
   if (!scoped && stack === undefined) {
     const stacks = await completeList(gh, `/stacks?pull_request=${pr.number}`);
-    if (stacks.some((s) => !Array.isArray(s?.pull_requests))) throw new Error("unreadable stack history");
-    scoped = stacks.some((s) => s.pull_requests.some((p) => p.number !== pr.number && p.state === "closed" && p.merged_at));
+    for (const stack of stacks) {
+      const entries = stack?.pull_requests;
+      if (!Array.isArray(entries) || entries.some((p) => !number(p?.number) || !["open", "closed"].includes(p.state))) {
+        throw new Error("unreadable stack history");
+      }
+      const index = entries.findIndex((p) => p.number === pr.number);
+      if (index < 0) throw new Error("PR missing from stack history");
+      scoped ||= entries.slice(0, index).some((p) => p.state === "closed" && !!p.merged_at);
+    }
   } else if (stack?.landed.length) scoped = true;
   if (scoped && !SHA.test(pr.base.sha ?? "")) throw new Error("review base unavailable");
   return scoped ? pr.base.sha : null;
+}
+
+// Repository and PR scope the evidence feed; head and base scope the review within it.
+export async function readReviewComparison(gh, repository, pr, stack) {
+  if (!number(pr?.number) || !SHA.test(pr.head?.sha ?? "") || pr.base?.repo?.full_name !== repository) {
+    throw new Error("review comparison unavailable");
+  }
+  return { repository, pr: pr.number, head: pr.head.sha, approvalBase: await readApprovalBase(gh, pr, stack) };
+}
+
+export async function reviewComparisonCurrent(gh, comparison, pr) {
+  const path = `/pulls/${comparison.pr}`;
+  const matches = (live) => live?.state === "open" && live.number === comparison.pr && live.head?.sha === comparison.head &&
+    live.base?.repo?.full_name === comparison.repository && (comparison.approvalBase === null || live.base.sha === comparison.approvalBase);
+  const live = pr ?? await gh.get(path);
+  if (!matches(live) || await readApprovalBase(gh, live) !== comparison.approvalBase) return false;
+  const latest = await gh.get(path);
+  return matches(latest) && latest.base.ref === live.base.ref;
 }
 
 export const openPulls = (gh) => completeList(gh, OPEN_PULLS);

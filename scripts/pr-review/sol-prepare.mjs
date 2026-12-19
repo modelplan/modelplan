@@ -7,9 +7,9 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { activeCompileRuns, compileResult } from "../mac-compile/result.mjs";
-import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
+import { readReviewComparison } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
+import { fallbackEligible, fallbackMarked, readDataSyncEvidence } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
@@ -30,9 +30,10 @@ const MAX_FILE_CHARS = 120000;
 const n = Number(env.PR);
 if (!Number.isInteger(n) || n <= 0) throw new Error("PR is not a number");
 const repo = env.GITHUB_REPOSITORY;
-const gh = client({ token: env.GITHUB_TOKEN, repo });
+const gh = client({ token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL });
 const pr = await gh.get(`/pulls/${n}`);
-const approvalBase = await readApprovalBase(gh, pr);
+const comparison = await readReviewComparison(gh, repo, pr);
+const { approvalBase } = comparison;
 const files = await gh.all(`/pulls/${n}/files`);
 const comments = await gh.all(`/issues/${n}/comments`);
 const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
@@ -42,8 +43,14 @@ const codex = ["off", "minimal"].includes(env.LOCAL_REVIEW_SCOPE) || env.CODEX_R
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codex);
 const dispatched = env.EVENT === "workflow_dispatch";
 const fallbackHead = env.FALLBACK_HEAD ?? "";
-if (fallbackHead && (fallbackHead !== head || !["timeout", "quota"].includes(env.FALLBACK_REASON)))
-  stop(n, "the connector fallback dispatch has a stale head or invalid reason");
+const fallbackBase = env.FALLBACK_BASE || null;
+if ((!fallbackHead && fallbackBase) || (fallbackHead &&
+    (fallbackHead !== head || fallbackBase !== approvalBase || !["timeout", "quota"].includes(env.FALLBACK_REASON))))
+  stop(n, "the connector fallback dispatch has a stale comparison or invalid reason");
+if (fallbackHead && approvalBase && !fallbackMarked(comments, head, approvalBase) &&
+    !fallbackEligible(comments, head, approvalBase, env.FALLBACK_REASON)) {
+  stop(n, "the review comparison is not eligible for connector fallback");
+}
 const admittedDataSync = connectorReviewScope(localScope, files) && dispatched && !!dataSyncRunId(pr) &&
   !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
 
@@ -57,7 +64,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
   compile = await compileResult(gh, repo, head, n, { activeRuns: () => activeCompileRuns(gh) });
   checks.compile = compile?.state === "success";
 }
-let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync, approvalBase });
+let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, fallbackBase, admittedDataSync, approvalBase });
 if (!d.review) stop(n, d.why);
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");
@@ -69,7 +76,7 @@ if (git("rev-parse", "refs/pr-review-sol/head").trim() !== d.head) stop(n, "head
 // Review the exact captured comparison, including a parent base that is not on main.
 if (approvalBase && !tryGit("cat-file", "-e", `${approvalBase}^{commit}`)) git("fetch", "--no-tags", "--filter=blob:none", "origin", approvalBase);
 const mergeBase = git("merge-base", approvalBase ?? "refs/remotes/origin/main", d.head).trim();
-writeFileSync(join(dir, "approval-base"), approvalBase ?? "");
+writeFileSync(join(dir, "comparison.json"), JSON.stringify(comparison));
 // Delta review needs the older head as an ancestor; after a force push it is a complete review.
 let mode = "full", base = mergeBase;
 if (d.since) {
@@ -80,10 +87,11 @@ d = { ...d, mode, base };
 // The PR's own delta (D428): the diff from the merge base, so a main merged into the branch is not in it. Files whose head
 // content is already what main has (a merged or reverted main change, a regenerated file that landed meanwhile) are no part
 // of it either, and binary, generated and capture files (omitGeneratedDiffs) are left out of the size budget and said so.
-const differsFromMain = new Set(git("diff", "--name-only", "--no-renames", "-z", "refs/remotes/origin/main", d.head).split("\0").filter(Boolean));
+const differsFromMain = new Set(approvalBase ? [] : git("diff", "--name-only", "--no-renames", "-z", "refs/remotes/origin/main", d.head).split("\0").filter(Boolean));
 const same = new Set(approvalBase ? [] : git("diff", "--name-only", "--no-renames", "-z", mergeBase, d.head).split("\0").filter((p) => p && !differsFromMain.has(p)));
 const omittedDiffs = [];
-const diff = omitGeneratedDiffs(git("diff", "--no-color", "--no-ext-diff", mergeBase, d.head), undefined, { same, report: omittedDiffs });
+const completeDiff = git("diff", "--no-color", "--no-ext-diff", mergeBase, d.head);
+const diff = approvalBase ? completeDiff : omitGeneratedDiffs(completeDiff, undefined, { same, report: omittedDiffs });
 const delta = mode === "delta" ? omitGeneratedDiffs(prDelta(git, { since: d.since, head: d.head, main: "refs/remotes/origin/main" }), undefined, { same }) : "";
 const stat = git("diff", "--stat=160", "--no-color", mergeBase, d.head);
 const changed = git("diff", "--name-only", "--no-renames", "--diff-filter=AMRT", "-z", mergeBase, d.head).split("\0").filter((p) => p && !same.has(p) && !diffOmitReason(p));   // the omitted files stay out of the file texts too
