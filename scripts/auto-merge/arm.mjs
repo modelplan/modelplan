@@ -122,13 +122,25 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log,
   if (only !== null) prs = [await readOne(only)].filter(Boolean);
   else if (sw.mode === "canary") prs = (await Promise.all([...sw.prs].map(readOne))).filter(Boolean);
   else prs = await readAll();
+  const readMainSha = async () => {
+    const sha = (await gh.get("/branches/main"))?.commit?.sha;
+    return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  };
+  let mainSha = null;
   let mainRed = null;
   try {
-    const sha = (await gh.get("/branches/main"))?.commit?.sha;
-    if (typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)) mainRed = await mainPushRed(gh, repo, sha, readWorkflow);
+    mainSha = await readMainSha();
+    if (mainSha) mainRed = await mainPushRed(gh, repo, mainSha, readWorkflow);
   } catch (e) {
     out(`::warning::main push state unavailable (${errorCode(e)})`);
   }
+  const mainStillCurrent = async (number, action) => {
+    const current = await readMainSha();
+    if (mainSha && current === mainSha) return true;
+    const why = mainSha && current ? "main changed since the sweep" : "main SHA unavailable";
+    out(`#${number}: ${action} deferred (${why})`);
+    return false;
+  };
   const releaseSet = releaseAllowlist(env.RELEASE_FREEZE);
   const ctx = { sw, required, now, force, repo, mainRed, releaseSet, releaseFreeze: releaseSet !== false };
   const low = pr => priority(pr) >= 2 && priority(pr) <= 3;
@@ -160,6 +172,7 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log,
       d = again;
       if (d.action === "arm") {
         let target = fresh;
+        if (!await mainStillCurrent(p.number, "arm")) continue;
         try {
           await gh.graphql(ARM, { id: fresh.id, head: fresh.headRefOid });
         } catch (e) {
@@ -168,6 +181,7 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log,
           target = await readOne(p.number);
           const last = target ? await freshDecision(target) : { action: "none", why: "PR unreadable" };
           if (last.action !== "arm") { out(`#${p.number}: enqueue dropped on a fresh read (${safe(last.why)})`); continue; }
+          if (!await mainStillCurrent(p.number, "enqueue")) continue;
           await gh.graphql(ENQUEUE, { id: target.id, head: target.headRefOid });
         }
         fresh.headRefOid = target.headRefOid;

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
-import { execFileSync } from 'node:child_process';
 import { ciState, QUEUE_WORKFLOWS, SUCCESS } from '../merge-gates/rules.mjs';
 import { HOSTED_MAC_LEGS, legSkip } from '../merge-gates/hosted.mjs';
 import { SHARED_MAC_LEGS, stem } from '../train/shared-mac.mjs';
 import { parseWorkflowYaml } from '../workflow-policy.mjs';
 
+const PUSH_WORKFLOW = '.github/workflows/lander-main-push.yml';
 const SHADOW_WORKFLOW = '.github/workflows/lander-shadow.yml';
 const TRAIN_WORKFLOW = '.github/workflows/train.yml';
-const PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
+const PUSH_TITLE = /^lander main push from ([0-9a-f]{40})$/;
+const SHADOW_PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
 
 // Cover the literal, segment wildcard and recursive suffix patterns used by the queue workflows.
 // An unsupported filter cannot prove that an absent run was legitimately skipped.
@@ -33,8 +34,12 @@ function skippedByPaths(text, paths) {
   return includes ? !paths.some(matches) : paths.every(matches);
 }
 
-function readWorkflowAt(sha, path) {
-  return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+async function readWorkflowAt(gh, sha, path) {
+  // The sparse checkout may lack this workflow or even the push's commit.
+  const blob = await gh.get(`/contents/${path}?ref=${sha}`);
+  if (blob?.type !== 'file' || blob.encoding !== 'base64' || typeof blob.content !== 'string')
+    throw new Error('workflow content unavailable');
+  return Buffer.from(blob.content, 'base64').toString('utf8');
 }
 
 function coveringLegStarted(leg, trainJobs) {
@@ -52,11 +57,11 @@ function coveringLegStarted(leg, trainJobs) {
   return trainJobs.some(job => job.name?.startsWith(caller) && leg.name.test(job.name.slice(caller.length)) && started(job));
 }
 
-function trainCoversPush(path, sha, readWorkflow, trainJobs) {
+async function trainCoversPush(path, sha, readWorkflow, trainJobs) {
   const legs = HOSTED_MAC_LEGS.filter(leg => leg.workflow === path && !leg.keepsPush);
   if (!legs.length || !legs.every(leg => coveringLegStarted(leg, trainJobs))) return false;
   try {
-    const jobs = parseWorkflowYaml(readWorkflow(sha, path)).doc?.jobs ?? {};
+    const jobs = parseWorkflowYaml(await readWorkflow(sha, path)).doc?.jobs ?? {};
     return legs.every(leg => Object.hasOwn(jobs, leg.key)) && Object.entries(jobs).every(([key, job]) => {
       const condition = String(job?.if ?? '').replace(/^\s*\$\{\{\s*|\s*}}\s*$/g, '');
       // Queue-only bookkeeping has no push job to cover.
@@ -70,7 +75,7 @@ function trainCoversPush(path, sha, readWorkflow, trainJobs) {
 }
 
 // Classify a push as red or green only after accounting for every required workflow.
-export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) {
+export async function mainPushRed(gh, repo, sha, readWorkflow = (head, path) => readWorkflowAt(gh, head, path)) {
   const page = await gh.pages(`/actions/runs?head_sha=${sha}&branch=main&event=push`, 'workflow_runs', 3000);
   if (!page.complete) return null;
   const runs = page.items
@@ -90,25 +95,26 @@ export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) 
         continue;
       }
       trainJobs ??= await gh.runJobs(train);
-      if (!(trainCoversPush(path, sha, readWorkflow, trainJobs) && ciState([run], [], { required: [path] }).state === SUCCESS)) red = true;
+      if (!(await trainCoversPush(path, sha, readWorkflow, trainJobs) && ciState([run], [], { required: [path] }).state === SUCCESS)) red = true;
     }
   }
   if (!missing.length) return red;
 
   // The push payload supplies the actual base, which can precede several first-parent commits.
-  const before = PUSH_TITLE.exec(latest.get(SHADOW_WORKFLOW)?.display_title)?.[1];
+  const marker = latest.get(PUSH_WORKFLOW);
+  const before = marker ? PUSH_TITLE.exec(marker.display_title)?.[1] : SHADOW_PUSH_TITLE.exec(latest.get(SHADOW_WORKFLOW)?.display_title)?.[1];
   if (!before || /^0+$/.test(before)) return null;
   const diff = await gh.get(`/compare/${before}...${sha}`);
   // GitHub caps compare filenames at 300. A truncated diff cannot prove a workflow was out of scope.
   if (diff.status !== 'ahead' || !Number.isSafeInteger(diff.total_commits) || diff.total_commits > 1000 ||
       !Array.isArray(diff.files) || diff.files.length >= 300 || diff.files.some(file => typeof file?.filename !== 'string')) return null;
   const paths = diff.files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
-  const unproven = missing.some(path => {
+  for (const path of missing) {
     try {
-      return !skippedByPaths(readWorkflow(sha, path), paths);
+      if (!skippedByPaths(await readWorkflow(sha, path), paths)) return null;
     } catch {
-      return true;
+      return null;
     }
-  });
-  return unproven ? null : red;
+  }
+  return red;
 }

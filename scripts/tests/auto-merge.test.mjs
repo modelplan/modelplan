@@ -7,7 +7,7 @@ import { decide, higherPriorityWaiting, parseSwitch, queueHold, requiredChecks, 
 import { ARM, DISARM, ENQUEUE, errorCode, run } from "../auto-merge/arm.mjs";
 import os from "node:os";
 import path from "node:path";
-import { autoMergeProblems, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
+import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
 import { QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 
 const REPO = "modelplan/modelplan";
@@ -261,10 +261,21 @@ test("#2342 a sweep withdraws pending P2/P3 arms when an eligible higher-priorit
 test("#2342 unreadable main evidence permits only queue-unblock", async () => {
   const prs = [pr(), pr({ number: 8, labels: ["queue-unblock"] }), pr({ number: 9, labels: ["pipeline"] }), pr({ number: 10, labels: ["fix-main"] })];
   const failedPush = { ...greenPush[0], conclusion: "failure" };
-  for (const evidence of [{ main: new Error("unavailable") }, { main: {} }, { push: null }, { push: [] }, { push: [failedPush] }]) {
+  for (const evidence of [{ push: null }, { push: [] }, { push: [failedPush] }]) {
     const result = await run(env("on"), { gh: fakeGh(prs, evidence), out: quiet });
     assert.deepEqual(result.acted.map(a => a.number), [8]);
   }
+});
+
+test("#2342 the push metadata workflow has no runnable job or repository permissions", () => {
+  const path = ".github/workflows/lander-main-push.yml";
+  const text = fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const { doc } = parseWorkflowYaml(text);
+  assert.deepEqual(doc.on, { push: { branches: ["main"] } });
+  assert.deepEqual(doc.permissions, {});
+  assert.equal(doc["run-name"], "${{ format('lander main push from {0}', github.event.before) }}");
+  assert.deepEqual(doc.jobs, { metadata: { if: "${{ false }}", "runs-on": "ubuntu-24.04", steps: [{ run: ":" }] } });
+  assert.deepEqual(workflowProblems(text, path), []);
 });
 
 test("#2342 the live lander verifies a missing push workflow against the exact push diff", async () => {
@@ -300,6 +311,57 @@ test("#2342 the live lander verifies a missing push workflow against the exact p
     readWorkflow: () => { throw new Error("unreadable workflow"); },
   });
   assert.deepEqual(unavailable.acted, []);
+});
+
+test("#2342 main push metadata proves path skips without the shadow workflow", async () => {
+  const workflow = ".github/workflows/u11a-aggregate.yml";
+  const push = greenPush.filter(run => run.path !== workflow);
+  const diff = { status: "ahead", total_commits: 2, files: [{ filename: "docs/unrelated.md" }] };
+  const expectedContentPath = `/contents/${workflow}?ref=${H2}`;
+  const prList = [pr()];
+  assert.deepEqual((await run(env("on"), { gh: fakeGh(prList, { push, diff }), out: quiet })).acted, []);
+
+  const marker = { ...greenPush[0], path: ".github/workflows/lander-main-push.yml", id: 99,
+    display_title: `lander main push from ${H}` };
+  const base = fakeGh(prList, { push: [...push, marker], diff });
+  const gh = { ...base, get: async (path) => {
+    if (path !== expectedContentPath) return base.get(path);
+    base.calls.push(["GET", path]);
+    const content = fs.readFileSync(new URL(`../../${workflow}`, import.meta.url)).toString("base64");
+    return { type: "file", encoding: "base64", content };
+  } };
+  assert.deepEqual((await run(env("on"), { gh, out: quiet })).acted.map(a => a.action), ["arm"]);
+  assert.ok(base.calls.some(([method, path]) => method === "GET" && path === expectedContentPath));
+});
+
+test("#2342 a moving main defers the arm and the direct enqueue separately", async () => {
+  const clean = "graphql: Pull request is in clean status";
+  for (const [moveOn, armError, priorMutations, deferred] of [[2, null, [], "arm"], [3, clean, ["ARM"], "enqueue"]]) {
+    const base = fakeGh([pr()], { armError });
+    let reads = 0;
+    const gh = { ...base, get: async (path) => {
+      if (path === "/branches/main" && ++reads === moveOn) return { commit: { sha: "c".repeat(40) } };
+      return base.get(path);
+    } };
+    const lines = [];
+    assert.deepEqual(await run(env("on"), { gh, out: line => lines.push(line) }), { acted: [], failed: 0 });
+    assert.deepEqual(base.calls.filter(([action]) => ["ARM", "ENQUEUE"].includes(action)).map(([action]) => action), priorMutations);
+    assert.ok(lines.some(line => line.includes(`${deferred} deferred (main changed since the sweep)`)));
+  }
+});
+
+test("#2342 an unverified main SHA prevents even queue-unblock mutations", async () => {
+  for (const unreadableOn of [1, 2]) {
+    const base = fakeGh([pr({ labels: ["queue-unblock"] })]);
+    let reads = 0;
+    const gh = { ...base, get: async (path) => {
+      if (path === "/branches/main" && ++reads >= unreadableOn) return {};
+      return base.get(path);
+    } };
+    const lines = [];
+    assert.deepEqual(await run(env("on"), { gh, out: line => lines.push(line) }), { acted: [], failed: 0 });
+    assert.ok(lines.some(line => line.includes("arm deferred (main SHA unavailable)")));
+  }
 });
 
 test("#2342 unreadable freeze state permits only queue-unblock", async () => {
