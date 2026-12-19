@@ -31,7 +31,7 @@ test("scripts and workflows run the script tests that mention the changed file n
   assert.deepEqual(c.find((x) => x.name.startsWith("script tests")).args, ["--test", "scripts/tests/a.test.mjs"]);
 });
 
-test("Go changes select all shared CLI CI checks, even for module-only changes", () => {
+test("D913: Go changes select all shared CLI CI checks, even for module-only changes", () => {
   for (const path of ["cli/internal/quota/a.go", "cli/go.mod", "cli/go.sum"]) {
     const steps = selectChecks({ changed: [path], goAvailable: true });
     for (const key of ["routes", "go-tests", "canaries", "releaseguard", "app-contract"]) {
@@ -66,6 +66,19 @@ test("cockpit changes and --all-webkit select the complete CI behaviour suite", 
   }
   assert.ok(selectChecks({ changed: ["README.md"], allWebkit: true }).some(step => step.args?.includes("cockpit")));
   assert.ok(!selectChecks({ changed: ["README.md"] }).some(step => step.args?.includes("cockpit")));
+});
+
+test("D700: frozen rocket specs never gate local preflight", () => {
+  // The full WebKit check delegates discovery to the existing behaviour project;
+  // the cockpit unit suite verifies its partition of frozen and required specs.
+  const script = readFileSync(new URL("../linux-ci.sh", import.meta.url), "utf8");
+  const cockpit = JSON.parse(readFileSync(new URL("../../desktop/cockpit/package.json", import.meta.url), "utf8"));
+  for (const key of ["cockpit", "cockpit-stress"]) {
+    const command = script.match(new RegExp(`^  ${key}\\)\\n([\\s\\S]*?)^    ;;`, "m"))[1];
+    assert.match(command, /npm run test:webkit --prefix desktop\/cockpit/);
+    assert.doesNotMatch(command, /test:rocket|--project=rocket/);
+  }
+  assert.match(cockpit.scripts["test:webkit"], /--project=behaviour\b/);
 });
 
 test("plugin and workflow changes select both Codex node versions and Linux checks", () => {
