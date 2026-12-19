@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 
 globalThis.document ??= { documentElement: {} };
 linkCompiledStudy();
@@ -11,7 +12,7 @@ const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
 const { quotaRows } = await import(compiled + 'skins/te/quota.js');
 const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
-const { teGapSpan } = await import(compiled + 'strings/te/quota.js');
+const { teGapSpan, teWindowPeriod } = await import(compiled + 'strings/te/quota.js');
 const { usageNumber } = await import(compiled + 'skins/te/usage-data.js');
 const { shareText, usageSlots } = await import(compiled + 'skins/te/usage.js');
 const { observe, readAt } = await import(compiled + 'skins/te/page.js');
@@ -35,10 +36,19 @@ function stub(locale, rows, extra = {}) {
 }
 const wire = (id, role, durationSeconds, label) => ({ id, role, durationSeconds, label, poolKey: 'main', modelScope: null });
 const win = (wireWindow, fields) => ({ wire: wireWindow, remaining: 50, reset: now + 3 * HOUR, runOut: null, full: false, pace: null, ...fields });
-const row = (id, name, windows, fields = {}) => ({
-  id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields,
-});
-const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5时' });
+// The page draws Go's display object, so a stub row carries the one Go would send for it: usable while read and not waiting
+// (kept for an hour once old), available when every plan window has room or may run over, billed per use at a full 0 %.
+const display = ({ windows, failed, consent, stale, observed }) => {
+  const plan = windows.filter(window => window.remaining !== null);
+  const readingUsable = !failed && !consent && (!stale || (now - observed >= 0 && now - observed <= HOUR));
+  return { state: 'normal', readingUsable, available: readingUsable && plan.length > 0 && plan.every(window => window.full || window.remaining > 0),
+    payAsYouGo: plan.some(window => window.full && window.remaining <= 0), order: '', cells: [{}, {}], windows: [] };
+};
+const row = (id, name, windows, fields = {}) => {
+  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields };
+  return { display: display(stub), ...stub };
+};
+const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5 小时' });
 const week = wire('wk', 'weekly', 604_800, { en: 'Week', zh: '周' });
 const gapText = html => /<p class="te-tape-note te-muted">([^<]*)<\/p>/.exec(html)?.[1];
 const exhausted = () => row('codex', 'Codex', [win(five, { remaining: 0, reset: now + 3 * HOUR })]);
@@ -90,7 +100,7 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
   const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
   const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 10,
-    current: true, validUntil: '2099-01-01T00:00:00Z' };
+    current: true, validUntil: '2099-01-01T00:00:00Z', observedAt: null /* the capture's own window time would stay behind the moved clock */ };
   for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', subscriptionRef: 'kimi-ref', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
@@ -98,7 +108,7 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   const gapText20 = minutes => {
     const forecast = { source: 'kimi', subscriptionRef: 'kimi-ref', windowId: weekly.id, pace: 'tight', observedAt: account.observedAt,
       basis: minutes === null ? 'none' : 'recent-rate', runsOutAt: minutes === null ? null : new Date(now + minutes * 60_000).toISOString() };
-    const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }, now);
+    const [read] = quotaRows(withQuotaDisplay({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }), now);
     assert.equal(read.windows[0].pace, 'tight');
     assert.equal(read.windows[0].forecastAt, minutes === null ? null : now + minutes * 60_000);
     assert.equal(read.windows[0].runOut, null, 'the Full Panel writes no warning without a reset');
@@ -118,7 +128,7 @@ test('#2005: a full window with no reset and no forecast is not evidence for the
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
   delete account.lastFailure;
-  const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }, now);
+  const [read] = quotaRows(withQuotaDisplay({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }), now);
   assert.equal(read.windows[0].full, true);
   assert.ok(Number.isNaN(read.windows[0].reset));
   assert.equal(read.windows[0].forecastAt, null);
@@ -189,7 +199,7 @@ test('#2017: a window that resets before the gap starts cannot rule a subscripti
 
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
   const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
-  assert.match(html, /Codex 5时额度已用完 · 15:00 恢复/);
+  assert.match(html, /Codex 5 小时额度已用完 · 15:00 恢复/);
   assert.match(html, /<small>空档 3时<\/small>/);
   assert.doesNotMatch(html, /先用|first|then /);
 });
@@ -326,4 +336,11 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
   act(c, 'next');
   assert.equal(c.page, 0, 'the last page cycles back to the first');
   assert.equal(c.tapeOffset, 3 * HOUR);
+});
+
+test('five-hour labels carry their own cadence; named limits still show the period', () => {
+  for (const [locale, label, period] of [['en', '5 hours', 'Every 5 hours'], ['zh-CN', '5 小时', '每 5 小时']]) {
+    assert.equal(teWindowPeriod(locale, 18_000, label), '');
+    assert.equal(teWindowPeriod(locale, 18_000, 'Opus'), period);
+  }
 });

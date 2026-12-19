@@ -160,7 +160,7 @@ func readerHash(cache, domain, value string) string {
 			return keyedReaderHash(key, domain, value)
 		}
 	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), time.Now(), 10*time.Second)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
 	if !ok {
 		return ""
 	}
@@ -425,7 +425,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			round.Finish()
 		}()
 	}
-	unlock, ok := lockFile(readerPath(p.Cache, provider)+".lock", now, time.Minute)
+	unlock, ok := consent.TryCacheLock(readerPath(p.Cache, provider) + ".lock")
 	if !ok {
 		round.Skip("busy")
 		return fmt.Errorf("another provider read is running: %w", consent.ErrReaderBusy)
@@ -1145,7 +1145,7 @@ func ForgetReader(cache, provider string) error {
 	if !consent.ValidTool(provider) {
 		return errors.New("invalid reader ID")
 	}
-	unlock, ok := lockFile(readerPath(cache, provider)+".lock", time.Now(), time.Minute)
+	unlock, ok := consent.TryCacheLock(readerPath(cache, provider) + ".lock")
 	if !ok {
 		return errors.New("another provider read is running")
 	}

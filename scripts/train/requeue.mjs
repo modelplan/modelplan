@@ -7,7 +7,7 @@
 // (train.mjs judges it void). Such a train fails although nothing in it ran and failed, so no train-green commit appears
 // while GitHub's macOS capacity is short.
 //
-// train-ok.yml runs this after publish. It asks GitHub to rerun the failed jobs of the newest main train run only when:
+// The original D648 planner asked GitHub to rerun the failed jobs of the newest main train run only when:
 //   - it is the newest train run on main and no train run is queued, waiting or running (a newer commit's train would be
 //     better evidence, and a rerun queued in the one concurrency group could replace a waiting train);
 //   - it completed without success, below MAX_ATTEMPTS;
@@ -19,8 +19,10 @@
 // The run is re-read just before the request: still the newest, same attempt, nothing waiting or running.
 // Switch: vars.TRAIN_REQUEUE == 'off' skips the job (rollback); unset = on.
 //   node scripts/train/requeue.mjs [--dry-run]   GITHUB_TOKEN (actions: write, checks: read), GITHUB_REPOSITORY
+import { appendFileSync } from "node:fs";
+import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { POLICY } from "./train.mjs";
+import { judgeTrain, POLICY } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
 import { MAX_ATTEMPTS } from "./shared-mac.mjs";
@@ -58,14 +60,16 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
 // An explicitly reserved release candidate may be older than the newest train. The normal
 // automatic retry rules remain separate. Claim the next pending slot behind an active
 // train, but never replace an existing waiting run.
-export function reservationPlan({ runs, sha, policy = POLICY }) {
+export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   const train = trainRuns(runs, policy);
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { run: null, why: "a full candidate SHA is required" };
   if (train.some((r) => !["completed", "in_progress"].includes(r.status))) return { run: null, why: "train window already reserved or waiting" };
   const candidate = train.find((r) => r.head_sha === sha);
   if (!candidate) return { run: null, why: "no main train for candidate SHA" };
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
-  if (candidate.conclusion === "success") return { run: null, why: "candidate already has a successful run" };
+  const scoped = verdict?.state === "scoped-pass" && verdict.sha === sha
+    && verdict.run === candidate.id && verdict.attempt === candidate.run_attempt;
+  if (candidate.conclusion === "success" && !scoped) return { run: null, why: "candidate already has a successful run" };
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }
 
@@ -81,12 +85,23 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
     }
     return [...runs.values()];
   };
-  const plan = reservationPlan({ runs: await read(), sha });
+  const runs = await read();
+  const candidate = trainRuns(runs).find((r) => r.head_sha === sha);
+  let verdict;
+  if (candidate?.status === "completed" && candidate.conclusion === "success") {
+    const page = await gh.pages("/actions/runs/" + candidate.id + "/jobs?filter=all", "jobs", 1000);
+    if (!page.complete) throw new Error("incomplete candidate train job listing");
+    const jobs = page.items.filter((job) => job.run_attempt === candidate.run_attempt);
+    const carried = page.items.filter((job) => job.run_attempt < candidate.run_attempt);
+    verdict = await judgeTrain(gh, { run: candidate, jobs, sha, carried });
+  }
+  const plan = reservationPlan({ runs, sha, verdict });
   say({ reservation: plan });
   if (!plan.run || dryRun) return plan;
-  const fresh = reservationPlan({ runs: await read(), sha });
+  const fresh = reservationPlan({ runs: await read(), sha, verdict });
   if (fresh.run !== plan.run || fresh.attempt !== plan.attempt) return { run: null, why: "train window changed" };
-  // An explicit candidate reservation reruns the original main event at its exact SHA.
+  // Rerun all jobs from the original main event at its exact SHA. A fresh plan on
+  // a later attempt selects full coverage; rerunning only failed jobs can carry scope.
   await gh.post("/actions/runs/" + plan.run + "/rerun", {});
   return plan;
 }
@@ -115,16 +130,28 @@ export async function runRequeue({ gh, dryRun = false, say = () => {}, policy = 
   return p;
 }
 
+// The train-ok workflow has a single Actions-write entry point. Candidate
+// dispatches reserve full proof at the exact SHA; ordinary events retry only
+// confirmed acquisition misses before the publisher evaluates the train.
+export async function runTrainRequeue({ gh, env, dryRun = false, say = () => {} }) {
+  if (env.TRAIN_CANDIDATE_SHA) {
+    if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
+    const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun, say });
+    if (!result.run) throw new Error(result.why);
+    return result;
+  }
+  if (!dryRun && (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
+      || env.GITHUB_WORKFLOW_REF !== "modelplan/modelplan/.github/workflows/train-ok.yml@refs/heads/main")) throw new Error("main train publisher only");
+  return retryTrainAcquisition({ gh, dryRun, say });
+}
+
 async function main() {
   const env = process.env;
   const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY || "modelplan/modelplan" });
-  if (env.TRAIN_CANDIDATE_SHA) {
-    if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
-    const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
-    if (!result.run) throw new Error(result.why);
-    return;
+  const result = await runTrainRequeue({ gh, env, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
+  if (!env.TRAIN_CANDIDATE_SHA && env.GITHUB_OUTPUT) {
+    appendFileSync(env.GITHUB_OUTPUT, `pending=${result.pending}\ncapacity-cancelled=${result.capacityCancelled}\n`);
   }
-  await runRequeue({ gh, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
 }
 
 if (import.meta.url === "file://" + process.argv[1]) {
