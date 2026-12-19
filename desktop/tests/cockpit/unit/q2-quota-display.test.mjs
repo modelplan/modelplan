@@ -10,7 +10,7 @@ linkCompiledStudy();
 const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {availableRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {availableRows,quotaPace,value}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const {glanceConclusion}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
@@ -89,6 +89,21 @@ test('Q2: Glance names the weekly forecast even when the session window is held'
  assert.equal(displayedWindow(row)?.wire.id, short.id);
  assert.match(html, /data-estimate="true"/);
  assert.ok(html.includes('Weekly'), html);
+});
+
+test('Q2: mixed window verdicts keep stale quota out of the current reading and pace', () => {
+ const base = table.cases.find(c => c.name === 'the cells hold the short and the long window');
+ const weekly = base.account.windows.find(window => window.role === 'weekly');
+ const verdict = {...base.display[0], windows: base.display[0].windows.map(window => window.id === weekly.id
+  ? {...window, state: 'stale'} : window)};
+ const row = rowOf({...base, display: [verdict]});
+ const window = row.windows.find(candidate => candidate.wire.id === weekly.id);
+ const c = {appearance: {locale: 'en'}, local: text => text.en, since: String, tapeOffset: 0, glance: true};
+ assert.equal(row.stale, false);
+ assert.match(value(c, window, row, now, false, true), /te-secondary/);
+ assert.doesNotMatch(value(c, window, row, now, false, true), /data-reading-value/);
+ assert.equal(quotaPace(c, window, row, now), '');
+ assert.match(value(c, displayedWindow(row), row, now, false, true), /data-reading-value/);
 });
 
 test('Q2: the available list follows the engine order, billed per use last',()=>{

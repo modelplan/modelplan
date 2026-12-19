@@ -79,7 +79,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
   let allBlocked = scope.length > 0;
   for (const row of scope) {
-    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null);
+    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
     if (!readingCurrent(row) || !row.account) { allBlocked = false; continue; }
     if (row.account.kind === 'api') {
       allBlocked &&= row.account.credits?.balance === 0;

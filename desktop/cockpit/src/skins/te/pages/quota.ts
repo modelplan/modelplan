@@ -25,7 +25,8 @@ function labelReset(c: TE, label: string, time: string, reset: string, depleted:
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = '', narrow = false): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
-  const remaining = projectedRemaining(window, row.stale ? now : now + c.tapeOffset, now)!;
+  const stale = row.stale || window.stale;
+  const remaining = projectedRemaining(window, stale ? now : now + c.tapeOffset, now)!;
   const amount = c.showUsed ? 100 - remaining : remaining;
   // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
   // window the engine calls full may run over (AUD-07), so it is never written as used up.
@@ -47,8 +48,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     data-gap-row="${html(row.id)}" data-gap-window="${html(window.wire.id)}"
     aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit)}"
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
-  return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
-      ${!row.stale && !row.failed ? `data-reading-value="${Math.round(amount)}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
+  return `<span class="te-value${emphasized && !stale ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
+      ${!stale && !row.failed ? `data-reading-value="${Math.round(amount)}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
       data-remaining="${remaining}" data-reset="${window.reset}" data-reading-owner="${html(row.id)}">
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
@@ -65,7 +66,7 @@ export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number
   const remaining = projectedRemaining(window, now + c.tapeOffset, now);
   const until = window.reset - now - c.tapeOffset;
   const duration = (window.wire.durationSeconds ?? 0) * 1000;
-  if (row.stale || window.full || remaining === null || !(until > 0 && until <= duration)) return '';
+  if (row.stale || window.stale || window.full || remaining === null || !(until > 0 && until <= duration)) return '';
   const words = teQuotaWords[c.appearance.locale];
   if (remaining === 0) return words.waitForReset;
   // A trusted early run-out replaces the comparison with the one number the conclusion line also states.
@@ -111,7 +112,7 @@ export function availableRows(c: TE, now: number) {
 }
 
 export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
-  if (row.stale || window.full || window.remaining === null || !(window.reset > now)) return null;
+  if (row.stale || window.stale || window.full || window.remaining === null || !(window.reset > now)) return null;
   const start = window.remaining === 0 ? now : window.runOut;
   return start !== null && start < window.reset ? start : null;
 }
