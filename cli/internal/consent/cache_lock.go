@@ -16,8 +16,11 @@ func TryCacheLock(marker string) (func(), bool) {
 	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
 		return nil, false
 	}
+	if err := writable(); err != nil {
+		return nil, false
+	}
 	path := marker + ".flock"
-	unlock, err := lockFile(path)
+	unlock, err := lockFileOS(path, true)
 	if err != nil {
 		return nil, false
 	}
