@@ -84,6 +84,7 @@ export function reuse(cache, key, now, load, ttl = PR_REUSE_MS) {
 const WAKE = /wake-after=(\S+) wake=([^\s\]]*)(?: hop=(\d))?/;
 export const RATE_WAKE_NOTICE = "merge-gates: GitHub API rate limit exceeded.";
 export const QUEUE_WAKE_NOTICE = "merge-gates: queue recovery interrupted.";
+export const PR_HANDOFF_NOTICE = "merge-gates: queue recovery complete; PR batch deferred.";
 export const validRecovery = (value) => typeof value === "string" && /^(?:start|[0-9a-f]{40}(?:\.[0-9a-f]{40}){0,999})$/.test(value);
 export const recoveryOrder = (shas) => [...shas].slice(0, 1000).join(".") || "start";
 // Wake chain depth of a dispatch (its `wake` input); the wake stops after WAKE_MAX_HOPS, so a persistent limit never loops.
