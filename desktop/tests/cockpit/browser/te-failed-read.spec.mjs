@@ -11,7 +11,7 @@ function failedDisplay() {
   const expiresAt = '2026-11-04T13:00:00Z';
   row.expiresAt = expiresAt;
   account.freshUntil = expiresAt;
-  account.windows = [{ ...account.windows[0], remainingPercent: 67, label: { en: '5 hours', zh: '5时' },
+  account.windows = [{ ...account.windows[0], remainingPercent: 67, label: { en: '5 hours', zh: '5 小时' },
     durationSeconds: 18000, role: 'session', resetsAt: expiresAt, validUntil: expiresAt, displayUntil: expiresAt }];
   data.projection.rows = [row];
   data.subscriptions = data.subscriptions.filter(group => group.subscriptionRef === account.subscriptionRef);

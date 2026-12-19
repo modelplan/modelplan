@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "./shared-mac.mjs";
-import { AFFECTED_FAMILIES, selectedScope } from "./scope-policy.mjs";
+import { selectedScope } from "./scope-policy.mjs";
 export { stem };
 
 const POLICY_TEXT = readFileSync(new URL("./policy.json", import.meta.url), "utf8");
@@ -72,9 +72,8 @@ export function allLegs(policy = POLICY, shared = false) {
 // state: pass | fail | pending | unverified (only capacity misses) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
 // cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
-// carried: the jobs of the EARLIER attempts of this run. rerun-failed-jobs reruns only the failed jobs, so a leg (or the
-// plan job) that passed in an earlier attempt has no job in the current one: its newest earlier job counts, and only
-// when it succeeded at this commit (macrevb-1544-7). A leg that never passed there stays missing.
+// carried: the jobs of the EARLIER attempts of this run. A partial rerun keeps
+// earlier passes and the failures of untouched legs that actually ran.
 export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { notes: new Set(), tasks: new Set() }, carried = [] }) {
   const v = { state: "void", sha, run: run?.id ?? null, attempt: run?.run_attempt ?? null, reasons: [], legs: [], failed: [] };
   if (!run || file(run.path) !== policy.workflow || run.head_sha !== sha || run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)) {
@@ -91,14 +90,18 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
   const started = legJobs.some((j) => !!j.runner_name || isCapacityMiss(j, capacity.notes));
   // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
-  const carry = (match) => {
-    const earlier = (carried ?? []).filter((j) => match(j) && Number.isSafeInteger(j.run_attempt) && j.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt)[0];
-    return earlier && earlier.head_sha === sha && earlier.status === "completed" && earlier.conclusion === "success" && !earlier.outsideChecks ? earlier : null;
+  const carry = (match, retainFailure = false) => {
+    const earlier = carried.filter((j) => match(j) && Number.isSafeInteger(j.run_attempt) && j.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt)[0];
+    if (!earlier || earlier.head_sha !== sha || earlier.status !== "completed" || earlier.outsideChecks) return null;
+    if (earlier.conclusion === "success") return earlier;
+    return retainFailure && earlier.run_id === run.id && earlier.runner_name
+      && ["failure", "cancelled", "timed_out"].includes(earlier.conclusion) ? earlier : null;
   };
   const plan = current.find((j) => j.name === policy.planJob) ?? carry((j) => j.name === policy.planJob);
   // Successful named steps on the exact plan job bind the scope to this run/attempt, including a carried plan.
   // Never infer scope from missing jobs or the current repository variable (it may have changed since the run).
-  const scope = selectedScope(plan, sha);
+  const selection = selectedScope(plan, sha);
+  const scope = selection?.scope;
   if (scope === "uncertain") {
     v.state = "scoped-fail";
     v.reasons.push("ambiguous or wrong-SHA scope selection; green unchanged");
@@ -110,7 +113,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   if (scope) {
     v.scope = scope;
-    const required = scope === "affected" ? new Set(AFFECTED_FAMILIES) : new Set();
+    const required = new Set(selection.families);
     legs = allLegs({ ...policy, hostedMain: true }).filter((leg) => required.has(leg.key));
     const cheap = ["hosted-repo-checks / result", ...(scope === "affected" ? ["hosted-ci / result"] : [])];
     for (const name of cheap) {
@@ -136,7 +139,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     let mine = found.filter(attempt);
     const row = { key: leg.key, job: leg.job, runner: null, conclusion: null, attempt: run.run_attempt, id: null };
     v.legs.push(row);
-    if (!mine.length) { const kept = carry(leg.match); if (kept) { mine = [kept]; row.attempt = kept.run_attempt; } }
+    if (!mine.length) { const kept = carry(leg.match, true); if (kept) { mine = [kept]; row.attempt = kept.run_attempt; } }
     if (mine.length !== 1) {
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
