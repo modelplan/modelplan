@@ -126,6 +126,25 @@ extension NativeDeckMountTests {
         }
     }
 
+    #endif
+
+    private struct ClickRow: Decodable {
+        let page: String
+        let state: String
+        let element: String
+        let event: String
+        let visibleChange: String
+        let target: String
+    }
+
+    private func clickList() throws -> [ClickRow] {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "deck-click-list", withExtension: "json"))
+        let rows = try JSONDecoder().decode([ClickRow].self, from: Data(contentsOf: url))
+        XCTAssertEqual(Set(rows.map(\.element)).count, rows.count, "Duplicate click-list element")
+        XCTAssertTrue(rows.allSatisfy { !$0.page.isEmpty && !$0.state.isEmpty && !$0.visibleChange.isEmpty })
+        return rows
+    }
+
     /// AppKit keeps the number of a press in 16 signed bits: it is negative on a Mac that has been up for long, and 0 on
     /// a press made by software.
     private static let pressNumbers = [-25_818, 0, 1]
@@ -154,13 +173,7 @@ extension NativeDeckMountTests {
         try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
 
-        struct Press {
-            let name: String
-            let point: CGPoint
-            let frame: HardwareFrame
-            /// What the page must hear; the argument is the number of the pointer sequence.
-            let expected: (Int) -> [HardwareInputEvent]
-        }
+        let rows = try clickList()
         let plain = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
                                   currentTier: .h, sliderPosition: 0, a11ySummary: "")
         let comparing = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
@@ -183,8 +196,10 @@ extension NativeDeckMountTests {
             let deck = try NativeDeckMount(appearance: appearance)
             deck.input = DeckInput(deck: deck, clock: clock)
             page.makeNativeDeck = { _ in deck }
+            #if MODELPLAN_TEST_ONLY_SPI
             page.verificationPlacement = placement
             page.verificationIgnoreDesktopOcclusion = true
+            #endif
             page.open()
             XCTAssertTrue(page.hasNativeDeck)
             let window = try XCTUnwrap(page.window)
@@ -198,28 +213,23 @@ extension NativeDeckMountTests {
             }
             deck.apply(plain)
 
-            var presses = [Press]()
-            for (id, view) in deck.input.parts.sorted(by: { $0.key < $1.key }) {
+            // Discover the native targets independently of the inventory, then require a row for
+            // every target. The rows drive the clicks and the exact expected hardware messages.
+            var targets = [String: CGPoint]()
+            for (id, view) in deck.input.parts {
                 XCTAssertTrue(deck.input.canUse(view), id)
                 let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
                 switch view.part.kind {
                 case .knob:
-                    let rim = CGPoint(x: middle.x + 24, y: middle.y)
-                    presses.append(Press(name: "knob cap", point: view.convert(middle, to: nil), frame: comparing,
-                                         expected: { _ in backToCurrent }))
-                    presses.append(Press(name: "knob rim", point: view.convert(rim, to: nil), frame: comparing,
-                                         expected: { _ in backToCurrent }))
+                    targets["knob-cap"] = view.convert(middle, to: nil)
+                    targets["knob-rim"] = view.convert(CGPoint(x: middle.x + 24, y: middle.y), to: nil)
                 case .slider:
                     for position in 0..<3 {
                         let target = CGPoint(x: view.bounds.width * (CGFloat(position) + 0.5) / 3, y: middle.y)
-                        let frame = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
-                                                  currentTier: .h, sliderPosition: (position + 1) % 3, a11ySummary: "")
-                        presses.append(Press(name: "\(id) position \(position)", point: view.convert(target, to: nil), frame: frame,
-                                             expected: { _ in [.slider(.init(partId: id, phase: .committed, position: position))] }))
+                        targets["\(id)-\(position)"] = view.convert(target, to: nil)
                     }
                 default:
-                    presses.append(Press(name: id, point: view.convert(middle, to: nil), frame: plain,
-                                         expected: { gen in [.commit(.init(partId: id, pointerGen: gen))] }))
+                    targets[id] = view.convert(middle, to: nil)
                 }
             }
             typealias Print = TEDesignParams.DeckPrint
@@ -228,42 +238,70 @@ extension NativeDeckMountTests {
                 let rect = try XCTUnwrap(deck.surface.parts.first { $0.id == lampID }).rect
                 let lamp = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
                 let label = CGPoint(x: lamp.x + Print.tierDX[level.rawValue], y: lamp.y + Print.tierDY[level.rawValue])
-                let current = level == .high
-                let step: [HardwareInputEvent] = [.knobStep(.init(partId: "knob", tier: level.hardwareTier))]
-                for (name, point) in [("lamp", lamp), ("label", label)] {
-                    presses.append(Press(name: "tier " + level.code + " " + name, point: deck.controls.convert(point, to: nil),
-                                         frame: current ? comparing : plain,
-                                         expected: { _ in current ? backToCurrent : step }))
-                }
+                targets["tier-\(level.code)-lamp"] = deck.controls.convert(lamp, to: nil)
+                targets["tier-\(level.code)-label"] = deck.controls.convert(label, to: nil)
             }
+            XCTAssertEqual(Set(targets.keys), Set(rows.map(\.element)), "Deck click-list coverage")
 
-            for press in presses {
+            for row in rows {
+                let point = try XCTUnwrap(targets[row.element], row.element)
+                let frame: HardwareFrame
+                let expected: (Int) -> [HardwareInputEvent]
+                if row.event == "commit" {
+                    frame = plain
+                    expected = { gen in [.commit(.init(partId: row.target, pointerGen: gen))] }
+                } else if row.event == "return-current" {
+                    frame = comparing
+                    expected = { _ in backToCurrent }
+                } else if row.event.hasPrefix("slider:") {
+                    let position = try XCTUnwrap(Int(row.event.dropFirst("slider:".count)))
+                    frame = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
+                                          currentTier: .h, sliderPosition: (position + 1) % 3, a11ySummary: "")
+                    expected = { _ in [.slider(.init(partId: row.target, phase: .committed, position: position))] }
+                } else if row.event.hasPrefix("knob-step:") {
+                    let tier = try XCTUnwrap(HardwareTier(rawValue: String(row.event.dropFirst("knob-step:".count))))
+                    frame = plain
+                    expected = { _ in [.knobStep(.init(partId: row.target, tier: tier))] }
+                } else {
+                    XCTFail("Unknown click-list event: \(row.event)")
+                    continue
+                }
                 for number in Self.pressNumbers {
-                    for held in [false, true] {
-                        deck.apply(press.frame)
+                    #if MODELPLAN_TEST_ONLY_SPI
+                    let holdModes = [false, true]
+                    #else
+                    let holdModes = [false]
+                    #endif
+                    for held in holdModes {
+                        deck.apply(frame)
                         events.removeAll()
                         let previousSequence = sequence
-                        let down = try mouse(.leftMouseDown, at: press.point, in: window, number: number)
+                        let down = try mouse(.leftMouseDown, at: point, in: window, number: number)
                         // Exercise the window's own dispatch as well as the application's event-monitor path.
                         if held { NSApplication.shared.sendEvent(down) } else { window.sendEvent(down) }
                         if held {
                             // Shorter than the knob's press-and-hold comparison. The page's answer to the focus move arrives now.
                             clock.advance(120)
-                            deck.apply(press.frame)
+                            deck.apply(frame)
                         }
-                        let up = try mouse(.leftMouseUp, at: press.point, in: window, number: number)
+                        let up = try mouse(.leftMouseUp, at: point, in: window, number: number)
                         if held { NSApplication.shared.sendEvent(up) } else { window.sendEvent(up) }
-                        XCTAssertEqual(sequence, previousSequence + 1, "one pointer transaction for \(press.name), event number \(number)")
-                        XCTAssertEqual(events, press.expected(sequence),
-                                       "\(press.name), event number \(number), held \(held), deck width \(deck.frame.width)")
+                        XCTAssertEqual(sequence, previousSequence + 1, "one pointer transaction for \(row.element), event number \(number)")
+                        XCTAssertEqual(events, expected(sequence),
+                                       "\(row.element), event number \(number), held \(held), deck width \(deck.frame.width)")
                         clock.advance(1_000)
                     }
                 }
             }
         }
+        #if MODELPLAN_TEST_ONLY_SPI
         XCTAssertEqual(widths.count, 2, "the Deck was pressed at two scales")
+        #else
+        XCTAssertFalse(widths.isEmpty)
+        #endif
     }
 
+    #if MODELPLAN_TEST_ONLY_SPI
     /// The same press through the hardware link and the official page, to the frame that answers it.
     func testAPressThroughTheDeckWindowReachesThePageAndItsAnswerReturns() async throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -309,6 +347,12 @@ extension NativeDeckMountTests {
         try await wait("first page with data") { rendered && lit("key-page-quota") }
 
         let link = try XCTUnwrap(deck.onInput)
+        let nextPointer = deck.nextPointer
+        var pointerTransactions = 0
+        deck.nextPointer = {
+            pointerTransactions += 1
+            return nextPointer()
+        }
         var sent = [HardwareInputEvent]()
         deck.onInput = { input in
             if case .focusChanged = input.event {} else { sent.append(input.event) }
@@ -319,26 +363,48 @@ extension NativeDeckMountTests {
             XCTAssertTrue(deck.input.canUse(view), id)
             let point = view.convert(CGPoint(x: view.bounds.width * across, y: view.bounds.midY), to: nil)
             sent.removeAll()
-            NSApplication.shared.sendEvent(try mouse(.leftMouseDown, at: point, in: window, number: number))
+            let before = pointerTransactions
+            window.sendEvent(try mouse(.leftMouseDown, at: point, in: window, number: number))
             if held { try await Task.sleep(for: .milliseconds(120)) }
-            NSApplication.shared.sendEvent(try mouse(.leftMouseUp, at: point, in: window, number: number))
+            window.sendEvent(try mouse(.leftMouseUp, at: point, in: window, number: number))
+            XCTAssertEqual(pointerTransactions, before + 1, id)
         }
+        let rows = try clickList()
+        let pages = rows.filter { $0.target.hasPrefix("key-page-") }
+        let ranges = rows.filter { $0.event.hasPrefix("slider:") }
         for number in Self.pressNumbers {
-            for id in ["key-page-usage", "key-page-where", "key-page-models", "key-page-quota"] {
-                try await press(id, number: number, held: id == "key-page-where")
-                try await wait("answer to \(id), event number \(number)") { lit(id) }
-                XCTAssertEqual(sent.count, 1, id)
-                guard case .commit(let commit)? = sent.first else { XCTFail("\(id) sent no commit"); continue }
-                XCTAssertEqual(commit.partId, id)
+            // Start on each page and click each other page, checking the actual returned hardware frame.
+            for source in pages {
+                try await press(source.target, number: number)
+                try await wait(source.visibleChange) { lit(source.target) }
+                for destination in pages where destination.target != source.target {
+                    try await press(destination.target, number: number, held: destination.target == "key-page-where")
+                    try await wait(destination.visibleChange) { lit(destination.target) }
+                    XCTAssertEqual(sent.count, 1, destination.element)
+                    guard case .commit(let commit)? = sent.first else {
+                        XCTFail("\(destination.element) sent no commit")
+                        continue
+                    }
+                    XCTAssertEqual(commit.partId, destination.target)
+                    try await press(source.target, number: number)
+                    try await wait(source.visibleChange) { lit(source.target) }
+                }
+                for row in ranges {
+                    let range = try XCTUnwrap(Int(row.event.dropFirst("slider:".count)))
+                    if deck.lastFrame?.sliderPosition == range {
+                        try await press(row.target, across: (CGFloat((range + 1) % 3) + 0.5) / 3, number: number)
+                        try await wait("different range") { deck.lastFrame?.sliderPosition != range }
+                    }
+                    try await press(row.target, across: (CGFloat(range) + 0.5) / 3, number: number)
+                    try await wait(row.visibleChange) { deck.lastFrame?.sliderPosition == range }
+                    XCTAssertEqual(sent, [.slider(.init(partId: row.target, phase: .committed, position: range))])
+                }
             }
-            let range = ((deck.lastFrame?.sliderPosition ?? 0) + 1) % 3
-            try await press("range-lever", across: (CGFloat(range) + 0.5) / 3, number: number)
-            try await wait("answer to the lever, event number \(number)") { deck.lastFrame?.sliderPosition == range }
-            XCTAssertEqual(sent, [.slider(.init(partId: "range-lever", phase: .committed, position: range))])
         }
         XCTAssertEqual(closes, 0)
-        try await press("key-close", number: Self.pressNumbers[0])
-        try await wait("close") { closes > 0 }
+        let close = try XCTUnwrap(rows.first { $0.target == "key-close" })
+        try await press(close.target, number: Self.pressNumbers[0])
+        try await wait(close.visibleChange) { closes > 0 }
         XCTAssertEqual(closes, 1)
         XCTAssertEqual(sent.count, 1)
     }
