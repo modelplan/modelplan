@@ -431,18 +431,19 @@ test("WP5: u11-native has no pull_request route at all and still runs in merge g
 
 // ---- #1477: the report reads the main train ----
 const trainRun = (id, conclusion = "failure", over = {}) => ({ id, path: P.TRAIN_WORKFLOW, name: "main train " + H, event: "push", head_branch: "main", head_sha: H, status: "completed", conclusion, html_url: "https://x/run/" + id, ...over });
-const HEADLESS = "train-native-headless / native-headless (macos-latest)";
+const HEADLESS = "train-native-headless / native-headless (macos-latest)", NATIVE = "train-native / native (macos-latest)", PERF = "train-perf / perf (macos-latest)";
 
-test("train report: TRAIN_OWN_LEGS are the train policy's jobs", () => {
+test("train report: it covers every leg of the train policy under the policy's job name", () => {
   const policy = JSON.parse(readFileSync(join(root, "scripts/train/policy.json"), "utf8"));
-  for (const l of Hs.TRAIN_OWN_LEGS) assert.equal(policy.legs.find((p) => p.key === l.key)?.job, l.job);
+  const pick = (legs) => legs.map((l) => [l.key, l.job]).sort();
+  assert.deepEqual(pick(Hs.TRAIN_REPORT_LEGS), pick(policy.legs));
 });
 
 test("train report: a red hosted or train-own leg is reported once, and only its own later success clears it", () => {
   const red = { run: trainRun(50), jobs: [job("hosted-desktop / app-smoke", "failure"), job("hosted-ci / claude-code-macos", "success"), job(HEADLESS, "failure", SELF), job("train-native / native (macos-latest)", "failure", SELF)] };
   const rows = P.reconcileTrain([], [red]);
-  assert.deepEqual(rows.map((r) => [r.path, r.job, r.run_id]), [[DESKTOP, "app-smoke", 50], [P.TRAIN_WORKFLOW, HEADLESS, 50]]);
-  const names = (pairs, prev = rows) => P.reconcileTrain(prev, pairs).map((r) => r.job);
+  assert.deepEqual(rows.map((r) => [r.path, r.job, r.run_id]), [[DESKTOP, "app-smoke", 50], [P.TRAIN_WORKFLOW, HEADLESS, 50], [P.TRAIN_WORKFLOW, NATIVE, 50]]);
+  const names = (pairs, prev = rows) => P.reconcileTrain(prev, pairs).map((r) => r.job).filter((n) => n !== NATIVE); // NATIVE has no later run here
   const miss = { run: trainRun(60, "cancelled"), jobs: [job("hosted-desktop / app-smoke", "cancelled"), job(HEADLESS, "cancelled", SELF)] };
   assert.deepEqual(names([miss]), ["app-smoke", HEADLESS], "a leg GitHub never started clears nothing");
   assert.deepEqual(names([{ run: trainRun(60), jobs: [job("hosted-desktop / app-smoke", "success"), job(HEADLESS, "failure", SELF)] }]), [HEADLESS]);
@@ -476,6 +477,57 @@ test("train report: a leg GitHub never started is read from its owner-Mac substi
   assert.deepEqual(at(60, own("success"), rows), []);
   assert.deepEqual(at(60, own("skipped"), rows).length, 1, "a skipped substitute clears nothing");
   assert.deepEqual(at(60, own("success", 1), rows).length, 1, "nor does one of another attempt");
+});
+
+test("train report (TG-04): the owner GUI legs are reported and cleared by their own later success", () => {
+  const pair = (id, native, perf) => ({ run: trainRun(id), jobs: [job(NATIVE, native, SELF), job(PERF, perf, SELF)] });
+  const rows = P.reconcileTrain([], [pair(50, "failure", "timed_out")]);
+  assert.deepEqual(rows.map((r) => [r.path, r.job, r.conclusion]), [[P.TRAIN_WORKFLOW, NATIVE, "failure"], [P.TRAIN_WORKFLOW, PERF, "timed_out"]]);
+  assert.deepEqual(P.reconcileTrain(rows, [pair(60, "success", "cancelled")]).map((r) => r.job), [PERF]);
+});
+
+test("train report (macrevb-1595-3): of two runs of one commit the leg that finished last counts, whatever the run ids say", () => {
+  const at = (id, conclusion, completed_at, over = {}) => ({ run: trainRun(id, conclusion, over), jobs: [{ ...job(NATIVE, conclusion, SELF), completed_at }, { ...job("hosted-desktop / app-smoke", conclusion), completed_at }] });
+  const T1 = "2026-12-08T10:00:00Z", T2 = "2026-12-08T11:00:00Z", both = ["app-smoke", NATIVE];
+  const names = (prev, pairs) => P.reconcileTrain(prev, pairs).map((r) => r.job).sort();
+  const fail = at(60, "failure", T1), retry = at(50, "success", T2);
+  const existing = P.reconcileTrain([], [fail]);
+  assert.deepEqual(names([], [fail, retry]), [], "no issue yet: the later success leaves no row");
+  assert.deepEqual(names(existing, [fail, retry]), [], "an existing row is cleared");
+  assert.deepEqual(names(existing, [retry]), [], "also when the failed run is no longer read");
+  const lateFail = at(60, "failure", T2), early = at(50, "success", T1);
+  assert.deepEqual(names([], [lateFail, early]), both, "completed the other way round: red");
+  assert.deepEqual(names(P.reconcileTrain([], [lateFail]), [early]), both);
+  const lowLateFail = at(50, "failure", T2), highEarly = at(60, "success", T1);
+  assert.deepEqual(names([], [lowLateFail, highEarly]), both, "a rerun of the lower run that fails last is red");
+  assert.deepEqual(names([], [fail, at(50, "success", T2, { head_sha: BASE })]), both, "between two commits the run id decides");
+});
+
+// The reporter's own entry point on synthetic GitHub answers. Returns the requests and the printed lines.
+function report(runs, jobsOf) {
+  const stub = `
+    const runs = ${JSON.stringify(runs)}, jobs = ${JSON.stringify(Object.fromEntries(runs.map((r) => [r.id, jobsOf(r)])))}, seen = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url), m = /\\/actions\\/runs\\/(\\d+)\\/attempts\\/(\\d+)\\/jobs/.exec(u);
+      seen.push((init.method || "GET") + " " + u);
+      const body = /\\/workflows\\/train\\.yml\\/runs/.test(u) ? { workflow_runs: runs } : m ? { jobs: jobs[m[1]] } : /\\/issues\\?/.test(u) ? [] : null;
+      return body ? new Response(JSON.stringify(body), { status: 200 }) : new Response("unexpected " + u, { status: 404 });
+    };
+    process.on("exit", () => console.error("SEEN " + JSON.stringify(seen)));`;
+  const r = spawnSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(stub), join(root, "scripts/merge-gates/post-merge.mjs"), "--dry-run"], {
+    encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: "modelplan/modelplan", MAIN_TRAIN: "on" } });
+  assert.equal(r.status, 0, r.stderr);
+  return { seen: JSON.parse(/SEEN (.*)/.exec(r.stderr)[1]), said: r.stdout.trim().split("\n").map((l) => JSON.parse(l)) };
+}
+
+test("train report (macrevb-1595-2, -3): an older red owner leg is reported behind newer cancelled trains, read at each run's listed attempt", () => {
+  const gone = [94, 93, 92, 91, 90].map((id) => trainRun(id, "cancelled", { run_attempt: 1 }));
+  const { seen, said } = report([...gone, trainRun(50, "failure", { run_attempt: 2 })], (r) => r.id === 50
+    ? [{ ...job(NATIVE, "failure", SELF), run_attempt: 2 }, { ...job(HEADLESS, "cancelled", SELF), run_attempt: 2 }]
+    : [{ ...job(NATIVE, "cancelled", SELF), run_attempt: 1 }]);
+  assert.deepEqual(said.at(-1), { issue: null, action: "create", red: 1, fresh: [NATIVE], dryRun: true });
+  assert.ok(seen.some((u) => u.includes("/actions/runs/50/attempts/2/jobs")));
+  assert.deepEqual(seen.filter((u) => /filter=latest|\/logs|^(?!GET )/.test(u)), [], "no moving job list, no owner log, no write in a dry run");
 });
 
 test("post-merge report: the sparse checkout holds every module the script imports", () => {

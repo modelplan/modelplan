@@ -237,8 +237,9 @@ apply in the train, so it runs every leg on the newest commit. With the variable
 the legs again. A reusable workflow called by the train uses `github.workflow_ref` to run its own Linux checks and
 only the macOS legs still assigned to it. The `universal-helper` workflow always keeps its push run because it
 supplies the pinned credential helper from a wholly green run. `post-merge-hosted.yml` reads the finished trains (with the
-train off: the push runs) and keeps one `post-merge-red` issue for these legs, plus `native-headless`, `transport` and
-`sequences`. A leg that ran on an owner Mac after hosted misses (D857, below) is read from that job.
+train off: the push runs) and keeps one `post-merge-red` issue for these legs, plus the five legs the train
+runs as its own jobs (`native`, `native-headless`, `perf`, `transport`, `sequences`). A leg that ran on an owner Mac after
+hosted misses (D857, below) is read from that job. For a job on an owner Mac the public issue names only the failed step.
 
 The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
@@ -334,7 +335,9 @@ third hosted attempt available before starting any owner substitutions. Every ot
 `green` or authorizes a build. Actual job failures still hold the train as failures.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
-verified commit, and builds use only that commit or hold.
+verified commit, and builds use only that commit or hold. With the train off nothing reads its own five legs any more, so a
+`post-merge-red` row of one of them (workflow "main train") would stay: once its cause is settled, the coordinator closes the
+issue by hand, and the next report opens a new one for whatever the push runs still show red.
 
 ## Test build walkthrough
 

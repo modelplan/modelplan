@@ -87,6 +87,12 @@ export const TRAIN_OWN_LEGS = Object.freeze([
   { workflow: ".github/workflows/u4b-engine-client.yml", key: "transport", job: "train-transport / transport" },
   { workflow: ".github/workflows/u6-engine-store-core.yml", key: "sequences", job: "train-sequences / sequences" },
 ]);
+// TG-04 (D615b): every leg the train runs as its own job, for the post-merge report: the three above and the two that only
+// run on the owner's GUI Mac. Held to the legs of train/policy.json by tests/merge-gates-hosted.test.mjs.
+export const TRAIN_REPORT_LEGS = Object.freeze([...TRAIN_OWN_LEGS,
+  { key: "native", job: "train-native / native (macos-latest)" },
+  { key: "perf", job: "train-perf / perf (macos-latest)" },
+]);
 
 // Every job that can start on a macOS runner for a pull_request skips it (PR_SKIP: the table above and TRAIN_OWN_LEGS) or is in
 // this closed list, each with the reason neither Linux nor the main train can prove it before the merge. A new Mac job on a
