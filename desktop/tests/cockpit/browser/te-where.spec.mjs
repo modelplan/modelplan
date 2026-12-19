@@ -114,6 +114,52 @@ test('TE Where shows sessions above projects and never gives the selected subscr
 
 test.use({ timezoneId: 'UTC' });
 
+test('MP1707-3: a history-only running session schedules its expiry without a live match', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.deadlines = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => {
+      const message = JSON.parse(raw);
+      if (message.type === 'nextDeadline') window.deadlines.push(message.deadlineUnixMs);
+    } } } };
+  });
+  const data = usageData();
+  data.details.sessions = [];
+  for (const row of data.projection.rows) {
+    row.expiresAt = null;
+    row.state = 'fresh';
+    for (const account of row.accounts) {
+      Object.assign(account, { observedAt: '2026-11-04T11:00:00Z', freshUntil: null, windows: [], activity: [] });
+    }
+  }
+  const activity = data.history.usage.today.sessions[0];
+  activity.running = false;
+  const { receive, sessions, projects } = await openWhere(page, data);
+  const session = sessions.getByRole('row').filter({ hasText: 'Claude work' });
+  const marker = session.locator('.te-where-status i');
+  const latestDeadline = () => page.evaluate(() => window.deadlines.at(-1));
+  const midnight = String(Date.parse('2026-11-05T00:00:00Z'));
+  const deadline = String(Date.parse('2026-11-04T12:35:00Z'));
+  await expect(marker).toHaveCount(0);
+  await expect.poll(latestDeadline).toBe(midnight);
+
+  activity.running = true;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(marker).toHaveCount(1);
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions · 1 running');
+  await expect.poll(latestDeadline).toBe(deadline);
+
+  await page.getByRole('button', { name: 'Quota', exact: true }).click();
+  await expect.poll(latestDeadline).toBe(midnight);
+  await page.getByRole('button', { name: 'Where', exact: true }).click();
+  await expect.poll(latestDeadline).toBe(deadline);
+
+  expect(await receive('tick', { nowUnixMs: deadline, reason: 'deadline' })).toBe(true);
+  await expect(marker).toHaveCount(0);
+  await expect(session.locator('.te-where-status')).toHaveText('10m ago');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
+  await expect.poll(latestDeadline).toBe(midnight);
+});
+
 test('Where clears the running marker when verified activity expires without a new display', async ({ page }) => {
   const data = usageData();
   const active = data.history.usage.today.sessions[0];
@@ -235,7 +281,7 @@ async function openWhere(page, data, instant = now) {
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'Where' }).click();
+  await page.getByRole('button', { name: 'Where', exact: true }).press('Enter');
   return {
     receive,
     sessions: page.locator('[data-role=te-where-sessions]'),
