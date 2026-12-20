@@ -588,7 +588,7 @@ test("macrevb-1541-1 round 4: a missing scope output records nothing and keeps t
   assert.equal(r.state, R.PENDING);
   assert.match(r.why, /jobs not read/);
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /await readQueueJobs\(others, \{ queueMac, runJobs: \(r\) => gh\.runJobs\(r\)/, "evaluate.mjs readQueueCommit reads through readQueueJobs");
+  assert.match(src, /await readQueueJobs\(evidenceRuns,[\s\S]*?if \(nativeSmokeOnly\) return/, "the fast path reads queue jobs before returning");
 });
 
 // #2296 PR 1: both formats describe actual job records, bound to each queue commit.
@@ -690,25 +690,6 @@ test("#2296 missing, malformed and mixed scope evidence never turns the candidat
 });
 
 
-test("#2312 CI and repo-checks validate exact producer jobs independently of a green result", () => {
-  for (const mode of ["legacy", "train"]) {
-    for (const make of [commit, sharedCommit]) {
-      for (const [path, expected, result] of [[CI, "cli", "ci result"], [REPO_CHECKS, "checks", "repo-checks result"]]) {
-        for (const damage of [
-          (jobs) => jobs.filter((j) => j.name !== expected),
-          (jobs) => [...jobs, job(expected)],
-          (jobs) => [...jobs, job("unexpected successful job")],
-          (jobs) => jobs.map((j) => j.name === expected ? { ...j, name: `${expected} / unexpected` } : j),
-        ]) {
-          const c = make();
-          mutateFamily(c, path, (r) => { r.jobs.push(job(result)); r.jobs = damage(r.jobs); });
-          assert.notEqual(group(c, { mode }).state, R.SUCCESS, `${mode}: ${path}`);
-        }
-      }
-    }
-  }
-});
-
 test("#2296 production job reader loads shared evidence and every family on the exact commit", async () => {
   for (const mode of ["legacy", "train"]) {
     const c = sharedCommit();
@@ -759,5 +740,132 @@ test("#2296 one merge-group CI run can supply all reusable family jobs without s
     const required = ci.jobs.find((j) => j.name === "transport-fuzz / linux");
     stale.queueCheckRuns = [{ id: required.id, name: required.name, status: "completed", conclusion: "failure", check_suite: { id: ci.check_suite_id } }];
     assert.equal(group(stale, { mode }).state, R.FAILURE, "current-attempt check IDs from every family count");
+  }
+});
+
+const U11_WEB = ".github/workflows/u11-cockpit.yml";
+
+function localCompatibilityGroup() {
+  const c = commit();
+  mutateFamily(c, U11_WEB, (run) => {
+    run.jobs = run.jobs.flatMap((j) => j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => job(`webkit-shard / ${n}`)) : [j]);
+  });
+  for (const [key, task] of [["transport-linux", "transport"], ["sequences-linux", "sequences"]]) {
+    const entry = Q.TRAIN_REQUIRED.find((e) => e.key === key);
+    mutateFamily(c, entry.workflow, (run) => {
+      run.jobs.find((j) => j.name === entry.label).name += ` / ${task}`;
+    });
+  }
+  return c;
+}
+
+// Simulate the Jobs API binding each record to its owning run and current attempt.
+function bindJobs(c) {
+  for (const run of c.queueRuns) {
+    for (const j of run.jobs) Object.assign(j, { run_id: run.id, run_attempt: run.run_attempt, head_sha: run.head_sha });
+  }
+  return c;
+}
+
+const smokeVerdict = (c, queueStatuses = []) => R.queueNativeSmoke({ queueRuns: c.queueRuns, queueStatuses, groupSha: G, now: T0 });
+const producerVerdict = (c) => Q.producerJobsState(R.latestRuns(c.queueRuns, R.queueRunScope(REPO), { keepCancelled: true }), G);
+const scopeLayouts = [localCompatibilityGroup, sharedCommit, reusableGroup];
+
+function familyJob(c, path, name) {
+  const run = c.queueRuns.find((r) => r.path === path);
+  if (run) return run.jobs.find((j) => j.name === name);
+  const prefix = path.split("/").pop().slice(0, -4);
+  return c.queueRuns[0].jobs.find((j) => j.name === `${prefix} / ${name}`);
+}
+
+test("#2312 the native smoke fast path and independent producer check accept local and shared layouts", () => {
+  for (const make of scopeLayouts) {
+    const c = bindJobs(make());
+    for (const verdict of [smokeVerdict(c), producerVerdict(c)]) assert.equal(verdict.state, R.SUCCESS, verdict.why);
+    assert.equal(smokeVerdict(c, [{ context: "mac-compile", state: "failure" }]).state, R.FAILURE);
+    const smoke = familyJob(c, DESKTOP, "native-smoke");
+    smoke.conclusion = "skipped";
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "required smoke skipped");
+    if (make === localCompatibilityGroup) {
+      const scope = familyJob(c, DESKTOP, "queue-scope");
+      scope.steps = scope.steps.filter((s) => s.name !== Q.SCOPE_DECISION("smoke_mac", true)).concat(decided({ smoke_mac: false }));
+    } else {
+      const step = sharedJob(c).steps.find((s) => s.name === Q.SHARED_SCOPE_DECISION(DESKTOP, "smoke_mac", true));
+      step.name = Q.SHARED_SCOPE_DECISION(DESKTOP, "smoke_mac", false);
+    }
+    assert.equal(smokeVerdict(c).state, R.SUCCESS, "explicitly out of scope");
+    const actualName = smoke.name;
+    smoke.name += " / unrelated";
+    assert.notEqual(smokeVerdict(c).state, R.SUCCESS, "a lookalike job cannot stand in for the skipped smoke");
+    smoke.name = actualName;
+    smoke.conclusion = "cancelled";
+    assert.equal(smokeVerdict(c).state, R.FAILURE);
+  }
+});
+
+test("#2312 only exact-attempt jobs and complete in-scope shards count in either layout", () => {
+  for (const make of scopeLayouts) {
+    const c = bindJobs(make());
+    const shard = familyJob(c, U11_WEB, "webkit-shard / 4");
+    const run = c.queueRuns.find((r) => r.id === shard.run_id);
+    const first = structuredClone(run);
+    run.run_attempt = 2;
+    c.queueRuns.unshift(first);
+    for (const judge of [smokeVerdict, producerVerdict]) assert.notEqual(judge(c).state, R.SUCCESS, "prior attempt's jobs");
+    bindJobs(c);
+    for (const judge of [smokeVerdict, producerVerdict]) assert.equal(judge(c).state, R.SUCCESS, judge(c).why);
+    run.jobs = run.jobs.filter((j) => j !== shard);
+    for (const judge of [smokeVerdict, producerVerdict]) assert.notEqual(judge(c).state, R.SUCCESS, "missing shard on current attempt");
+    run.jobs.push(shard);
+    shard.head_sha = BASE;
+    for (const judge of [smokeVerdict, producerVerdict]) assert.notEqual(judge(c).state, R.SUCCESS, "job from a different SHA");
+    shard.head_sha = G;
+    run.conclusion = "cancelled";
+    for (const judge of [smokeVerdict, producerVerdict]) assert.notEqual(judge(c).state, R.SUCCESS, "cancelled current attempt");
+  }
+});
+
+test("#2312 missing, conflicting, mixed and unreadable scope evidence blocks admission", () => {
+  for (const make of scopeLayouts) {
+    const c = bindJobs(make());
+    const producer = make === localCompatibilityGroup ? familyJob(c, DESKTOP, "queue-scope") : sharedJob(c);
+    const steps = producer.steps;
+    const run = c.queueRuns.find((r) => r.id === producer.run_id);
+    const jobs = run.jobs;
+    const blocked = (reason) => {
+      for (const judge of [smokeVerdict, producerVerdict]) assert.notEqual(judge(c).state, R.SUCCESS, reason);
+    };
+    producer.steps = null;
+    blocked("unreadable decision steps");
+    producer.steps = [...steps, { name: make === localCompatibilityGroup ? Q.SCOPE_DECISION("smoke_mac", false)
+      : Q.SHARED_SCOPE_DECISION(DESKTOP, "smoke_mac", false), conclusion: "success" }];
+    blocked("conflicting smoke scope");
+    producer.steps = steps;
+    delete run.jobs;
+    blocked("unreadable producer jobs");
+    run.jobs = jobs.filter((j) => j !== producer);
+    blocked("missing producer");
+    run.jobs = jobs;
+    if (make !== localCompatibilityGroup) {
+      const mixed = make === reusableGroup ? bindJobs(localCompatibilityGroup()).queueRuns.find((r) => r.path === DESKTOP) : null;
+      if (mixed) c.queueRuns.push(mixed);
+      else mutateFamily(c, DESKTOP, (r) => r.jobs.push(qscope()));
+      bindJobs(c);
+      blocked("mixed scope layouts");
+    }
+  }
+});
+
+test("#2312 a scope decision cannot exempt required jobs when producer policy changed", () => {
+  for (const make of scopeLayouts) {
+    const c = bindJobs(make());
+    const linux = familyJob(c, TF, "linux");
+    linux.conclusion = "skipped";
+    const decision = make === localCompatibilityGroup
+      ? familyJob(c, TF, "queue-scope").steps.find((s) => s.name === Q.SCOPE_DECISION("run", true))
+      : sharedJob(c).steps.find((s) => s.name === Q.SHARED_SCOPE_DECISION(TF, "run", true));
+    decision.name = make === localCompatibilityGroup ? Q.SCOPE_DECISION("run", false) : Q.SHARED_SCOPE_DECISION(TF, "run", false);
+    assert.equal(smokeVerdict(c).state, R.SUCCESS, "unmodified producer may scope out Linux");
+    assert.equal(producerVerdict(c).state, R.FAILURE, "producer changes force Linux to run");
   }
 });

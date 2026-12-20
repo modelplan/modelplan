@@ -1123,7 +1123,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueScopeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1867,7 +1867,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
   if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, (jobs) => !trainMode && macCovered(jobs));
+    const evidence = queueRequiredEvidence(selected, sharedScope, { hasMacCover: (jobs) => !trainMode && macCovered(jobs) });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }
@@ -1906,21 +1906,19 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 // The native Linux checks are required on each group SHA. In train mode the
 // desktop native smoke is the only pre-merge Mac job; its scope and job evidence
 // still come from the exact group, independently of the Linux result.
-export function queueNativeSmoke({ queueRuns, queueStatuses, desktopJobs, groupSha, repo = REPO, now = Date.now() }) {
+export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = REPO, now = Date.now() }) {
   const status = ciState([], queueStatuses, { required: [] });
   if (status.state === FAILURE) return status;
-  const [desktop] = latestRuns(queueRuns, (run) => queueRunScope(repo)(run) && run.head_sha === groupSha && run.path === DESKTOP_WORKFLOW);
-  if (!desktop) return { state: PENDING, why: "waiting for desktop scope and native smoke" };
-  const jobs = (desktopJobs ?? []).filter((job) => job.name === "queue-scope" || job.name === "native-smoke");
-  const bad = jobs.find((job) => job.status === "completed" && !["success", "skipped"].includes(job.conclusion));
-  if (bad) return { state: FAILURE, why: `${bad.name} ${bad.conclusion}` };
-  const evidence = nativeSmokeEvidence(jobs);
-  if (evidence?.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
+  const selected = latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true });
+  const layout = queueScopeLayout(selected, groupSha);
+  if (layout.state !== SUCCESS) return layout;
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  if (evidence.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
+  const desktop = layout.runs.find((run) => run.path === DESKTOP_WORKFLOW);
+  const jobs = desktop.jobs.filter((job) => job.name === "queue-scope" || job.name === "native-smoke");
   const timeout = groupTimeout([{ ...desktop, jobs }], [], repo, now);
   if (timeout) return { state: FAILURE, why: `timed out (${timeout})` };
-  if (!evidence || evidence.missing.length || jobs.some((job) => job.status !== "completed")) {
-    return { state: PENDING, why: "waiting for desktop scope and native smoke" };
-  }
+  if (evidence.missing.length) return { state: PENDING, why: evidence.missing.join(", ") };
   return status;
 }
 
