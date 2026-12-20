@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import CryptoKit
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
@@ -52,6 +53,86 @@ private struct G1WaitTimedOut: Error {}
 
 /// Window journeys are compiled locally; execution requires an admitted GUI CI runner.
 @MainActor final class G1SettingsJourneys: XCTestCase {
+    func testHostedDesignCaptureSettingsGeneral() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["MODELPLAN_DESIGN_CAPTURE_OUT"] else {
+            throw XCTSkip("Design captures require an explicit output directory")
+        }
+        let headSHA = try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_SHA"])
+        let attempt = try XCTUnwrap(environment["GITHUB_RUN_ATTEMPT"].flatMap(Int.init))
+        let output = URL(fileURLWithPath: path, isDirectory: true)
+        let scenario = "settings-general"
+        let locale = "en-US"
+
+        let application = NSApplication.shared
+        application.setActivationPolicy(.regular)
+        let app = try await entry(locale: locale)
+        let window = try await settings(app, pane: "general")
+        window.appearance = NSAppearance(named: .aqua)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        application.activate(ignoringOtherApps: true)
+        try await g1Wait("the Settings window to become visible to WindowServer") {
+            window.occlusionState.contains(.visible)
+        }
+        try await Task.sleep(for: .milliseconds(400))
+
+        let screen = try XCTUnwrap(window.screen)
+        let frame = window.frame
+        guard screen.frame.contains(frame) else {
+            XCTFail("Settings window \(frame) extends beyond the display \(screen.frame)")
+            return
+        }
+        let scale = window.backingScaleFactor
+        let image: CGImage
+        do {
+            image = try await captureSingleWindow(window, scale: scale)
+        } catch {
+            let failure = error as NSError
+            XCTFail("ScreenCaptureKit: \(failure.domain) (\(failure.code)): \(failure.localizedDescription)")
+            throw error
+        }
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        var colours: [NSColor] = []
+        for row in 1...9 {
+            let y = image.height * row / 10
+            for column in 1...9 {
+                let x = image.width * column / 10
+                if let sample = bitmap.colorAt(x: x, y: y),
+                   let colour = sample.usingColorSpace(.deviceRGB),
+                   colour.alphaComponent > 0.9 {
+                    colours.append(colour)
+                }
+            }
+        }
+        guard image.width == Int(frame.width * scale),
+              image.height == Int(frame.height * scale),
+              let first = colours.first,
+              colours.contains(where: { $0 != first }) else {
+            XCTFail("ScreenCaptureKit returned a blank or incorrectly sized Settings window")
+            return
+        }
+
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let name = "\(scenario).png"
+        let manifest: [String: Any] = [
+            "scenarioID": scenario,
+            "headSHA": headSHA,
+            "macOSVersion": ProcessInfo.processInfo.operatingSystemVersionString,
+            "displayScale": Double(scale),
+            "appearance": window.effectiveAppearance.name.rawValue,
+            "locale": locale,
+            "windowSizePoints": ["width": Double(frame.width), "height": Double(frame.height)],
+            "imageSizePixels": ["width": image.width, "height": image.height],
+            "sha256": [name: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()],
+            "runAttempt": attempt
+        ]
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try png.write(to: output.appendingPathComponent(name), options: .atomic)
+        let json = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        try json.write(to: output.appendingPathComponent("manifest.json"), options: .atomic)
+    }
+
     private func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
                        startsComposition: Bool = true, handshake: Bool = false) async throws -> EngineDockMenuApplication {
         let profile = profileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("g1-settings-" + UUID().uuidString)
