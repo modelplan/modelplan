@@ -67,10 +67,12 @@ import WebKit
         knobTracking = area
     }
 
+    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
+
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) { dismissKnobHint() }
     override func mouseMoved(with event: NSEvent) {
-        guard NSEvent.pressedMouseButtons == 0, input.knob.enabled, let knob = input.parts["knob"] else {
+        guard NSEvent.pressedMouseButtons == 0, allowsKnobHint, let knob = input.parts["knob"] else {
             dismissKnobHint()
             return
         }
@@ -90,7 +92,7 @@ import WebKit
         knobHintTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(delay)))
             guard !Task.isCancelled, let self, self.knobHintTarget == target,
-                  self.input.knob.enabled, let window = self.window, window.isKeyWindow else { return }
+                  self.allowsKnobHint, let window = self.window, window.isKeyWindow else { return }
             self.showKnobHint(self.knobHintText(target, english: self.presentation.locale == .en), in: window)
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
@@ -254,7 +256,7 @@ import WebKit
             input.clear()
             controls.legends = []
         }
-        if frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
+        if frame.tour != previous?.tour || frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
             frame.recommendedTier != previous?.recommendedTier || frame.disabled != previous?.disabled { dismissKnobHint() }
         knobLearned = knobLearned || frame.previewTier != nil
         lastFrame = frame
@@ -356,6 +358,8 @@ import WebKit
         addTrackingArea(tracking)
         tierTracking = tracking
     }
+
+    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseMoved(with event: NSEvent) {

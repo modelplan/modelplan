@@ -66,7 +66,7 @@ export function buildControls(c: TE) {
   c.root.innerHTML = `<div class="te-chassis" aria-hidden="true"></div><div class="te-face" aria-hidden="true"></div>
     <i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
-    <div class="te-range" data-grid role="group"><i class="te-range-thumb" aria-hidden="true"></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
+    <div class="te-range" data-grid role="group">${rangeInk()}<i class="te-range-thumb" aria-hidden="true"><i class="te-range-lit">${rangeInk()}</i></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
     ${c.glance ? '' : Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
@@ -133,6 +133,9 @@ export function synchronizeActivityLamps(c: TE) {
 
 /** Writes a key's content only when it changed. A press held across a repaint ends on the node it began on; replacing the children takes its click away. */
 const written = new WeakMap<Element, string>();
+/** P2-60 (TE-D26-129): the lever's printed ink is two copies of the labels, one outside the thumb and one clipped to it. */
+const rangeInk = () => '<i class="te-range-ink" aria-hidden="true">' + COCKPIT_RANGES.map(() => '<span></span>').join('') + '</i>';
+
 export function writeKey(element: Element, html: string, text = false) {
   const next = (text ? 'text:' : 'html:') + html;
   if (written.get(element) === next) return;
@@ -165,6 +168,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
+    for (const ink of c.root.querySelectorAll('.te-range-ink')) ink.children[index].textContent = button.textContent;
   });
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];

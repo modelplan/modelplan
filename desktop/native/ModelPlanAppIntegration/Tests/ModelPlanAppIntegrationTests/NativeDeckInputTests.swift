@@ -855,6 +855,7 @@ extension NativeDeckInputTests {
                                  a11ySummary: "", tour: tour))
             }
             apply(nil)
+            XCTAssertTrue(deck.allowsKnobHint)
             for id in ids { XCTAssertTrue(try XCTUnwrap(deck.input.parts[id]).enabled) }
 
             let pageKey = try XCTUnwrap(deck.input.parts["key-page-usage"])
@@ -864,6 +865,7 @@ extension NativeDeckInputTests {
                 let lockedParts = step == 2 ? ids : ids + [pageKey.id]
                 let tour = HardwareTour(step: step, rect: rect, lockReason: "Locked during the tour", lockedParts: lockedParts)
                 apply(tour)
+                XCTAssertFalse(deck.allowsKnobHint)
                 XCTAssertEqual(overlay.tour, tour)
                 XCTAssertEqual(overlay.highlight, CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
                 XCTAssertEqual(pageKey.enabled, step == 2)

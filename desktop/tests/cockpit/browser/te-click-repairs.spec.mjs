@@ -314,3 +314,131 @@ test('Q-17 draws no lamp in an empty subscription slot', async ({ page }) => {
     await expect(key.locator('.te-running-lamp')).toHaveCount(0);
   }
 });
+
+test('TE-D26-073 a disabled key tells why after 350 ms of hovering, for 3 s, fading over 90 ms', async ({ page }) => {
+  const data = readings(sampleWithDetails());
+  data.projection.rows.splice(1);
+  data.subscriptions.splice(1);
+  await open(page, data, { reduceMotion: false });
+  const deck = role(page, 'te-deck');
+  const timers = () => deck.evaluate(root => root.getAnimations().map(animation => animation.effect.getTiming().duration));
+  const hint = page.locator('.te-lock-hint');
+  const empty = role(page, 'te-subscription').nth(1);
+  await expect(empty).toBeDisabled();
+  await moveTo(page, empty);
+  await expect.poll(timers).toContain(350);
+  await expect(hint).toHaveCount(0);
+  await deck.evaluate(root => root.getAnimations().find(animation => animation.effect.getTiming().duration === 350).finish());
+  await expect(hint).toHaveCount(1);
+  await expect(hint).toHaveText(/\S/);
+  expect(await hint.evaluate(node => {
+    const [fade] = node.getAnimations();
+    return [fade.effect.getTiming().duration, fade.effect.getKeyframes().map(frame => frame.offset)];
+  })).toEqual([3090, [0, 0.02912621, 0.97087379, 1]]);
+  expect(await timers()).toContain(3090);
+  await deck.evaluate(root => root.getAnimations().find(animation => animation.effect.getTiming().duration === 3090).finish());
+  await expect(hint).toHaveCount(0);
+  for (const [index, reason] of [[2, 'No model in this slot yet'], [3, 'No more models']]) {
+    const key = role(page, 'te-model-key').nth(index);
+    await expect(key).toBeDisabled();
+    await click(page, key);
+    await expect(hint).toHaveText(reason);
+  }
+});
+
+test('TE-D26-083 TE-INT-020 the new-alert halo grows to 7 px in 500 ms, once per 2 s, and not during the tour', async ({ page }) => {
+  const data = readings(sampleWithDetails());
+  const { receive, settings } = await open(page, data);
+  await page.evaluate(() => {
+    window.halos = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.matches('.te-reminder-lamp') && options.duration === 500) {
+        window.halos.push({ end: frames.at(-1).boxShadow, ms: options.duration });
+        animation.pause();
+      }
+      return animation;
+    };
+  });
+  const halos = () => page.evaluate(() => window.halos);
+  readings(data, 8);
+  unread(data, 0);
+  await receive('display', { data });
+  expect(await halos()).toEqual([{ end: expect.stringMatching(/ 7px /), ms: 500 }]);
+  unread(data);
+  await receive('display', { data });
+  unread(data, 0);
+  await receive('display', { data });
+  expect(await halos()).toHaveLength(1);
+  const quiet = readings(sampleWithDetails());
+  await receive('display', { data: quiet });
+  await receive('appearance', { ...settings, teTour: true });
+  await page.waitForTimeout(2100);
+  readings(quiet, 8);
+  unread(quiet, 0);
+  await receive('display', { data: quiet });
+  expect(await halos()).toHaveLength(1);
+});
+
+test('TE-D26-082 TE-INT-024 the reading mark is three 3 x 3 squares, 2 apart, lit one more every 240 ms, shown after 2 s of background work', async ({ page }) => {
+  const { receive } = await open(page, models(), { waitForOpening: true, reduceMotion: false });
+  const deck = role(page, 'te-deck');
+  const cells = page.locator('.te-reading-progress i');
+  const durations = () => deck.evaluate(root => root.getAnimations().map(animation => animation.effect.getTiming().duration));
+  await receive('shell', { ...shell, busy: true, refreshing: false });
+  expect(await durations()).toContain(2000);
+  expect(await durations()).not.toContain(400);
+  await expect(cells).toHaveCount(0);
+  await deck.evaluate(root => root.getAnimations().find(animation => animation.effect.getTiming().duration === 2000).finish());
+  await expect(cells).toHaveCount(3);
+  expect(await cells.evaluateAll(nodes => nodes.map(node => {
+    const { x, width, height } = node.getBoundingClientRect();
+    return [x, width, height];
+  }))).toEqual([[expect.any(Number), 3, 3], [expect.any(Number), 3, 3], [expect.any(Number), 3, 3]]);
+  const xs = await cells.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
+  expect([xs[1] - xs[0], xs[2] - xs[1]]).toEqual([5, 5]);
+  const colours = at => cells.evaluateAll((nodes, time) => nodes.map(node => {
+    const [animation] = node.getAnimations();
+    animation.pause();
+    animation.currentTime = time;
+    return getComputedStyle(node).backgroundColor;
+  }), at);
+  const lit = 'rgb(240, 240, 236)', dark = 'rgb(60, 60, 58)';
+  expect(await colours(1)).toEqual([lit, dark, dark]);
+  expect(await colours(241)).toEqual([lit, lit, dark]);
+  expect(await colours(481)).toEqual([lit, lit, lit]);
+});
+
+test('TE-D26-129 the lever label is drawn twice and cut at the thumb: #515254 500 outside, white 600 inside', async ({ page }) => {
+  await open(page, models(), { reduceMotion: false });
+  const thumb = page.locator('.te-range-thumb');
+  const outer = page.locator('.te-range > .te-range-ink span');
+  const inner = page.locator('.te-range-thumb .te-range-ink span');
+  await expect(outer).toHaveCount(3);
+  await expect(inner).toHaveCount(3);
+  for (const span of await outer.all()) await expect(span).toHaveCSS('color', 'rgb(81, 82, 84)');
+  for (const span of await outer.all()) await expect(span).toHaveCSS('font-weight', '500');
+  for (const span of await inner.all()) await expect(span).toHaveCSS('color', 'rgb(255, 255, 255)');
+  for (const span of await inner.all()) await expect(span).toHaveCSS('font-weight', '600');
+  await expect(page.locator('[data-role=te-range-key]').first()).toHaveCSS('-webkit-text-fill-color', 'rgba(0, 0, 0, 0)');
+  const centre = async locator => locator.evaluate(node => { const box = node.getBoundingClientRect(); return box.x + box.width / 2; });
+  const inside = async index => {
+    const box = await thumb.boundingBox();
+    const x = await centre(inner.nth(index));
+    return x >= box.x && x <= box.x + box.width;
+  };
+  expect([await inside(0), await inside(1), await inside(2)]).toEqual([false, true, false]);
+  await click(page, page.locator('[data-act="30d"]'));
+  // Halfway through the glide both layers sit where the labels are, so a label is never half dark on dark.
+  await page.evaluate(() => document.querySelectorAll('.te-range-thumb, .te-range-thumb .te-range-ink').forEach(node => {
+    node.getAnimations().forEach(animation => { animation.pause(); animation.currentTime = 75; });
+  }));
+  for (let index = 0; index < 3; index++) {
+    expect(Math.abs(await centre(inner.nth(index)) - await centre(outer.nth(index)))).toBeLessThan(0.01);
+  }
+  await page.evaluate(() => document.querySelectorAll('.te-range-thumb, .te-range-thumb .te-range-ink').forEach(node => {
+    node.getAnimations().forEach(animation => animation.finish());
+  }));
+  expect([await inside(0), await inside(1), await inside(2)]).toEqual([false, false, true]);
+});

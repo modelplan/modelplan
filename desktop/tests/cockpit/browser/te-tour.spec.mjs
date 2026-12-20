@@ -113,11 +113,13 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(copy).toHaveCount(2);
   await expect(copy.first()).toContainText('点 ◇ 看重置来源');
   expect(await copy.first().evaluate(node => getComputedStyle(node).lineHeight)).toBe('15.4px');
-  const [title, lastRow, keys, tapeBox, lastLine] = await Promise.all([
-    page.locator('.te-tour h2').boundingBox(), page.locator('.te-top > [role=row]').last().boundingBox(),
+  const [title, screen, keys, tapeBox, lastLine] = await Promise.all([
+    page.locator('.te-tour h2').boundingBox(), page.locator('[data-role=te-screen]').boundingBox(),
     page.locator('.te-tour-controls').boundingBox(), tape.boundingBox(), copy.last().boundingBox(),
   ]);
-  expect(title.y).toBeGreaterThanOrEqual(lastRow.y + lastRow.height);
+  expect(title.y).toBeGreaterThanOrEqual(screen.y);
+  expect(keys.y + keys.height - screen.y - 4).toBeLessThanOrEqual(228);
+  await expect(copy.last()).toHaveText('到右端再往右推一下放大');
   expect(keys.y + keys.height).toBeLessThanOrEqual(tapeBox.y);
   expect(lastLine.x + lastLine.width).toBeLessThanOrEqual(keys.x);
   expect(await copy.last().evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -149,7 +151,8 @@ test('D895 B3: the tour progress is five solid 8 x 4 cells, gap 2, x 378-426, y 
     });
     expect(cells, 'step ' + step).toHaveLength(5);
     expect(cells.map(cell => cell.x), 'step ' + step + JSON.stringify(cells[0])).toEqual([378, 388, 398, 408, 418]);
-    for (const cell of cells) { expect(cell.right - cell.x).toBe(8); expect([cell.top, cell.bottom], 'step ' + step + JSON.stringify(cell)).toEqual([246, 250]); expect(cell.border).toBe('0px 0px'); }
+    // The later designer decision places step four above the strip.
+    for (const cell of cells) { expect(cell.right - cell.x).toBe(8); expect([cell.top, cell.bottom], 'step ' + step + JSON.stringify(cell)).toEqual(step === 4 ? [172, 176] : [246, 250]); expect(cell.border).toBe('0px 0px'); }
     expect(cells.map(cell => cell.background), 'step ' + step).toEqual(cells.map((_, index) => index < step ? 'rgb(240, 240, 236)' : 'rgb(60, 60, 58)'));
     await page.keyboard.press('ArrowRight');
   }
@@ -168,4 +171,24 @@ test('D895 B4: tour steps 3 and 4 have no sentence-final full stop in English an
     for (const text of lines) expect(text, locale + ' step 4').not.toMatch(/[.。]$/);
     expect(lines.join(' '), locale + ' step 4 keeps the middle stop').toContain(middle);
   }
+});
+
+test('P2-46: the tour dims the deck by 28 %, step 1 has no Back, and step 5 finishes without a Skip', async ({ page }) => {
+  const guide = await openTour(page);
+  await expect(page.locator('.te-tour-shade')).toHaveCSS('box-shadow', /^rgba\(4, 7, 8, 0\.28\) 0px 0px 0px 800px$/);
+  const keys = guide.locator('.te-tour-controls button');
+  await expect(keys).toHaveText(['→ Next', 'Esc Skip']);
+  await keys.first().focus();
+  await page.keyboard.press('Tab');
+  await expect(keys.last()).toHaveCSS('outline-width', '1px');
+  await guide.getByRole('heading').focus();
+  for (let step = 2; step <= 4; step++) {
+    await page.keyboard.press('ArrowRight');
+    await expect(keys).toHaveText(['→ Next', '← Back', 'Esc Skip']);
+  }
+  await page.keyboard.press('ArrowRight');
+  await expect(guide).toHaveAttribute('data-step', '5');
+  await expect(keys).toHaveText(['Enter Finish', '← Back']);
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
 });
