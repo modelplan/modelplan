@@ -281,13 +281,16 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         </span><span role="cell">${html(usagePrice(value))}</span></div>`);
     }
   }
-  // Time buckets describe whole sources. In an account scope they are usable only when
-  // every contributing source is exclusively attributed to that account in this range.
+  // Time buckets describe whole sources. Require the chart to cover the displayed
+  // bindings in the same unit, and require exclusive attribution for an account.
   const chartBindings = usage?.bindings;
-  const chartScoped = !selected || !chartBindings || (chartSources.size > 0 &&
+  const chartCoverage = !selected || !chartBindings ? bindingRows &&
+    bindingRows.every(binding => !(binding.tokens.total || binding.tokens.output) || chartSources.has(binding.source)) &&
+    [...chartSources].every(source => bindingRows.some(binding => binding.source === source)) :
     [...chartSources].every(source => chartBindings.some(binding => binding.source === source && binding.subscriptionRef === selected.id && binding.state === 'bound') &&
       chartBindings.every(binding => binding.source !== source || (binding.subscriptionRef === selected.id && binding.state === 'bound'))) &&
-    chartBindings.every(binding => binding.subscriptionRef !== selected.id || chartSources.has(binding.source)) &&
+    chartBindings.every(binding => binding.subscriptionRef !== selected.id || chartSources.has(binding.source));
+  const chartScoped = !chartBindings || (chartSources.size > 0 && chartCoverage &&
     usageUnit === (cost ? 'total' : 'output') && bars.reduce((sum, bar) => sum + bar.tokens, 0) === total.tokens);
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
   const chartTools = new Set(rows
@@ -330,6 +333,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
       ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.noAccountBreakdown}</p>`) : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
   };
 }

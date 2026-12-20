@@ -163,3 +163,25 @@ test('mixed session attribution hides account chart bars across all ranges', () 
     assert.doesNotMatch(account.lower, /data-role="te-usage-bar"/);
   }
 });
+
+test('All Usage hides charts with missing source coverage or mismatched token units', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  for (const mismatch of ['shared source', 'token unit']) {
+    const wire = structuredClone(scenario.mut(scenes[scenario.scene]().data));
+    if (mismatch === 'shared source') {
+      const other = '00000000000000a2';
+      wire.subscriptions.push({ subscriptionRef: other, accounts: [] });
+      wire.history.subscriptions.push({ ...wire.history.subscriptions[0], subscriptionRef: other });
+    } else {
+      delete wire.history.cost;
+    }
+    const rows = quotaRows(wire, instant);
+    for (const range of ['today', '7d', '30d']) {
+      const all = usageHTML(wire, rows, rows, undefined, [], instant, instant, range, 'en', () => '', () => '', () => '');
+      assert.match(all.lower, /9\.3K tokens/, mismatch);
+      assert.doesNotMatch(all.lower, /data-role="te-usage-bar"/, mismatch);
+      assert.match(all.lower, /No time breakdown/, mismatch);
+    }
+  }
+});

@@ -419,6 +419,11 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			w.UnboundModels[model] = observation
 		}
 	}
+	w.Review = v.reviewRuns(from, p)
+	if w.Review.Tokens.Total > 0 {
+		// Background reviews contribute usage without an attributable session.
+		w.Bindings = append(w.Bindings, UsageBinding{Source: "codex", Tokens: w.Review.Tokens, Cost: w.Review.Cost})
+	}
 	for i := range w.Bindings {
 		w.Bindings[i].Cost.settle()
 	}
@@ -432,7 +437,6 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 		return a.Reason < b.Reason
 	})
-	w.Review = v.reviewRuns(from, p)
 	for i := range sessions {
 		w.Total.merge(sessions[i].Tokens)
 		w.Cost.merge(sessions[i].Cost)
