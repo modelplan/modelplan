@@ -36,13 +36,29 @@ import ModelPlanSettings
     func refresh() {
         let entries: [(tool: String, detected: Bool)] = controller.settingsTools.map { (tool: $0.tool, detected: $0.detected) }
         guard let tools = Self.tools(settingsTools: entries, hasFacts: controller.facts != nil,
-                                     isReading: { [controller] in controller.isToolReading($0) }) else {
+                                     isReading: { [controller] in controller.isToolReading($0) && ($0 != "antigravity" || controller.undecidedHistoryScope(forTool: $0) == nil) }) else {
             // A consent or store clear dropped the facts: the page forgets the tools it could name until new facts arrive.
             if coordinator?.detectedTools != nil { coordinator?.detectedTools = [] }
             coordinator?.detectedIdle = false
             return
         }
-        coordinator?.detectedTools = tools
+        coordinator?.detectedTools = tools.map { tool in
+            guard tool.detected else { return tool }
+            let routes = controller.facts?.scopes.compactMap { scope -> String? in
+                guard scope.tool == tool.id, scope.detected, !scope.retired, scope.disabledReason == nil,
+                      !scope.cleanupPending, scope.state != .denied else { return nil }
+                switch scope.route {
+                case .runtimeRpc: return "runtime"
+                case .statusLine: return "status"
+                case .savedLoginApi: return "saved-login"
+                default: return nil
+                }
+            } ?? []
+            return CockpitDetectedTool(id: tool.id, name: tool.name, detected: true,
+                                       quotaSources: controller.deckQuotaSources(forTool: tool.id),
+                                       quotaLocations: Set(routes).sorted(),
+                                       historyConsentPending: tool.id == "antigravity" && controller.isToolReading(tool.id) && controller.undecidedHistoryScope(forTool: tool.id) != nil)
+        }
         coordinator?.detectedIdle = Self.isIdle(settingsTools: entries.map(\.tool), isReading: { [controller] in controller.isToolReading($0) })
     }
 }

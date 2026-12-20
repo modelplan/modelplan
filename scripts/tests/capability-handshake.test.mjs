@@ -18,6 +18,7 @@ const swiftPath = join(root, "clients/swift/ModelPlanEngineClient/Sources/ModelP
 const NOT_DECLARED = new Map([
   ["refreshDecisionsV1", "opt-in refresh decisions payload; no app surface consumes it yet"],
   ["forecastProducerV1", "server-side fact read by the app through supportsCapability; not a client opt-in"],
+  ["resetEventFallbackV1", "staged engine-only producer (D559, modelplan #1484): the app renders no aihot-fallback event until its UI follow-up declares it; undeclared clients never receive one"],
 ]);
 
 // Declared by the Swift client, not advertised by SharedBackend.Capabilities(): the plain names gate the client's
@@ -27,11 +28,13 @@ const CLIENT_ONLY = new Map([
   ["refresh", "plain capability name gating refresh/request on the client side"],
   ["history", "plain capability name gating history/query on the client side"],
   ["cockpit", "plain capability name gating cockpit/query on the client side"],
+  ["surfacesV1", "gates surfaces/query on the client side"],
   ["publication", "plain capability name gating publication/get on the client side"],
   ["plugin_install", "plain capability name gating plugin/install on the client side"],
   ["history_import_v1", "plain capability name gating the history/import_* methods on the client side"],
   ["reader_key", "plain capability name gating the readerkey/* methods on the client side"],
   ["memberRefreshV1", "client opt-in the server reads from clientCapabilities, not an advertised feature"],
+  ["unreadRecordsV1", "client opt-in (P2-29): the server echoes it only to a client that declares it and then adds projection.unread, which feeds the menu-bar dot (P2-38)"],
 ]);
 
 function goConstants() {

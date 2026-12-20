@@ -124,9 +124,10 @@ public enum CockpitDockingBoom {
   /// its upright stands just right of the jaw tips, the pin reaching into the clamp; the poses differ from row 1193.
   public static let metrics = Metrics(aspect: 1414.0 / 630, gripY: 1285.0 / 1414, gripX: 380.0 / 630, clampTop: 1193.0 / 1414,
                                       lugWidth: 0.318, lugAspect: 554.0 / 956, lugPinTip: 1.0 / 956, lugPinY: 269.5 / 554)
-  /// D538: the compact December 1 look, a little over half a logo + 63% item.
-  /// Use the same width for every visible item and for both shutter positions.
-  public static let visibleWidth: CGFloat = 30
+  /// b10-owner-165 (supersedes D538's 30 pt): ONE fixed boom width that never follows the status item (percentage or not,
+  /// logo or not, shutter open or closed): the width test build 6 (bb06be6a) drew for a logo-only item, the clamp-only
+  /// width of the 10 pt gap (42 pt). 30 pt was too thin.
+  public static var visibleWidth: CGFloat { edgeAnchorWidth }
   /// D378 with decision C: the menu-bar edge anchor of a hidden status item is as wide as a boom whose clamp alone fills
   /// the 10 pt gap (42 pt), so that boom has one width with the shutter open or closed and its left side stays on the
   /// notch's right edge either way.

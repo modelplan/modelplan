@@ -36,15 +36,15 @@ const leaks=page=>page.evaluate(([name,quota,reset])=>{
 test('macrev2-1291-8 a consent clear leaves no subscription name, quota or reset text in any attribute or text node',async({page})=>{
  const {send,receive}=await open(page);
  // The alert lamp's tooltip, a hover card and the strip card carry the facts while delivered.
- await expect(page.locator('[data-caution]')).toHaveAttribute('title',new RegExp(NAME));
- await page.locator('.eng-cols > .ec[data-col]').first().locator('.qcell[data-row="first"]').hover();
+ await expect(page.locator('[data-role=alert-control]')).toHaveAttribute('title',new RegExp(NAME));
+ await page.locator('[data-role=subscription-column][data-col]').first().locator('[data-role=quota-cell][data-row="first"]').hover();
  await expect(page.locator('.hc-card')).toBeVisible({timeout:2000});
- await page.locator('.eng-cols > .ec[data-col]').first().locator('.ec-strip').hover();
+ await page.locator('[data-role=subscription-column][data-col]').first().locator('.ec-strip').hover();
  await expect(page.locator('.ec-next')).toBeVisible();
  expect((await leaks(page)).length,'the facts are on screen before the clear').toBeGreaterThan(0);
  expect(await receive(send('clear',{generation:'51',viewRevision:'5'}),'clear')).toBe(true);
  expect(await leaks(page),'right after the clear').toEqual([]);
- await expect(page.locator('[data-caution]')).not.toHaveAttribute('title',/.+/);
+ await expect(page.locator('[data-role=alert-control]')).not.toHaveAttribute('title',/.+/);
  await page.waitForTimeout(600);
  expect(await leaks(page),'and still absent later').toEqual([]);
 });
@@ -60,7 +60,7 @@ test('macrev2-1291-8 an empty delivery clears them too',async({page})=>{
 test('macrev2-1291-9 repeated deliveries keep the document pointer handlers bounded while the hover survives',async({page})=>{
  await page.addInitScript(()=>{window.__n=0;const add=document.addEventListener.bind(document);document.addEventListener=function(t,l,o){if(t==='pointermove')window.__n++;return add(t,l,o);};const rm=document.removeEventListener.bind(document);document.removeEventListener=function(t,l,o){if(t==='pointermove')window.__n--;return rm(t,l,o);};});
  const {send,receive,data}=await open(page);
- await page.locator('.eng-cols > .ec[data-col]').first().locator('.qcell[data-row="first"]').hover();
+ await page.locator('[data-role=subscription-column][data-col]').first().locator('[data-role=quota-cell][data-row="first"]').hover();
  await expect(page.locator('.hc-card')).toBeVisible({timeout:2000});
  for(let i=0;i<9;i++)expect(await receive(send('display',{data}))).toBe(true);
  expect(await page.evaluate(()=>window.__n),'live pointermove handlers').toBeLessThanOrEqual(2);

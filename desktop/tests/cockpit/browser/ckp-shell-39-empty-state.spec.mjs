@@ -27,10 +27,10 @@ const tools=[{id:'codex',name:'Codex',detected:true},{id:'claude',name:'Claude C
 for(const locale of ['en','zh-CN']) for(const theme of ['night','day']) {
  test(`b8-owner-55 the empty quota table is two lines and no button; the Overview has one connect key (${locale}, ${theme})`,async({page})=>{
   await open(page,{locale,theme});
-  await expect(page.locator('.ck-eng .ec-empty-title')).toHaveText(COPY[locale].title);
-  await expect(page.locator('.ck-eng .ec-empty-sub')).toHaveText(COPY[locale].text);
-  await expect(page.locator('.ck-eng button'),'a text link, not a second key').toHaveCount(1);
-  await expect(page.locator('.ck-eng .ec-empty-link')).toHaveText(COPY[locale].key);
+  await expect(page.locator('[data-role=quota-panel] .ec-empty-title')).toHaveText(COPY[locale].title);
+  await expect(page.locator('[data-role=quota-panel] .ec-empty-sub')).toHaveText(COPY[locale].text);
+  await expect(page.locator('[data-role=quota-panel] button'),'a text link, not a second key').toHaveCount(1);
+  await expect(page.locator('[data-role=quota-panel] .ec-empty-link')).toHaveText(COPY[locale].key);
   await expect(page.locator('.mfd-page .fr-primary')).toHaveCount(1);
   await expect(page.locator('.mfd-page .fr-primary')).toHaveText(COPY[locale].key);
   await expect(page.locator('.mfd-page')).not.toContainText('modelplan doctor');
@@ -51,7 +51,7 @@ test('b8-owner-55 a real press asks native for the supported list, a scripted cl
 test('b8-owner-55 a detected tool is named: quota table, Overview key, other pages, and the details list with the doctor command',async({page})=>{
  const {send,receive}=await open(page,{locale:'zh-CN'});
  expect(await receive(send('detected',{tools}))).toBe(true);
- await expect(page.locator('.ck-eng .ec-empty-title')).toHaveText('检测到 Codex，还没连接');
+ await expect(page.locator('[data-role=quota-panel] .ec-empty-title')).toHaveText('检测到 Codex，还没连接');
  await expect(page.locator('.mfd-page .fr-primary')).toHaveText(COPY['zh-CN'].codexKey);
  await page.locator('.mfd-page .fr-primary').click();
  expect((await posted(page)).at(-1)).toBe('openSettingsRow:codex');
@@ -67,11 +67,11 @@ test('b8-owner-55 a detected tool is named: quota table, Overview key, other pag
 test('b8-owner-55 the guide follows a language change and goes away once a subscription is read',async({page})=>{
  const {send,receive}=await open(page);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);
- await expect(page.locator('.ck-eng .ec-empty-title')).toHaveText(COPY['zh-CN'].title);
+ await expect(page.locator('[data-role=quota-panel] .ec-empty-title')).toHaveText(COPY['zh-CN'].title);
  const full=visualFixture().data;
  expect(await receive(send('display',{data:full}))).toBe(true);
  await expect(page.locator('.mfd-page .fr-guide')).toHaveCount(0);
- await expect(page.locator('.ck-eng .ec-empty')).toHaveCount(0);
+ await expect(page.locator('[data-role=quota-panel] .ec-empty')).toHaveCount(0);
 });
 
 // macrevb-1463-1: with no reading path allowed the engine refuses the query, so no display ever comes. The host says so
@@ -81,7 +81,7 @@ test('b8-owner-55 zero allowed scopes: the page shows the connect guide with no 
  await expect(page.locator('.mfd-page .fr-primary')).toHaveCount(0);
  expect(await receive(send('detected',{tools:[tools[1],tools[2]],idle:true}))).toBe(true);
  await expect(page.locator('.mfd-page .fr-primary')).toHaveText(COPY.en.key);
- await expect(page.locator('.ck-eng .ec-empty-link')).toHaveText(COPY.en.key);
+ await expect(page.locator('[data-role=quota-panel] .ec-empty-link')).toHaveText(COPY.en.key);
  await page.locator('.mfd-page .fr-primary').click();
  expect((await posted(page)).at(-1)).toBe('openSettingsRow:supported');
  await page.locator('[data-mfd="page:sub"]').click();

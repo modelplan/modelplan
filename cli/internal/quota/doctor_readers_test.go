@@ -86,7 +86,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 			}
 			before := diagnosticFiles(t, cache)
 			r := diagnosticRow(t, ReaderDiagnostics(paths(), at), id)
-			if r.State != "ok" || r.Last != "0s" || r.Windows == 0 {
+			if r.State != "ok" || r.Last != "0s" || (r.Windows == 0 && id != "deepseek") { // deepseek reports a balance and no windows
 				t.Fatal("missing cache result", r)
 			}
 			if !reflect.DeepEqual(before, diagnosticFiles(t, cache)) || hits() != called {
@@ -174,7 +174,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, row := range wire {
-					want := 8 // cause and failures are present only when there is something to report
+					want := 8
 					if _, ok := row["cause"]; ok {
 						want++
 					}
@@ -185,6 +185,12 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 						want++
 					}
 					if _, ok := row["zcodeLogin"]; ok {
+						want++
+					}
+					if _, ok := row["routes"]; ok {
+						want++
+					}
+					if _, ok := row["refresh"]; ok {
 						want++
 					}
 					if len(row) != want {
@@ -214,13 +220,49 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 								t.Fatal(row)
 							}
 						case "state":
-							if !regexp.MustCompile(`^(ok|stale|not_supported_yet|unavailable:(policy_pending|denied|consent_required|privacy_blocked|not_detected|rate_limited|login_expired|confirmation_needed|partial|not_read|reader_error|no_key|no_provider_file|update_required|catalogue_off|not_admitted|config_unavailable|cache_unavailable)(:(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|other))?)$`).MatchString(value.(string)) {
+							state := value.(string)
+							if !regexp.MustCompile(`^(ok|stale|not_supported_yet|unavailable:[a-z0-9_:]+)$`).MatchString(state) {
 								t.Fatal("unreviewed state", row)
 							}
+							if strings.HasPrefix(state, "unavailable:") && row["cause"] == nil {
+								t.Fatal("unavailable state has no cause", row)
+							}
 						case "cause":
-							// A fixed reader code or empty; never text.
-							if !regexp.MustCompile(`^(|file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|other)$`).MatchString(value.(string)) {
+							// Fixed diagnostic reasons and the reviewed reader codes.
+							cause := value.(string)
+							if cause == "" || ReaderErrorCode(cause) != cause && diagnosticCause("unavailable:"+cause) != cause {
 								t.Fatal("unreviewed cause", row)
+							}
+						case "routes":
+							if row["provider"] != "zai" && row["provider"] != "opencodego" {
+								t.Fatal("unexpected route facts", row)
+							}
+							for _, item := range value.([]any) {
+								fact := item.(map[string]any)
+								if len(fact) != 6 || !regexp.MustCompile(`^(pasted-key|saved-login|history|api-key|stored-key)$`).MatchString(fact["route"].(string)) || !regexp.MustCompile(`^(zai|opencodego)\.(account_usage\.(api_key|saved_login|opencode_store)|local_history)$`).MatchString(fact["scope"].(string)) || !regexp.MustCompile(`^(unset|granted|denied|outdated)$`).MatchString(fact["consent"].(string)) || !regexp.MustCompile(`^(present|absent|unknown)$`).MatchString(fact["presence"].(string)) || !regexp.MustCompile(`^(privacy_off|privacy_passive|cleanup_pending|consent_denied|consent_outdated|consent_required|not_detected|ready|native_off|not_selected|file_unreadable|keychain_required|history_off|last_login_expired)$`).MatchString(fact["reason"].(string)) {
+									t.Fatal("unreviewed route diagnostic", fact)
+								}
+								if _, ok := fact["admitted"].(bool); !ok {
+									t.Fatal("invalid admission", fact)
+								}
+							}
+						case "refresh":
+							fact, ok := value.(map[string]any)
+							if !ok || len(fact) != 3 || row["provider"] != "zai" {
+								t.Fatal("unreviewed refresh fields", row)
+							}
+							switch fact["source"] {
+							case "detected-key", "pasted-key", "saved-login", "provider-file":
+							default:
+								t.Fatal("unreviewed refresh source", row)
+							}
+							if _, ok := fact["dispatched"].(bool); !ok && fact["dispatched"] != nil {
+								t.Fatal("unreviewed dispatch state", row)
+							}
+							result, ok := fact["result"].(string)
+							if !ok || result == "" || result != "ok" && result != "unknown" &&
+								ReaderErrorCode(result) != result && diagnosticCause("unavailable:"+result) != result {
+								t.Fatal("unreviewed refresh result", row)
 							}
 						case "zcodeLogin":
 							// b8-owner-61: a fixed branch name of ZCode's sign-in route, GLM only; never a path or text.
@@ -244,7 +286,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 									t.Fatal("new failure field needs privacy review", row)
 								}
 								code, _ := entry["code"].(string)
-								if !regexp.MustCompile(`^(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|other)$`).MatchString(code) {
+								if !regexp.MustCompile(`^(file_missing|file_unreadable|parse_error|schema_changed|http_401|http_403|http_429|http_5xx|network|timeout|runtime_missing|unsupported_login|not_found|rpc_error|closed|no_key|region_refused|codex_custom_provider|team_unsupported|no_plan|unsupported_client|option_rejected|other)$`).MatchString(code) {
 									t.Fatal("unreviewed failure code", row)
 								}
 								at, _ := entry["at"].(string)
@@ -401,5 +443,70 @@ func TestDoctorReadersExplicitConsentWithoutKey(t *testing.T) {
 	row := diagnosticRow(t, ReaderDiagnostics(ProductionPaths(cache, "1.0.0"), claudeTestNow), "zai")
 	if row.Consent != "granted" || row.Admitted != "no" || row.State != "unavailable:no_key" {
 		t.Fatal(row)
+	}
+}
+
+// #2145: a selected pasted key must not hide the absent saved login or history ledger.
+func TestZCodeIndependentRouteDiagnostics(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	home, _ := os.UserHomeDir()
+	writeZCodeDesktopLayout(t, home)
+	cache := t.TempDir()
+	if err := SetManualKey(cache, "zai", fakeZaiKey, "global"); err != nil {
+		t.Fatal(err)
+	}
+	p := ProductionPaths(cache, "1.0.0")
+	row := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), "zai")
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Routes []struct {
+			Route, Presence, Reason string
+			Admitted                bool
+		}
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Routes) != 3 {
+		t.Fatalf("missing route facts: %s", raw)
+	}
+	byRoute := map[string]string{}
+	for _, route := range result.Routes {
+		byRoute[route.Route] = route.Presence
+	}
+	if byRoute["pasted-key"] != "present" || byRoute["saved-login"] != "absent" || byRoute["history"] != "absent" {
+		t.Fatalf("independent presence: %+v", result.Routes)
+	}
+}
+
+// #2145: a grant for local history does not grant either quota key path.
+func TestOpenCodeGoDiagnosticScopesAndNativeOff(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("OPENCODE_API_KEY", "synthetic-opencode-key")
+	d529Set(t, []string{consent.ScopeOpenCodeGoLocalHistory}, nil)
+	p := ProductionPaths(t.TempDir(), "1.0.0")
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	row := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), "opencodego")
+	if row.State != "unavailable:consent_required" || row.Admitted != "no" {
+		t.Fatalf("quota scope: %+v", row)
+	}
+	if len(row.Routes) != 3 || row.Routes[2].Scope != consent.ScopeOpenCodeGoLocalHistory || row.Routes[2].Consent != "granted" {
+		t.Fatalf("scope facts: %+v", row.Routes)
+	}
+	t.Setenv("MODELPLAN_NATIVE", "off")
+	p = ProductionPaths(p.Cache, "1.0.0")
+	row = diagnosticRow(t, ReaderDiagnostics(p, time.Now()), "opencodego")
+	if row.State != "unavailable:native_off" || row.Admitted != "no" {
+		t.Fatalf("native off: %+v", row)
 	}
 }

@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: MIT
+import contextlib
+import io
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import native_test_partition as partition
 
@@ -24,6 +29,14 @@ def log(cases):
 
 
 class PlanTests(unittest.TestCase):
+    def test_d709_frozen_tests_are_reported_without_disabling_their_behaviour_neighbours(self):
+        pkg = {**PKG, "rocketReport": ["FastLater", "Window/testC"]}
+        _, required, _ = partition.plan(pkg, LISTED, "gui")
+        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
+        self.assertEqual(required, ["Mod.Window/testHostedOnly"])
+        self.assertEqual(report, ["Mod.FastLater/testB", "Mod.Window/testC"])
+        self.assertEqual(args, ["--filter", r"^Mod\.FastLater/", "--filter", r"^Mod\.Window/testC$"])
+
     def test_legs_partition_the_listed_suite_exactly(self):
         _, gui, summary = partition.plan(PKG, LISTED, "gui")
         _, headless, _ = partition.plan(PKG, LISTED, "headless")
@@ -105,12 +118,133 @@ class VerifyTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
-    def run_check(self, source):
+    def run_check(self, source, *, pkg=PKG, allowed=None, helper=None):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "Tests").mkdir()
             (Path(tmp) / "Tests" / "Fast.swift").write_text(source)
-            manifest = {**MANIFEST, "packages": {"p": {**PKG, "allowedSkips": {}}}}
+            if helper:
+                (Path(tmp) / "Tests" / "Helpers.swift").write_text(helper)
+            manifest = {**MANIFEST, "packages": {"p": {**pkg, "allowedSkips": allowed or {}}}}
             return partition.check(Path(tmp), manifest)
+
+    def test_missing_deck_mount_skip_fails_until_the_gui_entry_is_added(self):
+        source = """
+        final class NativeDeckMountTests: XCTestCase {
+            func testMountedOfficialPage() async throws {
+                guard proofDirectory != nil else { throw XCTSkip("Opt-in native window proof") }
+            }
+        }
+        """
+        pkg = {**PKG, "headless": [], "testModule": "ModelPlanAppIntegrationTests"}
+        entry = "NativeDeckMountTests/testMountedOfficialPage"
+        errors = self.run_check(source, pkg=pkg)
+        self.assertEqual(len(errors), 1)
+        for detail in ("Tests/Fast.swift", "gui", "allowedSkips", entry):
+            self.assertIn(detail, errors[0])
+        self.assertEqual(self.run_check(source, pkg=pkg, allowed={
+            entry: {"leg": "gui", "reason": "opt-in proof directory required"},
+        }), [])
+
+    def test_skip_reached_through_helpers_in_the_same_target(self):
+        source = """
+        final class Fast: XCTestCase {
+            func testNeedsFixture() throws { try self.loadFixture() }
+            func testLocalFixture() { XCTAssertTrue(true) }
+        }
+        """
+        helper = """
+        extension Fast {
+            private func loadFixture() throws { try requireFixture() }
+        }
+        private func requireFixture() throws { try XCTSkipUnless(fixtureAvailable) }
+        """
+        errors = self.run_check(source, helper=helper)
+        self.assertEqual(len(errors), 1)
+        for detail in ("Fast/testNeedsFixture", "headless", "Tests/Helpers.swift"):
+            self.assertIn(detail, errors[0])
+
+    def test_non_skipping_test_ignores_comments_strings_and_other_types(self):
+        source = """
+        final class Fast: XCTestCase {
+            func testLocalFixture() {
+                // throw XCTSkip("example")
+                /* outer /* inner */ throw XCTSkip("also a comment") */
+                XCTAssertEqual("https://example.test/XCTSkipIf(true)", "fixture")
+                validate()
+            }
+            private func validate() {}
+        }
+        final class Window: XCTestCase {
+            func testRemoteFixture() throws { try validate() }
+            private func validate() throws { try XCTSkipIf(fixtureMissing) }
+        }
+        """
+        self.assertEqual(self.run_check(source, allowed={
+            "Window/testRemoteFixture": {"leg": "gui", "reason": "remote fixture required"},
+        }), [])
+
+    def test_only_selected_tests_need_entries(self):
+        source = """
+        final class Window: XCTestCase {
+            func testFrozen() throws { throw XCTSkip("Rocket only") }
+            #if MODELPLAN_TEST_ONLY_SPI
+            func testSPI() throws { throw XCTSkip("SPI build only") }
+            #else
+            func testOrdinary() throws { throw XCTSkip("ordinary GUI leg") }
+            #endif
+        }
+        final class GeneratedPortTests: XCTestCase {
+            func testGenerated() throws { throw XCTSkip("separate target") }
+        }
+        """
+        errors = self.run_check(source, pkg={**PKG, "headless": [], "rocketReport": ["Window/testFrozen"]})
+        self.assertEqual(len(errors), 1)
+        self.assertIn('allowedSkips["Window/testOrdinary"]', errors[0])
+
+    def test_compound_spi_conditions_keep_only_possible_ordinary_branches(self):
+        source = """
+        final class Window: XCTestCase {
+            #if MODELPLAN_TEST_ONLY_SPI && canImport(AppKit)
+            func testSPIOnly() throws { throw XCTSkip("requires SPI") }
+            #elseif !(canImport(AppKit) && !MODELPLAN_TEST_ONLY_SPI)
+            func testMaybeOrdinary() throws { throw XCTSkip("may compile without SPI") }
+            #else
+            func testOrdinaryElse() throws { throw XCTSkip("may compile without SPI") }
+            #endif
+            #if (MODELPLAN_TEST_ONLY_SPI || false) && canImport(AppKit)
+            func testGroupedSPIOnly() throws { throw XCTSkip("requires SPI") }
+            #elseif !MODELPLAN_TEST_ONLY_SPI || canImport(AppKit)
+            func testOrdinaryElseIf() throws { throw XCTSkip("compiled without SPI") }
+            #else
+            func testUnreachableElse() throws { throw XCTSkip("requires SPI") }
+            #endif
+        }
+        """
+        errors = self.run_check(source, pkg={**PKG, "headless": []})
+        self.assertEqual(len(errors), 3, errors)
+        for method in ("testMaybeOrdinary", "testOrdinaryElse", "testOrdinaryElseIf"):
+            self.assertTrue(any(f'allowedSkips["Window/{method}"]' in error for error in errors), errors)
+
+    def test_unplaced_skip_names_the_source_without_guessing_an_entry(self):
+        errors = self.run_check("final class Fast: XCTestCase { func testA() {} }", helper="""
+        func unrelatedHelper() throws { throw XCTSkip("no statically visible caller") }
+        """)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Tests/Helpers.swift:2: cannot place", errors[0])
+        self.assertIn('allowedSkips["Class/testMethod"]', errors[0])
+
+    def test_overloaded_skip_helper_diagnoses_ambiguity(self):
+        errors = self.run_check("""
+        final class Fast: XCTestCase {
+            func testFixture() throws { try load(fixture) }
+            private func load(_ fixture: LocalFixture) throws {}
+            private func load(_ fixture: RemoteFixture) throws { throw XCTSkip("remote fixture") }
+        }
+        """)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("cannot resolve the skip helper for Mod.Fast/testFixture", errors[0])
+        self.assertIn("Tests/Fast.swift:5", errors[0])
+        self.assertIn('allowedSkips["Fast/testFixture"] with leg "headless"', errors[0])
 
     def test_window_server_api_in_a_headless_class_fails(self):
         self.assertEqual(self.run_check("final class Fast: XCTestCase { func testA() {} }"), [])
@@ -131,7 +265,10 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any("conditionally" in e for e in self.run_check("#if DRIVE\nfinal class Fast: XCTestCase {}\n#endif")))
 
     def test_repository_manifest_passes(self):
-        self.assertEqual(partition.check(ROOT, MANIFEST), [])
+        manifest = partition.load_manifest()
+        frozen = json.loads((ROOT / partition.FROZEN_PATH).read_text())
+        partition.load_rocket_report(manifest, frozen, require_reasons=True)
+        self.assertEqual(partition.check(ROOT, manifest), [])
 
 
 if __name__ == "__main__":
@@ -329,3 +466,137 @@ class StaticListTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0, partition.main(["verify", "--package", "app-integration", "--leg", "headless", "--static",
                                                     "--list", str(listing), "--log", str(test_log)]))
+
+
+class TrustedRocketExclusionTests(unittest.TestCase):
+    """D709 / R11 CI-1: the PR under test never decides which of its own tests are exempt."""
+
+    FROZEN_PATH = partition.FROZEN_PATH
+
+    def repo(self, base_frozen, head_frozen):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        target = root / self.FROZEN_PATH
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(base_frozen))
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        target.write_text(json.dumps(head_frozen))  # the PR head's own edit, uncommitted is enough: it is the checkout
+        return root
+
+    def frozen(self, *classes):
+        return {"nativeGuiClasses": [f"pkg:{c}" for c in classes], "nativeGuiReasons": {f"pkg:{c}": "D709 rocket-only" for c in classes}}
+
+    def packages(self, frozen, require_reasons=False):
+        manifest = {"packages": {"pkg": {}}}
+        partition.load_rocket_report(manifest, frozen, require_reasons)
+        return manifest["packages"]["pkg"]
+
+    def test_d709_check_validates_proposals_but_audits_with_trusted_exclusions(self):
+        for exclusion in (
+            self.frozen("Window"),
+            {"nativeGuiCases": {"pkg:Window/testC": "D709 rocket-only"}},
+        ):
+            for base, checkout, status in (({}, exclusion, 1), (exclusion, {}, 0)):
+                with self.subTest(base=base, checkout=checkout):
+                    root = self.repo(base, checkout)
+                    tests = root / "Tests"
+                    tests.mkdir()
+                    (tests / "Tests.swift").write_text("""
+                    final class Fast: XCTestCase { func testA() {} }
+                    final class Window: XCTestCase {
+                        func testC() throws { throw XCTSkip("requires a fixture") }
+                    }
+                    """)
+                    manifest = {**MANIFEST, "packages": {"pkg": dict(PKG)}}
+                    with patch.object(partition, "load_manifest", return_value=manifest):
+                        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            actual = partition.main(["check", "--root", str(root), "--rocket-frozen-ref", "origin/main"])
+                    self.assertEqual(actual, status, stderr.getvalue())
+                    if status:
+                        self.assertIn('allowedSkips["Window/testC"]', stderr.getvalue())
+
+    def test_d709_check_rejects_a_dangling_checkout_proposal(self):
+        root = self.repo({}, self.frozen("Missing"))
+        (root / "Tests").mkdir()
+        (root / "Tests" / "Fast.swift").write_text("final class Fast: XCTestCase { func testA() {} }")
+        manifest = {**MANIFEST, "packages": {"pkg": dict(PKG)}}
+        with patch.object(partition, "load_manifest", return_value=manifest):
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(partition.main(["check", "--root", str(root)]), 1)
+        self.assertIn("Rocket report entry Missing must name a declared case or a GUI class", stderr.getvalue())
+
+    def test_entry_listed_only_in_the_pr_head_still_runs_and_fails_the_required_leg(self):
+        root = self.repo({}, self.frozen("Window"))
+        pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
+        self.assertEqual(pkg.get("rocketReport", []), [])
+        args, expected, _ = partition.plan(pkg, LISTED, "gui")
+        self.assertIn("Mod.Window/testC", expected)
+        self.assertNotIn(r"^Mod\.Window/", args)
+        errors = partition.verify(pkg, expected, log([("Mod.Window/testC", "failed"), ("Mod.FastLater/testB", "passed"),
+                                                       ("Mod.Window/testHostedOnly", "skipped")]), "gui")
+        self.assertIn("failed: Mod.Window/testC", errors)
+
+    def test_an_approved_exclusion_leaves_the_required_leg_and_runs_in_the_report_leg(self):
+        root = self.repo(self.frozen("Window"), self.frozen("Window"))
+        pkg = {**PKG, **self.packages(partition.trusted_frozen(root))}
+        _, required, _ = partition.plan(pkg, LISTED, "gui")
+        args, report, _ = partition.plan(pkg, LISTED, "rocket-report")
+        self.assertEqual(required, ["Mod.FastLater/testB"])
+        self.assertEqual(report, ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+        self.assertEqual(args, ["--filter", r"^Mod\.Window/"])
+
+    def test_an_exclusion_removed_in_the_head_is_still_excluded_until_it_merges_and_a_missing_base_excludes_nothing(self):
+        root = self.repo(self.frozen("Window"), {})
+        self.assertEqual(partition.trusted_frozen(root)["nativeGuiClasses"], ["pkg:Window"])
+        self.assertEqual(partition.trusted_frozen(root, "refs/remotes/origin/nowhere"), {})
+
+    def test_an_exclusion_without_a_reason_is_rejected(self):
+        with self.assertRaisesRegex(partition.PartitionError, "missing reason"):
+            self.packages({"nativeGuiClasses": ["pkg:Window"]}, require_reasons=True)
+
+
+class UnknownPackageKeyTests(unittest.TestCase):
+    """D709-2: a typo in a package key must fail check and name the key, not silently exclude nothing."""
+
+    def check_cli(self, frozen):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        target = root / partition.FROZEN_PATH
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(frozen))
+        manifest = {"packages": {"app-integration": {}}}
+        with self.assertRaises(partition.PartitionError) as caught:
+            partition.load_rocket_report(manifest, json.loads(target.read_text()), require_reasons=True)
+        return str(caught.exception)
+
+    def test_unknown_package_key_on_a_class_entry_is_named(self):
+        message = self.check_cli({"nativeGuiClasses": ["app-integation:Window"], "nativeGuiReasons": {"app-integation:Window": "r"}})
+        self.assertIn("app-integation", message)
+
+    def test_unknown_package_key_on_a_case_entry_is_named(self):
+        message = self.check_cli({"nativeGuiCases": {"app-integation:Window/testC": "r"}})
+        self.assertIn("app-integation", message)
+
+    def test_check_command_exits_nonzero_for_the_checkout_file(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        (root / "desktop/tests/cockpit").mkdir(parents=True)
+        (root / partition.FROZEN_PATH).write_text(json.dumps({"nativeGuiClasses": ["app-integation:Window"], "nativeGuiReasons": {"app-integation:Window": "r"}}))
+        shown = subprocess.run(["python3", str(Path(partition.__file__)), "check", "--root", str(root)], capture_output=True, text=True)
+        self.assertNotEqual(shown.returncode, 0)
+        self.assertIn("app-integation", shown.stderr)
+
+
+class AnchoredSelectorTests(unittest.TestCase):
+    def test_d709_1_an_approved_class_and_case_never_match_look_alikes(self):
+        import re
+        pkg = {**PKG, "rocketReport": ["Window", "Fast/testA"]}
+        patterns = partition.rocket_report_filters(pkg)
+        matches = lambda i: any(re.search(p, i) for p in patterns)
+        self.assertTrue(matches("Mod.Window/testC") and matches("Mod.Fast/testA"))
+        self.assertFalse(matches("Mod.TEWindow/testC") or matches("Mod.WindowMore/testC"))
+        self.assertFalse(matches("Mod.OtherFast/testA") or matches("Mod.Fast/testAB") or matches("Mod.Fast/testB"))

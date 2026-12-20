@@ -571,7 +571,7 @@ import ModelPlanSettings
             .percentageMode, .percentagePin, .redBelow, .yellowBelow, .sliverAlert, .dockDisplay, .dockEdge, .dockPosition,
             .fullscreen, .captureHiding, .activeDisplay]
         XCTAssertEqual(Set(Settings65Homes.dock.flatMap(\.keys)), covered)
-        // G3-68 / D87 (1): subscription order lives in Settings > Subscriptions, not in the Quota Widget pane.
+        // G3-68 / D87 (1): subscription order lives in Settings > Subscriptions, not in the Quota Gauges pane.
         XCTAssertFalse(Settings65Homes.dock.flatMap(\.keys).contains(.order))
         try await editor.commit(.moveSubscription("synthetic-second", to: 0,
                                                  expectedOrder: ["synthetic-local", "synthetic-second"]))

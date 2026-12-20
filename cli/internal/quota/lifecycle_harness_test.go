@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 // D506 (owner, 2026-11-30): adapter stability. One table-driven lifecycle for every reader this
@@ -28,9 +29,9 @@ import (
 // after the restart, a transient failure and the recovery. At every step the report and the rows:
 //   - a subscription that was read never goes back to "not read yet" or disappears; after a failed
 //     read it shows the last good reading, marked stale;
-//   - a window labelled by its period alone (Session, Weekly, ...) is the plan's main limit, so no
+//   - a window labelled by its period alone (5 hours, Weekly, ...) is the plan's main limit, so no
 //     account shows two rows with the same period label and no group name (b8-owner-1).
-// Shapes without a fixture are listed in testdata/lifecycle-coverage.md, which this file generates;
+// Routes with a dedicated permission fixture or a documented exclusion are listed in testdata/lifecycle-coverage.md, which this file generates;
 // nothing is skipped silently. Synthetic fixtures only.
 
 type lcFault string
@@ -159,14 +160,14 @@ func lcCopilot(t *testing.T) lcDriver {
 	t.Setenv("MODELPLAN_HISTORY", "off")
 	bin, _ := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
-	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
 	productionConsent(t, "copilot", true)
 	return lcDriver{at: now, source: "native:copilot", refresh: lcRefreshNative, fault: func(f lcFault) {
 		message := ""
 		if f != "" {
 			message = "lifecycle rpc failure"
 		}
-		t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", message)
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", message)
 	}}
 }
 
@@ -353,23 +354,16 @@ var lcCases = []lcCase{
 	{tool: "opencodego", shape: "API key", faults: []lcFault{lcTimeout, lcHTTP5xx}, setup: lcLegacyHTTP("opencodego")},
 	{tool: "antigravity", shape: "language server flags, GetUserStatus", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityFlags("")},
 	{tool: "antigravity", shape: "hub descriptor (2.34), GetUserStatus", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub("")},
-	{tool: "antigravity", shape: "hub descriptor (2.34), quota summary groups", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(antigravitySummaryFixture), knownPeriod: "#1348 (b8-owner-1)"},
-	{tool: "kiro", shape: "ACP runtime", faults: []lcFault{lcRPCError}, setup: lcKiro, knownPeriod: "a follow-up naming Kiro's two monthly pools (D417)"},
-	{tool: "copilot", shape: "runtime getQuota", faults: []lcFault{lcRPCError}, setup: lcCopilot, knownFail: "a follow-up giving Copilot's failed getQuota RPC its own code (it reports schema_changed, as for an unsupported sign-in)"},
+	{tool: "antigravity", shape: "hub descriptor (2.34), quota summary groups", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(antigravitySummaryFixture)},
+	{tool: "antigravity", shape: "hub descriptor (2.34), weekly-only quota summary", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(antigravityWeeklySummaryFixture)},
+	{tool: "kiro", shape: "ACP runtime", faults: []lcFault{lcRPCError}, setup: lcKiro},
+	{tool: "copilot", shape: "runtime getQuota", faults: []lcFault{lcRPCError}, setup: lcCopilot},
 	{tool: "codex", shape: "app-server account/rateLimits", faults: []lcFault{lcRPCError}, setup: lcCodex},
 }
 
-// lcGaps: shapes the readers support that have no synthetic fixture yet. TestLifecycleCoverageTable
-// fails when a reader has neither a case nor a gap entry.
-var lcGaps = []struct{ tool, shape, why string }{
-	{"claude", "saved login in the macOS Keychain only", "needs the Keychain; Linux CI cannot run it"},
-	{"gemini", "token refresh scope (D232)", "no lifecycle fixture for the refresh-token exchange"},
-	{"kimi", "API key (KIMI_API_KEY)", "no lifecycle fixture"},
-	{"zai", "ZCode sign-in, BigModel (China) family", "no lifecycle fixture"},
-	{"zai", "manual key pasted in Settings", "no lifecycle fixture"},
-	{"antigravity", "hub descriptor (2.34), weekly-only quota summary", "fixture arrives with #1348"},
-	{"codex", "local history only (no account route)", "no account reading to retain"},
-	{"codexbar", "every CodexBar-backed provider", "the CodexBar helper fixture has no failure mode"},
+// lcExclusions records routes that do not need another account lifecycle fixture.
+var lcExclusions = []struct{ tool, shape, why string }{
+	{"codex", "local history only (no account route)", "local quota comes from re-reading session snapshots; there is no authenticated account capture to retain after a refresh failure. TestS6StaleAdmissionAfterForgetOpensNoRolloutAndLeavesTheMemoEmpty and TestCodexMemoIsClearedByEveryCodexForget cover withdrawal and forget of the local projection"},
 }
 
 // lcRestart clears what an engine keeps only in memory; the cache folder stays.
@@ -551,7 +545,7 @@ func lcAppendReportRows(in *rows.Input, r Report, tool, source string) {
 	}
 }
 
-var lcPeriodLabels = map[string]bool{"Session": true, "Daily": true, "Weekly": true, "Monthly": true}
+var lcPeriodLabels = map[string]bool{"5 hours": true, "Daily": true, "Weekly": true, "Monthly": true}
 
 // lcPeriodViolations (b8-owner-1): a window shown by its period alone (its rows label is the role's,
 // or it is an unnamed "other" limit, which the widget card heads with its role) is the plan's main
@@ -692,13 +686,16 @@ func TestLifecycleEveryReader(t *testing.T) {
 }
 
 // TestLifecycleCoverageTable keeps testdata/lifecycle-coverage.md equal to the cases and gaps above,
-// and fails when a reader has neither. Regenerate: MODELPLAN_UPDATE_LIFECYCLE=1 go test -run TestLifecycleCoverageTable
+// and fails when a reader has neither a case nor a documented exclusion. Regenerate: MODELPLAN_UPDATE_LIFECYCLE=1 go test -run TestLifecycleCoverageTable
 func TestLifecycleCoverageTable(t *testing.T) {
-	covered := map[string]bool{}
+	covered := map[string]bool{"codexbar": true} // TestD506_LifecycleCodexBarPermissions covers the bridge registry.
 	for _, c := range lcCases {
 		covered[c.tool] = true
 	}
-	for _, g := range lcGaps {
+	for _, c := range lcPermissionRoutes {
+		covered[c.tool] = true
+	}
+	for _, g := range lcExclusions {
 		covered[g.tool] = true
 	}
 	var readers []string
@@ -709,13 +706,13 @@ func TestLifecycleCoverageTable(t *testing.T) {
 	sort.Strings(readers)
 	for _, id := range readers {
 		if !covered[id] {
-			t.Errorf("reader %s has no lifecycle case and no gap entry", id)
+			t.Errorf("reader %s has no lifecycle case or documented exclusion", id)
 		}
 	}
 	var b strings.Builder
 	b.WriteString("<!-- Generated by TestLifecycleCoverageTable (lifecycle_harness_test.go); do not edit. -->\n")
 	b.WriteString("# Reader lifecycle coverage (D506)\n\n")
-	b.WriteString("Each case runs: first read, files rewritten unchanged, engine restart, read, transient failure, restart, recovery.\n\n")
+	b.WriteString("D506 fixtures run first read, unchanged file rewrite, restart, read, transient failure, restart and recovery. Permission fixtures run grant, first reading, transient failure, recovery, withdrawal and forget.\n\n")
 	b.WriteString("| Reader | Shape | Faults | Status |\n|---|---|---|---|\n")
 	for _, c := range lcCases {
 		faults := make([]string, len(c.faults))
@@ -735,8 +732,12 @@ func TestLifecycleCoverageTable(t *testing.T) {
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", c.tool, c.shape, strings.Join(faults, ", "), status)
 	}
-	for _, g := range lcGaps {
-		fmt.Fprintf(&b, "| %s | %s | none | gap: %s |\n", g.tool, g.shape, g.why)
+	for _, c := range lcPermissionRoutes {
+		fmt.Fprintf(&b, "| %s | %s | http_5xx | TestD506_LifecycleRoutePermissions |\n", c.tool, c.shape)
+	}
+	b.WriteString("| codexbar | every CodexBar-backed provider | timeout, helper missing or failed, bad answer, sign-out, account change | TestD506_LifecycleCodexBarPermissions |\n")
+	for _, g := range lcExclusions {
+		fmt.Fprintf(&b, "| %s | %s | none | %s |\n", g.tool, g.shape, g.why)
 	}
 	path := filepath.Join("testdata", "lifecycle-coverage.md")
 	if os.Getenv("MODELPLAN_UPDATE_LIFECYCLE") == "1" {

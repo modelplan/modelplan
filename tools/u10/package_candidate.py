@@ -15,7 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/u14'))
-from candidate import artifact, generate_bundle, git
+from candidate import artifact, dirty_paths, generate_bundle, git
 from contracts import digest, encoded, load_json
 
 
@@ -208,7 +208,7 @@ def build(output, candidate_id, build_number):
     if not re.fullmatch(r'[1-9][0-9]{0,17}', build_number):
         raise ValueError('Invalid build number')
     source = git(ROOT, 'rev-parse', 'HEAD')
-    if git(ROOT, 'status', '--porcelain', '--untracked-files=all'):
+    if dirty_paths(ROOT, git):
         raise ValueError('Source must be clean')
     output = Path(output).absolute()
     if output.resolve() != output or output.exists():

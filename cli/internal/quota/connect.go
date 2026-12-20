@@ -14,9 +14,11 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Which reader serves each optional quota provider. ~/.config/modelplan/connections.json (optional,
@@ -116,6 +118,9 @@ func (s QuotaSource) check() error {
 	if s.Backend == BackendCodexBar && s.Provider == "minimax" {
 		return fmt.Errorf("connections.json: MiniMax uses only the native environment-key reader")
 	}
+	if s.Backend == BackendCodexBar && s.Provider == "deepseek" {
+		return fmt.Errorf("connections.json: DeepSeek uses only the native environment-key reader")
+	}
 	if s.KeyEnv != "" && !envName.MatchString(s.KeyEnv) {
 		return fmt.Errorf("connections.json: %s: keyEnv is not an environment variable name", s.Provider)
 	}
@@ -174,6 +179,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			if x, ok := by[id]; ok {
 				x.Backend = BackendOff
 				by[id] = x
+			} else if admission.CleanupPending(id) && ProviderName(id) != "" {
+				// A committed Disconnect may still be waiting to write connections.json.
+				by[id] = Selection{Provider: id, Backend: BackendOff, Origin: "consent.json"}
 			}
 			continue
 		}
@@ -252,6 +260,13 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.EndpointNotice = MiniMaxEndpointNotice
 				x.Read = "env:" + x.KeyEnv
 				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions, refresh or cross-region requests. Only sanitized quota and keyed-hash references are cached."
+			}
+			if x.Provider == "deepseek" {
+				x.Host = DeepSeekHost()
+				x.Hosts = []string{x.Host}
+				x.EndpointNotice = DeepSeekEndpointNotice
+				x.Read = "env:" + x.KeyEnv
+				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
@@ -400,13 +415,17 @@ func CodexStatusAccount(cache string, now time.Time) *Account {
 }
 
 func readPermittedCodex(r *Report, p Paths, admission consent.Admission, fence uint64, now time.Time) {
+	readPermittedCodexHistory(r, p, admission, fence)
+	if p.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
+		applyAccount(r, p.Cache, now, admission)
+	}
+}
+
+func readPermittedCodexHistory(r *Report, p Paths, admission consent.Admission, fence uint64) {
 	if admission.Allows("codex", consent.Local) && codexHistoryStillAllowed() {
 		accounts, source := readCodexFenced(p, fence)
 		r.Accounts = append(r.Accounts, accounts...)
 		r.Sources = append(r.Sources, source)
-	}
-	if p.CodexHome != "" && admission.Allows("codex", consent.Runtime) {
-		applyAccount(r, p.Cache, now, admission)
 	}
 }
 
@@ -443,6 +462,50 @@ func ForgetToolGuarded(p Paths, tool string, guard consent.EraseGuard) error {
 	return forgetTool(p, tool, true, false, "", "")
 }
 
+// cleanupLockWait bounds how long an erase waits for live quota and ledger writers.
+var cleanupLockWait = 2 * time.Second
+
+// acquireCleanupLocks takes the observed/*.lock files and the speed ledger locks together. A round that
+// finds any of them busy releases what it took (no hold-and-wait) and tries again until wait has passed.
+func acquireCleanupLocks(cache, observed string, names []string, wait time.Duration) (func(), bool) {
+	locks := make([]func() (func(), bool), 0, len(names)+1)
+	for _, name := range names {
+		path := filepath.Join(observed, name)
+		locks = append(locks, func() (func(), bool) {
+			return consent.TryCacheLock(path)
+		})
+	}
+	locks = append(locks, func() (func(), bool) { return speed.LockLedgersForCleanup(cache) })
+	return waitForCleanupLocks(wait, locks...)
+}
+
+func waitForCleanupLocks(wait time.Duration, locks ...func() (func(), bool)) (func(), bool) {
+	deadline := time.Now().Add(wait)
+	for {
+		releases := make([]func(), 0, len(locks))
+		release := func() {
+			for i := len(releases) - 1; i >= 0; i-- {
+				releases[i]()
+			}
+		}
+		for _, lock := range locks {
+			unlock, ok := lock()
+			if !ok {
+				break
+			}
+			releases = append(releases, unlock)
+		}
+		if len(releases) == len(locks) {
+			return release, true
+		}
+		release()
+		if !time.Now().Before(deadline) {
+			return nil, false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope string) error {
 	admission, err := consent.ReaderLockWait()
 	if err != nil {
@@ -455,40 +518,80 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if err := p.eraseGuard.Check(); err != nil {
 		return err
 	}
-	if tool == "codex" {
-		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves
-		// nothing decoded from its rollouts in memory, and voids the memo writes of scans begun
-		// before (even when ModelPlan has no observed cache yet).
-		forgetCodexRollouts()
-	}
 	observed := filepath.Join(p.Cache, "observed")
 	if _, err := os.Stat(observed); os.IsNotExist(err) {
+		if err := eraseReadSchedule(p.Cache, tool); err != nil {
+			return err
+		}
+		if tool == "codex" {
+			forgetCodexRollouts()
+		}
 		return nil
 	}
 	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock"}
 	if tool == "codex" {
 		locks = append(locks, "codex-account.lock")
 	}
-	var releases []func()
-	defer func() {
-		for _, release := range releases {
-			release()
-		}
-	}()
-	for _, name := range locks {
-		path := filepath.Join(observed, name)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return errors.New("readings busy; retry disconnect")
-		}
-		f.Close()
-		releases = append(releases, func() { os.Remove(path) })
-	}
-	unlockLedgers, ok := speed.LockLedgersForCleanup(p.Cache)
+	releaseLocks, ok := acquireCleanupLocks(p.Cache, observed, locks, cleanupLockWait)
 	if !ok {
 		return errors.New("readings busy; retry disconnect")
 	}
-	defer unlockLedgers()
+	defer releaseLocks()
+	// Manual key saves and removals also rewrite native.json. Take their lock before
+	// changing anything so that a failure to acquire it leaves the whole erase owed.
+	unlockKeys, err := lockManualKeys(p.Cache)
+	if err != nil {
+		return errors.New("readings busy; retry disconnect")
+	}
+	defer unlockKeys()
+	// Take the provider and identity writers' locks ahead of the erase, including data
+	// needed to identify the subscription references owned by this scope.
+	native := nativeReaders[tool]
+	readerFile := readerPath(p.Cache, tool)
+	removeReader := false
+	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
+		if _, err := os.Stat(readerFile); err == nil {
+			unlock, ok := consent.TryCacheLock(readerFile + ".lock")
+			if !ok {
+				return errors.New("another provider read is running")
+			}
+			defer unlock()
+			removeReader = true
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	var openCodeRefs []string
+	if tool == "opencodego" {
+		openCodeRefs = openCodeStoreStampedRefs(p.Cache)
+	}
+	if identity || len(openCodeRefs) > 0 {
+		unlock, ok := consent.TryCacheLock(filepath.Join(observed, "subscriptions.lock"))
+		if !ok {
+			return errors.New("identity cleanup busy")
+		}
+		defer unlock()
+	}
+	// A consent reset can complete while any of the cache locks is held elsewhere.
+	// Recheck with the full lock set before mutating either the cache or its memo.
+	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	if history {
+		// The history projection checks its own try-lock before removing the first file.
+		if err := localusage.ForgetProductionHistoryLocked(p.Cache, tool); err != nil {
+			return err
+		}
+	}
+	if err := eraseReadSchedule(p.Cache, tool); err != nil {
+		return err
+	}
+	if tool == "codex" {
+		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves
+		// nothing decoded from its rollouts in memory, and voids the memo writes of scans begun
+		// before (even when ModelPlan has no observed cache yet).
+		forgetCodexRollouts()
+	}
 	var legacy map[string]string
 	if history {
 		if err := markHistoryCleared(p.Cache, tool); err != nil {
@@ -502,21 +605,25 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
 	}
+	if len(openCodeRefs) > 0 {
+		// PRIV-11: a revoke, a key-scope Forget or a disconnect drops the store readings below but
+		// keeps identities; mark the legacy shared-basis references they carry, so a later Forget of
+		// the store scope still finds them.
+		if err := markOpenCodeStoreRefsWithLock(p.Cache, openCodeRefs, nil); err != nil {
+			return err
+		}
+	}
 	if identity {
-		if err := forgetScopeIdentity(p.Cache, tool, scopeClass); err != nil {
+		if err := forgetScopeIdentityLocked(p.Cache, tool, scopeClass, scope); err != nil {
 			return err
 		}
 	}
-	if n := nativeReaders[tool]; (n == nil || n.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
-		if _, err := os.Stat(readerPath(p.Cache, tool)); err == nil {
-			if err := ForgetReader(p.Cache, tool); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
+	if removeReader {
+		if err := forgetReaderLocked(p.Cache, tool); err != nil {
 			return err
 		}
 	}
-	if scopeClass != consent.Bridge && (tool != "claude" || history) {
+	if scopeClass != consent.Bridge && tool != "claude" {
 		if err := forgetProductionReaderState(p.Cache, tool, scope); err != nil {
 			return err
 		}
@@ -528,6 +635,9 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if tool == "codex" && scopeClass != consent.Bridge {
 		files = append(files, "codex-account.json")
 	}
+	if tool == "deepseek" {
+		files = append(files, "deepseek-baseline.json") // the separate peak file of an earlier build of this reader
+	}
 	for _, name := range files {
 		if err := os.Remove(filepath.Join(observed, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -535,7 +645,8 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	names := []string{"native.json", "codexbar.json"}
 	if history || identity {
-		names = append(names, "cycles.json", "pace.json", "speed.json", "perf.json", "daily-long.json", "imported.json")
+		// A01: the quota-history ledgers' provenance sidecars name the tool's cycles too.
+		names = append(names, "cycles.json", "cycles-feeds.json", "pace.json", "pace-feeds.json", "speed.json", "perf.json", "daily-long.json", "imported.json")
 	}
 	for _, name := range names {
 		if zaiAccountScope(scope) && name == "native.json" {
@@ -596,6 +707,7 @@ func forgetZaiAccountNative(cache, scope string) error {
 			return errors.New("cached readings invalid")
 		}
 		if e.Provider == "zai" && (e.Admission == nil || !zaiAccountScope(e.Admission.Scope) || e.Admission.Scope == scope) {
+			e.ReadingErasedAt = nil
 			ref := glmReferenceOnly(e)
 			ref.DetectedKeyRef = ""
 			entries[i], _ = json.Marshal(ref)
@@ -681,8 +793,22 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if name == "native.json" && tool == "zai" {
 		delete(doc, zaiMembershipKey)
 	}
+	if name == "native.json" {
+		// macrevb-1447-2: a prepaid balance and its since-top-up marks go with the provider's reading.
+		for _, key := range []string{"balances", "balanceMarks"} {
+			if len(doc[key]) == 0 || string(doc[key]) == "null" {
+				continue
+			}
+			var byProvider map[string]json.RawMessage
+			if json.Unmarshal(doc[key], &byProvider) != nil {
+				return errors.New("cached balances invalid")
+			}
+			delete(byProvider, tool)
+			doc[key], _ = json.Marshal(byProvider)
+		}
+	}
 	keys := []string{"providers"}
-	if name == "cycles.json" || name == "pace.json" {
+	if name == "cycles.json" || name == "pace.json" || name == "cycles-feeds.json" || name == "pace-feeds.json" {
 		keys = []string{"cycles"}
 	}
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
@@ -692,7 +818,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 		keys = []string{"rows", "projects"} // the per-day project sums go with the rows (HIST-IMP-10)
 	}
 	if name == "perf.json" {
-		keys = []string{"rows", "sessions", "hourly", "live"}
+		keys = []string{"rows", "shed", "sessions", "hourly", "live"}
 	}
 	for _, key := range keys {
 		if doc[key] == nil || string(doc[key]) == "null" {
@@ -714,13 +840,8 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 					continue
 				}
 				id = strings.TrimPrefix(strings.TrimPrefix(id, "native:"), "codexbar:")
-				switch id {
-				case "claude-code":
-					id = "claude"
-				case "zcode":
-					id = "zai"
-				case "opencode":
-					id = "opencodego"
+				if canonical := toolid.LedgerTool(id); canonical != "" {
+					id = canonical
 				}
 			}
 			if id != tool {
@@ -804,13 +925,8 @@ func dropToolLedgerState(doc map[string]json.RawMessage, tool string, legacy map
 		}
 		for key := range stores {
 			source, _, _ := strings.Cut(key, ":")
-			switch source {
-			case "claude-code":
-				source = "claude"
-			case "zcode":
-				source = "zai"
-			case "opencode":
-				source = "opencodego"
+			if canonical := toolid.LedgerTool(source); canonical != "" {
+				source = canonical
 			}
 			if source == tool {
 				delete(stores, key)

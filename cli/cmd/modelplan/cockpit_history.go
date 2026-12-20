@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -12,24 +14,19 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // cockpitHistoryNow is the producer's clock, replaced by tests.
 var cockpitHistoryNow = time.Now
 
-// cockpitSourceScopes maps the ledger's sources to the consent scopes that admit their history.
-var cockpitSourceScopes = map[string]string{"codex": "codex.local_history", "claude-code": "claude.local_history", "opencode": "opencodego.local_history", "zcode": "zai.local_history"}
-
-// historyConsentTools maps the same sources to the consent tool names the desktop snapshot's
-// admission checks; admittedHistorySources is the --history view of that admission.
-var historyConsentTools = map[string]string{"codex": "codex", "claude-code": "claude", "opencode": "opencodego", "zcode": "zai"}
-
 func admittedHistorySources(admission consent.Admission) map[string]bool {
 	allowed := map[string]bool{}
-	for source, tool := range historyConsentTools {
-		if admission.Allows(tool, consent.Local) {
+	for _, source := range toolid.LedgerSources() {
+		if admission.Allows(toolid.LedgerTool(source), consent.Local) {
 			allowed[source] = true
 		}
 	}
@@ -49,10 +46,12 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 		return empty, appserver.ProtocolError{Code: wire.CodeConsentChanged}
 	}
 	allowed := map[string]bool{}
-	for _, scope := range admission.Scopes {
-		for source, admitted := range cockpitSourceScopes {
+	for _, source := range toolid.LedgerSources() {
+		admitted := toolid.LocalHistoryScope(source)
+		for _, scope := range admission.Scopes {
 			if scope == admitted {
 				allowed[source] = true
+				break
 			}
 		}
 	}
@@ -60,11 +59,14 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
 	var importedProjects []speed.ImportProject
+	coverage, costFrom := map[string]string{}, map[string]string{}
+	var impLedger speed.ImportLedger
 	if s.cache != "" && len(allowed) != 0 {
 		ledger, ok := speed.LoadPerf(s.cache)
 		// Imported history (observed/imported.json) counts only for admitted sources, only before a
 		// source's first live day, and only while the file is readable.
-		impLedger, impOK := speed.LoadImported(s.cache)
+		var impOK bool
+		impLedger, impOK = speed.LoadImported(s.cache)
 		var impRows []speed.PerfRow
 		if impOK && !speed.Off() {
 			for _, r := range impLedger.Rows {
@@ -104,13 +106,27 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	section := snapshot.BuildPerfHistory(perf, view.QuotaReport.Accounts, allowed, now)
 	out := wire.CockpitHistory{Version: 1, Sources: []string{}, Coverage: section.Coverage, RecordingSince: section.RecordingSince,
 		Subscriptions: []wire.CockpitSubscriptionHistory{}, Models: emptyCockpitEntityRanking(), Tools: emptyCockpitEntityRanking(), Daily: []wire.CockpitSourceBucket{}, Hourly: []wire.CockpitSourceBucket{}, Projects: emptyCockpitProjects(), Cycles: []wire.CockpitCycleGroup{}}
+	out.ProviderHistory = cockpitProviderHistory(s.cache, groups, admission.Scopes, current, now)
 	if section.Coverage == "local-history" {
 		out.Sources = append(out.Sources, "local-history")
 		if perf != nil {
 			out.DailyFrom, out.Daily, out.Hourly = cockpitBuckets(*live, imported, allowed, now)
+			cleared := speed.LoadCleared(s.cache)
+			for source := range allowed {
+				if from := speed.SourceCoverageFrom(*live, impLedger, current, cleared, source); from != "" {
+					coverage[source] = from
+				}
+			}
 			out.Projects = cockpitProjects(perf.Projects().WithImportedProjects(s.cache, now, importedProjects), projectLabels(), view.PublicModels)
-			out.Usage = cockpitUsage(*perf, allowed, projectLabels(), view.PublicModels, view.PublicSpeedTiers)
-			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now)
+			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
+			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
+			if out.Cost != nil {
+				for source := range allowed {
+					costFrom[source] = speed.CostCoverageFrom(*live, source)
+				}
+				stale := snapshot.PublicationStaleAt(view.PublicCheckedAt, now)
+				out.Cost.PublicationStale = &stale
+			}
 			if ledger, ok := history.LoadPace(s.cache); ok {
 				pace := history.PaceView{Ledger: ledger, OK: true, Recording: !history.Off(), Now: now}
 				out.Cycles = cockpitCycles(pace.GroupsShowing(cockpitCycleScan), snapshot.SourceBindings(view.QuotaReport.Accounts, now), allowed, groups, view.PublicModels)
@@ -131,8 +147,42 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			}
 			out.Subscriptions = append(out.Subscriptions, entry)
 		}
+		cockpitSubscriptionUsage(&out, coverage, costFrom, now)
 	}
 	return out, ctx.Err()
+}
+
+// Use the history reader's own consent admission and cached availability, even when
+// the subscription has no recorded usage. Never open the conversation store here.
+func cockpitProviderHistory(cache string, groups map[string][]wire.CockpitAccount, scopes []string, admission consent.Admission, now time.Time) []wire.CockpitProviderHistory {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	providers := map[string]bool{}
+	for _, accounts := range groups {
+		for _, account := range accounts {
+			providers[toolid.Canonical(account.Tool)] = true
+		}
+	}
+	var out []wire.CockpitProviderHistory
+	for _, tool := range localusage.HistoryProviders() {
+		if !providers[tool] {
+			continue
+		}
+		availability := "consent_required"
+		if slices.Contains(scopes, admission.State().ScopeFor(tool, consent.Local)) {
+			_, access := localusage.ProductionHistoryAccessWithAdmission(home, tool, false, admission)
+			availability = localusage.ReadHistoryCache(cache, tool, access, now).Availability
+		} else if admission.Mode() == consent.Off {
+			availability = "off"
+		}
+		switch availability {
+		case "consent_required", "not_detected", "not_supported_yet", "denied", "off", "privacy_blocked", "stale", "partial":
+			out = append(out, wire.CockpitProviderHistory{Tool: tool, Availability: availability})
+		}
+	}
+	return out
 }
 
 const (

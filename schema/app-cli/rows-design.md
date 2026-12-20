@@ -84,7 +84,7 @@ Account (one per subscription/profile shown under the row)
                     collide, the CLI appends an ordinal ordered by resetsAt; provider text never appears
     role            session | daily | weekly | monthly | other   (maps to the Dock period)
     durationSeconds integer or null
-    label           {en, zh} from the message table; an unknown Codex limit becomes the generic "Other limit"
+    label           {en, zh} from the message table (five-hour: "5 hours" / "5 小时"); an unknown Codex limit becomes the generic "Other limit"
     limitKey        allow-listed key, or "other" for any unknown limit (never provider text; nothing is persisted)
     poolKey         allow-listed key, or "other" (never provider text); resetMode as today
     remainingPercent 0–100 or null
@@ -164,7 +164,7 @@ Then the rules apply in order:
 | 3 | tool missing from the machine, or retired | needs_action | tool_not_found, catalogue_retired |
 | 4 | no reader exists for the tool | unsupported | no_reader |
 | 5 | the credential read is **actually blocked** by the credential store (Keychain unset/denied/canceled/not found/unavailable/confirmation needed, and no readable credentials file), and C is empty | needs_keychain / needs_action | keychain_unset, keychain_denied, keychain_canceled, keychain_not_found, keychain_unavailable, keychain_confirmation_needed; not_signed_in when the Keychain has no login item (G3-38) |
-| 6 | C and R both empty, and the latest attempt failed | failed / needs_action | reader error codes (D87 cause codes: not_found, runtime_missing, timeout, rpc_error, closed, key_missing for no_key, region_refused, codex_custom_provider, team_unsupported, no_plan); login_expired, runtime_missing, not_found, region_refused, no_plan, codex_custom_provider, team_unsupported and http_401 give needs_action |
+| 6 | C and R both empty, and the latest attempt failed | failed / needs_action | reader error codes (D87 cause codes: not_found, runtime_missing, timeout, rpc_error, closed, key_missing for no_key, region_refused, codex_custom_provider, team_unsupported, no_plan, unsupported_client, option_rejected); login_expired, runtime_missing, not_found, region_refused, no_plan, codex_custom_provider, team_unsupported, unsupported_client, option_rejected and http_401 give needs_action |
 | 7 | C and R both empty, and the latest attempt succeeded with no windows | empty | no_usage_windows |
 | 8 | C and R both empty, and there was no attempt yet, or the reader is busy or cooling down | pending | not_read_yet, reader_busy, no_manual_reading |
 | 9 | R is not empty | stale | stale_reading or observation_time_unknown (the original error stays only in that account's `lastFailure`) |
@@ -202,6 +202,8 @@ The closed set of codes, with the state and next-step action each one gives:
 | no_plan | needs_action (z.ai's quota service answered that this key has no Coding Plan: a state, not a server error; nothing to retry) | none |
 | codex_custom_provider | needs_action (Codex uses Amazon Bedrock or another custom model provider, read-only from its `config.toml`; there are no ChatGPT plan limits, D232) | none |
 | team_unsupported | needs_action (a team or enterprise login whose usage the tool's endpoint does not report, D232) | none |
+| unsupported_client | needs_action (the provider retired this tool for the account, e.g. Google's consumer-tier Gemini CLI shutdown; signing in again cannot help, G8) | none |
+| option_rejected | needs_action (the installed tool rejected an option the reader passes, e.g. kiro-cli without `--agent-engine`; a retry cannot help, update the tool, G8) | none |
 | privacy_blocked, catalogue_off, not_admitted, codexbar_not_audited, codexbar_not_read, codexbar_access_unknown, browser_session_consent_required | off | open_settings_consent |
 | policy_pending | off | open_settings_consent |
 | no_reader | unsupported | none |

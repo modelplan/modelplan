@@ -70,6 +70,22 @@ import XCTest
     }
   }
 
+  /// F05: Command-W is the page's close gesture, but a page that cannot take keys (loading, or blocked by a clear while the
+  /// engine restarts) never sees it. The window then closes through the close origin itself.
+  func testCommandWClosesNativelyWhileThePageCannotTakeKeys() throws {
+    for detached in [false, true] {
+      let page = try make(detached: detached)
+      var origins: [String] = []
+      page.verificationCloseOrigin = { origins.append($0) }
+      let window = try open(page)
+      XCTAssertTrue(page.bridge.blocked, "the synthetic page never became ready")
+      let commandW = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+        windowNumber: 0, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+      XCTAssertTrue(window.performKeyEquivalent(with: commandW))
+      XCTAssertEqual(origins, ["requested"], "detached \(detached)")
+    }
+  }
+
   func testDetachedReopenKeepsItsLastPosition() throws {
     let session = CockpitShellSession()
     let page = try make(detached: true, session: session)

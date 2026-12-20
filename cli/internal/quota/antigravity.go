@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/modeldisplay"
 	"github.com/modelplan/modelplan/cli/internal/modelid"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"net"
@@ -28,6 +31,32 @@ import (
 // n2ns/antigravity-panel dc1c63dd16c4621f115310fdea37b4c86fecc0cd.
 // No Panel code is copied. Only the already-running app's loopback server is used.
 var antigravityReader = &nativeReader{Name: "Antigravity", Regions: []string{"local"}, Collect: collectAntigravity, Fetch: fetchAntigravity}
+
+type antigravityAdapter struct{}
+
+func init() { registerReaderAdapter(antigravityAdapter{}) }
+
+func (antigravityAdapter) Detect(ctx context.Context) adapterTarget {
+	return adapterTarget{servers: discoverAntigravityServers(ctx)}
+}
+
+func (antigravityAdapter) Vendor() string { return "antigravity" }
+
+// The three runtime routes share one request budget and move on only when the previous one found nothing (the
+// registry selection for antigravity). antigravity.local_history has its own Local permission and stays with the host.
+func (antigravityAdapter) Routes() []contract.Route {
+	fallback := []string{"not_found", "no_figures"}
+	route := func(id string, priority int) contract.Route {
+		return contract.Route{ID: id, Owner: "antigravity", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: priority, BudgetGroup: "antigravity.runtime", FallbackOn: fallback}
+	}
+	return []contract.Route{route("antigravity.hub", 1), route("antigravity.language_server", 2), route("antigravity.agy_cli", 3)}
+}
+
+func (antigravityAdapter) DiagnosticRoute() string { return "loopback" }
+func (antigravityAdapter) Read() *nativeReader     { return antigravityReader }
+func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseAntigravity(raw, now)
+}
 
 // AntigravityServer contains transient local connection metadata, never OAuth.
 // A descriptor can be supplied by CLIJIT after consent. Ambiguous discovery is
@@ -76,8 +105,8 @@ func antigravityFlag(fields []string, name string) string {
 	return ""
 }
 
-// Parse only this user's language_server processes with the exact app-data
-// marker. Transient process arguments are never emitted or persisted.
+// Parse only this user's Antigravity candidates with the exact app-data marker.
+// Transient process arguments are never emitted or persisted.
 func antigravityServers(raw []byte) []AntigravityServer {
 	var out []AntigravityServer
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -116,6 +145,44 @@ func antigravityServers(raw []byte) []AntigravityServer {
 	}
 	return out
 }
+
+// discoverAntigravityServers first lists names and ownership. Fetch arguments
+// only for the candidate PIDs, and then verify their PID and owner again.
+func discoverAntigravityServers(ctx context.Context) []AntigravityServer {
+	uid := strconv.Itoa(os.Getuid())
+	raw, err := antigravityCommand(ctx, "/bin/ps", "-u", uid, "-o", "pid=,uid=,comm=")
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	pids := map[int]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[1] != uid {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if !antigravityCandidateName(fields[2]) && !antigravityBinary(strings.Join(fields[2:], " ")) {
+			antigravityDebug(line, "process name is not an Antigravity server candidate")
+			continue
+		}
+		if !pids[pid] {
+			pids[pid] = true
+			ids = append(ids, strconv.Itoa(pid))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	raw, err = antigravityCommand(ctx, "/bin/ps", "-p", strings.Join(ids, ","), "-o", "pid=,uid=,comm=,args=")
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(antigravityServers(raw), func(server AntigravityServer) bool { return !pids[server.PID] })
+}
 func antigravityLsof() string {
 	if runtime.GOOS == "darwin" {
 		return "/usr/sbin/lsof"
@@ -125,6 +192,13 @@ func antigravityLsof() string {
 func antigravityBinary(path string) bool {
 	name := strings.ToLower(filepath.Base(path))
 	return name == "language_server" || strings.HasPrefix(name, "language_server_")
+}
+
+// antigravityCandidateName is intentionally limited to process metadata. The
+// app process can name its language-server executable only in argv, so include
+// that exact process name while still fetching argv only for candidates.
+func antigravityCandidateName(name string) bool {
+	return antigravityBinary(name) || strings.EqualFold(filepath.Base(name), "antigravity")
 }
 
 // antigravityDebugFlags are the only argument names a diagnostic may print. Values are never printed.
@@ -144,7 +218,7 @@ func antigravityDebug(line, why string) {
 		return
 	}
 	f := strings.Fields(line)
-	if len(f) < 4 {
+	if len(f) < 3 {
 		return
 	}
 	pid, err := strconv.Atoi(f[0])
@@ -152,12 +226,14 @@ func antigravityDebug(line, why string) {
 		return
 	}
 	binary := "other"
-	if antigravityBinary(f[2]) || antigravityBinary(f[3]) {
+	if antigravityBinary(f[2]) || len(f) >= 4 && antigravityBinary(f[3]) {
 		binary = "language_server"
+	} else if antigravityCandidateName(f[2]) {
+		binary = "Antigravity"
 	}
 	var flags []string
 	other := 0
-	for _, a := range f[2:] {
+	for _, a := range f[3:] {
 		if !strings.HasPrefix(a, "--") {
 			continue
 		}
@@ -191,11 +267,7 @@ func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, k
 		return fetchAntigravityServer(ctx, c, s, now, keepGrouped)
 	}
 	{
-		var servers []AntigravityServer
-		raw, err := antigravityCommand(ctx, "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,uid=,comm=,args=")
-		if err == nil {
-			servers = antigravityServers(raw)
-		}
+		servers := (antigravityAdapter{}).Detect(ctx).servers
 		if len(servers) == 0 {
 			e.Error = antigravityNext("not_detected")
 			e.ErrorCode = "runtime_missing"
@@ -377,6 +449,11 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Connect-Protocol-Version", "1")
 		req.Header.Set("X-Codeium-Csrf-Token", s.CSRF)
+		if _, blocked := antigravityAdmission(ctx); blocked != "" {
+			fail.ErrorCode = "consent_required"
+			return nil, &fail
+		}
+		markReadingDispatched(ctx)
 		resp, err := client.Do(req)
 		if err != nil {
 			fail.Error = antigravityNext("network_error")
@@ -384,6 +461,9 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			return nil, &fail
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			blackboxAnswer(ctx, "", resp.StatusCode, "", nil)
+		}
 		if resp.StatusCode == 401 || resp.StatusCode == 403 {
 			fail.Error = antigravityNext("expired_login")
 			fail.ErrorCode = httpErrorCode(resp.StatusCode)
@@ -403,6 +483,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 			}
 			return nil, &fail
 		}
+		blackboxAnswer(ctx, "antigravity.quota", resp.StatusCode, "application/json", b)
 		if sink != nil {
 			sink(method, b)
 		}
@@ -433,7 +514,7 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 	if fail != nil {
 		return *fail
 	}
-	got := parseAntigravity(b, now)
+	got := (antigravityAdapter{}).ParseWindows(b, now)
 	if got.Status == "ok" {
 		got.Plan = antigravityPlan(b)
 	}
@@ -558,6 +639,9 @@ func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[s
 	return out, ""
 }
 
+// antigravityWeeklyBlockPrefix opens the service's note on a five-hour bucket that an exhausted weekly cap blocks.
+const antigravityWeeklyBlockPrefix = "You have hit your weekly limit, the 5-hour limit does not currently apply."
+
 // parseAntigravitySummary reads RetrieveUserQuotaSummary: groups of 5-hour and weekly buckets.
 // Reference: Token Monitor@417f84d2 probe.js:530-610 (quotaSummaryWindows and its helpers).
 func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
@@ -567,6 +651,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		DisplayName string   `json:"displayName"`
 		Window      string   `json:"window"`
 		Disabled    bool     `json:"disabled"`
+		Description string   `json:"description"`
 		Fraction    *float64 `json:"remainingFraction"`
 		Remaining   *struct {
 			Fraction *float64 `json:"remainingFraction"`
@@ -617,9 +702,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	for _, g := range groups {
 		name := antigravityGroupName(g.DisplayName)
 		var session, weekly []Window
+		blocked := -1 // index in session of the five-hour bucket the weekly cap blocks
 		for _, bk := range g.Buckets {
 			kind := antigravityBucketKind(bk.Window, bk.BucketID, bk.DisplayName)
-			if kind == "" || bk.Disabled {
+			if kind == "" {
 				continue
 			}
 			fr := bk.Fraction
@@ -630,18 +716,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 				}
 			}
 			fr = finite(fr, 0, 1)
-			if fr == nil {
+			reset := antigravityReset(bk.Reset)
+			if !bk.Disabled && reset != nil && !reset.After(now) {
 				continue
 			}
-			var reset *time.Time
-			var text string
-			if json.Unmarshal(bk.Reset, &text) == nil {
-				reset = stamp(text)
-			}
-			if reset != nil && !reset.After(now) {
-				continue
-			}
-			used := 100 * (1 - *fr)
 			// b8-owner-1: the Gemini group is the account's primary pool, as CodexBar's summary reading takes it
 			// (AntigravityStatusProbe primary = Gemini, secondary = Claude/GPT): its windows are the plan-wide 5-hour
 			// and weekly limits the ring and the general rows show. Every other group keeps its reviewed name.
@@ -649,13 +727,34 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			if name == "Gemini" {
 				limit = ""
 			}
-			w := Window{Kind: kind, Limit: limit, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
+			if fr != nil && !bk.Disabled {
+				used := 100 * (1 - *fr)
+				w.UsedPercent = &used
+			}
 			if kind == "five_hour" {
+				// Reference: Token Monitor@9a9ac76a renderer/providers/antigravity/windows.js. A disabled five-hour bucket
+				// with no reset of its own whose note is the service's weekly-cap reason is blocked, not unknown.
+				if bk.Disabled && (len(bk.Reset) == 0 || string(bk.Reset) == "null") &&
+					strings.HasPrefix(bk.Description, antigravityWeeklyBlockPrefix) {
+					blocked = len(session)
+				}
 				w.WindowMinutes = 300
 				session = append(session, w)
 			} else {
 				w.WindowMinutes = 7 * 24 * 60
 				weekly = append(weekly, w)
+			}
+		}
+		// The weekly cap must be fully used (a real zero, not a rounded reading) before the blocked five-hour row shows
+		// zero left. It must be the group's only five-hour bucket.
+		if blocked >= 0 && len(session) == 1 {
+			for _, w := range weekly {
+				if w.UsedPercent != nil && *w.UsedPercent == 100 {
+					used := 100.0
+					session[blocked].UsedPercent = &used
+					break
+				}
 			}
 		}
 		e.Windows = append(e.Windows, append(session, weekly...)...)
@@ -664,6 +763,28 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		e.Status, e.ErrorCode, e.Error = "ok", "", ""
 	}
 	return e
+}
+
+func antigravityReset(raw json.RawMessage) *time.Time {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return stamp(text)
+	}
+	var millis float64
+	if json.Unmarshal(raw, &millis) != nil || millis <= 0 {
+		return nil
+	}
+	if millis <= 20_000_000_000 {
+		millis *= 1000
+	}
+	if millis > 8.64e15 {
+		return nil
+	}
+	at := time.UnixMilli(int64(millis)).UTC()
+	if at.Year() > 9999 {
+		return nil
+	}
+	return &at
 }
 
 // antigravityGroupName maps a vendor group display name to a reviewed label. An unrecognised name is
@@ -709,8 +830,8 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 						Model string `json:"model"`
 					} `json:"modelOrAlias"`
 					Quota *struct {
-						Remaining *float64 `json:"remainingFraction"`
-						Reset     string   `json:"resetTime"`
+						Remaining *float64        `json:"remainingFraction"`
+						Reset     json.RawMessage `json:"resetTime"`
 					} `json:"quotaInfo"`
 				} `json:"clientModelConfigs"`
 			} `json:"cascadeModelConfigData"`
@@ -737,6 +858,8 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 			reported = append(reported, slug)
 		}
 	}
+	var slugs []string
+	first := len(e.Windows)
 	for _, m := range raw.UserStatus.Config.Models {
 		id := clip(m.Model.Model)
 		if id == "" || seen[id] || m.Quota == nil {
@@ -747,12 +870,27 @@ func parseAntigravity(b []byte, now time.Time) codexbarEntry {
 		if remaining == nil {
 			continue
 		}
-		reset := stamp(m.Quota.Reset)
+		reset := antigravityReset(m.Quota.Reset)
 		if reset != nil && !reset.After(now) {
 			continue
 		}
 		used := 100 * (1 - *remaining)
-		e.Windows = append(e.Windows, Window{Kind: "unknown", Limit: id, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+		w := Window{Kind: "unknown", Limit: id, UsedPercent: &used, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()}
+		// A22: each per-model quota is scoped to its model and named on the row (one quota per model, as Antigravity
+		// and Token Monitor list them), never two "Other limit" rows. Only a reviewed enum (modelid.ToolAlias) names
+		// it; the picker label is vendor text and never becomes a label (macrevb-1407-5).
+		enumSlug, _ := modelid.ToolAlias("native:antigravity", m.Model.Model)
+		slugs = append(slugs, enumSlug)
+		e.Windows = append(e.Windows, w)
+	}
+	for i, name := range antigravityWindowNames(slugs) {
+		ids := []string{"unknown"}
+		if slugs[i] != "" {
+			ids = rows.SanitizeModelIDs([]string{slugs[i]})
+		}
+		w := &e.Windows[first+i]
+		// G8: a model without a reviewed enum is an "Other model" (其他模型) on the row, numbered there when there are two.
+		w.ModelIDs, w.ScopeKnown, w.ScopeName, w.OtherModel = ids, true, name, slugs[i] == ""
 	}
 	if len(e.Windows) > 0 {
 		e.Status = "ok"
@@ -824,6 +962,64 @@ func verifyAntigravityServer(ctx context.Context, s AntigravityServer) error {
 		return errors.New("Antigravity loopback listener unavailable")
 	}
 	return nil
+}
+
+// antigravityWindowNames gives each per-model quota of one reading its own label, whatever the order. A slug the
+// rows vocabulary reviews keeps its fixed label (rows.ScopeLabel, e.g. "gemini-2.5-flash" Flash), reserved first so
+// no other quota can take it (macrevb-1407-4); a reviewed enum's slug gives its model word; a model without a reviewed
+// enum gets no name here: the row labels it "Other model" / 其他模型 (rows.otherModelLabel). A repeated name takes a digit
+// ("Flash", "Flash2").
+func antigravityWindowNames(slugs []string) []string {
+	names := make([]string, len(slugs))
+	used := map[string]bool{}
+	for i, slug := range slugs {
+		if slug == "" {
+			continue
+		}
+		if ids := rows.SanitizeModelIDs([]string{slug}); len(ids) == 1 && ids[0] != "unknown" {
+			if label, ok := rows.ScopeLabel(ids[0]); ok {
+				names[i], used[label] = label, true
+			}
+		}
+	}
+	for i, slug := range slugs {
+		if names[i] == "" && slug != "" {
+			names[i] = antigravityScopeName(slug, used)
+		}
+	}
+	return names
+}
+
+// antigravityScopeName is the short label (at most six characters, rows.SafeScopeName) for a reviewed model slug: the
+// model's own word after the vendor and version ("claude-opus-5-5" Opus, "gemini-3.1-pro" Pro, "gpt-oss-120b-medium"
+// GPT). A name already used in this reading takes a digit ("Flash", "Flash2").
+func antigravityScopeName(slug string, used map[string]bool) string {
+	parts := strings.Split(slug, "-")
+	word := ""
+	if parts[0] == "gpt" {
+		word = "GPT"
+	} else {
+		for _, p := range parts[1:] {
+			if p != "" && strings.Trim(p, "0123456789.") != "" {
+				word = strings.ToUpper(p[:1]) + p[1:]
+				break
+			}
+		}
+	}
+	if word == "" {
+		word = strings.ToUpper(parts[0][:1]) + parts[0][1:]
+	}
+	name := rows.SafeScopeName(word)
+	for n := 2; used[name] && n < 100; n++ {
+		base := []rune(rows.SafeScopeName(word))
+		suffix := strconv.Itoa(n)
+		if len(base) > 6-len(suffix) {
+			base = base[:6-len(suffix)]
+		}
+		name = string(base) + suffix
+	}
+	used[name] = true
+	return name
 }
 
 // antigravityLabelSlug turns a picker label into the model slug it names, as ccusage reads Antigravity's models

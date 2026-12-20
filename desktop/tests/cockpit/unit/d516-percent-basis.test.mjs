@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {plans} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
-import {setLanguage,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage,tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/engine.js';
-import '../../../cockpit/study/rocket-r1/strings/plugins.js';
+import '../../../cockpit/shared/runtime/strings/plugins.js';
 
 globalThis.document??={documentElement:{}};
 const NOW=Date.UTC(2026,11,1,12);
@@ -35,7 +35,8 @@ test('subscription page: every window follows the one basis, colour stays keyed 
  const one={...data,accounts:[data.accounts[1]]};
  const left=plans.render(one,ui('left')),used=plans.render(one,ui('used'));
  assert.deepEqual(shown(left),[10,30]);assert.deepEqual(shown(used),[90,70]);
- assert.match(used,/lv-low">90(?:<small>)?%/,'10% left is red in used mode too');
+ // D667: colour stays keyed to what is left and to the forecast; 10 % left with no run-out forecast is calm in both modes.
+ assert.match(used,/lv-ok">90(?:<small>)?%/,'10% left, no forecast: calm in used mode too');assert.match(left,/lv-ok">10(?:<small>)?%/);
 });
 
 test('engine table: values follow pctMode and the header shows the basis (zh and en)',()=>{

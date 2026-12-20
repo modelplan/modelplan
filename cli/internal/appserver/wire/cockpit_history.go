@@ -32,6 +32,14 @@ type CockpitHistory struct {
 	// Usage ranks every project and session by total tokens over today, 7 and 30 days (owner decision D470).
 	// Present whenever local history is. Titles and labels cross only while project labels are on.
 	Usage *CockpitUsage `json:"usage,omitempty" null:"forbidden"`
+	// Provider status is independent of quota consent and subscription totals.
+	ProviderHistory []CockpitProviderHistory `json:"providerHistory,omitempty" null:"forbidden" schema:"maxItems=128"`
+}
+
+// CockpitProviderHistory carries only closed reader availability codes.
+type CockpitProviderHistory struct {
+	Tool         string `json:"tool"`
+	Availability string `json:"availability"`
 }
 
 // CockpitCycleGroup is one window kind of one subscription.
@@ -86,6 +94,27 @@ type CockpitRankedProject struct {
 type CockpitSubscriptionHistory struct {
 	SubscriptionRef string                 `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
 	Sources         []CockpitSourceHistory `json:"sources" schema:"maxItems=4"`
+	// Usage is the subscription's usage sum per cockpit range, with an explicit state (D794). Present whenever
+	// the history is local-history; the page only displays it.
+	Usage *CockpitSubscriptionUsage `json:"usage,omitempty" null:"forbidden"`
+}
+
+// CockpitSubscriptionUsage holds one CockpitRangeUsage for each cockpit range (today, 7 days, 30 days).
+type CockpitSubscriptionUsage struct {
+	Today     CockpitRangeUsage `json:"today"`
+	Recent7d  CockpitRangeUsage `json:"recent7d"`
+	Recent30d CockpitRangeUsage `json:"recent30d"`
+}
+
+// CockpitRangeUsage is one subscription's usage in one range. State is "measured" when the history covers the whole
+// range for a source bound to only this subscription (Tokens may then be 0: covered, no use) and "not-reported"
+// otherwise (Tokens is 0 and means nothing). Unit is "total" (priced plus unpriced tokens, with EstimatedUsd when any
+// were priced) or "output" (observed output tokens, when no cost buckets exist).
+type CockpitRangeUsage struct {
+	State        string   `json:"state"`
+	Tokens       int64    `json:"tokens" schema:"minimum=0"`
+	Unit         string   `json:"unit"`
+	EstimatedUsd *float64 `json:"estimatedUsd,omitempty" null:"forbidden"`
 }
 type CockpitSourceHistory struct {
 	Source       string             `json:"source"`
@@ -135,6 +164,8 @@ type CockpitCost struct {
 	Currency string `json:"currency"` // USD
 	// PricesAsOf is the newest asOf date among the prices used, null when none was used.
 	PricesAsOf *string `json:"pricesAsOf" null:"coalesced" schema:"maxLength=10"`
+	// PublicationStale describes the check time of the publication used for this estimate.
+	PublicationStale *bool `json:"publicationStale,omitempty" null:"forbidden"`
 	// Daily holds the last 30 local days per source; Hourly the last 48 local hours per source.
 	// A day or hour without usage is not listed.
 	Daily  []CockpitCostBucket `json:"daily" schema:"maxItems=480"`
@@ -165,6 +196,8 @@ type CockpitCostModels struct {
 // CockpitModelCost is one model's use from one source in a range. Model is a published model
 // ID or "unknown". EstimatedUsd is null when none of its tokens had a price.
 type CockpitModelCost struct {
+	// Trend holds observed tokens at hourly (today) or daily (7 and 30 days) resolution.
+	Trend          []int64  `json:"trend,omitempty" null:"forbidden" schema:"maxItems=30"`
 	Model          string   `json:"model" schema:"minLength=1,maxLength=128"`
 	Source         string   `json:"source"`
 	EstimatedUsd   *float64 `json:"estimatedUsd" null:"coalesced" schema:"minimum=0"`
@@ -185,6 +218,8 @@ type CockpitUsage struct {
 // share is a part of Tokens.Total, so the listed rows, Other and BackgroundReview add up to 1. Rows are the
 // largest first, at most 200 each; the rest are summed in Other.
 type CockpitUsageWindow struct {
+	// Bindings are the complete session attribution before the row cap. Omitted by older engines.
+	Bindings         *[]CockpitUsageBinding   `json:"bindings,omitempty" null:"forbidden"`
 	Tokens           CockpitUsageTokens       `json:"tokens"`
 	CostUsd          *float64                 `json:"costUsd" null:"coalesced"`
 	CostState        CockpitCostState         `json:"costState"`
@@ -195,6 +230,47 @@ type CockpitUsageWindow struct {
 	OtherProjects    CockpitUsageOther        `json:"otherProjects"`
 	OtherSessions    CockpitUsageOther        `json:"otherSessions"`
 	BackgroundReview *CockpitBackgroundReview `json:"backgroundReview" null:"coalesced"`
+	// SubscriptionProjects is omitted by older engines and empty when no subscriptions have attributable usage.
+	SubscriptionProjects *[]CockpitUsageProjectScope `json:"subscriptionProjects,omitempty" schema:"maxItems=128" null:"forbidden"`
+	// UnboundModels lists admitted observations with no subscription attribution before the session cap.
+	UnboundModels []CockpitUsageScopedModel `json:"unboundModels,omitempty" schema:"maxItems=128" null:"forbidden"`
+}
+
+type CockpitUsageBinding struct {
+	Source          string               `json:"source"`
+	SubscriptionRef *string              `json:"subscriptionRef" null:"coalesced" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	State           CockpitBindingState  `json:"state"`
+	Reason          CockpitBindingReason `json:"reason,omitempty" null:"forbidden"`
+	Sessions        int                  `json:"sessions" schema:"minimum=0"`
+	Tokens          CockpitUsageTokens   `json:"tokens"`
+	CostUsd         *float64             `json:"costUsd" null:"coalesced"`
+	PricedTokens    int64                `json:"pricedTokens" schema:"minimum=0"`
+	Approximate     bool                 `json:"approximate,omitempty" null:"forbidden"`
+}
+
+// CockpitUsageProjectScope ranks projects within one verified subscription using its full session history for this window.
+type CockpitUsageProjectScope struct {
+	SubscriptionRef string                      `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	SessionCount    int                         `json:"sessionCount" schema:"minimum=0"`
+	Projects        []CockpitUsageScopedProject `json:"projects" schema:"maxItems=200"`
+	OtherProjects   int                         `json:"otherProjects" schema:"minimum=0"`
+	// Models is omitted by older engines. It uses the subscription's sessions before the shared cap.
+	Models *[]CockpitUsageScopedModel `json:"models,omitempty" schema:"maxItems=128" null:"forbidden"`
+}
+
+type CockpitUsageScopedModel struct {
+	Model          string    `json:"model" schema:"minLength=1,maxLength=128"`
+	ModelDisplay   *string   `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
+	Tokens         int64     `json:"tokens" schema:"minimum=0"`
+	Effort         *string   `json:"effort" null:"coalesced"`
+	LastObservedAt time.Time `json:"lastObservedAt"`
+}
+
+type CockpitUsageScopedProject struct {
+	Kind     CockpitProjectKind `json:"kind"`
+	Label    *string            `json:"label" null:"coalesced"`
+	Tokens   int64              `json:"tokens" schema:"minimum=0"`
+	Sessions int                `json:"sessions" schema:"minimum=1"`
 }
 
 // CockpitUsageTokens: Total is the sum of the days whose parts are all known; Complete is false when some day was
@@ -231,8 +307,8 @@ type CockpitUsageProject struct {
 	Effort          *string            `json:"effort" null:"coalesced"`
 }
 
-// CockpitUsageSession: one tool thread. Title is the tool's own generated or user-set title, never the first
-// message, and present only while project labels are on. A folded background review is CockpitBackgroundReview,
+// CockpitUsageSession: one tool thread. Title is the tool's own generated or user-set title (a Codex thread with no name:
+// its first message, one bounded line), and present only while project labels are on. A folded background review is CockpitBackgroundReview,
 // never a session row.
 type CockpitUsageSession struct {
 	SessionRef      string              `json:"sessionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
@@ -251,6 +327,7 @@ type CockpitUsageSession struct {
 	CostUsd         *float64            `json:"costUsd" null:"coalesced"`
 	CostState       CockpitCostState    `json:"costState"`
 	Model           *string             `json:"model" null:"coalesced"`
+	ModelDisplay    *string             `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
 	// ModelApprox: the model is the dated fallback for a row that has none, to be shown with "≈".
 	ModelApprox bool    `json:"modelApprox"`
 	Effort      *string `json:"effort" null:"coalesced"`

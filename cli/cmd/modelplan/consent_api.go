@@ -228,6 +228,10 @@ func consentCmd(args []string, stdin io.Reader, stdout io.Writer, st *store.Stor
 		if err != nil {
 			return consentFailure(stdout, "consent_unavailable")
 		}
+		// P2-30: the old epoch's failure counts go with it; a fresh grant starts a fresh streak.
+		if err := quota.EraseAllReadSchedules(quotaPaths(st).Cache); err != nil {
+			return consentFailure(stdout, "consent_unavailable")
+		}
 		return printJSON(stdout, map[string]any{"storeEpoch": s.StoreEpoch, "generation": s.Generation})
 	}
 	if !c.json || len(args) > 1 || (len(args) == 1 && args[0] != "grant") {

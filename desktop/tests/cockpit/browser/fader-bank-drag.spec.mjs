@@ -38,7 +38,7 @@ const drag=async(page,slot,key)=>{
 test('banking during a fader drag ends the drag and the release starts no trial',async({page})=>{
  await open(page,fixture());
  const first=await page.locator('.fd-ch').first().getAttribute('data-model');
- await drag(page,0,']');
+ await drag(page,0,'Shift+BracketRight');// D667: ⇧] pages the banks
  await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
  expect(await page.locator('.fd-ch').first().getAttribute('data-model')).not.toBe(first);
  await expect(page.locator('.fd-ghost.drag')).toHaveCount(0);
@@ -51,10 +51,10 @@ test('banking during a fader drag ends the drag and the release starts no trial'
 
 test('banking onto an empty slot during a drag leaves no drag behind',async({page})=>{
  await open(page,fixture());
- await page.keyboard.press(']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');await page.keyboard.press(']');
+ await page.keyboard.press('Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');await page.keyboard.press('Shift+BracketRight');
  await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
- await page.keyboard.press('[');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
- await drag(page,1,']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
+ await page.keyboard.press('Shift+BracketLeft');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
+ await drag(page,1,'Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
  await expect(page.locator('.fd-ch').nth(1)).toHaveClass(/empty/);
  await page.mouse.up();
  await expect(page.locator('.fd-ch.trying')).toHaveCount(0);

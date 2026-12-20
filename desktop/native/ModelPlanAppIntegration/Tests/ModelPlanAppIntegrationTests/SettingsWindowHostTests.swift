@@ -3,6 +3,8 @@ import AppKit
 import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
+import ModelPlanEngineStore
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 @MainActor final class TestSettingsSurface: SettingsWindowSurface {
@@ -21,6 +23,158 @@ import ModelPlanEngineClient
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return SettingsApplicationCoordinator(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json"))) { _ in }
+    }
+
+    func testD771DefaultSettingsUseNativeSurfaceInTE() async throws {
+        let app = try application(), surface = TestSettingsSurface()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
+                                      activate: {}, makeSurface: { _ in surface })
+        var webBuilds = 0
+        host.makeTEWindow = { webBuilds += 1; return nil }
+        await host.present(origin: .userInitiated)
+        XCTAssertEqual(webBuilds, 0)
+        XCTAssertEqual(surface.shown, [nil])
+    }
+
+    func testD771NativeCatalogueIncludesSettingsAndTEControls() throws {
+        var context = SettingsPageContext()
+        context.configureV1NormalEntry()
+        context.capabilities.diagnosticsExportAvailable = true
+        let rows = try SettingsCatalogue.rows(preferences: SettingsPreferences(), context: context)
+        let keys = Set(rows.map(\.key))
+        let restored: Set<SettingKey> = [.language, .login, .notificationConsent, .redBelow, .yellowBelow,
+            .showDock, .privacyStatement, .exportDiagnostics, .teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest]
+        XCTAssertTrue(restored.isSubset(of: keys))
+        XCTAssertTrue(SettingsStructure.task65.panes.contains { $0.id == "plugins" })
+    }
+
+    func testD771WidgetKeepsRetainedQuotaButMovesUnreadableSubscriptionToManagement() async throws {
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var projection = try XCTUnwrap(payload["projection"] as? [String: Any])
+        let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
+        let store = EngineStore(), source = EngineDockMenuProvider(store: store)
+        let provider = EngineDockContentProvider(source: source)
+        provider.teWidgetEnabled = true
+        let context = EngineDeliveryContext(sessionID: "te-widget", floor: .init(storeEpoch: "te-widget", generation: 1), revision: 1)
+        await store.consume(.connection(.ready(context)))
+        await store.consume(.context(context))
+        for (index, state) in ["retained", "none"].enumerated() {
+            var row = template
+            account["valueState"] = state
+            row["state"] = "failed"
+            row["accounts"] = [account]
+            projection["rows"] = [row]
+            payload["projection"] = projection
+            payload["sequence"] = index + 1
+            let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: payload))
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID,
+                storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
+            let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
+            XCTAssertEqual(content.snapshot.inputs.count, state == "retained" ? 1 : 0, state)
+            XCTAssertEqual(content.snapshot.subscriptions.map(\.tool), ["codex"], state)
+        }
+    }
+
+    func testD771ManagementKeepsTheNativeAccountRosterBeforeConsentFactsArrive() async throws {
+        let app = try application()
+        await app.reload()
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), plan: "Pro", source: .fresh, tool: "codex"),
+            .init(id: "0000000000000012", name: .init("Codex", "Codex"), plan: "Team", source: .fresh, tool: "codex"),
+            .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude"),
+            .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
+                  causeCode: "file_unreadable", tool: "cursor"),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: "0000000000000012")
+        func visibleRows() throws -> [[String: Any]] {
+            try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+        }
+        let initial = try visibleRows()
+        XCTAssertEqual(initial.compactMap { $0["id"] as? String }, context.subscriptions.map(\.id))
+        XCTAssertEqual(initial.compactMap { $0["status"] as? String }, ["reading", "reading", "reading", "failed"])
+        XCTAssertEqual(panel.snapshot()["subscriptionFocus"] as? String, "0000000000000012")
+        XCTAssertTrue((initial.last?["actions"] as? [String])?.contains("dismiss") == true)
+        try await app.editor.commit(TESurfaceEdit.dismissSubscription("cursor", true))
+        XCTAssertEqual(try visibleRows().last?["dismissed"] as? Bool, true)
+        XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
+    }
+
+    func testManagementExportsDeclaredPlansAsReadOnlyRowsBesideTools() async throws {
+        let app = try application()
+        await app.reload()
+        let declaredTool = "declared:Team%20%2F%20EU"
+        let declaredMember = declaredTool + "#manual"
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: declaredMember, name: .init("Team / EU", "Team / EU"), source: .unavailable,
+                  tool: declaredTool, readRoute: .manual),
+            .init(id: "codex#runtime_rpc", name: .init("Codex", "Codex"), source: .unavailable,
+                  tool: "codex", readRoute: .runtimeRpc),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: snapshot), ready: { true })
+        entry.controller.onRetryTool = { _ in XCTFail("The declared plan has no reader to retry") }
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: declaredMember)
+        let state = panel.snapshot()
+        let tools = try XCTUnwrap(state["subscriptionTools"] as? [[String: Any]])
+        XCTAssertEqual(tools.count, 2)
+        let declared = try XCTUnwrap(tools.first)
+        let panelID = try XCTUnwrap(declared["id"] as? String)
+        XCTAssertNotNil(panelID.range(of: "^declared:[a-f0-9]{64}$", options: .regularExpression))
+        XCTAssertEqual(state["subscriptionFocus"] as? String, panelID)
+        XCTAssertEqual(declared["name"] as? String, "Team / EU")
+        XCTAssertNil(declared["tool"])
+        XCTAssertEqual(declared["routes"] as? [String], [])
+        XCTAssertEqual(declared["actions"] as? [String], [])
+        XCTAssertEqual(tools.last?["tool"] as? String, "codex")
+        XCTAssertEqual(tools.last?["actions"] as? [String], ["retry", "dismiss"])
+    }
+
+    func testD692SubscriptionDisclosuresNameLocalizedReadingLocations() async throws {
+        let app = try application()
+        await app.reload()
+        _ = try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .fresh, tool: "codex", readRoute: .runtimeRpc),
+            .init(id: "0000000000000012", name: .init("Codex", "Codex"), source: .fresh, tool: "codex", readRoute: .savedLoginApi),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: snapshot), ready: { true },
+                                      makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1,
+                      consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs)
+        })
+        let runtime = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let status = try WireConsentScope(scope: "kiro.status", tool: "kiro", route: .statusLine,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        entry.controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [runtime, status]))
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
+        let tools = try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+        XCTAssertEqual(tools.first(where: { $0["id"] as? String == "0000000000000011" })?["location"] as? String,
+                       "Codex 本机服务的额度接口（account/rateLimits/read）")
+        XCTAssertEqual(tools.first(where: { $0["id"] as? String == "0000000000000012" })?["location"] as? String,
+                       "~/.codex/auth.json 里的额度令牌")
+        let kiro = try XCTUnwrap(tools.first { $0["id"] as? String == "kiro" })
+        XCTAssertEqual(kiro["localLocation"] as? String,
+                       "Kiro 本机服务的用量接口（_kiro/account/getUsage） · Kiro 的本机状态栏读数")
+        XCTAssertEqual(kiro["actions"] as? [String], ["allow", "paths", "dismiss"])
     }
 
     func testEntryPointsReuseOneEditorAndLazySurface() async throws {
@@ -211,10 +365,22 @@ import ModelPlanEngineClient
         context.capabilities.updateServiceAvailable = true
         app.settingsHost.application.update(context: context)
         await app.prepare()
-        XCTAssertTrue(app.settingsHost.application.editor.context.capabilities.updateServiceAvailable)
+        // D531/D5 (#1393): prepare() reports the update capability only for a real update service; this entry has none,
+        // so an advertised capability does not survive it and the update rows stay unavailable.
+        XCTAssertNil(app.updateService)
+        XCTAssertFalse(app.settingsHost.application.editor.context.capabilities.updateServiceAvailable)
         let menu = try XCTUnwrap(app.liveStatusMenu)
         XCTAssertFalse(menu.items.contains { $0.title == "Check for updates" || $0.title == "检查更新" })
         XCTAssertTrue(menu.items.contains { $0.title == "Quit ModelPlan" })
+        // The menu never offers the action even when the capability is advertised after launch (D532: the reminder is the
+        // gear lamp and About, not a menu item).
+        context = app.settingsHost.application.editor.context
+        context.capabilities.updateServiceAvailable = true
+        app.settingsHost.application.update(context: context)
+        app.renderMenu()
+        let rerendered = try XCTUnwrap(app.liveStatusMenu)
+        XCTAssertFalse(rerendered.items.contains { $0.title == "Check for updates" || $0.title == "检查更新" })
+        XCTAssertTrue(rerendered.items.contains { $0.title == "Quit ModelPlan" })
     }
 
     func testSuspendAlsoRetiresAnEntryStillQueuedOnTheMainActor() async throws {

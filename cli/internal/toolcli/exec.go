@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 )
 
 // ErrInsideAppBundle: the program lives inside another application's bundle. ModelPlan never runs
@@ -82,14 +84,27 @@ func CodexAppPaths(home string) []string {
 	return out
 }
 
-// codexAppAllowed: p is, as spelled, exactly one of CodexAppPaths, and the file it names stays
-// inside that same bundle. Nothing else inside another app is ever run.
+// GeminiAppAgyPaths is the agy CLI the Gemini desktop app carries, where CodexBar looks for it
+// (a26ca57b5 Sources/CodexBarCore/PathEnvironment.swift:136-137) and Pulse after ~/.gemini/bin/agy
+// (e66568f Sources/Pulse/Providers/AntigravityCLIUsage.swift:locateCLI): the system Applications folder, then the user's.
+// Owner decision D634 (2026-12-08): this exact file is the second exception to the bundle rule, with the same
+// guards as any agy run (no self-update, no browser, no credentials). Neither reference app checks a signature.
+func GeminiAppAgyPaths(home string) []string {
+	out := []string{"/Applications/Gemini.app/Contents/Helpers/agy"}
+	if home != "" {
+		out = append(out, filepath.Join(home, "Applications", "Gemini.app", "Contents", "Helpers", "agy"))
+	}
+	return out
+}
+
+// codexAppAllowed: p is, as spelled, exactly one of CodexAppPaths or GeminiAppAgyPaths, and the file it
+// names stays inside that same bundle. Nothing else inside another app is ever run.
 func codexAppAllowed(p string) bool {
 	if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
 		return false
 	}
 	home, _ := os.UserHomeDir()
-	for _, allowed := range CodexAppPaths(home) {
+	for _, allowed := range append(CodexAppPaths(home), GeminiAppAgyPaths(home)...) {
 		if p != allowed {
 			continue
 		}
@@ -168,14 +183,47 @@ func stateOf(cmd *exec.Cmd) *runState {
 	return nil
 }
 
+// Environment keeps only the ambient settings needed to locate and run tools,
+// find their own local configuration, and use the configured network proxy.
+// Callers may append fixed tool-specific options to this copy.
+func Environment(input []string) []string {
+	return toolEnvironment(input, false)
+}
+
+func toolEnvironment(input []string, explicit bool) []string {
+	out := make([]string, 0, len(input))
+	for _, entry := range input {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "HOME", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
+			"USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "SYSTEMROOT", "WINDIR", "PATHEXT",
+			"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CODEX_HOME", "COPILOT_HOME", "CLAUDE_CONFIG_DIR",
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS":
+			out = append(out, entry)
+		case "AMP_SKIP_UPDATE_CHECK", "NO_COLOR", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "CODEXBAR_CONFIG":
+			if explicit {
+				out = append(out, entry)
+			}
+		}
+	}
+	return out
+}
+
 // Start starts a command from Command with its run tag added to the environment the caller set.
 func Start(cmd *exec.Cmd) error {
 	if st := stateOf(cmd); st != nil {
 		env := cmd.Env
 		if env == nil {
-			env = os.Environ()
+			env = Environment(os.Environ())
+		} else {
+			env = toolEnvironment(env, true)
 		}
-		cmd.Env = append(append([]string(nil), env...), runTag+"="+st.tag)
+		// A tool probe launched from Finder has no proxy variable; it gets the system proxy like our own requests.
+		cmd.Env = append(netproxy.Default.ChildEnv(env), runTag+"="+st.tag)
 	}
 	return cmd.Start()
 }

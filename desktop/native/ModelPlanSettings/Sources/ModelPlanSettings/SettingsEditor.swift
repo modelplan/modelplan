@@ -2,6 +2,41 @@
 import Foundation
 import ModelPlanDock
 
+public enum TESurfaceEdit: Sendable {
+    case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), runLamp(TERunLamp), tourSeen(Bool)
+    case dismissSubscription(String, Bool)
+
+    static let keys: Set<SettingKey> = [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .teRunLamp]
+
+    init(key: SettingKey, value: String) throws {
+        if key == .teRunLamp, let mode = TERunLamp(rawValue: value) { self = .runLamp(mode); return }
+        switch (key, SettingsTheme(rawValue: value), Bool(value)) {
+        case (.teAppearance, let theme?, _): self = .appearance(theme)
+        case (.teContrast, _, let flag?): self = .contrast(flag)
+        case (.teKeySounds, _, let flag?): self = .keySounds(flag)
+        case (.teHaptics, _, let flag?): self = .haptics(flag)
+        case (.teSelfTest, _, let flag?): self = .selfTest(flag)
+        default: throw SettingsError.invalidPreference
+        }
+    }
+
+    func apply(to preferences: inout SettingsPreferences) {
+        switch self {
+        case .appearance(let value): preferences.te.appearance = value
+        case .contrast(let value): preferences.te.contrast = value
+        case .keySounds(let value): preferences.te.keySounds = value
+        case .haptics(let value): preferences.te.haptics = value
+        case .selfTest(let value): preferences.te.selfTest = value
+        case .runLamp(let value): preferences.te.runLamp = value
+        case .tourSeen(let value): preferences.te.tourSeen = value
+        case .dismissSubscription(let key, let dismiss):
+            var dismissed = Set(preferences.te.dismissedSubscriptions ?? [])
+            if dismiss { dismissed.insert(key) } else { dismissed.remove(key) }
+            preferences.te.dismissedSubscriptions = dismissed.isEmpty ? nil : dismissed.sorted()
+        }
+    }
+}
+
 /// The edits released for this Settings increment. Other catalogue rows remain unavailable for editing.
 public enum SettingsB20Edit: Equatable, Sendable {
     case theme(SettingsTheme), size(SettingsSize), motion(AccessibilityPreference), transparency(AccessibilityPreference)
@@ -262,6 +297,9 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         if let snapshot, let effective { onEnvironmentChange?(snapshot, effective) }
     }
     @discardableResult public func commit(_ edit: SettingsB20Edit) async throws -> SettingsSnapshot {
+        if case .skin(let skin) = edit, skin != .graphite, skin != .grey, !context.supportsTESkin {
+            throw SettingsEditorError.actionUnavailable
+        }
         let id: String? = { if case .percentagePin(let id, _) = edit { return id }; return nil }()
         return try await transact(subscriptionID: id, quotaPreviewID: id) { try edit.apply(to: &$0) }
     }
@@ -324,6 +362,9 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
             onHostRequest?(.init(revision: saved.revision, intent: .notificationConsentChanged(previous: previous, enabled: enabled)))
         }
         return saved
+    }
+    @discardableResult public func commit(_ edit: TESurfaceEdit) async throws -> SettingsSnapshot {
+        try await transact(subscriptionID: nil) { edit.apply(to: &$0) }
     }
     /// User actions without a preferences mutation. Host requests are never commit receipts.
     public func request(_ action: SettingsB22Action) throws {

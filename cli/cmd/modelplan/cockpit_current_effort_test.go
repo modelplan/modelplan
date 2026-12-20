@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: MIT
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
+)
+
+// The knob's current effort (knob-unknown-effort-rule-1215). The ledger is filled by the real observers from synthetic
+// logs, and the result is read as a client reads it.
+
+type knobModel struct {
+	Model   string
+	Tokens  int64
+	Current *struct {
+		Effort, Basis, Source string
+		ObservedAt            time.Time
+	}
+}
+
+type knobLadder struct {
+	Model, Current string
+	Baseline       *struct{ Effort, Basis string }
+	Efforts        []string
+	Targets        []struct {
+		Effort       string
+		AbilityRatio *float64
+		CostRatio    *float64
+		SpeedRatio   *float64
+	}
+}
+
+type knobScope struct {
+	Scope              string
+	Models, LiveModels []knobModel
+}
+
+type knobResult struct {
+	Today, Recent7d, Recent30d []knobScope
+	Ladders, FallbackLadders   []knobLadder
+}
+
+func (r knobResult) model(t *testing.T, scope, id string) knobModel {
+	t.Helper()
+	for _, s := range r.Recent7d {
+		if s.Scope != scope {
+			continue
+		}
+		for _, m := range append(append([]knobModel{}, s.Models...), s.LiveModels...) {
+			if m.Model == id {
+				return m
+			}
+		}
+	}
+	t.Fatalf("%s is not in scope %s: %+v", id, scope, r.Recent7d)
+	return knobModel{}
+}
+
+// known: the model's current effort is effort, from basis, and its ladder compares against it.
+func (r knobResult) known(t *testing.T, id, effort, basis string) {
+	t.Helper()
+	m := r.model(t, "all", id)
+	if m.Current == nil || m.Current.Effort != effort || m.Current.Basis != basis {
+		t.Fatalf("%s: want %s (%s), got %+v", id, effort, basis, m.Current)
+	}
+	for _, l := range r.Ladders {
+		if l.Model == id && l.Current == effort && l.Baseline == nil && len(l.Targets) == 5 {
+			return
+		}
+	}
+	t.Fatalf("%s at %s has no ladder: %+v", id, effort, r.Ladders)
+}
+
+// unknown: the model has no current effort, and the ladder Go chose instead is against the recommended one and says so.
+func (r knobResult) unknown(t *testing.T, id, recommended string) {
+	t.Helper()
+	if m := r.model(t, "all", id); m.Current != nil {
+		t.Fatalf("%s: want no current effort, got %+v", id, *m.Current)
+	}
+	for _, l := range r.Ladders {
+		if l.Model == id {
+			t.Fatalf("%s has a ladder of a current effort: %+v", id, l)
+		}
+	}
+	for _, l := range r.FallbackLadders {
+		if l.Model != id {
+			continue
+		}
+		if l.Current != "" || l.Baseline == nil || l.Baseline.Effort != recommended || l.Baseline.Basis != "recommended" || len(l.Targets) != 5 {
+			t.Fatalf("%s: %+v", id, l)
+		}
+		for _, target := range l.Targets {
+			if target.Effort == recommended && (target.CostRatio == nil || *target.CostRatio != 1) {
+				t.Fatalf("%s is not compared against %s: %+v", id, recommended, l)
+			}
+		}
+		return
+	}
+	t.Fatalf("%s has no fallback ladder: %+v", id, r.FallbackLadders)
+}
+
+type knobRig struct {
+	t                    *testing.T
+	home, cache          string
+	now                  time.Time
+	hooks                consent.GrantHooks
+	rollouts             []string
+	published            *digest.Digest
+	failCleanup          bool
+	sessions, transcript int
+}
+
+// newKnobRig: Codex and Claude Code history are allowed, and the ledger started at since.
+func newKnobRig(t *testing.T, since time.Duration) *knobRig {
+	t.Helper()
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	r := &knobRig{t: t, home: t.TempDir(), cache: t.TempDir(), now: time.Now().UTC().Truncate(time.Second), published: k2Digest()}
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := r.now.Add(-60 * 24 * time.Hour)
+	r.hooks = consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) { return consent.Record{}, nil },
+		Cleanup: func(scope string, forget bool) error {
+			if r.failCleanup {
+				return errors.New("busy")
+			}
+			return quota.EraseScope(quota.Paths{Cache: r.cache, CodexHome: r.home}, scope, forget)
+		}}
+	if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "allow", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeCodexLocalHistory, consent.ScopeClaudeLocalHistory}}, r.hooks); err != nil {
+		t.Fatal(err)
+	}
+	// Granted long ago, so the sessions below count.
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		for _, scope := range []string{consent.ScopeCodexLocalHistory, consent.ScopeClaudeLocalHistory} {
+			record := s.Scopes[scope]
+			record.At = old
+			s.Scopes[scope] = record
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.write(speed.PerfPath(r.cache), fmt.Sprintf(`{"schemaVersion":1,"since":%q,"rows":[]}`, r.now.Add(-since).Format(time.RFC3339)))
+	return r
+}
+
+func (r *knobRig) write(path string, lines ...string) {
+	r.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// codex writes a finished one-request thread whose request ended at at.
+func (r *knobRig) codex(model, effort string, at time.Time) string {
+	r.t.Helper()
+	r.sessions++
+	id := fmt.Sprintf("01a18f29-d8d9-7832-84f6-%012d", r.sessions)
+	line := func(at time.Time, kind, payload string) string {
+		return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`, at.Format(time.RFC3339Nano), kind, payload)
+	}
+	path := filepath.Join(r.home, "sessions", at.Format("2006"), at.Format("01"), at.Format("02"), "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
+	usage := `{"input_tokens":50,"output_tokens":20,"total_tokens":70}`
+	r.write(path,
+		line(at.Add(-2*time.Second), "session_meta", `{"id":"`+id+`","source":"cli"}`),
+		line(at.Add(-2*time.Second), "event_msg", `{"type":"task_started"}`),
+		line(at.Add(-2*time.Second), "turn_context", fmt.Sprintf(`{"model":%q,"effort":%q}`, model, effort)),
+		line(at, "event_msg", `{"type":"token_count","info":{"last_token_usage":`+usage+`,"total_token_usage":`+usage+`}}`),
+		line(at, "event_msg", `{"type":"task_complete","duration_ms":2000}`))
+	if err := os.Chtimes(path, at, at); err != nil {
+		r.t.Fatal(err)
+	}
+	r.rollouts = append(r.rollouts, path)
+	return path
+}
+
+// claude writes and observes a finished one-request Claude Code session.
+func (r *knobRig) claude(model, effort string, at time.Time) {
+	r.t.Helper()
+	r.transcript++
+	path := filepath.Join(r.home, "claude", "projects", "p", fmt.Sprintf("s%d.jsonl", r.transcript))
+	r.write(path,
+		fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":"synthetic"}}`, at.Add(-2*time.Second).Format(time.RFC3339Nano)),
+		fmt.Sprintf(`{"type":"assistant","timestamp":%q,"requestId":"r%d","effort":%q,"message":{"model":%q,"content":[{"type":"text","text":"x"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":20,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}`,
+			at.Format(time.RFC3339Nano), r.transcript, effort, model))
+	if err := speed.ObserveClaude(r.cache, path, false, speed.Ingest{}, r.now); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *knobRig) observeCodex() {
+	r.t.Helper()
+	if err := speed.ObserveCodex(r.cache, r.rollouts, func(string) bool { return false }, speed.Ingest{}, r.now); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// observeLive is the app's live pass: what changed in the last five minutes and the quiet logs it seeds.
+func (r *knobRig) observeLive() {
+	r.t.Helper()
+	logs := append(speed.ActiveLogs("", r.home, r.now), speed.IdleLogsIn(nil, consent.Fence{}, logindex.Ticket{}, "", r.home, r.now)...)
+	if err := speed.ObserveLive(r.cache, logs, false, nil, r.now); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *knobRig) read() knobResult {
+	r.t.Helper()
+	ledger, ok := speed.LoadPerf(r.cache)
+	if !ok {
+		r.t.Fatal("perf.json unreadable")
+	}
+	v := (speed.PerfView{Ledger: ledger, OK: true, Recording: true, Now: r.now}).Admitted(consent.Capture())
+	b, err := json.Marshal(cockpitComparisons(v, r.published, k2Sources, k2Verified))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var out knobResult
+	if err := json.Unmarshal(b, &out); err != nil {
+		r.t.Fatal(err)
+	}
+	return out
+}
+
+func TestKnobCurrentEffortHasNoDayLimit(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	at := r.now.Add(-25 * time.Hour)
+	r.codex("alpha-alias", "xhigh", at)
+	r.codex("alpha-alias", "low", at.Add(-time.Hour))
+	r.observeCodex()
+	r.observeLive()
+	got := r.read()
+	got.known(t, "alpha", "xhigh", "history")
+	if m := got.model(t, "all", "alpha"); !m.Current.ObservedAt.Equal(at) || m.Current.Source != "codex" {
+		t.Fatalf("evidence: %+v", *m.Current)
+	}
+}
+
+func TestKnobCurrentEffortHasNoSessionLimit(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	r.codex("alpha-alias", "xhigh", r.now.Add(-6*time.Hour))
+	for i := 0; i < 5; i++ {
+		r.codex("bravo-alias", "low", r.now.Add(-time.Duration(i+1)*time.Hour))
+	}
+	r.observeCodex()
+	r.observeLive()
+	r.read().known(t, "alpha", "xhigh", "history")
+
+	// Six live records of finished threads, and no history yet: the list shows five, the knob reads all six.
+	for i := range r.rollouts {
+		if err := os.Chtimes(r.rollouts[i], r.now, r.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := &knobRig{t: t, home: t.TempDir(), cache: t.TempDir(), now: r.now, published: r.published}
+	live.write(speed.PerfPath(live.cache), fmt.Sprintf(`{"schemaVersion":1,"since":%q,"rows":[]}`, r.now.Format(time.RFC3339)))
+	live.codex("alpha-alias", "max", r.now.Add(-time.Minute*4))
+	for i := 0; i < 5; i++ {
+		live.codex("bravo-alias", "low", r.now.Add(-time.Minute*time.Duration(i)/2-time.Second))
+	}
+	live.observeLive()
+	live.read().known(t, "alpha", "max", "live")
+}
+
+func TestKnobAutoReviewTakesNoIdlePlace(t *testing.T) {
+	r := newKnobRig(t, 0)
+	r.codex("alpha-alias", "xhigh", r.now.Add(-6*time.Hour))
+	for i := 0; i < 7; i++ {
+		r.codex("codex-auto-review", "low", r.now.Add(-time.Duration(i+1)*30*time.Minute))
+	}
+	r.observeLive()
+	got := r.read()
+	got.known(t, "alpha", "xhigh", "live")
+	b, _ := os.ReadFile(speed.PerfPath(r.cache))
+	if strings.Contains(string(b), "auto-review") {
+		t.Fatalf("the review thread was recorded: %s", b)
+	}
+}
+
+// The first minutes after install or a grant: every turn began before the ledger did, so no session is recorded. The
+// live record is what the knob has. It ranks nothing and has no tokens.
+func TestKnobLiveRecordWithAnEmptyLedger(t *testing.T) {
+	r := newKnobRig(t, 0)
+	r.codex("alpha-alias", "medium", r.now.Add(-time.Minute))
+	r.observeCodex()
+	r.observeLive()
+	got := r.read()
+	got.known(t, "alpha", "medium", "live")
+	for _, s := range got.Recent7d {
+		if s.Scope == "all" && (len(s.Models) != 0 || len(s.LiveModels) != 1 || s.LiveModels[0].Tokens != 0) {
+			t.Fatalf("a live record entered the ranking: %+v", s)
+		}
+	}
+}
+
+func TestKnobNothingKnownFallsBackToTheRecommendedEffort(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	r.codex("alpha-alias", "", r.now.Add(-2*time.Hour))      // the harness reported no effort
+	r.codex("bravo-alias", "ultra", r.now.Add(-2*time.Hour)) // an effort its published ladder lacks
+	r.codex("charlie-alias", "", r.now.Add(-2*time.Hour))
+	r.published.Models[2].Recommended = ""
+	r.observeCodex()
+	r.observeLive()
+	got := r.read()
+	got.unknown(t, "alpha", "high")
+	got.unknown(t, "bravo", "medium")
+	for _, ladder := range got.FallbackLadders {
+		if ladder.Model != "bravo" {
+			continue
+		}
+		for _, target := range ladder.Targets {
+			switch target.Effort {
+			case "medium":
+				if target.AbilityRatio == nil || *target.AbilityRatio != 1 || target.SpeedRatio == nil || *target.SpeedRatio != 1 {
+					t.Fatalf("recommended effort must compare as one: %+v", target)
+				}
+			case "max":
+				if target.AbilityRatio == nil || *target.AbilityRatio != 47.58/40 ||
+					target.CostRatio == nil || *target.CostRatio != 4.0/1.5 ||
+					target.SpeedRatio == nil || *target.SpeedRatio != 0.25 {
+					t.Fatalf("MAX must use the recommended tier's within-model score, cost and time: %+v", target)
+				}
+			case "low":
+				if target.AbilityRatio != nil {
+					t.Fatalf("missing within-model score must omit the ratio: %+v", target)
+				}
+			}
+		}
+	}
+
+	if got.model(t, "all", "charlie").Current != nil {
+		t.Fatal("Charlie has no dated effort")
+	}
+	for _, ladder := range got.FallbackLadders {
+		if ladder.Model == "charlie" {
+			if ladder.Current != "" || ladder.Baseline != nil || len(ladder.Efforts) == 0 || len(ladder.Targets) != 0 {
+				t.Fatalf("Charlie should publish only detents: %+v", ladder)
+			}
+			return
+		}
+	}
+	t.Fatal("Charlie lost its published detents")
+}
+
+func TestKnobTwoThreadsInTheNewestMinute(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	minute := r.now.Add(-30 * time.Hour).Truncate(time.Minute)
+	r.codex("alpha-alias", "xhigh", minute.Add(40*time.Second))
+	r.codex("alpha-alias", "low", minute.Add(20*time.Second))
+	r.codex("alpha-alias", "low", minute.Add(-time.Hour))
+	r.codex("bravo-alias", "low", minute.Add(40*time.Second))
+	r.codex("bravo-alias", "low", minute.Add(20*time.Second))
+	r.observeCodex()
+	got := r.read()
+	got.known(t, "alpha", "xhigh", "history")
+	got.known(t, "bravo", "low", "history") // two threads that agree
+}
+
+func TestKnobTwoLiveThreadsInTheNewestMinute(t *testing.T) {
+	r := newKnobRig(t, 0)
+	minute := r.now.Add(-2 * time.Minute).Truncate(time.Minute)
+	r.codex("alpha-alias", "xhigh", minute.Add(40*time.Second))
+	r.codex("alpha-alias", "low", minute.Add(20*time.Second))
+	r.observeLive()
+	r.read().known(t, "alpha", "xhigh", "live")
+}
+
+func TestKnobLiveOrHistoryWhicheverIsNewer(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	minute := r.now.Add(-2 * time.Hour).Truncate(time.Minute)
+	quiet := r.codex("alpha-alias", "low", minute.Add(20*time.Second))
+	if err := speed.ObserveLive(r.cache, []speed.LiveLog{{Path: quiet, Source: "codex", Idle: true}}, false, nil, r.now); err != nil {
+		t.Fatal(err)
+	}
+	newer := r.codex("alpha-alias", "max", minute.Add(40*time.Second))
+	r.observeCodex()
+	r.read().known(t, "alpha", "max", "history")
+	// The same request as a live record: as new as the history, so live is the basis.
+	if err := speed.ObserveLive(r.cache, []speed.LiveLog{{Path: newer, Source: "codex", Idle: true}}, false, nil, r.now); err != nil {
+		t.Fatal(err)
+	}
+	r.read().known(t, "alpha", "max", "live")
+}
+
+// A lifecycle record can update the session's display time without dating a new model request.
+func TestKnobActivityDoesNotRedateAnOlderRequest(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	old := now.Add(-50 * time.Second)
+	newer := now.Add(-30 * time.Second)
+	s := k2Session("1000000000000001", "codex", k2X, "alpha-alias", "max", newer, 100)
+	s.LastRequests = []speed.SessionRequest{{Model: "alpha-alias", Effort: "max", At: newer, Exact: true}}
+	view := k2View(now, s)
+	live := k2Live("1000000000000002", k2X, "alpha-alias", "low", old)
+	live.Activity = &speed.TurnActivity{Phase: "waiting", RecordAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute)}
+	view.Ledger.Live = []speed.LiveRecord{live}
+	got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified)
+	for _, scope := range []string{"all", k2X} {
+		k2Current(t, k2Scope(t, got.Today, scope), "alpha", "max", "history")
+	}
+}
+
+func TestKnobLegacyMinuteRemainsReadableUntilItCannotOrderConflictingEfforts(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	minute := r.now.Add(-30 * time.Hour).Truncate(time.Minute)
+	r.codex("alpha-alias", "low", minute.Add(20*time.Second))
+	r.observeCodex()
+	ledger, ok := speed.LoadPerf(r.cache)
+	if !ok || len(ledger.Sessions) != 1 || len(ledger.Sessions[0].LastRequests) != 1 {
+		t.Fatal("missing session request")
+	}
+	request := &ledger.Sessions[0].LastRequests[0]
+	request.At, request.Exact = minute, false
+	legacy, err := json.Marshal(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.write(speed.PerfPath(r.cache), string(legacy))
+	r.read().known(t, "alpha", "low", "history")
+
+	r.codex("alpha-alias", "xhigh", minute.Add(40*time.Second))
+	r.observeCodex()
+	r.read().unknown(t, "alpha", "high")
+
+	r.codex("alpha-alias", "max", minute.Add(time.Minute))
+	r.observeCodex()
+	got := r.read()
+	got.known(t, "alpha", "max", "history")
+	if at := got.model(t, "all", "alpha").Current.ObservedAt; !at.Equal(minute.Add(time.Minute)) {
+		t.Fatalf("the request at the exact minute boundary was lost: %s", at)
+	}
+}
+
+func TestKnobExactTieWithConflictingEffortsIsUnknown(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	at := r.now.Add(-30 * time.Hour)
+	r.codex("alpha-alias", "xhigh", at)
+	r.codex("alpha-alias", "low", at)
+	r.observeCodex()
+	r.read().unknown(t, "alpha", "high")
+}
+
+// A removed source takes its evidence with it, in the write that removes the rest. Claude Code's older request is then
+// the newest one the knob may read.
+// Live and recorded evidence of one time cannot be ordered either (review remark on #1975).
+func TestKnobExactTieAcrossLiveAndHistory(t *testing.T) {
+	at := time.Date(2026, 12, 16, 10, 0, 20, 0, time.UTC)
+	live := []comparisonEvidence{{effort: "low", basis: "live", at: at}}
+	if got := newestEffort(live, []comparisonEvidence{{effort: "high", basis: "history", at: at}}); got != nil {
+		t.Fatalf("conflicting efforts at one time gave %q", got.effort)
+	}
+	got := newestEffort(live, []comparisonEvidence{{effort: "low", basis: "history", at: at}})
+	if got == nil || got.effort != "low" || got.basis != "live" {
+		t.Fatalf("the same request in both gave %+v, want low from live", got)
+	}
+}
+
+func TestKnobForgetsARemovedSource(t *testing.T) {
+	grant := func(r *knobRig, change func(*consent.Grant)) {
+		r.t.Helper()
+		state := consent.Capture().State()
+		g := consent.Grant{RequestID: "remove", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation}
+		change(&g)
+		if receipt, err := consent.ApplyGrant(consent.Path(), g, r.hooks); err != nil && !receipt.Committed {
+			r.t.Fatal(err)
+		}
+	}
+	codex := []string{consent.ScopeCodexLocalHistory}
+	for _, c := range []struct {
+		name   string
+		remove func(r *knobRig)
+		kept   bool // the cleanup has not run yet: only the admission holds the records back
+	}{
+		{name: "withdrawn", remove: func(r *knobRig) { grant(r, func(g *consent.Grant) { g.Deny = codex }) }},
+		{name: "withdrawn, cleanup pending", remove: func(r *knobRig) {
+			r.failCleanup = true
+			grant(r, func(g *consent.Grant) { g.Deny = codex })
+		}, kept: true},
+		{name: "forgotten", remove: func(r *knobRig) { grant(r, func(g *consent.Grant) { g.Forget = codex }) }},
+		{name: "cleared", remove: func(r *knobRig) {
+			if err := quota.EraseScope(quota.Paths{Cache: r.cache, CodexHome: r.home}, consent.ScopeCodexLocalHistory, false); err != nil {
+				r.t.Fatal(err)
+			}
+			// Still allowed: the next read of the same logs brings nothing back.
+			r.observeCodex()
+			r.observeLive()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newKnobRig(t, 10*24*time.Hour)
+			r.claude("alpha-cc", "low", r.now.Add(-30*time.Hour))
+			r.codex("alpha-alias", "xhigh", r.now.Add(-26*time.Hour))
+			r.codex("bravo-alias", "max", r.now.Add(-26*time.Hour))
+			r.observeCodex()
+			before := r.read()
+			before.known(t, "alpha", "xhigh", "history")
+			before.known(t, "bravo", "max", "history")
+			c.remove(r)
+			got := r.read()
+			got.known(t, "alpha", "low", "history")
+			if m := got.model(t, "all", "alpha"); m.Current.Source != "claude-code" {
+				t.Fatalf("%+v", *m.Current)
+			}
+			b, err := json.Marshal(got)
+			if err != nil || strings.Contains(string(b), "bravo") || strings.Contains(string(b), "codex") {
+				t.Fatalf("the removed source is still shown: %s, %v", b, err)
+			}
+			raw, err := os.ReadFile(speed.PerfPath(r.cache))
+			if err != nil || !c.kept && (strings.Contains(string(raw), "xhigh") || strings.Contains(string(raw), "bravo-alias")) {
+				t.Fatalf("perf.json keeps the removed source: %s, %v", raw, err)
+			}
+		})
+	}
+}
+
+// A ledger written before the record existed has day totals with efforts in them. They date nothing.
+func TestKnobOldLedgerKnowsNothing(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	day, at := r.now.Add(-26*time.Hour).Local().Format(time.DateOnly), r.now.Add(-26*time.Hour).Format(time.RFC3339)
+	epoch, _ := json.Marshal(r.epoch())
+	r.write(speed.PerfPath(r.cache), fmt.Sprintf(`{"schemaVersion":1,"since":%q,"rows":[],"sessions":[{"grantEpoch":%s,"ref":"1000000000000001","key":"k","source":"codex","firstAt":%q,"lastAt":%q,
+"days":[{"day":%q,"model":"alpha-alias","effortStatus":"reported","effort":"xhigh","observedRequests":1,"observedOutputTokens":20,"tokenKinds":{"totalTokens":70}}]}]}`,
+		r.now.Add(-10*24*time.Hour).Format(time.RFC3339), epoch, at, at, day))
+	got := r.read()
+	got.unknown(t, "alpha", "high")
+	if got.model(t, "all", "alpha").Tokens != 70 {
+		t.Fatalf("%+v", got.Recent7d)
+	}
+	// A request dated before the model's newest day is not its newest: that one's effort is unknown.
+	older := r.now.Add(-5 * 24 * time.Hour)
+	r.codex("alpha-alias", "low", older)
+	r.observeCodex()
+	r.read().unknown(t, "alpha", "high")
+}
+
+// epoch is the stamp the observers give a Codex record now.
+func (r *knobRig) epoch() *speed.GrantEpoch {
+	state := consent.Capture().State()
+	return &speed.GrantEpoch{StoreEpoch: state.StoreEpoch, RevokedGeneration: state.Revoked[consent.ScopeCodexLocalHistory]}
+}
+
+// An account's evidence stays in its own scope and in "all"; a thread bound to an account the cockpit no longer
+// verifies (another sign-in) reaches neither.
+func TestKnobEvidenceFollowsTheAccount(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	observe := func(ref, model, effort string, at time.Time) {
+		path := r.codex(model, effort, at)
+		if err := speed.ObserveCodex(r.cache, []string{path}, func(string) bool { return false }, speed.Ingest{Subscription: ref}, r.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe(k2X, "alpha-alias", "low", r.now.Add(-30*time.Hour))
+	observe(k2Y, "alpha-alias", "max", r.now.Add(-28*time.Hour))
+	observe(k2Hidden, "alpha-alias", "xhigh", r.now.Add(-26*time.Hour))
+	got := r.read()
+	got.known(t, "alpha", "max", "history")
+	for scope, effort := range map[string]string{k2X: "low", k2Y: "max"} {
+		if m := got.model(t, scope, "alpha"); m.Current == nil || m.Current.Effort != effort {
+			t.Fatalf("%s: %+v", scope, m.Current)
+		}
+	}
+}

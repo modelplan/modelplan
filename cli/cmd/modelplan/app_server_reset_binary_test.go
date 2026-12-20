@@ -83,9 +83,14 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, raw)
 	}
-	// These two sessions wait for a rows/changed after a consent change, so give them a
-	// lifetime that outlasts the 60 s wait on a busy machine (the default is 30 s).
-	p := startQueryBinaryFor(t, 120*time.Second, binary, []string{"rows", "resetEvents"})
+	// The test owns publication state, including a temporarily empty cache. A live
+	// publication fetch can race the fixture's restore and write back the empty state.
+	start := func(caps []string) *queryBinary {
+		t.Helper()
+		// Leave time for the rows/changed checks after a consent change.
+		return startQueryBinaryFor(t, 120*time.Second, binary, caps, "--offline")
+	}
+	p := start([]string{"rows", "resetEvents"})
 	var handshake struct {
 		Data struct {
 			Capabilities []string `json:"capabilities"`
@@ -128,7 +133,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if strings.Contains(string(response["result"]), `"links"`) {
 		t.Fatal("old events client received links")
 	}
-	linked := startQueryBinaryFor(t, 120*time.Second, binary, []string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
+	linked := start([]string{"rows", "resetEvents", "resetEventLinksV1", "cockpitDetailsV1"})
 	linkedRows := linked.call("rows/subscribe", map[string]any{})
 	linkedCockpit := linked.call("cockpit/query", map[string]any{})
 	for name, response := range map[string]map[string]json.RawMessage{"rows": linkedRows, "cockpit": linkedCockpit} {
@@ -260,7 +265,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if cockpit["result"] == nil || !strings.Contains(string(cockpit["result"]), `"resetEvents"`) || strings.Contains(string(cockpit["result"]), `"links"`) {
 		t.Fatalf("negotiated cockpit missing reset events: %s", cockpit["error"])
 	}
-	detailsClient := startQueryBinaryFor(t, 120*time.Second, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
+	detailsClient := start([]string{"rows", "cockpit", "cockpitDetailsV1"})
 	details := detailsClient.call("cockpit/query", map[string]any{})
 	if details["result"] == nil || !strings.Contains(string(details["result"]), `"details"`) || !strings.Contains(string(details["result"]), `"synthetic-announcement"`) || strings.Contains(string(details["result"]), `"links"`) {
 		t.Fatalf("negotiated cockpit details missing: %s", details["error"])
@@ -286,7 +291,7 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	if rejected := detailsClient.call("cockpit/query", map[string]any{"redBelow": 16}); rejected["error"] == nil {
 		t.Fatal("unsupported threshold accepted")
 	}
-	legacy := startQueryBinaryCaps(t, binary, []string{"rows", "reset_events_v1"})
+	legacy := start([]string{"rows", "reset_events_v1"})
 	if rejected := legacy.call("cockpit/query", map[string]any{"redBelow": 15}); rejected["error"] == nil {
 		t.Fatal("legacy client accepted negotiated-only threshold")
 	}
@@ -333,15 +338,22 @@ func TestResetEventsVerifiedPublicationRealBinary(t *testing.T) {
 	}
 	// p and linked were alive while the cache was corrupt and may hold a changed frame built
 	// without events, so the consent checks use sessions opened after the restore.
-	// A view built while the fence moves omits reset events, so a loaded machine may need
-	// a few tries before a session starts with them.
+	// The publication loader does not trust a file written less than a second before it reads
+	// (shared_load.go sharedSettle), and a view built while the fence moves omits reset events.
+	// A fixed number of attempts finishes inside that window on a fast machine, so retry until
+	// a deadline with a pause between attempts instead of counting attempts.
 	fresh := func(caps []string) *queryBinary {
 		t.Helper()
-		for attempt := 0; attempt < 20; attempt++ {
-			c := startQueryBinaryFor(t, 120*time.Second, binary, caps)
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			c := start(caps)
 			if r := c.call("rows/subscribe", map[string]any{}); strings.Contains(string(r["result"]), "synthetic-announcement") {
 				return c
 			}
+			if time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
 		t.Fatal("no fresh session received the restored publication's reset events")
 		return nil

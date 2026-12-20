@@ -111,6 +111,12 @@ func total(l ImportLedger, source string) (reqs int, out int64) {
 	return
 }
 
+func TestImportConsentToolForOpenCode(t *testing.T) {
+	if got := consentTool("opencode"); got != "opencodego" {
+		t.Fatalf("OpenCode import consent tool = %q, want opencodego", got)
+	}
+}
+
 func TestImportReadsBothSourcesTaggedAndPrivate(t *testing.T) {
 	f := newFixture(t)
 	f.claudeLog("s-"+canaryID+".jsonl", -3, -2, -1)

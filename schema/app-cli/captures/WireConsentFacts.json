@@ -1,4 +1,14 @@
 {
+  "readerRoutes": [
+    {
+      "route": "saved-login",
+      "scope": "zai.account_usage.saved_login",
+      "consent": "granted",
+      "presence": "present",
+      "admitted": false,
+      "reason": "last_login_expired"
+    }
+  ],
   "consentTextVersion": 1,
   "scopes": [
     {
@@ -13,5 +23,29 @@
       "cleanupPending": false,
       "disabledReason": "policy_pending"
     }
-  ]
+  ],
+  "firstRunUsage": {
+    "title": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    },
+    "quota": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    },
+    "usage": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    },
+    "toolHistory": {
+      "codex.runtime_usage": {
+        "en": "synthetic",
+        "zh": "synthetic"
+      }
+    },
+    "afterDone": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    }
+  }
 }

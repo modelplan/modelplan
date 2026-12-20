@@ -46,13 +46,12 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 		}{rows, message, storeCode})
 	}
 	for _, r := range rows {
-		cause := ""
-		if r.Cause != "" {
-			cause = "  cause=" + r.Cause
-		}
-		fmt.Fprintf(stdout, "%s  detected=%s  consent=%s  admitted=%s  state=%s%s  windows=%d  last=%s  beta=%t\n", r.Provider, r.Detected, r.Consent, r.Admitted, r.State, cause, r.Windows, r.Last, r.Beta)
+		fmt.Fprintln(stdout, doctorReaderLine(r))
 		if line := codexCLILine(r.CodexCLI, c.lang); line != "" {
 			fmt.Fprintf(stdout, "  %s cli  %s\n", r.Provider, line)
+		}
+		for _, route := range r.Routes {
+			fmt.Fprintf(stdout, "  %s route=%s scope=%s consent=%s presence=%s admitted=%t reason=%s\n", r.Provider, route.Route, route.Scope, route.Consent, route.Presence, route.Admitted, route.Reason)
 		}
 		for _, f := range r.Failures {
 			fmt.Fprintf(stdout, "  %s failure  code=%s  at=%s  streak=%ds\n", r.Provider, f.Code, f.At, f.StreakSeconds)
@@ -60,6 +59,29 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 	}
 	fmt.Fprintln(stdout, message)
 	return 0
+}
+
+// doctorReaderLine is one reader's plain doctor row; the cause and, while a read waits out a backoff
+// or a deferral, the time until the next read (macrev2-1794-3) follow the state, as in the JSON row.
+func doctorReaderLine(r quota.ReaderDiagnostic) string {
+	extra := ""
+	if r.Cause != "" {
+		extra += "  cause=" + r.Cause
+	}
+	if r.NextRetry != "" {
+		extra += "  nextRetry=" + r.NextRetry
+	}
+	if r.Refresh != nil {
+		dispatched := "unknown"
+		if r.Refresh.Dispatched != nil {
+			dispatched = "no"
+			if *r.Refresh.Dispatched {
+				dispatched = "yes"
+			}
+		}
+		extra += "  source=" + r.Refresh.Source + "  dispatched=" + dispatched + "  result=" + r.Refresh.Result
+	}
+	return fmt.Sprintf("%s  detected=%s  consent=%s  admitted=%s  state=%s%s  windows=%d  last=%s  beta=%t", r.Provider, r.Detected, r.Consent, r.Admitted, r.State, extra, r.Windows, r.Last, r.Beta)
 }
 
 // codexCLILine names the source of the Codex CLI in the reader's language (owner decision D487);

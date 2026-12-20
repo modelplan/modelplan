@@ -83,7 +83,7 @@ final class D466CalendarWidgetTests: XCTestCase {
     /// Three cockpit states, two languages; the short words only, the same text as the accessibility label.
     func testIgnitionTooltipWordsPerCockpitState() {
         let cases: [(IgnitionCockpitState, String, String)] = [
-            (.closed, "Open cockpit", "打开驾驶舱"), (.dockedOpen, "Close cockpit", "收起驾驶舱"), (.detachedOpen, "Show cockpit", "切到驾驶舱")]
+            (.closed, "Open full panel", "打开完整面板"), (.dockedOpen, "Close full panel", "收起完整面板"), (.detachedOpen, "Show full panel", "切到完整面板")]
         for (state, en, zh) in cases {
             XCTAssertEqual(state.text.value(.english), en)
             XCTAssertEqual(state.text.value(.chinese), zh)
@@ -317,6 +317,25 @@ final class D466CalendarWidgetTests: XCTestCase {
         XCTAssertEqual(zh, ["接下来 · 高峰中 · 02:00 结束", "明天 01:30 预计用完", "明天 05:00 5小时额度重置"])
         let en = DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: true, now: now, english: true, calendar: utc).map(\.value)
         XCTAssertEqual(en, ["Next · In peak · ends 02:00", "Tomorrow 01:30 est. run-out", "Tomorrow 05:00 5h reset"])
+    }
+
+    /// AUD-10: a peak the producer did not confirm is worded "tentative" on the upcoming line only (glossary 高峰（暂定）); the state line is the approved "In peak / Off-peak",
+    /// a confirmed peak keeps its plain wording.
+    func testAUD10TentativePeakIsQualifiedOnTheUpcomingLineOnly() {
+        let facts = [DockNextFact(kind: .fiveHourReset, at: at("2026-11-27T05:00:00Z"))]
+        let tentativeNow = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"), tentative: true)]
+        let now = at("2026-11-26T23:00:00Z")
+        XCTAssertEqual(DockNextBlock.rows(facts: facts, peaks: tentativeNow, hasPeakRules: true, now: now, english: false, calendar: utc).first?.value, "接下来 · 高峰中 · 02:00 结束")
+        XCTAssertEqual(DockNextBlock.rows(facts: facts, peaks: tentativeNow, hasPeakRules: true, now: now, english: true, calendar: utc).first?.value, "Next · In peak · ends 02:00")
+        let later = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"), tentative: true)]
+        let early = at("2026-11-26T20:00:00Z")
+        XCTAssertEqual(DockNextBlock.rows(facts: [], peaks: later, hasPeakRules: true, now: early, english: false, calendar: utc).map(\.value),
+                       ["接下来 · 闲时", "22:00 进入高峰（暂定） · 持续 4h"])
+        XCTAssertEqual(DockNextBlock.rows(facts: [], peaks: later, hasPeakRules: true, now: early, english: true, calendar: utc).map(\.value),
+                       ["Next · Off-peak", "22:00 Peak starts (tentative) · lasts 4h"])
+        let confirmed = [DockPeakWindow(from: at("2026-11-26T22:00:00Z"), to: at("2026-11-27T02:00:00Z"))]
+        XCTAssertEqual(DockNextBlock.rows(facts: [], peaks: confirmed, hasPeakRules: true, now: early, english: true, calendar: utc).map(\.value),
+                       ["Next · Off-peak", "22:00 Peak starts · lasts 4h"])
     }
 
     /// D514: the calendar (接下来) says a run-out in its clock-time form, "明天 09:00 预计用完", in the one run-out red, and

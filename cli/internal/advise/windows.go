@@ -329,17 +329,18 @@ func Windows(d *digest.Digest, f WindowFilter, now time.Time) []WindowGroup {
 // BillingContext is optional context for a declared plan. Reference costs remain API
 // reference-task costs; multiplying them by a time rate is not a promise of plan quota.
 type BillingContext struct {
-	PlanID         string     `json:"planId"`
-	Generation     string     `json:"generation,omitempty"`
-	Region         string     `json:"region,omitempty"`
-	Model          string     `json:"model"`
-	BaseCost       *float64   `json:"baseCost"`
-	MultiplierNow  *float64   `json:"multiplierNow"`
-	EffectiveCost  *float64   `json:"effectiveCost"`
-	Status         string     `json:"status"`
-	NextCheaperAt  *time.Time `json:"nextCheaperAt,omitempty"`
-	NextMultiplier *float64   `json:"nextMultiplier,omitempty"`
-	NextStatus     string     `json:"nextStatus,omitempty"`
+	PlanID           string     `json:"planId"`
+	DeclaredPlanName string     `json:"-"`
+	Generation       string     `json:"generation,omitempty"`
+	Region           string     `json:"region,omitempty"`
+	Model            string     `json:"model"`
+	BaseCost         *float64   `json:"baseCost"`
+	MultiplierNow    *float64   `json:"multiplierNow"`
+	EffectiveCost    *float64   `json:"effectiveCost"`
+	Status           string     `json:"status"`
+	NextCheaperAt    *time.Time `json:"nextCheaperAt,omitempty"`
+	NextMultiplier   *float64   `json:"nextMultiplier,omitempty"`
+	NextStatus       string     `json:"nextStatus,omitempty"`
 }
 
 func planForAccount(a *quota.Account, d *digest.Digest) *Plan {
@@ -347,11 +348,9 @@ func planForAccount(a *quota.Account, d *digest.Digest) *Plan {
 		return nil
 	}
 	if m := d.Metering(a.Plan, a.Generation); m != nil {
-		p := newPlan(a.Plan, m, d)
-		p.Region = a.Region
-		return p
+		return newPlan(a, m, d)
 	}
-	return &Plan{ID: a.Plan, Generation: a.Generation, Region: a.Region, d: d, rules: map[string]bool{}}
+	return &Plan{ID: a.Plan, Generation: a.Generation, Region: a.Region, DeclaredPlanName: a.DeclaredPlanName, d: d, rules: map[string]bool{}}
 }
 
 // timeDigest preserves uncertainty when a required scope or eligibility context
@@ -398,7 +397,7 @@ func Billing(d *digest.Digest, report quota.Report, models []*digest.Model, now 
 			}
 			seen[key] = true
 			t := rateTimeline(p.timeDigest(), match, now)
-			c := BillingContext{PlanID: p.ID, Generation: p.Generation, Region: p.Region, Model: m.ID, MultiplierNow: t.Now.Multiplier, Status: t.Now.Status}
+			c := BillingContext{PlanID: p.ID, DeclaredPlanName: p.DeclaredPlanName, Generation: p.Generation, Region: p.Region, Model: m.ID, MultiplierNow: t.Now.Multiplier, Status: t.Now.Status}
 			if e := m.Rec(); e != nil {
 				c.BaseCost = e.Cost
 			}

@@ -3,6 +3,7 @@ package appserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -169,7 +170,8 @@ func (c *pipeClient) next(t *testing.T, predicate func(map[string]json.RawMessag
 			return m
 		}
 	}
-	timeout := time.NewTimer(3 * time.Second)
+	// A loaded machine can take well over three seconds to answer; the deadline only matters when a reply never comes.
+	timeout := time.NewTimer(30 * time.Second)
 	defer timeout.Stop()
 	for {
 		select {
@@ -222,6 +224,22 @@ func errorOf(t *testing.T, m map[string]json.RawMessage) wire.RPCError {
 }
 func deny(id string, gen uint64) wire.ConsentGrantParams {
 	return wire.ConsentGrantParams{RequestID: id, ExpectStoreEpoch: "epoch-test", ExpectGeneration: gen, TextVersion: 2, Allow: []string{}, Deny: []string{testScope}}
+}
+
+func TestSubscribeReturnsUnchangedCurrentSnapshot(t *testing.T) {
+	c := startClient(t, Config{Backend: newMemoryBackend()})
+	c.initialize(t)
+	c.send(t, 2, "rows/subscribe", wire.Empty{})
+	first := c.response(t, 2)
+	c.send(t, 3, "rows/subscribe", wire.Empty{})
+	second := c.response(t, 3)
+	var snapshot wire.Envelope[wire.RowsSnapshot]
+	if err := json.Unmarshal(first["result"], &snapshot); err != nil || len(snapshot.Data.Projection.Rows) == 0 {
+		t.Fatalf("initial snapshot missing: %v", err)
+	}
+	if !bytes.Equal(first["result"], second["result"]) {
+		t.Fatalf("unchanged subscription did not return the current snapshot: %s", second["result"])
+	}
 }
 
 func TestHandshakeRowsGenerationAndEOF(t *testing.T) {
@@ -758,6 +776,20 @@ func TestResetEventsCapabilityControlsSnapshotsAndChanges(t *testing.T) {
 				t.Fatal("notification lost updated event")
 			}
 		})
+	}
+}
+
+func TestDiagnosticsReportTheLastErrorClass(t *testing.T) {
+	c := startClient(t, Config{Backend: newMemoryBackend(), LastErrorClass: func() string { return "pac-unsupported" }})
+	c.readMessages()
+	c.send(t, 1, "initialize", wire.InitializeParams{SessionID: "diag", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{"diagnostics"}})
+	if m := c.response(t, 1); m["error"] != nil {
+		t.Fatal(string(m["error"]))
+	}
+	c.send(t, 2, "diagnostics/get", wire.Empty{})
+	m := c.response(t, 2)
+	if !bytes.Contains(m["result"], []byte(`"lastErrorClass":"pac-unsupported"`)) {
+		t.Fatalf("diagnostics: %s", m["result"])
 	}
 }
 

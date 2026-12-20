@@ -3,12 +3,14 @@ package speed
 import (
 	"encoding/json"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Clearing a tool's local history (quota.EraseScope) removes everything the ledgers kept about
@@ -29,7 +31,11 @@ type Cleared struct {
 	// DBRows: consent tool id → the highest row of the tool's agent database at the clear
 	// ("cleared through row N"). One number per tool; never a path, a database hash or a row's id.
 	DBRows map[string]int64 `json:"dbRows,omitempty"`
+	// Newer: the file on disk is of a newer schema: it reads as no boundaries and is never written over.
+	Newer bool `json:"-"`
 }
+
+var errClearedNewer = errors.New("clear boundaries are of a newer schema; left as they are")
 
 // ClearedPath is the boundary file.
 func ClearedPath(cache string) string { return filepath.Join(cache, "observed", "cleared.json") }
@@ -42,7 +48,7 @@ func LoadCleared(cache string) Cleared {
 		idlework.Decode()
 	}
 	if err != nil || len(b) > 64<<10 || json.Unmarshal(b, &c) != nil || c.SchemaVersion != 1 {
-		return Cleared{SchemaVersion: 1}
+		return Cleared{SchemaVersion: 1, Newer: err == nil && c.SchemaVersion > 1}
 	}
 	return c
 }
@@ -56,6 +62,9 @@ func MarkCleared(cache, tool string, now time.Time) error {
 	// Rounded up: a request that finished in the second of the clear is cleared with it.
 	at := now.UTC().Truncate(time.Second).Add(time.Second)
 	c := LoadCleared(cache)
+	if c.Newer {
+		return errClearedNewer
+	}
 	if c.Tools == nil {
 		c.Tools = map[string]time.Time{}
 	}
@@ -69,15 +78,14 @@ func MarkCleared(cache, tool string, now time.Time) error {
 	return write(ClearedPath(cache), append(b, '\n'))
 }
 
-// clearedDBs: the agent database of each tool that keeps one, with its ledger source and the
+// clearedDBs: the agent database of each tool that keeps one, with the
 // query for its highest row.
 var clearedDBs = map[string]struct {
-	source string
-	path   func(home string) string
-	top    string
+	path func(home string) string
+	top  string
 }{
-	"zai":        {"zcode", ZCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM model_usage`},
-	"opencodego": {"opencode", OpenCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM session_message`},
+	"zai":        {ZCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM model_usage`},
+	"opencodego": {OpenCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM session_message`},
 }
 
 // MarkClearedDB records how far the tool's agent database went when its history was cleared: its
@@ -96,9 +104,12 @@ func MarkClearedDB(cache, home, tool string) error {
 		db.Close()
 	}
 	if p, ok := LoadPerf(cache); ok {
-		rows = max(rows, p.Stores[d.source+":"+fileKey(path)].RowID)
+		rows = max(rows, p.Stores[toolid.LedgerSource(tool)+":"+fileKey(path)].RowID)
 	}
 	c := LoadCleared(cache)
+	if c.Newer {
+		return errClearedNewer
+	}
 	if c.DBRows == nil {
 		c.DBRows = map[string]int64{}
 	}
@@ -119,8 +130,7 @@ func (c Cleared) dbRows(source string) int64 { return c.DBRows[sourceTool(source
 
 // sourceTool: the consent tool id of a ledger source (claude-code → claude, zcode → zai, …).
 func sourceTool(source string) string {
-	if scope := sourceScope(source); scope != "" {
-		tool, _, _ := strings.Cut(scope, ".")
+	if tool := toolid.LedgerTool(source); tool != "" {
 		return tool
 	}
 	return source

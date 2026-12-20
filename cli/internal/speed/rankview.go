@@ -3,6 +3,8 @@ package speed
 import (
 	"sort"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 // Usage rankings (owner decision D470): every session and every project ranked by one measure, total tokens
@@ -49,6 +51,14 @@ func (t *TokenSums) merge(o TokenSums) {
 	t.Complete = t.Complete && o.Complete
 }
 
+func (t *TokenSums) addResponse(b tokenacct.Buckets) {
+	t.Input = sat(t.Input, max(0, b.Input))
+	t.CacheRead = sat(t.CacheRead, max(0, b.CacheRead))
+	t.CacheWrite = sat(t.CacheWrite, max(0, b.CacheWrite))
+	t.Output = sat(t.Output, sat(max(0, b.Output), max(0, b.Reasoning)))
+	t.Total = sat(t.Total, b.Sum())
+}
+
 // Cost states: priced (every token has a price), partial (some do), unpriced (none; the cost is nil, never $0).
 const (
 	CostPriced   = "priced"
@@ -81,7 +91,11 @@ func (c *Cost) add(usd float64, tokens int64, priced bool) {
 	}
 }
 
+func (c Cost) PricedTokens() int64 { return c.pricedTokens }
+func (c Cost) Approximate() bool   { return c.approximate }
+
 func (c *Cost) merge(o Cost) {
+	c.approximate = c.approximate || o.approximate
 	c.pricedTokens, c.unpricedTokens = sat(c.pricedTokens, o.pricedTokens), sat(c.unpricedTokens, o.unpricedTokens)
 	if o.USD != nil {
 		v := *o.USD
@@ -143,17 +157,48 @@ type BackgroundReview struct {
 }
 
 // UsageWindow: the ranked sessions and projects of one window.
+type UsageBinding struct {
+	Source          string
+	SubscriptionRef string
+	Reason          BindingReason
+	Sessions        int
+	Tokens          TokenSums
+	Cost            Cost
+}
+
 type UsageWindow struct {
-	Total    TokenSums `json:"total"`
-	Cost     Cost      `json:"cost"`
-	Sessions int       `json:"sessions"`
-	Projects int       `json:"projects"`
-	// SessionRows and ProjectRows: at most RankCap rows each, by total tokens, largest first. Other: the rest.
-	SessionRows   []UsageRow       `json:"sessionRows"`
-	ProjectRows   []UsageRow       `json:"projectRows"`
-	OtherSessions UsageOther       `json:"otherSessions"`
-	OtherProjects UsageOther       `json:"otherProjects"`
-	Review        BackgroundReview `json:"review"`
+	Bindings []UsageBinding `json:"-"`
+	Total    TokenSums      `json:"total"`
+	Cost     Cost           `json:"cost"`
+	Sessions int            `json:"sessions"`
+	Projects int            `json:"projects"`
+	// SessionRows and ProjectRows: at most RankCap rows each, by total tokens, largest first.
+	// Running sessions have priority when selecting SessionRows. Other: the rest.
+	SessionRows   []UsageRow                              `json:"sessionRows"`
+	ProjectRows   []UsageRow                              `json:"projectRows"`
+	OtherSessions UsageOther                              `json:"otherSessions"`
+	OtherProjects UsageOther                              `json:"otherProjects"`
+	Review        BackgroundReview                        `json:"review"`
+	ProjectScopes []UsageProjectScope                     `json:"-"`
+	UnboundModels map[UsageModelKey]UsageModelObservation `json:"-"`
+}
+
+// UsageProjectScope contains a subscription's projects and model observations before the listing cap.
+type UsageProjectScope struct {
+	SubscriptionRef string
+	SessionCount    int
+	Projects        []UsageRow
+	Models          map[UsageModelKey]UsageModelObservation
+}
+
+type UsageModelKey struct{ Source, Model string }
+
+// UsageModelObservation summarizes an observed model for one tool in a subscription window.
+// Tokens counts only accounted tokens. A legacy output-only observation can have zero accounted tokens.
+type UsageModelObservation struct {
+	Tokens               int64
+	Effort, EffortStatus string
+	LastAt               time.Time
 }
 
 // UsageOther: the rows past the cap, summed.
@@ -213,6 +258,11 @@ func (v PerfView) Usage(p Pricer) UsageRankings { return v.UsageCapped(p, RankCa
 // UsageCapped is Usage listing at most limit rows per list (1..RankCap); the rest are summed into Other, so the
 // totals and shares stay exact whatever the limit (the producer lowers it to keep its response bounded).
 func (v PerfView) UsageCapped(p Pricer, limit int) UsageRankings {
+	return v.UsageCappedWithProjectScopes(p, limit, nil)
+}
+
+// UsageCappedWithProjectScopes also ranks projects for each admitted subscription, using the full session window.
+func (v PerfView) UsageCappedWithProjectScopes(p Pricer, limit int, admitted func(string) bool) UsageRankings {
 	limit = min(max(limit, 1), RankCap)
 	out := UsageRankings{Measure: "total-tokens"}
 	if !v.OK {
@@ -224,17 +274,36 @@ func (v PerfView) UsageCapped(p Pricer, limit int) UsageRankings {
 			running[s.Ref] = true
 		}
 	}
-	out.Today = v.usageWindow(windowFrom(v.Now, 1), p, running, limit)
-	out.Recent7d = v.usageWindow(windowFrom(v.Now, 7), p, running, limit)
-	out.Recent30d = v.usageWindow(windowFrom(v.Now, 30), p, running, limit)
+	out.Today = v.usageWindow(windowFrom(v.Now, 1), p, running, limit, admitted)
+	out.Recent7d = v.usageWindow(windowFrom(v.Now, 7), p, running, limit, admitted)
+	out.Recent30d = v.usageWindow(windowFrom(v.Now, 30), p, running, limit, admitted)
 	return out
 }
 
-func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, limit int) UsageWindow {
+func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, limit int, admitted func(string) bool) UsageWindow {
 	w := UsageWindow{SessionRows: []UsageRow{}, ProjectRows: []UsageRow{}}
 	w.Total.Complete = true
 	sessions := []UsageRow{}
+	models := map[string]map[UsageModelKey]UsageModelObservation{}
+	bindings := map[[3]string]int{}
+	sessionDays := map[bindingDayKey]PerfRow{}
+	sessionEndpoints := map[bindingDayKey]map[string]tokenacct.Buckets{}
+	type responseKey struct {
+		source, session string
+		epoch           GrantEpoch
+	}
+	retained := map[responseKey]time.Time{}
+	accounted := map[string]bool{}
+	for _, r := range v.Ledger.UsageRows {
+		accounted[r.Source] = true
+	}
+	through := day(v.Now)
 	for _, s := range v.Ledger.Sessions {
+		responseEnd := v.Now
+		if accounted[s.Source] && s.SubscriptionRef != "" {
+			responseEnd = s.attributedResponseEnd(v.Now)
+		}
+		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = responseEnd
 		projectRef, projectLabel, kind := s.Project()
 		row := UsageRow{Ref: s.Ref, Source: s.Source, Sources: []string{s.Source}, ProjectRef: refOrNil(projectRef), ProjectKind: kind,
 			SubscriptionRef: refOrNil(s.SubscriptionRef), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
@@ -242,8 +311,29 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		var c configSums
 		var last string
 		for _, d := range s.Days {
-			if d.Day < from || d.Day > day(v.Now) {
+			if d.Day < from || d.Day > through {
 				continue
+			}
+			key := bindingDayKey{source: s.Source, day: d.Day, model: d.Model, effortStatus: d.EffortStatus, effort: d.Effort, speed: d.Speed, epoch: bindingDayEpoch(s.GrantEpoch)}
+			sum := sessionDays[key]
+			var kinds TokenKinds
+			if d.Kinds != nil {
+				kinds = *d.Kinds
+			}
+			sum.TokenKinds.add(kinds, sum.ObservedRequests == 0)
+			sum.ObservedRequests += d.ObservedRequests
+			sum.ObservedOutputTokens = sat(sum.ObservedOutputTokens, d.ObservedOutputTokens)
+			sum.Slots = append(sum.Slots, d.Slots...)
+			sessionDays[key] = sum
+			for _, endpoint := range d.EndpointBuckets {
+				providers := sessionEndpoints[key]
+				if providers == nil {
+					providers = map[string]tokenacct.Buckets{}
+					sessionEndpoints[key] = providers
+				}
+				b := providers[endpoint.Provider]
+				b.Add(endpoint.Buckets)
+				providers[endpoint.Provider] = b
 			}
 			row.Tokens.addDay(d)
 			c.add(d)
@@ -251,12 +341,24 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 				last = d.Day
 			}
 		}
-		// b8-owner-7: a day recorded before token kinds has no total, yet its responses price the row. The tokens
-		// then come from those same responses, so tokens, cost and share agree.
-		if !row.Tokens.Complete {
-			if t, ok := v.responseTokens(s, from); ok {
-				row.Tokens = t
+		var responseTokens TokenSums
+		var hasResponses bool
+		if accounted[s.Source] || !row.Tokens.Complete {
+			responseTokens, hasResponses = v.responseTokens(s, from, responseEnd)
+		}
+		if admitted != nil {
+			ref := s.SubscriptionRef
+			if ref == "" {
+				w.UnboundModels = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source] && hasResponses, w.UnboundModels)
+			} else if admitted(ref) {
+				models[ref] = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source] && hasResponses, models[ref])
 			}
+		}
+		// Response-accounted sources use the same partition for ranked rows
+		// and bindings. A day total can overlap responses withheld by the
+		// cutoff, even when no response remains in the subscription.
+		if hasResponses {
+			row.Tokens = responseTokens
 		}
 		if row.Tokens.Output == 0 && row.Tokens.Total == 0 {
 			continue
@@ -274,10 +376,137 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		if s.SubscriptionRef != "" {
 			row.SubscriptionRefs = []string{s.SubscriptionRef}
 		}
-		row.Cost = v.sessionCost(s, from, p)
+		row.Cost = v.sessionCostThrough(s, from, responseEnd, p)
+		if admitted == nil || s.SubscriptionRef == "" || admitted(s.SubscriptionRef) {
+			key := [3]string{s.Source, s.SubscriptionRef, string(s.SessionBindingReason())}
+			i, ok := bindings[key]
+			if !ok {
+				i = len(w.Bindings)
+				bindings[key] = i
+				w.Bindings = append(w.Bindings, UsageBinding{Source: s.Source, SubscriptionRef: s.SubscriptionRef, Reason: s.SessionBindingReason(), Tokens: TokenSums{Complete: true}})
+			}
+			binding := &w.Bindings[i]
+			binding.Sessions++
+			binding.Tokens.merge(row.Tokens)
+			binding.Cost.merge(row.Cost)
+		}
 		sessions = append(sessions, row)
 	}
+	// Reconcile live rows at the same granularity as the ledger. A parser change
+	// can produce multiple rows for one configuration, so combine them first.
+	liveDays := map[bindingDayKey]int{}
+	remainder := make([]PerfRow, 0, len(v.Ledger.Rows))
+	for _, r := range v.Ledger.Rows {
+		if r.Day < from || r.Day > through || accounted[r.Source] {
+			continue
+		}
+		if r.Origin == OriginImport {
+			remainder = append(remainder, r)
+			continue
+		}
+		key := r.bindingDayKey()
+		if i, ok := liveDays[key]; ok {
+			sum := &remainder[i]
+			sum.TokenKinds.add(r.TokenKinds, false)
+			sum.ObservedRequests += r.ObservedRequests
+			sum.ObservedOutputTokens = sat(sum.ObservedOutputTokens, r.ObservedOutputTokens)
+			if len(r.Slots) != 0 {
+				sum.Slots = append(append([]CostSlot(nil), sum.Slots...), r.Slots...)
+			}
+			continue
+		}
+		liveDays[key] = len(remainder)
+		remainder = append(remainder, r)
+	}
+	// A recorded aggregate without remaining session evidence stays unbound.
+	for _, r := range remainder {
+		var observed PerfRow
+		var endpoints map[string]tokenacct.Buckets
+		if r.Origin != OriginImport {
+			observed = sessionDays[r.bindingDayKey()]
+			endpoints = sessionEndpoints[r.bindingDayKey()]
+		}
+		if observed.ObservedRequests > 0 {
+			if r.ObservedRequests <= observed.ObservedRequests {
+				continue
+			}
+			r.ObservedRequests -= observed.ObservedRequests
+			r.ObservedOutputTokens = max(0, r.ObservedOutputTokens-observed.ObservedOutputTokens)
+			r.TokenKinds = bindingDayRemainingKinds(r.TokenKinds, observed.TokenKinds)
+		}
+		key := [3]string{r.Source, "", string(ImportedWithoutSession)}
+		i, ok := bindings[key]
+		if !ok {
+			i = len(w.Bindings)
+			bindings[key] = i
+			w.Bindings = append(w.Bindings, UsageBinding{Source: r.Source, Reason: ImportedWithoutSession, Tokens: TokenSums{Complete: true}})
+		}
+		d := SessionDay{Day: r.Day, Model: r.Model, Kinds: &r.TokenKinds, ObservedRequests: r.ObservedRequests, ObservedOutputTokens: r.ObservedOutputTokens}
+		w.Bindings[i].Tokens.addDay(d)
+		if p != nil {
+			w.Bindings[i].Cost.merge(bindingRemainderCost(p, r, observed, endpoints))
+		}
+		if admitted != nil {
+			tokens, _ := d.CompleteTotal()
+			at, _ := time.ParseInLocation(time.DateOnly, r.Day, time.Local)
+			w.addUnboundModel(r.Source, r.Model, at, tokens)
+		}
+	}
+	// The response ledger is authoritative for sources with accounting rows, even
+	// before a turn has completed or after its session record has been pruned.
+	ordinary := map[string]UsageBinding{}
+	for session, responses := range v.Ledger.UsageSessions {
+		for _, r := range responses {
+			date := day(r.At)
+			end, hasSession := retained[responseKey{r.Source, session, bindingDayEpoch(r.GrantEpoch)}]
+			if !accounted[r.Source] || date < from || date > through || r.At.After(v.Now) ||
+				(hasSession && !r.At.After(end)) || reviewResponse(r, hasSession) {
+				continue
+			}
+			b := ordinary[r.Source]
+			b.Source, b.Tokens.Complete = r.Source, true
+			b.Tokens.addResponse(r.Buckets)
+			var usd float64
+			var priced bool
+			if p != nil {
+				usd, priced = requestAt(p, r.Source, r.Model, r.Tier, r.At, r.Buckets)
+			}
+			b.Cost.add(usd, r.Buckets.Sum(), priced)
+			ordinary[r.Source] = b
+			if admitted != nil {
+				w.addUnboundModel(r.Source, r.Model, r.At, r.Buckets.Sum())
+			}
+		}
+	}
+	for _, b := range ordinary {
+		w.Total.merge(b.Tokens)
+		w.Cost.merge(b.Cost)
+	}
 	w.Review = v.reviewRuns(from, p)
+	if w.Review.Tokens.Total > 0 {
+		// Background reviews contribute usage without an attributable session.
+		b := ordinary["codex"]
+		b.Source, b.Tokens.Complete = "codex", true
+		b.Tokens.merge(w.Review.Tokens)
+		b.Cost.merge(w.Review.Cost)
+		ordinary["codex"] = b
+	}
+	for _, b := range ordinary {
+		w.Bindings = append(w.Bindings, b)
+	}
+	for i := range w.Bindings {
+		w.Bindings[i].Cost.settle()
+	}
+	sort.Slice(w.Bindings, func(i, j int) bool {
+		a, b := w.Bindings[i], w.Bindings[j]
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		if a.SubscriptionRef != b.SubscriptionRef {
+			return a.SubscriptionRef < b.SubscriptionRef
+		}
+		return a.Reason < b.Reason
+	})
 	for i := range sessions {
 		w.Total.merge(sessions[i].Tokens)
 		w.Cost.merge(sessions[i].Cost)
@@ -300,10 +529,180 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		sessions[i].Cost.settle()
 	}
 	w.Projects, w.ProjectRows = projectRows(sessions, share)
-	sortRows(sessions)
-	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit)
-	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit)
+	if admitted != nil {
+		w.ProjectScopes = projectScopes(sessions, share, admitted, models)
+	}
+	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit, true)
+	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit, false)
 	return w
+}
+
+func (w *UsageWindow) addUnboundModel(source, model string, at time.Time, tokens int64) {
+	if unnamedModel(model) || model == "codex-auto-review" {
+		return
+	}
+	if w.UnboundModels == nil {
+		w.UnboundModels = map[UsageModelKey]UsageModelObservation{}
+	}
+	key := UsageModelKey{Source: source, Model: model}
+	observation := w.UnboundModels[key]
+	observation.Tokens = sat(observation.Tokens, tokens)
+	if at.After(observation.LastAt) {
+		observation.LastAt = at
+		observation.EffortStatus = "unreported"
+		observation.Effort = ""
+	}
+	w.UnboundModels[key] = observation
+}
+
+type bindingDayKey struct {
+	source, day, model, effortStatus, effort, speed string
+	epoch                                           GrantEpoch
+}
+
+func (r PerfRow) bindingDayKey() bindingDayKey {
+	return bindingDayKey{source: r.Source, day: r.Day, model: r.Model, effortStatus: r.EffortStatus, effort: r.Effort, speed: r.Speed, epoch: bindingDayEpoch(r.GrantEpoch)}
+}
+
+func bindingDayEpoch(epoch *GrantEpoch) GrantEpoch {
+	if epoch == nil {
+		return GrantEpoch{}
+	}
+	return *epoch
+}
+
+func bindingDayRemainingKinds(all, observed TokenKinds) TokenKinds {
+	remaining := func(total, known *int64) *int64 {
+		if known == nil {
+			return nil
+		}
+		subKind(&total, known)
+		return total
+	}
+	return TokenKinds{
+		TotalTokens:      remaining(all.TotalTokens, observed.TotalTokens),
+		ReasoningTokens:  remaining(all.ReasoningTokens, observed.ReasoningTokens),
+		InputTokens:      remaining(all.InputTokens, observed.InputTokens),
+		CacheReadTokens:  remaining(all.CacheReadTokens, observed.CacheReadTokens),
+		CacheWriteTokens: remaining(all.CacheWriteTokens, observed.CacheWriteTokens),
+	}
+}
+
+// observeScopeModels uses the configurations that account for a session's usage. The representative
+// session model and its top-three configuration list are for display and cannot attribute the thread total.
+func (v PerfView) observeScopeModels(s PerfSession, from, through string, responseEnd time.Time, accounted bool, models map[UsageModelKey]UsageModelObservation) map[UsageModelKey]UsageModelObservation {
+	type dayKey struct{ date, model string }
+	type modelDay struct {
+		tokens, responseTokens, output int64
+		effort, effortStatus           string
+		incomplete                     bool
+		lastResponse                   time.Time
+	}
+	days := map[dayKey]modelDay{}
+	hasIncomplete := false
+	for _, d := range s.Days {
+		if d.Day < from || d.Day > through || unnamedModel(d.Model) || d.Model == "codex-auto-review" {
+			continue
+		}
+		total, complete := d.CompleteTotal()
+		if total == 0 && d.ObservedOutputTokens <= 0 && d.ObservedRequests <= 0 {
+			continue
+		}
+		key := dayKey{d.Day, d.Model}
+		entry, exists := days[key]
+		entry.tokens = sat(entry.tokens, total)
+		entry.incomplete = entry.incomplete || !complete
+		hasIncomplete = hasIncomplete || !complete
+		// Day rollups have no individual timestamps. Take the leading observed configuration
+		// for the model on that day, with reported effort winning an output tie.
+		if !exists || d.ObservedOutputTokens > entry.output ||
+			(d.ObservedOutputTokens == entry.output && d.EffortStatus == "reported" && entry.effortStatus != "reported") {
+			entry.output, entry.effort, entry.effortStatus = d.ObservedOutputTokens, d.Effort, d.EffortStatus
+		}
+		days[key] = entry
+	}
+	if accounted || hasIncomplete {
+		for _, r := range v.Ledger.UsageSessions[s.Key] {
+			key := dayKey{day(r.At), r.Model}
+			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) ||
+				r.At.After(responseEnd) || key.date < from || key.date > through || unnamedModel(r.Model) || reviewResponse(r, true) {
+				continue
+			}
+			entry, ok := days[key]
+			if !accounted && (!ok || !entry.incomplete) {
+				continue
+			}
+			if !ok {
+				entry.effortStatus = "unreported"
+			}
+			entry.responseTokens = sat(entry.responseTokens, max(0, r.Buckets.Sum()))
+			if r.At.After(entry.lastResponse) {
+				entry.lastResponse = r.At
+			}
+			days[key] = entry
+		}
+	}
+	for key, d := range days {
+		if accounted && d.lastResponse.IsZero() {
+			continue
+		}
+		at, err := time.ParseInLocation(time.DateOnly, key.date, time.Local)
+		if err != nil {
+			continue
+		}
+		if day(s.LastAt) == key.date && s.LastAt.After(at) && !s.LastAt.After(v.Now) {
+			at = s.LastAt
+		}
+		if d.lastResponse.After(at) {
+			at = d.lastResponse
+		}
+		if models == nil {
+			models = map[UsageModelKey]UsageModelObservation{}
+		}
+		id := UsageModelKey{Source: s.Source, Model: key.model}
+		entry := models[id]
+		// Same-day response totals can recover old observations. The two sources can cover
+		// the same requests, so take their largest accounted subtotal instead of adding both.
+		tokens := max(d.tokens, d.responseTokens)
+		if accounted {
+			tokens = d.responseTokens
+		}
+		entry.Tokens = sat(entry.Tokens, tokens)
+		if at.After(entry.LastAt) || (at.Equal(entry.LastAt) && d.effortStatus == "reported" &&
+			(entry.EffortStatus != "reported" || d.effort < entry.Effort)) {
+			entry.LastAt, entry.Effort, entry.EffortStatus = at, d.effort, d.effortStatus
+		}
+		models[id] = entry
+	}
+	return models
+}
+
+func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func(string) bool, models map[string]map[UsageModelKey]UsageModelObservation) []UsageProjectScope {
+	bySubscription := map[string][]UsageRow{}
+	for _, session := range sessions {
+		if session.Tokens.Total > 0 && session.SubscriptionRef != nil && admitted(*session.SubscriptionRef) {
+			ref := *session.SubscriptionRef
+			bySubscription[ref] = append(bySubscription[ref], session)
+		}
+	}
+	for ref, observed := range models {
+		if len(observed) > 0 && bySubscription[ref] == nil {
+			bySubscription[ref] = nil
+		}
+	}
+	refs := make([]string, 0, len(bySubscription))
+	for ref := range bySubscription {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	scopes := make([]UsageProjectScope, 0, len(refs))
+	for _, ref := range refs {
+		members := bySubscription[ref]
+		_, projects := projectRows(members, share)
+		sortRows(projects)
+		scopes = append(scopes, UsageProjectScope{SubscriptionRef: ref, SessionCount: len(members), Projects: projects, Models: models[ref]})
+	}
+	return scopes
 }
 
 func allComplete(rows []UsageRow) bool {
@@ -372,12 +771,16 @@ func sortRows(rows []UsageRow) {
 	})
 }
 
-func capRows(rows []UsageRow, share func(int64) float64, limit int) ([]UsageRow, UsageOther) {
+func capRows(rows []UsageRow, share func(int64) float64, limit int, preferRunning bool) ([]UsageRow, UsageOther) {
 	sortRows(rows)
 	o := UsageOther{}
 	o.Tokens.Complete = true
 	if len(rows) <= limit {
 		return rows, o
+	}
+	if preferRunning {
+		// Reserve slots for running sessions, keeping token rank within each group.
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Running && !rows[j].Running })
 	}
 	for _, r := range rows[limit:] {
 		o.Count++
@@ -386,6 +789,9 @@ func capRows(rows []UsageRow, share func(int64) float64, limit int) ([]UsageRow,
 	}
 	o.Share = share(o.Tokens.Total)
 	o.Cost.settle()
+	if preferRunning {
+		sortRows(rows[:limit])
+	}
 	return rows[:limit], o
 }
 
@@ -464,26 +870,29 @@ func projectRows(sessions []UsageRow, share func(int64) float64) (int, []UsageRo
 
 // sessionCost prices a session's window. Responses its log recorded (Codex, Claude Code) are priced one by one,
 // each as the Pricer prices a single request; a session without them is priced by its days' totals.
-// responseTokens sums the window's recorded responses of a session, the ones sessionCost prices. ok is false when
-// the session has none in the window.
-func (v PerfView) responseTokens(s PerfSession, from string) (TokenSums, bool) {
+// responseTokens sums the responses covered by the cutoff. Its bool reports
+// whether the session has accounting evidence anywhere in the window.
+func (v PerfView) responseTokens(s PerfSession, from string, end time.Time) (TokenSums, bool) {
 	t := TokenSums{Complete: true}
 	found := false
 	for _, r := range v.Ledger.UsageSessions[s.Key] {
 		d := day(r.At)
-		if d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
+		if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
 			continue
 		}
 		found = true
-		b := r.Buckets
-		t.Input, t.CacheRead, t.CacheWrite = sat(t.Input, max(0, b.Input)), sat(t.CacheRead, max(0, b.CacheRead)), sat(t.CacheWrite, max(0, b.CacheWrite))
-		t.Output = sat(t.Output, sat(max(0, b.Output), max(0, b.Reasoning)))
-		t.Total = sat(t.Total, b.Sum())
+		if !r.At.After(end) {
+			t.addResponse(r.Buckets)
+		}
 	}
 	return t, found
 }
 
 func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
+	return v.sessionCostThrough(s, from, v.Now, p)
+}
+
+func (v PerfView) sessionCostThrough(s PerfSession, from string, end time.Time, p Pricer) Cost {
 	var c Cost
 	if p == nil {
 		c.settle()
@@ -492,14 +901,14 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 	if rs := v.Ledger.UsageSessions[s.Key]; len(rs) > 0 {
 		for _, r := range rs {
 			d := day(r.At)
-			if d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
+			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(end) || reviewResponse(r, true) {
 				continue
 			}
 			model := r.Model
 			if r.Source == "codex" && unnamedModel(model) {
 				model = FallbackModel(d) // the dated approximation the row's model shows (modelApprox)
 			}
-			usd, ok := p.Request(r.Source, model, r.Tier, r.Buckets)
+			usd, ok := requestAt(p, r.Source, model, r.Tier, r.At, r.Buckets)
 			c.add(usd, r.Buckets.Sum(), ok)
 		}
 		c.settle()
@@ -509,20 +918,74 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 		if d.Day < from || d.Day > day(v.Now) || d.Model == "" {
 			continue
 		}
-		row := PerfRow{ObservedOutputTokens: d.ObservedOutputTokens}
+		row := PerfRow{Day: d.Day, Source: s.Source, Model: d.Model, EffortStatus: d.EffortStatus, Effort: d.Effort,
+			Speed: d.Speed, GrantEpoch: s.GrantEpoch, ObservedRequests: d.ObservedRequests, ObservedOutputTokens: d.ObservedOutputTokens}
 		if d.Kinds != nil {
 			row.TokenKinds = *d.Kinds
 		}
 		b, known := rowBuckets(&row)
-		if !known {
-			c.add(0, max(b.Sum(), d.ObservedOutputTokens), false)
-			continue
+		// The day's recorded total, as the day rows' cost reads it: tokens beyond the classified
+		// buckets have no price (b15-audit1212-f03).
+		reported := row.TotalTokens
+		if timed, ok := p.(TimedPricer); ok && timed.TimeSensitive(s.Source, d.Model) {
+			slots := d.Slots
+			if len(slots) == 0 && known {
+				slots = v.exactLegacySessionSlots(row, b)
+			}
+			sum := slotsSum(slots)
+			if _, covers := without(b, sum); !known || covers {
+				for _, slot := range slots {
+					part := slot.buckets()
+					usd, priced, approx := priceCostSlot(p, s.Source, d.Model, slot.Provider, slotTime(slot), part)
+					c.add(usd, part.Sum(), priced)
+					c.approximate = c.approximate || approx
+				}
+				b, _, reported = leaveSlots(b, known, reported, sum)
+			}
+			known = false
 		}
-		usd, ok, _ := p.Aggregate(s.Source, d.Model, b)
-		c.add(usd, b.Sum(), ok)
+		if regional, ok := p.(ProviderPricer); ok && s.Source == "zcode" && len(d.EndpointBuckets) > 0 {
+			var accounted tokenacct.Buckets
+			for _, bucket := range d.EndpointBuckets {
+				usd, ok, approximate := regional.AggregateForProvider(s.Source, d.Model, bucket.Provider, bucket.Buckets)
+				c.approximate = c.approximate || approximate
+				c.add(usd, bucket.Sum(), ok)
+				accounted.Add(bucket.Buckets)
+			}
+			b, known, reported = leaveSlots(b, known, row.TotalTokens, accounted)
+		}
+		if known {
+			usd, ok, approximate := p.Aggregate(s.Source, d.Model, b)
+			c.approximate = c.approximate || approximate
+			c.add(usd, b.Sum(), ok)
+		} else {
+			c.add(0, b.Sum(), false)
+		}
+		if reported != nil {
+			c.add(0, max(*reported-b.Sum(), 0), false)
+		}
 	}
 	c.settle()
 	return c
+}
+
+// Older session days can reuse source slots only when the source's entire
+// matching configuration is accounted for by this session.
+func (v PerfView) exactLegacySessionSlots(session PerfRow, tokens tokenacct.Buckets) []CostSlot {
+	var slots []CostSlot
+	found := false
+	for i := range v.Ledger.Rows {
+		row := &v.Ledger.Rows[i]
+		if row.Origin == OriginImport || row.bindingDayKey() != session.bindingDayKey() {
+			continue
+		}
+		b, known := rowBuckets(row)
+		if found || row.ObservedRequests != session.ObservedRequests || !known || b != tokens {
+			return nil
+		}
+		slots, found = row.Slots, true
+	}
+	return slots
 }
 
 // reviewRuns folds the window's Codex background review responses into one row, priced as the dated fallback.

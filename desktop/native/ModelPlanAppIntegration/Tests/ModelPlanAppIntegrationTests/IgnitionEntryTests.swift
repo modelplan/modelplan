@@ -17,6 +17,8 @@ import ModelPlanSettings
     func hide() { showing = false }
     var isShowing: Bool { showing }
     var isDetached: Bool { detached }
+    var isInFront: Bool { !behindOtherWindows }
+    var isVisibleToUser: Bool { showing }
     func requestClose() { closes += 1; showing = false; onShowingChanged?() }
     /// The page's own close (the title strip's close key, an outside click).
     func closeFromPage() { showing = false; onShowingChanged?() }
@@ -74,6 +76,49 @@ import ModelPlanSettings
         XCTAssertEqual(console.opens.count, 1)
     }
 
+    func testAttachedIgnitionRaisesCockpitBehindAnotherApp() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        // The production host uses the TE top key. Exercise the legacy button with the app's wired ignition action.
+        let dock = StaticDockPreviewHost(currentDate: app.composition.currentDate, createsNativePanels: false,
+                                         nativeEnvironment: normalEntryTestEnvironment)
+        defer { dock.close() }
+        dock.pressIgnition = try XCTUnwrap(app.composition.dock.pressIgnition)
+        dock.setPresentationAllowed(true)
+        let ignition = NSSelectorFromString("ignitionPressed")
+        XCTAssertTrue(NSApp.sendAction(ignition, to: dock, from: nil))
+        let console = try XCTUnwrap(console)
+        console.behindOtherWindows = true
+
+        XCTAssertTrue(NSApp.sendAction(ignition, to: dock, from: nil))
+
+        XCTAssertEqual(console.opens, [true, true])
+        XCTAssertEqual(console.closes, 0)
+        XCTAssertTrue(console.isShowing && console.isInFront)
+    }
+
+    func testTEWidgetEntriesRaiseVisibleCockpitBehindAnotherAppAndSelectScope() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        app.showConsole()
+        let console = try XCTUnwrap(console)
+        var selected: [TEDeckScope] = []
+        app.selectTEDeckScope = { selected.append($0) }
+
+        let point = CGPoint(x: 100, y: 100)
+        for subscription in ["codex#1", nil] as [String?] {
+            console.behindOtherWindows = true
+            XCTAssertTrue(console.isVisibleToUser)
+            XCTAssertTrue(app.teWidgetEntry(subscriptionID: subscription, at: point))
+            XCTAssertTrue(console.isInFront)
+        }
+
+        XCTAssertEqual(console.opens.count, 3, "each widget click brings the existing cockpit forward")
+        XCTAssertEqual(selected, [.subscription("codex#1"), .all])
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: point))
+        XCTAssertEqual(console.opens.count, 3, "the key cockpit can select without reopening")
+    }
+
     /// Closed by its own title-strip close key, the cockpit opens again on the next press.
     func testTitleStripCloseThenIgnitionOpens() async throws {
         _ = NSApplication.shared
@@ -112,6 +157,22 @@ import ModelPlanSettings
         XCTAssertTrue(console.isShowing)
     }
 
+    /// b9-owner-81: the menu bar icon on a detached cockpit that is open but covered brings it to the front (like the
+    /// red ignition) instead of closing it; one already in front still toggles closed (G3-40).
+    func testStatusIconBringsCoveredDetachedCockpitToFront() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        pressIgnition(app)
+        let console = try XCTUnwrap(console)
+        console.detached = true; console.behindOtherWindows = true
+        app.toggleConsole()
+        XCTAssertEqual(console.closes, 0, "a covered detached cockpit is not closed by the icon")
+        XCTAssertFalse(console.behindOtherWindows, "it is brought to the front")
+        XCTAssertTrue(console.isShowing)
+        app.toggleConsole()
+        XCTAssertEqual(console.closes, 1, "in front: the icon toggles it closed")
+    }
+
     /// Detached and closed from its title strip: the next press opens it again (at its last position: the shell
     /// session keeps the detached place, see `CockpitIgnitionVisibilityTests`).
     func testClosedDetachedOpensOnPress() async throws {
@@ -127,7 +188,7 @@ import ModelPlanSettings
     }
 
     /// Two displays: the open carries the point the ignition was pressed at, for a detached open's display; an
-    /// attached cockpit ignores it and opens under the status item (G3-128; placement: `CockpitScreenSelectionTests`).
+    /// attached cockpit opens on that display too (D627; placement: `CockpitScreenSelectionTests`, `StatusItemLaunchTests`).
     func testThePressPointGoesWithTheOpen() async throws {
         _ = NSApplication.shared
         let app = try await makeApp()

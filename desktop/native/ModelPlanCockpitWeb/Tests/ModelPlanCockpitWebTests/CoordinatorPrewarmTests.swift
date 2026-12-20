@@ -65,6 +65,7 @@ private actor CountingClient: EngineClient {
   private(set) var displays = 0, displayedWhileHidden = 0
   private var visible = false
   private(set) var displayedNames: [String] = []
+  private var tracedDisplay: (raw: String, trace: DeliveryTrace.DisplayReceipt)?
   private var sequence = 0
   init(_ context: CockpitEngineContext, reportsRenders: Bool = false) {
     state = CockpitBridgeState(context: context); reportsDataRendered = reportsRenders
@@ -102,6 +103,25 @@ private actor CountingClient: EngineClient {
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
     guard ticket == queryTicket else { return }
     if !visible { displayedWhileHidden += 1 } else { displays += 1; displayedNames.append(data.projection.rows.first?.name.en ?? "") }
+  }
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
+    display(data, ticket: ticket)
+    guard let trace, let raw = try? state.display(data, ticket: ticket) else { return }
+    tracedDisplay = (raw, trace)
+    trace.installed()
+  }
+  func acknowledgeTracedDisplay() throws {
+    let display = try XCTUnwrap(tracedDisplay)
+    tracedDisplay = nil
+    var receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(display.raw.utf8)) as? [String: Any])
+    receipt.removeValue(forKey: "data")
+    receipt["type"] = "rendered"
+    sequence += 1
+    receipt["sequence"] = String(sequence)
+    let raw = String(decoding: try JSONSerialization.data(withJSONObject: receipt), as: UTF8.self)
+    guard case .rendered = try state.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
+    else { return XCTFail("expected the verified WebKit receipt") }
+    display.trace.rendered()
   }
   func clearPrivateViews(adopting: CockpitEngineContext?) async {
     let raw = try! state.clear(adopting: adopting)
@@ -207,6 +227,43 @@ final class CoordinatorPrewarmTests: XCTestCase {
     pages[0].onRenderVerified?()
     XCTAssertEqual(verified, 1, "A page that is no longer presented reports nothing")
     await coordinator.shutdown(); await client.complete()
+  }
+  @MainActor func testDeliveryTraceCorrelatesRowsAndRenderedReceipt() async throws {
+    var events: [DeliveryTraceEvent] = []
+    let trace = DeliveryTrace(log: nil, sink: { events.append($0) })
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    coordinator.deliveryTrace = trace
+    let client = CountingClient()
+    coordinator.bind(client: client)
+    let context = delivery()
+    let cockpitReply = try reply(context)
+    guard case .response(_, .cockpit(let reading)) = cockpitReply else { return XCTFail("expected cockpit fixture") }
+    func rows(_ sequence: UInt64) throws -> EngineClientEvent {
+      let data = try WireRowsSnapshot(sequence: sequence, projection: reading.envelope.data.projection)
+      let envelope = try WireEnvelope(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+        consentGeneration: context.floor.generation, data: data)
+      return .rowsChanged(.init(envelope: envelope, delivery: context), invalidRowCount: 0)
+    }
+    trace.intent(.running)
+    trace.observe(.connection(.ready(context)))
+    trace.observe(try rows(17))
+    await coordinator.consume(.context(context))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last)
+    await settle { await client.requests >= 1 }
+    // Rows admitted while the query is outstanding must not retag the display.
+    trace.observe(try rows(18))
+    await coordinator.consume(cockpitReply)
+    XCTAssertFalse(events.contains { $0.stage == .pageRendered })
+    try page.acknowledgeTracedDisplay()
+    await client.complete(); await coordinator.shutdown()
+
+    let stages = events.filter { [.queryStarted, .queryAccepted, .projectionInstalled, .pageRendered].contains($0.stage) }
+    XCTAssertEqual(stages.map(\.stage), [.queryStarted, .queryAccepted, .projectionInstalled, .pageRendered])
+    XCTAssertEqual(stages.map(\.rowsSequence), [17, 17, 17, 17])
+    XCTAssertTrue(stages.allSatisfy { $0.sessionOrdinal == 1 && $0.intentRevision == 1 && $0.deliveryRevision == context.revision && $0.surface == .deck })
+    XCTAssertEqual(events.map(\.elapsedMilliseconds), events.map(\.elapsedMilliseconds).sorted())
   }
   private func delivery(generation: UInt64 = 3) -> EngineDeliveryContext {
     EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
@@ -387,6 +444,108 @@ final class CoordinatorPrewarmTests: XCTestCase {
     XCTAssertEqual(shown.displays, 0, "nor accepted late")
     await coordinator.consume(try reply(second))
     XCTAssertEqual(shown.displays, 1)
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  /// b15: the engine crashed while the cockpit was shown. The old session's data is cleared and never comes back, and the
+  /// cleared page says the engine is busy (not blank and silent) until the replacement session's first reply; past the
+  /// crash limit the console is told, so its slow notice can say the engine keeps trying.
+  @MainActor func testB15EngineCrashKeepsTheShownPageBusyUntilTheNewSessionAnswers() async throws {
+    var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.onUnavailable = { unavailable.append($0) }
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last)
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(first, name: "old"))
+    XCTAssertEqual(page.displayedNames, ["old"])
+    XCTAssertEqual(page.busy, [])
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .connectionLost, previous: first, nextFloor: nil)))
+    XCTAssertTrue(coordinator.engineRestarting)
+    XCTAssertEqual(page.busy, [true], "the cleared page says the engine is busy instead of staying blank")
+    await coordinator.consume(.connection(.restarting(attempt: 1, delay: .seconds(1))))
+    XCTAssertEqual(unavailable, [], "a restart in progress is not announced")
+    await coordinator.consume(.connection(.stopped(.crashLimit)))
+    XCTAssertEqual(unavailable, [.engineStopped], "past the crash limit the console is told")
+    XCTAssertTrue(CockpitUnavailableReason.engineStopped.path == "engine.stopped")
+    await coordinator.consume(try reply(first, name: "old"))
+    XCTAssertEqual(page.displayedNames, ["old"], "a late reply of the dead session is never drawn again")
+    let second = delivery(generation: 4)
+    await coordinator.consume(.context(second))
+    XCTAssertEqual(page.busy, [true], "still busy while the new session has not answered")
+    await settle { await client.requests >= 2 }
+    await coordinator.consume(try reply(second, name: "new"))
+    XCTAssertEqual(page.displayedNames, ["old", "new"])
+    XCTAssertEqual(page.busy, [true, false], "the new session's first reply ends the busy state")
+    XCTAssertFalse(coordinator.engineRestarting)
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  /// macrevb-1785-2: the production restart sequence. The replacement child handshakes with the same consent floor; its
+  /// launch closed the delivery gate, so initialize adoption emits a generationAdvanced clear with no previous session.
+  /// That clear must not end the waiting state: busy holds through it, the replacement context and a rejected reply of
+  /// the dead session, and ends only with the first accepted reply of the new session.
+  @MainActor func testB15ASameFloorReplacementHandshakeKeepsBusyUntilAnAcceptedReply() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last)
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(first, name: "old"))
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .connectionLost, previous: first, nextFloor: nil)))
+    await coordinator.consume(.connection(.restarting(attempt: 1, delay: .seconds(1))))
+    // The replacement's initialize: same floor, gate closed, so a generationAdvanced clear without a previous session.
+    await coordinator.consume(.clearPrivateViews(.init(revision: 4, reason: .generationAdvanced, previous: nil, nextFloor: first.floor)))
+    XCTAssertTrue(coordinator.engineRestarting, "the replacement's first floor does not end the restart")
+    XCTAssertEqual(page.busy, [true])
+    let second = delivery() // same floor, new session
+    XCTAssertEqual(second.floor, first.floor)
+    await coordinator.consume(.connection(.ready(second)))
+    XCTAssertEqual(page.busy, [true], "the replacement context alone does not end it")
+    await coordinator.consume(try reply(first, name: "old"))
+    XCTAssertEqual(page.busy, [true], "a rejected reply of the dead session does not end it")
+    XCTAssertEqual(page.displayedNames, ["old"])
+    XCTAssertTrue(coordinator.engineRestarting)
+    await coordinator.consume(try reply(second, name: "new"))
+    XCTAssertEqual(page.busy, [true, false], "only the accepted reply of the new session ends it")
+    XCTAssertEqual(page.displayedNames, ["old", "new"])
+    XCTAssertFalse(coordinator.engineRestarting)
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  /// b15: a page built while the engine is still restarting (a WebContent rebuild, a reopen) starts busy; a clear for a
+  /// consent or store change, or a requested stop, is not an engine restart and announces nothing.
+  @MainActor func testB15APageBuiltDuringAnEngineRestartStartsBusy() async throws {
+    var pages: [WarmProbe] = [], unavailable: [CockpitUnavailableReason] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.onUnavailable = { unavailable.append($0) }
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    coordinator.open()
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .protocolFault, previous: first, nextFloor: nil)))
+    pages[0].discard() // the page's WebContent died too; the console rebuilds it
+    let second = delivery(generation: 4)
+    await coordinator.consume(.context(second))
+    coordinator.open()
+    XCTAssertEqual(pages.count, 2)
+    XCTAssertEqual(pages[1].busy, [true], "the rebuilt page starts busy while the new session has not answered")
+    await settle { await client.requests >= 1 }
+    await coordinator.consume(try reply(second))
+    XCTAssertEqual(pages[1].busy, [true, false])
+    await coordinator.consume(.clearPrivateViews(.init(revision: 5, reason: .generationAdvanced, previous: second, nextFloor: nil)))
+    XCTAssertFalse(coordinator.engineRestarting, "a consent change is not an engine restart")
+    XCTAssertEqual(pages[1].busy, [true, false])
+    await coordinator.consume(.connection(.stopped(.requested)))
+    XCTAssertEqual(unavailable, [], "a requested stop is not a failure")
     await coordinator.shutdown(); await client.complete()
   }
 

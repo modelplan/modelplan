@@ -153,10 +153,11 @@ import ModelPlanWire
 
     // MARK: copy
 
-    func testHistoryImportLinesSayOnlyTheFolderNameIsKept() {
-        // HIST-IMP-10 is back in v1 (owner 11-20, D168/D362): the folder name only, per day, on this Mac.
-        XCTAssertTrue(FirstRunCopy.smallPrint.english.contains("folder name, kept per day on this Mac"))
-        XCTAssertTrue(FirstRunCopy.smallPrint.chinese.contains("文件夹名称，按天保存在本机"))
+    func testHistoryImportLineDoesNotPromiseProjectFolderNames() {
+        // Older engines supply no first-run import disclosure.
+        XCTAssertFalse(FirstRunCopy.smallPrint.english.contains("project folder"))
+        XCTAssertFalse(FirstRunCopy.smallPrint.chinese.contains("项目文件夹"))
+        XCTAssertFalse(FirstRunCopy.smallPrint.english.contains("import"))
         XCTAssertTrue(HistoryImportText.subtitle.english.contains("(never the full path)"))
         XCTAssertTrue(HistoryImportText.subtitle.chinese.contains("不含完整路径"))
     }

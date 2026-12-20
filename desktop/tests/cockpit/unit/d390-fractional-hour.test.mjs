@@ -6,12 +6,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {heatCells} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 globalThis.document??={documentElement:{}};
 // The compiled adapter imports the study's i18n by a relative path that tsc does not emit.
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
 linkCompiledStudy();
-const {historyView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+const {historyView}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 
 const ref='0123456789abcdef',now=new Date(2026,3,6,23,30).getTime();
 const sums={inputTokens:null,outputTokens:1,cacheReadTokens:null,cacheWriteTokens:null,cacheHitRatio:null,generationTps:null,observedRequests:1,eligibleRequests:1};

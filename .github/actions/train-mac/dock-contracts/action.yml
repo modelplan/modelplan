@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Workload from .github/workflows/dock-host-port.yml (contracts).
+name: dock-contracts
+description: Run the dock-contracts check on the main train hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - name: Host port lifecycle, identity and factory regressions (no GUI)
+      shell: bash
+      run: |
+        set -o pipefail
+        swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/dock-host-port --filter '(DockInteractionHostPortTests|ProductionDockFactoryTests)' --jobs 2 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" dock-contracts

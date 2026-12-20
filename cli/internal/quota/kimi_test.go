@@ -142,6 +142,25 @@ func TestKimiOptInRegionsCacheAndPrivacy(t *testing.T) {
 	if !found {
 		t.Fatal("other Kimi windows lost")
 	}
+	stale := Read(p, lastRead.Add(staleAfter+time.Minute))
+	found = false
+	for _, account := range stale.Accounts {
+		if account.Source == "native:kimi" {
+			found = true
+			if !account.Stale || len(account.Windows) == 0 {
+				t.Fatalf("Kimi should remain visible as stale until its quota window expires: %+v", account)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Kimi reading disappeared at the one-hour freshness boundary")
+	}
+	expired := Read(p, lastRead.Add(QuotaWindowKeep))
+	for _, account := range expired.Accounts {
+		if account.Source == "native:kimi" {
+			t.Fatalf("Kimi reading survived the 24-hour retention ceiling: %+v", account)
+		}
+	}
 	rawCache := loadNative(p.Cache)
 	if rawCache.Providers[0].Windows[0].UsedPercent == nil {
 		t.Fatal("historical observation erased")
@@ -164,8 +183,8 @@ func TestKimiOptInRegionsCacheAndPrivacy(t *testing.T) {
 	t.Setenv("KIMI_CODE_API_KEY", "synthetic-secret")
 	r = Report{}
 	applyNative(&r, p, lastRead.Add(61*time.Minute))
-	if len(r.Accounts) != 0 {
-		t.Fatal("stale quota remained known")
+	if len(r.Accounts) != 1 || !r.Accounts[0].retained || len(r.Accounts[0].Windows) == 0 {
+		t.Fatalf("stale Kimi quota should remain available inside the 24-hour ceiling: %+v", r.Accounts)
 	}
 	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kimi", Backend: BackendNative, Enabled: false}); err != nil {
 		t.Fatal(err)

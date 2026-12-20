@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io"
 	"io/fs"
 	"os"
@@ -19,6 +18,8 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // CodexImportDirs are the Codex stores the import reads under CODEX_HOME; diagnostics detect the same list.
@@ -27,7 +28,7 @@ var CodexImportDirs = []string{"sessions", "archived_sessions"}
 // The history importer reads the Claude Code and Codex logs written before the live observers
 // started, so a later slice can fill charts and the effort suggestion from day one (the cockpit's 7- and 30-day views read it back through speed.PerfView.ImportedRows). It reads what the live
 // parsers read (timestamps, token counts, model, effort, speed mode) and nothing else: never a
-// prompt, reply, tool input or output, path, project or id. Its ledger is <cache>/observed/
+// prompt, reply, tool input or output, full path or id. Only the project folder name is kept when labels are on. Its ledger is <cache>/observed/
 // imported.json; every row in it carries origin "import" and a per-source coverage span. It is
 // local only, read-only on the logs and stopped by MODELPLAN_HISTORY=off.
 //
@@ -85,6 +86,16 @@ type RetryFile struct {
 // importSources: the sources the history importer reads. ZCode's history is its database
 // (zcode.go); the others are log files.
 var importSources = []string{"claude-code", "codex", "zcode"}
+
+// ImportsHistoryScope reports whether the importer has a reader for this scope.
+func ImportsHistoryScope(scope string) bool {
+	for _, source := range importSources {
+		if toolid.LocalHistoryScope(source) == scope {
+			return true
+		}
+	}
+	return false
+}
 
 // RetryKey is the ledger's identity of an unreadable log.
 func RetryKey(path string) string {
@@ -159,7 +170,7 @@ type GrantMark struct {
 // recordedMark: the mark of source's recorded allow in force, or nil (undecided, refused or off).
 func recordedMark(a consent.Admission, source string) *GrantMark {
 	state := a.State()
-	r, decided := state.Scopes[sourceScope(source)]
+	r, decided := state.Scopes[toolid.LocalHistoryScope(source)]
 	epoch := currentEpoch(a, source)
 	if !decided || !r.Allowed || epoch == nil {
 		return nil
@@ -378,6 +389,8 @@ type ImportOptions struct {
 	Guard func(source string, write func() error) error
 	// NoProjectNames: keep no project folder names (the user turned project labels off).
 	NoProjectNames bool
+	// ProjectLabelsFile is the live preference rechecked under perf.lock before saving names.
+	ProjectLabelsFile string
 }
 
 // SourceResult reports one source without any path or id.
@@ -422,15 +435,21 @@ type importJob struct {
 	status string
 	// epoch: the grant the run was admitted under; live reads the grant in force now (nil: no
 	// live check). withdrawn: the grant changed mid-run, so nothing of this source is written.
-	epoch     *GrantEpoch
-	live      func() consent.Admission
-	withdrawn bool
+	epoch         *GrantEpoch
+	live          func() consent.Admission
+	walkAdmission func() error
+	withdrawn     bool
+	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
+	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
+	unreadable bool
 	// cleared: the source's clear boundary (cleared.go) when the run started; nothing before it
 	// is read, and a clear during the run withdraws the source as a grant change does.
 	cleared time.Time
 	// projects: this run's per-day, per-folder sums; noProjects keeps none.
-	projects   map[importProjectKey]*ImportProject
-	noProjects bool
+	projects          map[importProjectKey]*ImportProject
+	noProjects        bool
+	projectLabelsFile string
+	projectRescan     span // covered time read solely for folder names
 }
 
 var errGrantWithdrawn = errors.New("history grant withdrawn during the import")
@@ -512,20 +531,23 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			}
 			c, j.reread = Span{}, true
 		}
-		if c.ProjectsVersion < 1 && (c.Complete || !c.From.IsZero()) {
-			// Imported before project folder names were kept (HIST-IMP-10): read the granted span once
-			// more and replace its rows, so each turn counts once.
-			if !c.From.IsZero() && c.From.Before(jfrom) {
-				jfrom = c.From
-			}
-			c, j.reread = Span{}, true
-		}
-		j.noProjects = o.NoProjectNames
+		j.noProjects, j.projectLabelsFile = o.NoProjectNames, o.ProjectLabelsFile
 		j.cleared = clr.tool(j.source)
 		if j.cleared.After(jfrom) {
 			jfrom = j.cleared // a cleared history is not imported again
 		}
 		j.ranges = missing(c, jfrom, cutoff)
+		if c.ProjectsVersion < 1 && !j.noProjects && !j.db && !c.From.IsZero() {
+			// The existing span already owns its usage totals. Read it for names only, so
+			// vanished or rotated logs cannot erase or duplicate established usage.
+			j.projectRescan = span{c.From, c.Through}
+		}
+		if j.projectRescan.lo.Before(j.cleared) {
+			j.projectRescan.lo = j.cleared
+		}
+		if j.projectRescan.hi.After(cutoff) {
+			j.projectRescan.hi = cutoff
+		}
 		j.pend = c.Retry
 		j.cache = cache
 		j.now = now
@@ -537,7 +559,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	for _, j := range active {
 		if len(j.ranges) > 0 && j.db {
 			prog.total++
-		} else if len(j.ranges) > 0 {
+		} else if len(j.ranges) > 0 || j.projectRescan.lo.Before(j.projectRescan.hi) {
 			j.list = j.files(ctx, j.earliest())
 			prog.total += len(j.list)
 		}
@@ -562,7 +584,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	}
 	prog.report()
 	for _, j := range active {
-		if len(j.ranges) == 0 && len(j.pend) == 0 {
+		if len(j.ranges) == 0 && len(j.pend) == 0 && !j.projectRescan.lo.Before(j.projectRescan.hi) {
 			j.status = StatusImported
 			continue
 		}
@@ -604,7 +626,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	committed := false
 	for _, j := range active {
 		j := j
-		if j.withdrawn {
+		if j.withdrawn || j.unreadable {
 			continue
 		}
 		write := func() error {
@@ -659,13 +681,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 }
 
 func consentTool(source string) string {
-	switch source {
-	case "claude-code":
-		return "claude"
-	case "zcode":
-		return "zai"
-	}
-	return source
+	return sourceTool(source)
 }
 
 // missing: the parts of [from, cutoff) a source has not covered. Spans stay contiguous.
@@ -698,7 +714,10 @@ func (p *importProgress) report() {
 }
 
 func (j *importJob) earliest() time.Time {
-	e := j.ranges[0].lo
+	e := j.projectRescan.lo
+	if !j.projectRescan.lo.Before(j.projectRescan.hi) {
+		e = j.ranges[0].lo
+	}
 	for _, r := range j.ranges {
 		if r.lo.Before(e) {
 			e = r.lo
@@ -804,14 +823,16 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			for _, r := range it.ranges {
 				rf.Spans = append(rf.Spans, Span{From: r.lo, Through: r.hi})
 			}
-			j.failed = append(j.failed, rf)
+			if len(rf.Spans) > 0 {
+				j.failed = append(j.failed, rf)
+			}
 			continue
 		}
 		if j.usage == nil {
 			j.usage = map[string]usageFile{}
 			j.usageRanges = map[string][]span{}
 		}
-		if fi := infoBefore; statErr == nil {
+		if fi := infoBefore; statErr == nil && len(it.ranges) > 0 {
 			records := []usageRecord{}
 			for _, r := range usage.records {
 				if inRange(it.ranges, r.At) && day(r.At) >= windowFrom(j.now, 35) && !r.At.Before(j.cleared) && !r.At.After(j.now) {
@@ -828,12 +849,16 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			}
 		}
 		for _, t := range turns {
-			if t.at.IsZero() || !inRange(it.ranges, t.at) || t.at.Before(j.cleared) {
+			if t.at.IsZero() || t.at.Before(j.cleared) {
 				continue
 			}
-			tmp.addTurn(j.source, j.parser, t, false)
-			j.addProject(t)
-			j.turns++
+			if inRange(it.ranges, t.at) {
+				tmp.addTurn(j.source, j.parser, t, false)
+				j.addProject(t)
+				j.turns++
+			} else if j.projectRescan.has(t.at) {
+				j.addProject(t)
+			}
 		}
 	}
 	for _, r := range tmp.Rows {
@@ -844,20 +869,22 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 }
 
 // readDB imports one database's finished requests that started in the job's ranges. Only token
-// counts, model and times are read (readZCode's columns, as the live reader reads them); a request
+// counts, model and times are read (zcodeUsage: no session field, not even its id); a request
 // still running is left to the live reader.
 func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 	defer func() { prog.done++; prog.report() }()
 	db, err := openRO(j.root.Dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil // no database: nothing to import
+		j.unreadable = true
+		return nil // no database: nothing to import, and nothing covered
 	}
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	if !hasColumns(db, "model_usage", "model_id", "started_at", "completed_at", "output_tokens") {
-		return nil // another layout: the live reader reads it as it can
+		j.unreadable = true
+		return nil // another layout: the live reader reads it as it can; the span stays owed
 	}
 	tmp := &PerfLedger{}
 	var after int64
@@ -869,7 +896,7 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			}
 			return err
 		}
-		rows, err := readZCode(db, after, nil)
+		rows, err := readZCode(zcodeUsage)(db, after, nil)
 		if err != nil {
 			return err
 		}
@@ -881,7 +908,7 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			}
 			cfg := config{model: clip(r.model)}
 			end := time.UnixMilli(r.end)
-			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end}
+			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), cfg: cfg, end: end, priceProvider: r.priceProvider, slot: r.priceProvider != ""}
 			tmp.addTurn(j.source, j.parser, turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}}, false)
 			j.turns++
 		}
@@ -925,6 +952,9 @@ func (j *importJob) walk(ctx context.Context, since time.Time) ([]string, bool) 
 	var out []string
 	visited, complete := 0, true
 	for _, dir := range j.dirs {
+		if j.walkAdmission != nil && j.walkAdmission() != nil {
+			return nil, false
+		}
 		var ok bool
 		out, visited, ok = j.walkDir(ctx, filepath.Join(j.root.Dir, dir), since, out, visited)
 		complete = complete && ok
@@ -940,7 +970,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 	}
 	complete := true
 	_ = importWalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if visited++; visited > maxImportFiles || ctx.Err() != nil {
+		if visited++; visited > maxImportFiles || ctx.Err() != nil || (j.walkAdmission != nil && j.walkAdmission() != nil) {
 			complete = false
 			return fs.SkipAll
 		}
@@ -967,7 +997,8 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 			if j.source != "claude-code" {
 				return nil
 			}
-			if j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch) {
+			if (j.walkAdmission != nil && j.walkAdmission() != nil) ||
+				(j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch)) {
 				complete = false
 				return fs.SkipAll
 			}
@@ -984,6 +1015,9 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 // readWhole streams one log line by line through a parser and returns its finished turns. A line
 // that is too long or does not parse is skipped by the parser; an unfinished last turn is dropped.
 func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
+	if err := admitted(); err != nil {
+		return nil, err
+	}
 	fh, err := importOpen(path)
 	if err != nil {
 		return nil, err
@@ -1019,6 +1053,8 @@ func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
 		}
 		if b != nil {
 			p.line(off, off+size, b)
+		} else if accounting, ok := p.(*accountingParser); ok && accounting.diagnostic != nil {
+			accounting.diagnostic.invalid = true
 		}
 		off += size
 	}
@@ -1087,9 +1123,11 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		r.GrantEpoch = epoch
 		led.merge(r)
 	}
-	for _, p := range j.projectRows() {
-		p.GrantEpoch = epoch
-		led.mergeProject(p)
+	if !j.noProjects && (j.projectLabelsFile == "" || ProjectLabels(j.projectLabelsFile)) {
+		for _, p := range j.projectRows() {
+			p.GrantEpoch = epoch
+			led.mergeProject(p)
+		}
 	}
 	for _, r := range j.ranges {
 		if c.From.IsZero() {
@@ -1240,6 +1278,9 @@ func (l *ImportLedger) merge(r PerfRow) {
 			}
 			x.ObservedRequests += r.ObservedRequests
 			x.ObservedOutputTokens += r.ObservedOutputTokens
+			for _, slot := range r.Slots {
+				x.mergeSlot(slot)
+			}
 			x.EligibleRequests += r.EligibleRequests
 			x.EligibleOutputTokens += r.EligibleOutputTokens
 			x.GenMs += r.GenMs
@@ -1388,4 +1429,133 @@ func lockWait(cache, name string) (func(), bool) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, false
+}
+
+// CheckUsage uses the same log discovery and accounting parsers as history
+// import, and the same database readers as live observation. No ledger is saved.
+func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Time, admission consent.Admission) (int, []string, string) {
+	_, _, allowed := sourceAdmitted(admission, source)
+	if Off() || !allowed {
+		return 0, nil, "SKIP"
+	}
+	_, _, live := sourceAdmitted(consent.Capture(), source)
+	if !live || !consent.CurrentFence(admission.Fence()) {
+		return 0, nil, "SKIP"
+	}
+	admitted := func() error {
+		if !consent.CurrentFence(admission.Fence()) {
+			return errGrantWithdrawn
+		}
+		return ctx.Err()
+	}
+	cutoff := now.AddDate(0, 0, -30)
+	sessions, models := map[string]bool{}, map[string]bool{}
+	add := func(session, model string, at time.Time) {
+		if at.Before(cutoff) || at.After(now) {
+			return
+		}
+		if session != "" {
+			sessions[session] = true
+		}
+		if model != "" && model != "unknown" {
+			models[model] = true
+		}
+	}
+	switch source {
+	case "claude-code", "codex":
+		root := os.Getenv("CLAUDE_CONFIG_DIR")
+		if root == "" {
+			root = filepath.Join(home, ".claude")
+		}
+		job := importJob{source: source, root: &ImportRoot{Dir: root}, dirs: []string{"projects"}, walkAdmission: admitted}
+		if source == "codex" {
+			job.root.Dir, job.dirs, job.prefix = codexHome, CodexImportDirs, "rollout-"
+		}
+		files, complete := job.walk(ctx, cutoff)
+		if !complete {
+			if errors.Is(admitted(), errGrantWithdrawn) {
+				return 0, nil, "SKIP"
+			}
+			return 0, nil, "FAIL"
+		}
+		for _, path := range files {
+			if err := admitted(); err != nil {
+				return 0, nil, "SKIP"
+			}
+			p := newAccountingParser(source, fileKey(path))
+			p.diagnostic = &usageDiagnostic{}
+			if _, err := readWhole(admitted, path, p); err != nil {
+				if errors.Is(err, errGrantWithdrawn) {
+					return 0, nil, "SKIP"
+				}
+				return 0, nil, "FAIL"
+			}
+			if p.diagnostic.invalid {
+				return 0, nil, "FAIL"
+			}
+			session := p.session
+			if session == "" {
+				session = fileKey(path)
+			}
+			for i, record := range p.records {
+				recorded := session
+				if source == "claude-code" {
+					recorded = p.diagnostic.claudeSessions[i]
+				}
+				add(recorded, record.Model, record.At)
+			}
+		}
+	case "opencode", "zcode":
+		path := ZCodeDB(home)
+		read := readZCode(zcodeSessionID)
+		lastRowQuery := "SELECT COALESCE(MAX(rowid), 0) FROM model_usage"
+		if source == "opencode" {
+			path, read = OpenCodeDB(home), readOpenCode
+			lastRowQuery = "SELECT COALESCE(MAX(rowid), 0) FROM session_message WHERE type IN ('assistant', 'compaction')"
+		}
+		if err := admitted(); err != nil {
+			return 0, nil, "SKIP"
+		}
+		if _, err := os.Stat(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, nil, "FAIL"
+		}
+		db, err := openRO(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil, "SKIP"
+		}
+		if err != nil {
+			return 0, nil, "FAIL"
+		}
+		defer db.Close()
+		if err := admitted(); err != nil {
+			return 0, nil, "SKIP"
+		}
+		var last, after int64
+		if err := db.QueryRowContext(ctx, lastRowQuery).Scan(&last); err != nil {
+			return 0, nil, "FAIL"
+		}
+		for after < last {
+			if err := admitted(); err != nil {
+				return 0, nil, "SKIP"
+			}
+			rows, err := read(db, after, nil)
+			if err != nil || len(rows) == 0 {
+				return 0, nil, "FAIL"
+			}
+			for _, r := range rows {
+				after = max(after, r.rowid)
+				if r.rowid <= last && r.end > 0 {
+					add(r.session, r.model, time.UnixMilli(r.start))
+				}
+			}
+		}
+	}
+	if err := admitted(); err != nil {
+		return 0, nil, "SKIP"
+	}
+	ids := make([]string, 0, len(models))
+	for id := range models {
+		ids = append(ids, id)
+	}
+	return len(sessions), ids, ""
 }

@@ -14,44 +14,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Merge queue only: when the group is one PR whose head already contains the queue base, the group's
-  # tree is the head's tree, which the PR run already tested (the merge-queue gate requires that head's
-  # checks green), so the group skips the heavy jobs. Any other group runs them on the combined commit.
+  # Keep the scope job ID and decision for the current default-branch gate during cutover.
   queue-reuse:
-    if: ${{ github.event_name == 'merge_group' }}
+    if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      run: ${{ steps.reuse.outputs.run }}
+      run: ${{ steps.scope.outputs.run }}
       mac: ${{ steps.macscope.outputs.mac }}
+      draft-reuse: ${{ steps.draft-proof.outputs.reuse }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
-      - id: reuse
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
+          persist-credentials: false
+      - id: scope
+        if: ${{ github.event_name == 'merge_group' }}
+        run: echo "run=true" >> "$GITHUB_OUTPUT"
+      # Only a ready transition can reuse directly tested draft jobs.
+      - id: draft-proof
+        if: ${{ github.event_name == 'pull_request' }}
         env:
-          BASE: ${{ github.event.merge_group.base_sha }}
-        run: |
-          set -eu
-          read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
-          if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
-            && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group differs from the PR head: running checks"
-          fi
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: node scripts/ci-ok/draft-proof.mjs
       # D523 (narrows D508): in a group the hosted claude-code-macos job runs only when the group touches the mac-scope paths
       # (the same list that gates it on pull requests); hosted macOS runners often never start inside the queue window.
       # Push to main keeps running it always. Fail closed: an unreadable comparison fails this job, never "no paths".
       - id: macscope
+        # On a reuse hit the ready-only scope cannot run in the skipped checks job.
+        if: ${{ github.event_name == 'merge_group' || steps.draft-proof.outputs.reuse == 'true' }}
         env:
-          BASE: ${{ github.event.merge_group.base_sha }}
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
           MAC_SCOPE: ^(claude-code/|codex/hooks/|codex/cli-pin\.json$|\.github/workflows/ci\.yml$)
         run: |
           set -eu
-          git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/mac-scope.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+          git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/mac-scope.z" || { echo "::error::cannot compare with the base"; exit 2; }
           rc=0; grep -qzE "$MAC_SCOPE" "$RUNNER_TEMP/mac-scope.z" || rc=$?
           case "$rc" in
             0) echo "mac=true" >> "$GITHUB_OUTPUT" ;;
@@ -62,20 +67,37 @@ jobs:
       # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
       # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
       - name: "Queue scope decision: run=true"
-        if: ${{ steps.reuse.outputs.run == 'true' }}
+        if: ${{ steps.scope.outputs.run == 'true' }}
         run: echo "scope decision run=true - the jobs behind it run on this group commit"
-      - name: "Queue scope decision: run=false"
-        if: ${{ steps.reuse.outputs.run == 'false' }}
-        run: echo "scope decision run=false - the jobs behind it skip on this group commit"
   cli:
     needs: queue-reuse
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # The merge gate already requires this CLI job on the PR and on the combined tree
+      # (or verified tree-equal reuse). Keep the offline route tests in that required job.
+      - name: Reader route contracts
+        env:
+          ROUTE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$ROUTE_BASE" =~ ^[0-9a-f]{40}$ && ! "$ROUTE_BASE" =~ ^0+$ ]]; then
+            node scripts/merge-gates/route-contracts.mjs --base "$ROUTE_BASE"
+          else
+            node scripts/merge-gates/route-contracts.mjs cli/internal/quota/routes.registry.json
+          fi
       - name: CLI tests
         working-directory: cli
         run: go vet ./... && go test ./...
@@ -93,7 +115,7 @@ jobs:
   # Both supported Node versions in one job: two setups cost seconds, a second runner costs a queue slot.
   codex:
     needs: queue-reuse
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -120,7 +142,7 @@ jobs:
   # step runs even when an earlier one failed, so one run reports every failure.
   checks:
     needs: queue-reuse
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
     runs-on: ubuntu-latest
     outputs:
       mac: ${{ steps.scope.outputs.run }}
@@ -187,7 +209,7 @@ jobs:
   # never start inside the queue window and a cancelled job turns the group red.
   claude-code-macos:
     needs: [checks, queue-reuse, mac-tail]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true' || needs.queue-reuse.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -197,3 +219,30 @@ jobs:
       - run: node --test claude-code/tests/*.test.mjs
       - name: Native and cockpit strings follow the label rules
         run: node --test scripts/tests/lbl-coverage.test.mjs
+
+  # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
+  result:
+    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ci result' || 'ci result (non-admission)' }}
+    needs: [queue-reuse, cli, codex, checks]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECT: >-
+            {"queue-reuse": "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)) && 'success' || 'skipped' }}",
+            "cli": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "codex": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "checks": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+      - name: Draft CI evidence
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: echo "The draft result passed"

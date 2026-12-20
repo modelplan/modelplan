@@ -35,7 +35,7 @@ test('browser rejects malformed/unknown input; private HTML is text and clear pr
   const {send}=await open(page);
   const data=sample();data.projection.rows[0].name.en='<img src=x onerror="window.__xss=true"> PRIVATE-CANARY';
   await display(page,send,data);
-  await expect(page.locator('.ck-eng')).toContainText('PRIVATE-CANARY');
+  await expect(page.locator('[data-role=quota-panel]')).toContainText('PRIVATE-CANARY');
   expect(await page.evaluate(()=>window.__xss)).toBeUndefined();
   expect(await page.locator('.private-content img').count()).toBe(0);
   for(const raw of ['{','null',send('plugin/install'),send('display',{data:{...sample(),credentials:'forbidden'}})])expect(await receive(page,raw)).toBe(false);
@@ -194,6 +194,8 @@ test('computed animation iteration counts reject infinity, including pseudo-elem
   expect(await infiniteAnimations(page)).toEqual([]);
 });
 test('identical and timestamp-only deliveries do not restart motion; hidden changes are not queued',async({page})=>{
+  // The one-minute timestamp change crosses a whole-hour age boundary in the quota hover text.
+  await page.clock.setFixedTime(new Date('2026-12-17T14:00:30Z'));
   const {send}=await open(page),initial=currentSample();await display(page,send,initial);
   // Compare animation identities, not counts: a finished animation can linger in getAnimations() until a frame
   // updates style (slow CI), which says nothing about motion restarting. Only a never-seen or still-active
@@ -216,9 +218,12 @@ test('identical and timestamp-only deliveries do not restart motion; hidden chan
   expect(await page.evaluate(()=>document.getAnimations()[0]===window.__firstPulse)).toBe(true);
   await settle();expect(await pulses()).toBe(0);
   await finishMotion(page);
+  const quotaHover=page.locator('[data-role="quota-cell"][aria-label^="Codex · Extra ·"]');
+  await expect(quotaHover).toHaveAttribute('data-hc-basis',/\b1178h\b/);
   const data=structuredClone(initial);data.projection.rows[0].accounts[0].observedAt='2026-10-29T12:01:00Z';
   expect(await receive(page,send('display',{data}))).toBe(true);
   expect(await fresh()).toBe(0);expect(await pulses()).toBe(0);
+  await expect(quotaHover).toHaveAttribute('data-hc-basis',/\b1177h\b/);
   data.projection.rows[0].accounts[0].windows[0].remainingPercent=74;
   expect(await receive(page,send('display',{data}))).toBe(true);
   // Wait for the condition (one pulse started), then let two frames pass to show it is not restarted a second time.
@@ -239,7 +244,7 @@ test('fixed keyboard-reachable actions have current context; reduced motion has 
   const event=await page.evaluate(()=>window.__events.filter(e=>e.type==='action').at(-1));
   expect(event.action).toBe('openSettings');expect(event.generation).toBe('41');
   expect(await page.evaluate(()=>document.getAnimations().length)).toBe(0);
-  const subscription=page.getByRole('button',{name:/^Codex · Shortcut key 1$/});await expect(subscription).toBeVisible();await subscription.focus();await page.keyboard.press('Enter');
+  const subscription=page.getByRole('button',{name:/^Codex · Shortcut key ⌥1$/});await expect(subscription).toBeVisible();await subscription.focus();await page.keyboard.press('Enter');
   const scopeEvent=await page.evaluate(()=>window.__events.filter(e=>e.type==='action').at(-1));
   expect(scopeEvent.action).toBe('scopeSelect');expect(scopeEvent.key).toBe(sample().projection.rows[0].accounts[0].subscriptionRef);expect(scopeEvent.generation).toBe('41');
   expect(await page.locator('svg,canvas,img').count()).toBe(0);

@@ -89,9 +89,9 @@ private actor G1BEngine: EngineClient {
         let id = try XCTUnwrap(app.composition.presentedContent.snapshot.inputs.first?.id)
         let deadline = try XCTUnwrap(ISO8601DateFormatter().date(from: "2099-01-01T00:00:00Z"))
         for (language, expectations) in [
-            // WP-15 DOCK-3.8-51 intentionally uses WidgetCardText.resetsIn's English "resets in …" copy; the D40 relative durations remain unchanged.
-            (SettingsLanguage.english, ["resets in 45m", "resets in 3h18", "resets in 3d5h"]),
-            (.chinese, ["45m 后重置", "3h18 后重置", "3d5h 后重置"])
+            // The TE card uses relative time in the selected language.
+            (SettingsLanguage.english, ["in 45m", "in 3h 18m", "in 3d 5h"]),
+            (.chinese, ["45 分钟后", "3时18分后", "3天5时后"])
         ] {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
             for (seconds, expected) in zip([2700.0, 11880.0, 277200.0], expectations) {
@@ -126,7 +126,7 @@ private actor G1BEngine: EngineClient {
         // MENU-50 (WP-09): range selector, then the fixed items (the cockpit entry is off in this build).
         // Master spec S2 / C30 (D474, ALR-50) adds one short alert line under the total: this fixture's weekly window
         // sits at the red line (25 %), so the line is there, in the menu language, and keeps its reset time.
-        let expected = ["时间段", "合成 每周 25% · <reset> 后重置", "即将推出", "显示额度挂件", "找到额度挂件", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
+        let expected = ["时间段", "合成 每周 25% · <reset> 后重置", "即将推出", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
         func titles(_ menu: NSMenu) -> [String] {
             menu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map { item in
                 // The reset countdown runs against a far-future fixture deadline, so only its shape is fixed.
@@ -144,7 +144,7 @@ private actor G1BEngine: EngineClient {
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         let english = titles(try XCTUnwrap(app.liveStatusMenu))
         XCTAssertGreaterThan(english.count, 1)
-        XCTAssertEqual(english, ["Time range", "Synthetic Weekly 25% · resets in <reset>", "Coming soon", "Show Quota Widget", "Find Quota Widget", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Time range", "Synthetic Weekly 25% · resets in <reset>", "Coming soon", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         XCTAssertNotEqual(english, expected, "The check must reject English app-owned actions")
     }
 

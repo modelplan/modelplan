@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+# Workload from .github/workflows/repo-checks.yml (notices-macos).
+name: notices-macos
+description: Run the notices-macos check on the main train hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.24'
+        cache-dependency-path: cli/go.sum
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: "third-party notices: shipped coverage, generated notices and Swift manifests"
+      shell: bash
+      run: python3 scripts/third-party-notices.py --swift-manifests
+    - name: "third-party notices: coverage regressions and missing-entry negative controls"
+      shell: bash
+      run: |
+        set -o pipefail
+        mkdir -p .tmp/notices
+        TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" notices-macos
+        rm -rf .tmp/notices

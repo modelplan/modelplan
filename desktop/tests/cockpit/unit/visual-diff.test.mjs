@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { decodePng } from '../png-pixel.mjs';
 import { MARKER_LINE, boxes, changeMask, cover, encodePng, mainJudgesReports, readMainRules, resolveAreas, run, sceneRecord } from '../visual-diff.mjs';
 import * as R from '../../../../scripts/merge-gates/rules.mjs';
+import { SCOPE_DECISION, TRAIN_REQUIRED } from '../../../../scripts/merge-gates/queue-mac.mjs';
 import { SCENES, judgeVisual, parseVisualRecord, resolveDeclared } from '../../../../scripts/merge-gates/visual.mjs';
 
 const map = JSON.parse(readFileSync(new URL('../visual-areas.json', import.meta.url), 'utf8'));
@@ -169,16 +170,27 @@ test('rollout: strict until main judges reports, then fail undeclared, pass decl
       const [, title, message] = /^::notice title=([^:]+)::(.*)$/.exec(l);
       return { title, annotation_level: 'notice', message: message.replaceAll('%0A', '\n').replaceAll('%0D', '\r').replaceAll('%25', '%') };
     });
-    const runRow = (path) => ({ id: 9, workflow_id: path, path, name: path, status: 'completed', conclusion: 'success', head_sha: G, head_repository: { full_name: 'modelplan/modelplan' },
-      head_branch: `gh-readonly-queue/main/pr-2-${BASE}`, event: 'merge_group', pull_requests: [] });
+    const runRow = (path) => {
+      const required = TRAIN_REQUIRED.filter(entry => entry.workflow === path);
+      const outputs = new Set(required.filter(entry => entry.gate !== 'always').map(entry => entry.gate.out));
+      const jobs = required.map(entry => ({ name: entry.label, status: 'completed', conclusion: 'success',
+        steps: entry.key === 'queue-scope' || entry.key === 'queue-reuse'
+          ? [...outputs].map(out => ({ name: SCOPE_DECISION(out, true), conclusion: 'success' })) : [] }));
+      return { id: 9, workflow_id: path, path, name: path, status: 'completed', conclusion: 'success', head_sha: G,
+        head_repository: { full_name: 'modelplan/modelplan' }, head_branch: `gh-readonly-queue/main/pr-2-${BASE}`,
+        event: 'merge_group', pull_requests: [], jobs };
+    };
     const queueRuns = R.QUEUE_WORKFLOWS.map(runRow), visualRun = queueRuns.find((r) => r.path === '.github/workflows/u11-cockpit.yml');
     const step = (pr, visual) => ({ pr, mergeProof: { ok: true }, prResult: { state: R.SUCCESS, why: 'ok', hostedExempt: true, visual } });
     const group = (v2) => R.evaluateGroup({ steps: [step(1, { declared: [], present: true, accepted: false }), step(2, v2)], queueRuns, groupSha: G,
       visual: { run: visualRun, job: { name: 'visual', conclusion: 'success' }, annotations } });
-    const undeclared = group({ declared: [], present: false, accepted: false });
+    // D681: an ordinary PR only reports the change; a content/skin split (strict) fails on any changed pixel.
+    const ordinary = group({ declared: [], present: false, accepted: false });
+    assert.equal(ordinary.state, R.SUCCESS, `ordinary PR: report-only (${ordinary.why})`);
+    const undeclared = group({ declared: [], present: false, accepted: false, strict: true });
     assert.equal(undeclared.state, R.FAILURE);
     assert.match(undeclared.why, /full-night-en 398,598 4x4 \(16 px\) in mfd/);
-    assert.equal(group({ declared: ['big-screen'], present: true, accepted: false }).state, R.SUCCESS, 'declared');
-    assert.equal(group({ declared: [], present: false, accepted: true }).state, R.SUCCESS, 'trusted exact-head accept');
+    assert.equal(group({ declared: ['big-screen'], present: true, accepted: false, strict: true }).state, R.FAILURE, 'a split ignores the declaration');
+    assert.equal(group({ declared: [], present: false, accepted: true, strict: true }).state, R.FAILURE, 'and the exact-head accept');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

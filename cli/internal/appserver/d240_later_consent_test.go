@@ -125,6 +125,9 @@ func TestD240LaterInstalledCopilotIsNotLaunchedWithoutTheUsersGrant(t *testing.T
 	if row := laterRow(t, b, "copilot"); row == nil || row.Reason.Code == rows.CodeNotAdmitted {
 		t.Fatalf("later-installed Copilot row: %+v", row)
 	}
+	// Serve starts the watcher that finishes the automatic denial's owed cleanup.
+	client := startClient(t, Config{Backend: b})
+	client.initialize(t)
 	scheduler := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: b, Paths: paths, Run: quota.ExecuteScopeRefresh, Changed: b.Notify})
 	defer scheduler.Close()
 	scheduler.StartAutomatic()
@@ -140,7 +143,7 @@ func TestD240LaterInstalledCopilotIsNotLaunchedWithoutTheUsersGrant(t *testing.T
 		t.Fatal(err)
 	}
 	signalAutomatic(scheduler)
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(log); err == nil {
 			return

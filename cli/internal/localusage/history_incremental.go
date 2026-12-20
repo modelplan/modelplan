@@ -32,6 +32,7 @@ type HistoryAccess struct {
 	Privacy, ProfileRef string
 	Key                 []byte
 	kimiProfiles        []kimiHistoryProfile
+	agLabels            map[string]string
 }
 type HistoryRow struct {
 	Calls           *int64   `json:"calls,omitempty"`
@@ -58,7 +59,8 @@ type HistoryResult struct {
 	BytesRead       int64        `json:"bytesRead"`
 }
 type historyStored struct {
-	Copilot *copilotRecord `json:"copilot,omitempty"`
+	diagnosticSession string
+	Copilot           *copilotRecord `json:"copilot,omitempty"`
 	// Safe capture-time scope is independent of live cursor retention. An
 	// explicit exclusion invalidates it permanently until a fresh root capture.
 	CapturedScope string    `json:"capturedScope,omitempty"`
@@ -69,6 +71,7 @@ type historyStored struct {
 	Model         string    `json:"model,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
 	KimiCode      bool      `json:"kimiCode,omitempty"`
+	CostUSD       *float64  `json:"costUsd,omitempty"`
 	HistoryCounts
 }
 type historyCursor struct {
@@ -121,7 +124,10 @@ const kimiPairedReadVersion = 2
 // grokDecoderVersion 2: each usage.json turn counts once from its own totalTokens (CodexBar
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
 // Version 3 also accepts the xAI routing prefix when projecting the raw model.
-const grokDecoderVersion = 3
+// Version 4 records costUsdTicks (Tokei 915e33b).
+// Version 5 keeps each model's tokens when the model costs conflict with the turn cost (A08), so caches
+// decoded by version 4 are read again once.
+const grokDecoderVersion = 5
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -308,6 +314,13 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 			by[key] = row
 		} else {
 			row.HistoryCounts.add(entry.HistoryCounts)
+		}
+		if entry.CostUSD != nil {
+			usd := *entry.CostUSD
+			if row.RecordedCostUSD != nil {
+				usd += *row.RecordedCostUSD
+			}
+			row.RecordedCostUSD = &usd
 		}
 		if c := entry.Copilot; c != nil {
 			if c.Calls != nil {
@@ -546,10 +559,22 @@ func historySourcePath(tool, root, rel string) string {
 	return filepath.Join(root, "invalid", rel)
 }
 
-func historyDiscover(root, tool string) ([]string, bool, error) {
+var errHistoryDiscoveryRevoked = errors.New("history discovery no longer admitted")
+
+func historyDiscoveryAllowed(stillValid func() bool) bool {
+	return stillValid == nil || stillValid()
+}
+
+func historyDiscover(root, tool string, stillValid func() bool) ([]string, bool, error) {
 	if tool == "copilot" && filepath.Base(root) == "session-state" {
-		files, limited, err := historyDiscoverOne(root, tool)
-		otel, otelLimited, otelErr := historyDiscoverOne(filepath.Join(root, "..", "otel"), "copilot-otel")
+		files, limited, err := historyDiscoverOne(root, tool, stillValid)
+		if errors.Is(err, errHistoryDiscoveryRevoked) {
+			return nil, false, err
+		}
+		otel, otelLimited, otelErr := historyDiscoverOne(filepath.Join(root, "..", "otel"), "copilot-otel", stillValid)
+		if errors.Is(otelErr, errHistoryDiscoveryRevoked) {
+			return nil, false, otelErr
+		}
 		for _, rel := range otel {
 			files = append(files, "../otel/"+filepath.ToSlash(rel))
 		}
@@ -561,13 +586,16 @@ func historyDiscover(root, tool string) ([]string, bool, error) {
 	}
 	roots := historyRoots(tool, root)
 	if len(roots) == 1 {
-		return historyDiscoverOne(root, tool)
+		return historyDiscoverOne(root, tool, stillValid)
 	}
 	var all []string
 	limited, readable := false, 0
 	var firstErr error
 	for i, r := range roots {
-		files, lim, err := historyDiscoverOne(r, tool)
+		files, lim, err := historyDiscoverOne(r, tool, stillValid)
+		if errors.Is(err, errHistoryDiscoveryRevoked) {
+			return nil, false, err
+		}
 		if os.IsNotExist(err) {
 			if firstErr == nil {
 				firstErr = err
@@ -592,7 +620,10 @@ func historyDiscover(root, tool string) ([]string, bool, error) {
 	return all, limited, nil
 }
 
-func historyDiscoverOne(root, tool string) ([]string, bool, error) {
+func historyDiscoverOne(root, tool string, stillValid func() bool) ([]string, bool, error) {
+	if !historyDiscoveryAllowed(stillValid) {
+		return nil, false, errHistoryDiscoveryRevoked
+	}
 	if err := safePath(root, true); err != nil {
 		return nil, false, err
 	}
@@ -610,12 +641,18 @@ func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 			limited = true
 			return nil
 		}
+		if !historyDiscoveryAllowed(stillValid) {
+			return errHistoryDiscoveryRevoked
+		}
 		dir, err := os.Open(filepath.Join(root, rel))
 		if err != nil {
 			return err
 		}
 		defer dir.Close()
 		for budget > 0 {
+			if !historyDiscoveryAllowed(stillValid) {
+				return errHistoryDiscoveryRevoked
+			}
 			entries, err := dir.ReadDir(min(256, budget))
 			budget -= len(entries)
 			for _, entry := range entries {
@@ -627,6 +664,9 @@ func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 				if entry.IsDir() {
 					if historyDescend(tool, next, depth) && name != "subagents" && name != "subagent" && !strings.HasPrefix(name, ".") {
 						if err := walk(next, depth+1); err != nil {
+							if errors.Is(err, errHistoryDiscoveryRevoked) {
+								return err
+							}
 							limited = true
 						}
 						if len(files) >= maxFiles {
@@ -654,6 +694,9 @@ func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 		return nil
 	}
 	err := walk("", 0)
+	if errors.Is(err, errHistoryDiscoveryRevoked) {
+		return nil, false, err
+	}
 	sort.Strings(files)
 	return files, limited, err
 }
@@ -691,12 +734,12 @@ func RefreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if tool == projectionTool {
 		return HistoryResult{Availability: "not_supported_yet"}
 	}
-	return refreshHistory(ctx, tool, root, cache, a, now, nil)
+	return refreshHistory(ctx, tool, root, cache, a, now, nil, nil)
 }
 
 // The projection seam uses the same discovery, validation, complete-line cursor
 // advancement and atomic state writer as count-oriented history.
-func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAccess, now time.Time, projection *projectionRun) HistoryResult {
+func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAccess, now time.Time, projection *projectionRun, diagnostic *historyState) HistoryResult {
 	admission := a.Admission
 	if admission == nil {
 		state, _ := consent.Current()
@@ -706,45 +749,49 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if projection != nil {
 		floor = ProjectionInterval
 	}
-	if historyAdmission(tool, a) != "" || cache == "" {
+	checking := diagnostic != nil
+	if historyAdmission(tool, a) != "" || (!checking && cache == "") {
 		return ReadHistoryCache(cache, tool, a, now)
 	}
 	gatePath, lockPath := historyGatePaths(cache, tool)
-	_ = os.MkdirAll(filepath.Dir(lockPath), 0700)
-	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
-		_ = os.Remove(lockPath)
-	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return ReadHistoryCache(cache, tool, a, now)
-	}
-	lock.Close()
-	defer os.Remove(lockPath)
 	gate := historyGate{SchemaVersion: 1}
-	if _, err := os.Lstat(gatePath); err == nil {
-		if !historyLoad(gatePath, &gate, 4096) || gate.SchemaVersion != 1 {
-			r := ReadHistoryCache(cache, tool, a, now)
-			r.Availability = "not_supported_yet"
-			r.NextStep = historyNext(tool, r.Availability)
-			return r
+	s := historyState{SchemaVersion: 1, Files: map[string]historyCursor{}, Entries: map[string]historyStored{}}
+	if !checking {
+		_ = os.MkdirAll(filepath.Dir(lockPath), 0700)
+		if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
+			_ = os.Remove(lockPath)
 		}
-	} else if !os.IsNotExist(err) {
-		return ReadHistoryCache(cache, tool, a, now)
+		lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return ReadHistoryCache(cache, tool, a, now)
+		}
+		lock.Close()
+		defer os.Remove(lockPath)
+		if _, err := os.Lstat(gatePath); err == nil {
+			if !historyLoad(gatePath, &gate, 4096) || gate.SchemaVersion != 1 {
+				r := ReadHistoryCache(cache, tool, a, now)
+				r.Availability = "not_supported_yet"
+				r.NextStep = historyNext(tool, r.Availability)
+				return r
+			}
+		} else if !os.IsNotExist(err) {
+			return ReadHistoryCache(cache, tool, a, now)
+		}
+		attemptKey := cache + "/" + tool
+		if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < floor {
+			return ReadHistoryCache(cache, tool, a, now)
+		}
+		if now.Before(gate.Next) || now.Before(gate.At.Add(floor)) {
+			return ReadHistoryCache(cache, tool, a, now)
+		}
+		gate.At = now.UTC()
+		gate.Next = now.Add(floor).UTC()
+		if !historySave(gatePath, gate) {
+			return ReadHistoryCache(cache, tool, a, now)
+		}
+		historyAttempts.Store(attemptKey, now)
+		s = historyReadState(cache, tool, a)
 	}
-	attemptKey := cache + "/" + tool
-	if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < floor {
-		return ReadHistoryCache(cache, tool, a, now)
-	}
-	if now.Before(gate.Next) || now.Before(gate.At.Add(floor)) {
-		return ReadHistoryCache(cache, tool, a, now)
-	}
-	gate.At = now.UTC()
-	gate.Next = now.Add(floor).UTC()
-	if !historySave(gatePath, gate) {
-		return ReadHistoryCache(cache, tool, a, now)
-	}
-	historyAttempts.Store(attemptKey, now)
-	s := historyReadState(cache, tool, a)
 	if projection != nil {
 		if s.ProjectionOrder != projectionOrder {
 			// Earlier caches were read in name order under node caps that could
@@ -805,7 +852,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			kimiFiles[e.File] = append(kimiFiles[e.File], ref)
 		}
 	}
-	files, limited, err := historyDiscover(root, tool)
+	files, limited, err := historyDiscover(root, tool, a.StillValid)
+	if errors.Is(err, errHistoryDiscoveryRevoked) {
+		return ReadHistoryCache(cache, tool, a, now)
+	}
 	// The projection reads newest-first within a bounded window. Anything it
 	// leaves unread this pass is summarized by the newest modification time it
 	// could hide (projection.unread), never by dropping the whole pass.
@@ -854,7 +904,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		if projection != nil && projection.failed {
 			break
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || (checking && historyAdmission(tool, a) != "") {
 			return ReadHistoryCache(cache, tool, a, now)
 		}
 		fileKey := historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, rel)
@@ -1023,7 +1073,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 			for _, row := range rows {
 				c := row.Counts.valid()
-				if !c.known() && row.Copilot == nil {
+				// A cost-only row (a Grok turn cost no model can claim) is kept: its recorded cost is the only copy.
+				if !c.known() && row.Copilot == nil && row.CostUSD == nil {
 					continue
 				}
 				at := row.At
@@ -1077,7 +1128,30 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						copilot.Snapshot = historyHash(a.Key, "history/copilot-snapshot/"+a.ProfileRef, fileKey+"/"+strconv.FormatInt(sequence, 10))
 					}
 				}
-				destination[id] = historyStored{Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, HistoryCounts: c}
+				session := ""
+				if checking {
+					session = rel
+					switch tool {
+					case "cursor":
+						session, _, _ = strings.Cut(row.ID, "\x00")
+					case "grok":
+						session = filepath.Dir(rel)
+					case "kimi":
+						if historyKimiCode(rel) {
+							session = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(rel))))
+						} else {
+							session = filepath.Base(filepath.Dir(rel))
+						}
+					case "copilot":
+						if copilot != nil && copilot.Session != "" {
+							session = copilot.Session
+						}
+					}
+				}
+				if session != "" {
+					session = historyHash(a.Key, "doctor/session/"+tool, session)
+				}
+				destination[id] = historyStored{diagnosticSession: session, Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, CostUSD: row.CostUSD, HistoryCounts: c}
 			}
 			return true
 		}
@@ -1088,8 +1162,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			} else {
 				reader := bufio.NewReader(historyCountReader{Reader: io.LimitReader(f, min(int64(8<<20), 32<<20-s.BytesRead)), bytes: &s.BytesRead})
 				consumed := int64(0)
-				for consumed < 8<<20 && s.BytesRead < 32<<20 {
-					if ctx.Err() != nil {
+				for lines := 0; consumed < 8<<20 && s.BytesRead < 32<<20; lines++ {
+					if ctx.Err() != nil || (checking && lines%128 == 0 && historyAdmission(tool, a) != "") {
 						break
 					}
 					if projection != nil && projection.records >= projectionRecordLimit {
@@ -1240,6 +1314,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			r.Availability = "partial"
 			return r
 		}
+	}
+	if checking {
+		*diagnostic = s
+		return HistoryResult{Availability: s.Availability}
 	}
 	if projection == nil && len(s.Entries) == 0 && s.Availability == "ok" {
 		s.Availability = "not_supported_yet"

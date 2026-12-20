@@ -53,8 +53,8 @@ test('B1 a clicked date key, scale key, fader, session line or "more sessions" k
  data.details.sessions=Array.from({length:7},(_,i)=>({...template,subscriptionRef:ref,sessionRef:(i+1).toString(16).padStart(16,'0')}));
  await open(page,{data,range:'30d'});
  // The tape's controls must be there: a missing one would skip its check.
- await expect(page.locator('.ck-tape .tl.t-observed:not([aria-disabled="true"])').first()).toBeVisible();
- await expect(page.locator('.ck-tape .t-overflow')).toBeVisible();
+ await expect(page.locator('[data-role=session-timeline] .tl.t-observed:not([aria-disabled="true"])').first()).toBeVisible();
+ await expect(page.locator('[data-role=session-timeline] .t-overflow')).toBeVisible();
  // A drawn keyboard ring: an outline, or the date key's ::before frame (strip header.css), on a :focus-visible element.
  const ringed=()=>page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>{if(!e.matches(':focus-visible'))return false;const s=getComputedStyle(e),b=getComputedStyle(e,'::before');return s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0||b.content!=='none'&&parseFloat(b.borderTopWidth)>0;}).map(e=>e.className.toString()));
  const targets=['[data-range-key="7d"]','[data-range-key="today"]','[data-range-key="30d"]','.fd-travel','.sc-l:not([disabled])',
@@ -73,7 +73,7 @@ test('B1 a clicked date key, scale key, fader, session line or "more sessions" k
 });
 test('G3-153 a clicked date key shows no ring after the window loses and regains key (macOS restores page focus as a keyboard focus)',async({page})=>{
  await open(page,{data:visualFixture().data,range:'7d'});
- const key=page.locator('[data-range-key="7d"]');
+ const key=page.locator('[data-role=range-key][data-range-key="7d"]');
  await page.evaluate(()=>document.activeElement?.blur?.());
  await key.click();
  // Window deactivation: the page is no longer the focused document while the key blurs; reactivation refocuses it after a key press.
@@ -89,13 +89,13 @@ await page.keyboard.press('Escape');
 });
 test('B1 keyboard users keep the date keys\' ring: an arrow moves the choice and the ring with it',async({page})=>{
  await open(page,{data:visualFixture().data,range:'today'});
- await page.locator('[data-range-key="today"]').focus();
+ await page.locator('[data-role=range-key][data-range-key="today"]').focus();
  await page.keyboard.press('ArrowRight');
- await expect(page.locator('[data-range-key="7d"]')).toBeFocused();
- expect(await page.locator('[data-range-key="7d"]').evaluate(e=>e.matches(':focus-visible')&&parseFloat(getComputedStyle(e,'::before').borderTopWidth)>0)).toBe(true);
+ await expect(page.locator('[data-role=range-key][data-range-key="7d"]')).toBeFocused();
+ expect(await page.locator('[data-role=range-key][data-range-key="7d"]').evaluate(e=>e.matches(':focus-visible')&&parseFloat(getComputedStyle(e,'::before').borderTopWidth)>0)).toBe(true);
  // A click still focuses the key, so the arrow keys keep working after it (wp-10-header).
- await page.locator('[data-range-key="30d"]').click();await page.keyboard.press('ArrowLeft');
- await expect(page.locator('[data-range-key="7d"]')).toBeFocused();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();await page.keyboard.press('ArrowLeft');
+ await expect(page.locator('[data-role=range-key][data-range-key="7d"]')).toBeFocused();
 });
 test('pointer focus on a generic keyboard control does not acquire a ring after a key press',async({page})=>{
  await open(page,{data:visualFixture().data,range:'today'});
@@ -116,7 +116,7 @@ test('B1 a reply with an unread history keeps the last local history in the same
  expect(await receive(send('display',{data:unread()}))).toBe(true);
  await expect(empty(page)).toHaveCount(0);await expect(totals(page)).toHaveCount(1);
  for(const k of ['30d','today','7d']){
-  await page.locator(`[data-range-key="${k}"]`).click();
+  await page.locator(`[data-role=range-key][data-range-key="${k}"]`).click();
   expect(await receive(send('shell',{...shell,range:k}))).toBe(true);
   await expect(empty(page),k).toHaveCount(0);
   expect(await receive(send('display',{data:k==='today'?recorded():unread()}))).toBe(true);
@@ -160,7 +160,7 @@ test('B1 a member reorder while the history is held does not restart the hold',a
  await page.clock.setFixedTime(new Date(NOW+5*60*1000));
  expect(await receive(send('display',{data:unread()}))).toBe(true);
  await expect(totals(page)).toHaveCount(1);
- const order=await page.evaluate(()=>[...new Set([...document.querySelectorAll('.ec[data-col]')].map(e=>e.dataset.col))]);
+ const order=await page.evaluate(()=>[...new Set([...document.querySelectorAll('[data-role=subscription-column][data-col]')].map(e=>e.dataset.col))]);
  expect(order.length).toBeGreaterThan(1);
  await page.clock.setFixedTime(new Date(NOW+6*60*1000));
  expect(await receive(send('appearance',{...appearance,memberOrder:[...order].reverse()}))).toBe(true);
@@ -294,17 +294,17 @@ test('HUD every ★ effort starts at the same x, whatever the name length',async
 });
 
 // ---- G3-165: the date key's ring follows input modality (owner test build 3: the 7d key was gold on every open) ----
-const keyRinged=(page,k='7d')=>page.locator(`[data-range-key="${k}"]`).evaluate(e=>e.matches(':focus-visible')&&getComputedStyle(e,'::before').content!=='none'&&parseFloat(getComputedStyle(e,'::before').borderTopWidth)>0);
+const keyRinged=(page,k='7d')=>page.locator(`[data-role=range-key][data-range-key="${k}"]`).evaluate(e=>e.matches(':focus-visible')&&getComputedStyle(e,'::before').content!=='none'&&parseFloat(getComputedStyle(e,'::before').borderTopWidth)>0);
 test('G3-165 opening the page, even when the host or WebKit focuses the selected key, draws no ring',async({page})=>{
  await open(page,{data:visualFixture().data,range:'7d'});
  expect(await page.evaluate(()=>document.querySelector('#cockpit').hasAttribute('data-kbd-nav'))).toBe(false);
  // A programmatic focus with no pointer press (what a window reactivation does) matches :focus-visible in WebKit.
- await page.locator('[data-range-key="7d"]').evaluate(e=>e.focus());
+ await page.locator('[data-role=range-key][data-range-key="7d"]').evaluate(e=>e.focus());
  expect(await keyRinged(page)).toBe(false);
 });
 test('G3-165 a click then a refocus shows no ring; Tab shows it; a later click clears it',async({page})=>{
  await open(page,{data:visualFixture().data,range:'7d'});
- const key=page.locator('[data-range-key="7d"]');
+ const key=page.locator('[data-role=range-key][data-range-key="7d"]');
  await key.click();await key.evaluate(e=>{e.blur();e.focus();});
  expect(await keyRinged(page)).toBe(false);
  await page.keyboard.press('Tab');
@@ -312,7 +312,7 @@ test('G3-165 a click then a refocus shows no ring; Tab shows it; a later click c
  await page.keyboard.press('Shift+Tab');
  await expect(key).toBeFocused();
  expect(await keyRinged(page)).toBe(true);
- await page.locator('[data-range-key="30d"]').click();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  expect(await page.evaluate(()=>document.querySelector('#cockpit').hasAttribute('data-kbd-nav'))).toBe(false);
  await key.evaluate(e=>e.focus());
  expect(await keyRinged(page)).toBe(false);

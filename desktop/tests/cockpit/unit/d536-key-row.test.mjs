@@ -8,8 +8,8 @@ import {overview} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
 import {plans} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
 import {tune} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import {readFileSync} from 'node:fs';
 
 globalThis.document??={documentElement:{}};
@@ -35,7 +35,7 @@ for(const [name,mod,ui,want] of views)
   assert.deepEqual(ids(keys).slice(0,3),want);
  });
 test('D536 key row: the calendar page puts its range key in the middle',()=>{
- const src=readFileSync(new URL('../../../cockpit/src/prototype-deck.ts',import.meta.url),'utf8');
+ const src=readFileSync(new URL('../../../cockpit/src/skins/rocket/prototype-deck.ts',import.meta.url),'utf8');
  assert.match(src,/optionKeys:\(ui:unknown\)=>\[null,rangeKey\(ui as \{range\?:unknown\}\),null\]/);
 });
 test('D536 key row: the effort page keeps three caps (empty, empty, fast)',async()=>{

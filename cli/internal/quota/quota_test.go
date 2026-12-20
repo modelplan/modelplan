@@ -155,8 +155,11 @@ func TestHeadroom(t *testing.T) {
 		{"exhausted wins", []Window{{Kind: "five_hour", UsedPercent: f(100), ResetsAt: at(30)}, {Kind: "weekly", UsedPercent: f(10), ResetsAt: at(600)}}, "exhausted"},
 		{"weekly too fast", []Window{{Kind: "five_hour", UsedPercent: f(10), ResetsAt: at(20)}, {Kind: "weekly", UsedPercent: f(60), ResetsAt: at(10080 / 2)}}, "conserve"},
 		{"use it before reset", []Window{{Kind: "five_hour", UsedPercent: f(20), ResetsAt: at(30)}, {Kind: "weekly", UsedPercent: f(30), ResetsAt: at(10080 / 2)}}, "spend"},
-		{"weekly near limit pace", []Window{{Kind: "five_hour", UsedPercent: f(20), ResetsAt: at(30)}, {Kind: "weekly", UsedPercent: f(42), ResetsAt: at(10080 / 2)}}, "normal"},
-		{"mid window", []Window{{Kind: "five_hour", UsedPercent: f(30), ResetsAt: at(180)}}, "normal"},
+		{"weekly near limit pace", []Window{{Kind: "five_hour", UsedPercent: f(20), ResetsAt: at(30)}, {Kind: "weekly", UsedPercent: f(48), ResetsAt: at(10080 / 2)}}, "normal"},
+		{"mid window", []Window{{Kind: "five_hour", UsedPercent: f(38), ResetsAt: at(180)}}, "normal"},
+		{"a tight five-hour window under a relaxed week is a wait, not conserve", []Window{{Kind: "five_hour", UsedPercent: f(80), ResetsAt: at(150)}, {Kind: "weekly", UsedPercent: f(30), ResetsAt: at(10080 / 2)}}, "spend"},
+		{"a relaxed five-hour window does not lift a tight week", []Window{{Kind: "five_hour", UsedPercent: f(10), ResetsAt: at(150)}, {Kind: "weekly", UsedPercent: f(70), ResetsAt: at(10080 / 2)}}, "conserve"},
+		{"the week decides in both directions: on pace stays normal beside a five-hour surplus", []Window{{Kind: "five_hour", UsedPercent: f(10), ResetsAt: at(150)}, {Kind: "weekly", UsedPercent: f(48), ResetsAt: at(10080 / 2)}}, "normal"},
 		{"no data", []Window{{Kind: "weekly"}}, "unknown"},
 		{"reset passed", []Window{{Kind: "weekly", UsedPercent: f(95), ResetsAt: at(-5)}}, "unknown"},
 	} {

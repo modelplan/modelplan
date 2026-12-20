@@ -17,6 +17,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // historyImportCmd runs `history --import` and `history --remove-imported`: the engine behind the
@@ -80,8 +81,10 @@ func say(c common, en, zh string) string {
 // importOptions: the roots of the tools admitted by allow, each write under the consent fence. A
 // tool without it gets no root and is reported as skipped.
 func importOptions(st *store.Store, days int, auto bool, now time.Time, allow func(tool string) bool) speed.ImportOptions {
+	home, _ := os.UserHomeDir()
+	labelsFile := speed.ProjectLabelsFile(home)
 	opts := speed.ImportOptions{Days: days, Now: now, Auto: auto,
-		Guard: guardLocalWrite, NoProjectNames: !projectLabels()}
+		Guard: guardLocalWrite, NoProjectNames: !speed.ProjectLabels(labelsFile), ProjectLabelsFile: labelsFile}
 	if allow("claude") {
 		home, _ := os.UserHomeDir()
 		dir := os.Getenv("CLAUDE_CONFIG_DIR")
@@ -124,19 +127,9 @@ func automaticImport(only map[string]bool) func(string) bool {
 func owedHistoryTools(cache string) map[string]bool {
 	owed := map[string]bool{}
 	for _, source := range speed.OwedSources(cache, consent.Capture()) {
-		owed[consentToolOf(source)] = true
+		owed[toolid.Canonical(source)] = true
 	}
 	return owed
-}
-
-func consentToolOf(source string) string {
-	switch source {
-	case "claude-code":
-		return "claude"
-	case "zcode":
-		return "zai"
-	}
-	return source
 }
 
 // importEngine adapts the importer to the app-server's history/import_* methods.
@@ -167,7 +160,7 @@ func (e importEngine) RunOwed(ctx context.Context, days int, progress func(done,
 	owed := owedHistoryTools(e.st.Dir)
 	var sources []string
 	for _, source := range []string{"claude-code", "codex", "zcode"} {
-		if owed[consentToolOf(source)] {
+		if owed[toolid.Canonical(source)] {
 			sources = append(sources, source)
 		}
 	}

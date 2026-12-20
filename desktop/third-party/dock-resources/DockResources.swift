@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanResourceLookup
 
 /// Resource locations and metadata only. Canonical DockArtworkStore performs
 /// path, byte-count and SHA checks before any image/font decode.
 public enum DockThirdPartyResources {
     public enum Failure: Error { case missingManifest, invalidManifest }
     public static func rootURL() throws -> URL {
-        let packaged = (Bundle.main.resourceURL?.appendingPathComponent("ModelPlanDockResources_ModelPlanDockResources.bundle")).flatMap { Bundle(url: $0) }
-        return try rootURL(in: packaged ?? Bundle.module)
+        guard let manifest = ResourceLookup.file("ModelPlanDockResources", path: "Resources/manifest.json", module: .module)
+                ?? ResourceLookup.file("ModelPlanDockResources", path: "manifest.json", module: .module) else {
+            throw Failure.missingManifest
+        }
+        return manifest.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
     }
     /// Resolve both supported SwiftPM resource layouts without changing the files.
     public static func rootURL(in bundle: Bundle) throws -> URL {

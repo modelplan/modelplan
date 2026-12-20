@@ -19,5 +19,8 @@
   "resetsAt": "2026-10-29T12:00:00.123456789Z",
   "observedAt": "2026-10-29T12:00:00.123456789Z",
   "current": false,
-  "validUntil": "2026-10-29T12:00:00.123456789Z"
+  "validUntil": "2026-10-29T12:00:00.123456789Z",
+  "displayUntil": "2026-10-29T12:00:00.123456789Z",
+  "displayEnds": "reset",
+  "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
 }

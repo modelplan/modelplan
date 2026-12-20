@@ -21,8 +21,8 @@ async function open(page,{pseudo=false,locale='en'}={}) {
 }
 const clipped=page=>page.locator('#cockpit').evaluate(root=>[...root.querySelectorAll('*')].filter(e=>!e.children.length&&e.textContent.trim()&&e.getClientRects().length&&(e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)).map(e=>(e.className&&e.className.baseVal===undefined?e.className:e.tagName)+':'+e.textContent.trim()));
 // Sub-pixel overflow that is not English copy and is the same in zh-CN: the ALERT lamp, the range toggles, the empty-bay dash
-// glyph and the plan page's "Session" caption measure 1-2 px over their box.
-const baseline=x=>/:SPAN:ALERT$|:on:|:bay-dash:|:lbl:Session$/.test(x);
+// glyph measure 1-2 px over their box.
+const baseline=x=>/:SPAN:ALERT$|:on:|:bay-dash:/.test(x);
 const PAGES=['overview','subscriptions','models','where','calendar'];
 
 test('English at 100 %: no label is clipped on any page, all subscriptions and one subscription',async({page})=>{
@@ -31,7 +31,7 @@ test('English at 100 %: no label is clipped on any page, all subscriptions and o
  if(shots)mkdirSync(shots,{recursive:true});
  const bad=[];
  for(const scope of ['all','member']){
-  if(scope==='member')await page.locator('.eng-keys .ek[data-sub]').first().click();else await page.locator('.ek-all').click();
+  if(scope==='member')await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().click();else await page.locator('.ek-all').click();
   for(let i=0;i<5;i++){
    await page.locator('.mfd-pk .pk').nth(i).click();
    bad.push(...(await clipped(page)).map(x=>scope+':'+PAGES[i]+':'+x));
@@ -54,7 +54,7 @@ test('English 40 % longer: the page-key labels and the record strip status word 
  await open(page,{pseudo:true});
  const bad=[];
  for(const scope of ['all','member']){
-  if(scope==='member')await page.locator('.eng-keys .ek[data-sub]').first().click();else await page.locator('.ek-all').click();
+  if(scope==='member')await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().click();else await page.locator('.ek-all').click();
   for(let i=0;i<5;i++){
    await page.locator('.mfd-pk .pk').nth(i).click();
    bad.push(...(await clipped(page)).filter(x=>/pk|t-live/.test(x)).map(x=>scope+':'+i+':'+x));

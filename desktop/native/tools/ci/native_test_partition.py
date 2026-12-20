@@ -6,7 +6,7 @@ The manifest (native-test-partition.json) lists the test classes that are proven
 window server ("headless"). Everything else, including every new class, stays on the GUI leg, so
 the conservative default is the slow leg, never the unsafe one.
 
-  check   static rules for the manifest against the test sources (Linux CI and both Mac legs)
+  check   static rules for the manifest, including XCTest skips (Linux CI and both Mac legs)
   plan    from `swift test list`, write the exact swift-test arguments and expected test IDs of a leg
   verify  from the leg's XCTest log, require executed IDs == expected IDs and audit every skip
   static-list  the headless share's test IDs read from the sources, in `swift test list` format
@@ -31,12 +31,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
+from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("native-test-partition.json")
-LEGS = ("gui", "headless", "hosted-gui", "owner-gui")
+LEGS = ("gui", "headless", "hosted-gui", "owner-gui", "rocket-report")
 # D62: the GUI share splits further into "hosted-gui" (a hosted Mac's real WindowServer session) and
 # "owner-gui" (the manifest's ownerGui classes, which need the owner's GUI Mac). gui = hosted-gui + owner-gui.
 CLASS_RE = re.compile(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b")
@@ -49,6 +53,14 @@ class PartitionError(Exception):
 
 STRING_RE = re.compile(r'#+"""[\s\S]*?"""#+|"""[\s\S]*?"""|#+"(?:[^"\n]|"(?!#))*"#+|"(?:\\.|[^"\\\n])*"')
 TEST_FUNC_RE = re.compile(r"(?:^|[;\n{}])\s*((?:@[\w.]+(?:\([^)]*\))?\s*)*)((?:\w+[ \t]+)*)func\s+(test\w*)\s*\(\s*\)")
+TYPE_BODY_RE = re.compile(
+    r"\b(?:class|extension|struct|enum|actor|protocol)\s+(?!func\b|var\b|subscript\b)"
+    r"(\w+)\b[\w\s.,:<>?&]*\{"
+)
+FUNC_RE = re.compile(r"\bfunc\s+(\w+)\s*(?:<[^{}]*?>\s*)?\(")
+FUNC_BODY_RE = re.compile(r"[\w\s.?<>,:()\[\]&=\-]*\{")
+CALL_RE = re.compile(r"(?<![\w.])(?:(\w+)\s*\.\s*)?(\w+)\s*\(")
+SKIP_APIS = {"XCTSkip", "XCTSkipIf", "XCTSkipUnless"}
 
 
 def hosted_disabled(manifest: dict) -> bool:
@@ -64,6 +76,55 @@ def load_manifest(path: Path = MANIFEST) -> dict:
     if manifest.get("schemaVersion") != 1:
         raise PartitionError("unsupported partition manifest schemaVersion")
     return manifest
+
+
+FROZEN_PATH = "desktop/tests/cockpit/rocket-frozen.json"
+DEFAULT_FROZEN_REF = "origin/main"
+
+
+def trusted_frozen(root: Path, ref: str | None = None) -> dict:
+    """The Rocket-only exclusions, read from the trusted base ref and never from the checkout under test.
+
+    A PR that adds an entry to rocket-frozen.json must not exempt its own tests: the entry takes effect only after it
+    merges. The ref is --rocket-frozen-ref, else ROCKET_FROZEN_BASE_REF, else origin/main. When the ref cannot be read
+    nothing is excluded, so every test stays required (never the other way round).
+    """
+    ref = ref or os.environ.get("ROCKET_FROZEN_BASE_REF") or DEFAULT_FROZEN_REF
+    shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{FROZEN_PATH}"], capture_output=True, text=True)
+    return json.loads(shown.stdout) if shown.returncode == 0 else {}
+
+
+def load_rocket_report(manifest: dict, frozen: dict, require_reasons: bool = False) -> None:
+    """Reasons are enforced where an entry is written (check, on the checkout); the trusted base is only trusted for its names."""
+    reasons = frozen.get("nativeGuiReasons", {})
+    if require_reasons:
+        # A typo in the package key would silently exclude nothing; name it instead.
+        for name in [*frozen.get("nativeGuiClasses", []), *frozen.get("nativeGuiCases", {})]:
+            key = name.partition(":")[0] if ":" in name else ""
+            if key not in manifest["packages"]:
+                raise PartitionError(f"unknown package key {key!r} in rocket-frozen.json entry {name}")
+    for key, pkg in manifest["packages"].items():
+        prefix = key + ":"
+        classes = [name.removeprefix(prefix) for name in frozen.get("nativeGuiClasses", []) if name.startswith(prefix)]
+        cases = {name.removeprefix(prefix): reason for name, reason in frozen.get("nativeGuiCases", {}).items()
+                 if name.startswith(prefix)}
+        for name in classes:
+            if not re.fullmatch(r"\w+", name) or (require_reasons and not reasons.get(prefix + name, "").strip()):
+                raise PartitionError(f"invalid Rocket report class or missing reason: {name}")
+        for name, reason in cases.items():
+            if not re.fullmatch(r"\w+/test\w+", name) or (require_reasons and not reason.strip()):
+                raise PartitionError(f"invalid Rocket report test or missing reason: {name}")
+        pkg["rocketReport"] = classes + sorted(cases)
+
+
+def rocket_report_filters(pkg: dict) -> list[str]:
+    module = re.escape(pkg["testModule"])
+    return ["^" + module + r"\." + re.escape(name) + ("$" if "/" in name else "/")
+            for name in pkg.get("rocketReport", [])]
+
+
+def required_exclusion_filters(pkg: dict) -> list[str]:
+    return pkg.get("preexistingSkip", []) + rocket_report_filters(pkg)
 
 
 def package(manifest: dict, key: str) -> dict:
@@ -112,7 +173,7 @@ def file_problems(text: str, manifest: dict) -> list[str]:
     return problems
 
 
-def check(root: Path, manifest: dict) -> list[str]:
+def check(root: Path, manifest: dict, *, proposed_rocket: dict[str, list[str]] | None = None) -> list[str]:
     errors: list[str] = []
     try:
         hosted_disabled(manifest)
@@ -134,6 +195,13 @@ def check(root: Path, manifest: dict) -> list[str]:
             if re.search(r"^\s*#if\b", text, flags=re.M):
                 errors.append(f"{key}: headless class {name} is conditionally compiled; it would vanish from the listed suite")
             errors += [f"{key}: {name} ({file.relative_to(root)}): {p}" for p in file_problems(text, manifest)]
+        rocket_entries = pkg.get("rocketReport", []) if proposed_rocket is None else proposed_rocket[key]
+        for selector in rocket_entries:
+            name, _, case = selector.partition("/")
+            if name not in classes or (not case and name in headless):
+                errors.append(f"{key}: Rocket report entry {selector} must name a declared case or a GUI class")
+            elif case and not re.search(r"\bfunc\s+" + re.escape(case) + r"\s*\(", classes[name].read_text()):
+                errors.append(f"{key}: Rocket report entry {selector} must name a declared test")
         owner = pkg.get("ownerGui", [])
         if owner != sorted(owner) or len(set(owner)) != len(owner):
             errors.append(f"{key}: keep the ownerGui list sorted and unique")
@@ -151,25 +219,45 @@ def check(root: Path, manifest: dict) -> list[str]:
                 errors.append(f"{key}: allowed skip {test_id} must name its own leg {leg!r}")
             if not rule.get("reason"):
                 errors.append(f"{key}: allowed skip {test_id} needs a reason")
+        errors.extend(f"{key}: {problem}" for problem in skip_problems(root, pkg, classes))
     return errors
 
 
 def _strip_code(text: str) -> str:
     """Comments and string literal contents removed, so braces inside them cannot unbalance a body."""
-    return STRING_RE.sub('""', strip_comments(text))
+    trivia = re.compile(STRING_RE.pattern + r"|//[^\n]*|/\*")
+    comment_delimiter = re.compile(r"/\*|\*/")
+    parts, end = [], 0
+    while match := trivia.search(text, end):
+        parts.append(text[end:match.start()])
+        end = match.end()
+        if match.group() == "/*":
+            depth = 1
+            while depth and (delimiter := comment_delimiter.search(text, end)):
+                depth += 1 if delimiter.group() == "/*" else -1
+                end = delimiter.end()
+            if depth:
+                end = len(text)
+        parts.append(re.sub(r"[^\n]", " ", text[match.start():end]))
+    parts.append(text[end:])
+    return "".join(parts)
+
+
+def _body_end(code: str, start: int) -> int:
+    depth = 1
+    for i in range(start, len(code)):
+        depth += {"{": 1, "}": -1}.get(code[i], 0)
+        if depth == 0:
+            return i
+    line = code.count("\n", 0, start) + 1
+    raise PartitionError(f"unbalanced braces at line {line}")
 
 
 def _bodies(code: str, header: re.Pattern) -> list[str]:
     """The text between the braces of each declaration that `header` matches (header ends at its '{')."""
     out = []
     for m in header.finditer(code):
-        depth, i = 1, m.end()
-        while i < len(code) and depth:
-            depth += {"{": 1, "}": -1}.get(code[i], 0)
-            i += 1
-        if depth:
-            raise PartitionError(f"unbalanced braces after {m.group(0).strip()!r}")
-        out.append(code[m.end():i - 1])
+        out.append(code[m.end():_body_end(code, m.end())])
     return out
 
 
@@ -179,11 +267,192 @@ def _top_level(body: str) -> str:
     for ch in body:
         if ch == "}":
             depth -= 1
-        if depth == 0:
-            out.append(ch)
+        out.append(ch if depth == 0 or ch == "\n" else " ")
         if ch == "{":
             depth += 1
     return "".join(out)
+
+
+def _is_test(match: re.Match) -> bool:
+    return not {"static", "class", "private", "fileprivate"} & set(match.group(2).split())
+
+
+@dataclass
+class SwiftFunction:
+    scope: str | tuple[Path, int] | None
+    name: str
+    test_id: str | None
+    calls: list[tuple[str | None, str]]
+    skips: set[str]
+
+
+def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]) -> dict[tuple[Path, int], SwiftFunction]:
+    """Index named function bodies, retaining lexical scope and source locations."""
+    functions = {}
+    relative = file.relative_to(root)
+
+    def scan(start: int, end: int, scope: str | tuple[Path, int] | None, test_class: str | None = None):
+        body = code[start:end]
+        top = _top_level(body)
+        tests = {m.end(3) for m in TEST_FUNC_RE.finditer(top) if _is_test(m)} if test_class else set()
+        # Mask nested declarations so an uncalled helper cannot taint its enclosing function.
+        code_without_declarations = list(body)
+        for declaration in TYPE_BODY_RE.finditer(top):
+            name = declaration.group(1)
+            content = start + declaration.end()
+            close = _body_end(code, content)
+            scan(content, close, name, name if name in classes else None)
+            first, last = declaration.start(), close - start + 1
+            code_without_declarations[first:last] = " " * (last - first)
+        for declaration in FUNC_RE.finditer(top):
+            name = declaration.group(1)
+            args = call_spans(top, declaration.end())
+            header = FUNC_BODY_RE.match(top, declaration.end() + len(args) + 1)
+            if header is None:
+                continue
+            content = start + header.end()
+            close = _body_end(code, content)
+            function_id = (file, content)
+            test_id = f"{test_class}/{name}" if declaration.end(1) in tests else None
+            function_calls, skips = scan(content, close, function_id)
+            functions[function_id] = SwiftFunction(scope, name, test_id, function_calls, skips)
+            first, last = declaration.start(), close - start + 1
+            code_without_declarations[first:last] = " " * (last - first)
+        calls, skips = [], set()
+        for match in CALL_RE.finditer("".join(code_without_declarations)):
+            if match[2] in SKIP_APIS:
+                skips.add(_location(relative, code, start + match.start()))
+            else:
+                calls.append((match[1], match[2]))
+        return calls, skips
+
+    scan(0, len(code), None)
+    return functions
+
+
+def _location(file: Path, code: str, offset: int) -> str:
+    line = code.count("\n", 0, offset) + 1
+    return f"{file}:{line}"
+
+
+def _partition_condition(condition: str) -> bool | None:
+    """Evaluate the absent SPI flag and leave platform or other build conditions unknown."""
+    condition = re.sub(r"\b[A-Za-z_]\w*\s*\([^()]*\)", "?", condition)
+    while group := re.search(r"\(([^()]*)\)", condition):
+        value = _partition_condition(group[1])
+        condition = condition[:group.start()] + {True: "true", False: "false", None: "?"}[value] + condition[group.end():]
+
+    unknown = False
+    for alternative in condition.split("||"):
+        terms = []
+        for term in alternative.split("&&"):
+            literal = re.fullmatch(r"(!\s*)*(MODELPLAN_TEST_ONLY_SPI|true|false)", term.strip())
+            if literal is None:
+                terms.append(None)
+            else:
+                value = literal[2] == "true"
+                terms.append(value != (term.count("!") % 2 == 1))
+        if all(value is True for value in terms):
+            return True
+        if False not in terms:
+            unknown = True
+    return None if unknown else False
+
+
+def _partition_code(code: str) -> str:
+    """The partitioned SwiftPM build omits MODELPLAN_TEST_ONLY_SPI (the SPI jobs build separately)."""
+    if "#" not in code:
+        return code
+    output, branches = [], []
+    active = True
+    for line in code.splitlines(keepends=True):
+        directive = re.fullmatch(r"[ \t]*#(if|elseif|else|endif)\b([^\n]*)\n?", line)
+        if directive:
+            kind, condition = directive[1], directive[2].strip()
+            if kind == "if":
+                branches.append((active, True))
+            if kind == "endif":
+                active, _ = branches.pop()
+            else:
+                parent, remaining = branches[-1]
+                value = True if kind == "else" else _partition_condition(condition)
+                active = parent and remaining and value is not False
+                branches[-1] = (parent, remaining and value is not True)
+        output.append(re.sub(r"[^\n]", " ", line) if directive or not active else line)
+    return "".join(output)
+
+
+def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
+    """Trace syntactically named calls within the test target; Swift still decides reachability at runtime."""
+    sources = {file: _partition_code(_strip_code(file.read_text()))
+               for file in sorted((root / pkg["testSources"]).rglob("*.swift"))}
+    if not any(any(api in code for api in SKIP_APIS) for code in sources.values()):
+        return []
+    functions = {}
+    for file, code in sources.items():
+        functions.update(_swift_functions(file, root, code, classes))
+    index = defaultdict(list)
+    for function_id, function in functions.items():
+        index[function.scope, function.name].append(function_id)
+
+    def callees(function_id, qualifier, name):
+        # Prefer lexical members over free functions, as Swift does for unqualified calls.
+        if qualifier and qualifier not in ("self", "Self"):
+            return index.get((qualifier, name), [])
+        scope = functions[function_id].scope
+        if not qualifier:
+            local = index.get((function_id, name))
+            if local:
+                return local
+        while isinstance(scope, tuple):
+            local = index.get((scope, name))
+            if local and not qualifier:
+                return local
+            scope = functions[scope].scope
+        return index.get((scope, name)) or ([] if qualifier else index.get((None, name), []))
+
+    excluded = [re.compile(pattern) for pattern in required_exclusion_filters(pkg)]
+    allowed = pkg.get("allowedSkips", {})
+    placed = set()
+    errors = []
+    for function_id, function in functions.items():
+        if function.test_id is None:
+            continue
+        pending = [(function_id, False)]
+        visited = set()
+        certain, ambiguous = set(), set()
+        while pending:
+            current, uncertain = pending.pop()
+            if (current, uncertain) in visited:
+                continue
+            visited.add((current, uncertain))
+            target = functions[current]
+            (ambiguous if uncertain else certain).update(target.skips)
+            for qualifier, name in target.calls:
+                candidates = callees(current, qualifier, name)
+                # A matching name suffices to flag ambiguity, but not to choose a Swift overload.
+                pending.extend((candidate, uncertain or len(candidates) != 1) for candidate in candidates)
+        placed.update(certain | ambiguous)
+        test_id = function.test_id
+        full_id = f"{pkg['testModule']}.{test_id}"
+        if any(pattern.search(full_id) for pattern in excluded):
+            continue
+        leg = "headless" if test_id.split("/")[0] in pkg["headless"] else "gui"
+        if allowed.get(test_id, {}).get("leg") == leg:
+            continue
+        entry = f'allowedSkips["{test_id}"] with leg "{leg}" and a reason'
+        test_file = function_id[0].relative_to(root)
+        if certain:
+            errors.append(f"{test_file}: {full_id} can skip on the {leg} leg ({', '.join(sorted(certain))}); add {entry}")
+        elif ambiguous:
+            errors.append(f"{test_file}: cannot resolve the skip helper for {full_id} ({', '.join(sorted(ambiguous))}); "
+                          f"resolve the call to identify the skipping test; if it is this test, add {entry}")
+    unplaced = {_location(file.relative_to(root), code, match.start())
+                for file, code in sources.items() for match in CALL_RE.finditer(code) if match[2] in SKIP_APIS} - placed
+    for location in sorted(unplaced):
+        errors.append(f'{location}: cannot place this XCTest skip; identify its calling test and add '
+                      'allowedSkips["Class/testMethod"] with its partition leg and a reason')
+    return errors
 
 
 def static_ids(root: Path, pkg: dict) -> list[str]:
@@ -201,8 +470,7 @@ def static_ids(root: Path, pkg: dict) -> list[str]:
         for code in codes:
             for body in _bodies(code, header):
                 for m in TEST_FUNC_RE.finditer(_top_level(body)):
-                    modifiers = m.group(2).split()
-                    if not {"static", "class", "private", "fileprivate"} & set(modifiers):
+                    if _is_test(m):
                         found.append(f"{module}.{name}/{m.group(3)}")
         if not found:
             raise PartitionError(f"headless class {name} has no statically visible test method")
@@ -210,7 +478,7 @@ def static_ids(root: Path, pkg: dict) -> list[str]:
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:
         raise PartitionError("test methods declared twice: " + ", ".join(duplicates))
-    return ids
+    return [i for i in ids if not any(re.search(pattern, i) for pattern in rocket_report_filters(pkg))]
 
 
 def plan_static(pkg: dict, listed: list[str], leg: str) -> tuple[list[str], list[str], dict]:
@@ -227,7 +495,7 @@ def plan_static(pkg: dict, listed: list[str], leg: str) -> tuple[list[str], list
     missing = [n for n in headless if f"{module}.{n}" not in present]
     if missing:
         raise PartitionError("headless classes absent from the static list: " + ", ".join(missing))
-    args = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)] + ["--filter", selector]
+    args = [a for s in required_exclusion_filters(pkg) for a in ("--skip", s)] + ["--filter", selector]
     return args, suite, {"suite": len(suite), "headless": len(suite), "list": "static"}
 
 
@@ -273,7 +541,7 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     summary = {**summary, "selected": len(keep), "selectedClasses": len(names)}
     if not keep:
         return [], [], summary
-    narrowed = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    narrowed = [a for s in required_exclusion_filters(pkg) for a in ("--skip", s)]
     if summary.get("hostedOnlyUnrun"):
         narrowed += hosted_only_skips(pkg)
     if names:
@@ -293,7 +561,12 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
-    suite = [i for i in listed if not any(re.search(s, i) for s in pkg.get("preexistingSkip", []))]
+    if leg == "rocket-report":
+        report_filters = rocket_report_filters(pkg)
+        report = [i for i in listed if any(re.search(pattern, i) for pattern in report_filters)]
+        return [a for pattern in report_filters for a in ("--filter", pattern)], report, {"suite": len(report)}
+    skips = required_exclusion_filters(pkg)
+    suite = [i for i in listed if not any(re.search(pattern, i) for pattern in skips)]
     present = {i.split("/")[0] for i in suite}
     missing = [n for n in headless if f"{module}.{n}" not in present]
     if missing:
@@ -305,7 +578,7 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
     assert not set(expected_headless) & set(expected_gui)
     if not expected_headless or not expected_gui:
         raise PartitionError("both legs must run at least one test")
-    args = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    args = [a for pattern in skips for a in ("--skip", pattern)]
     summary = {"suite": len(suite), "gui": len(expected_gui), "headless": len(expected_headless)}
     if leg in ("headless", "gui"):
         args += ["--filter", selector] if leg == "headless" else ["--skip", selector]
@@ -383,11 +656,21 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--log", required=True, type=Path, help="the leg's swift test output")
         p.add_argument("--only", help="D169: full (default), none, or comma-separated classes of the test module")
         p.add_argument("--static", action="store_true", help="--list is static-list output (headless leg only)")
+    for p in sub.choices.values():
+        p.add_argument("--rocket-frozen-ref", help="git ref to read rocket-frozen.json from (default origin/main), never the checkout")
     ns = parser.parse_args(argv)
     try:
         manifest = load_manifest()
+        repo = ns.root if ns.command in ("check", "static-list") else Path(__file__).resolve().parents[4]
+        proposed_rocket = None
         if ns.command == "check":
-            errors = check(ns.root, manifest)
+            # Validate proposals from the checkout before loading the exclusions used by selection.
+            head = repo / FROZEN_PATH
+            load_rocket_report(manifest, json.loads(head.read_text()) if head.exists() else {}, require_reasons=True)
+            proposed_rocket = {key: pkg["rocketReport"] for key, pkg in manifest["packages"].items()}
+        load_rocket_report(manifest, trusted_frozen(repo, ns.rocket_frozen_ref))
+        if ns.command == "check":
+            errors = check(ns.root, manifest, proposed_rocket=proposed_rocket)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1

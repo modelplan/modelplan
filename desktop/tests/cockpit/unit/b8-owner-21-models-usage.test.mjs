@@ -8,14 +8,14 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {assertChartOrder} from '../chart-order.mjs';
 import {usageRows} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 globalThis.document??={documentElement:{}};
 setLanguage('zh-CN');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
 linkCompiledStudy();
-const {historyView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+const {historyView}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 const {cardUsage}=await import('../../../cockpit/.tmp/compiled/src/model-card.js');
 
 const now=Date.parse('2026-11-30T18:00:00Z');

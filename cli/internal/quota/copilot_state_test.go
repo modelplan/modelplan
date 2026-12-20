@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func TestCopilotAdmissionBeforeIO(t *testing.T) {
@@ -39,12 +42,13 @@ func TestCopilotAttemptGateAndLastGood(t *testing.T) {
 	bin, log := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
 	cache := t.TempDir()
+	readAt := time.Date(2026, 10, 31, 22, 0, 0, 0, time.UTC)
 	ctx := context.Background()
-	if e := collectCopilot(ctx, nil, cache, now); e.Status != "ok" {
+	if e := collectCopilot(ctx, nil, cache, readAt); e.Status != "ok" {
 		t.Fatal(e)
 	}
 	before, _ := os.ReadFile(log)
-	for _, at := range []time.Time{now.Add(time.Minute), now.Add(-time.Hour), now.Add(5 * time.Minute)} {
+	for _, at := range []time.Time{readAt.Add(time.Minute), readAt.Add(-time.Hour), readAt.Add(5 * time.Minute)} {
 		collectCopilot(ctx, nil, cache, at)
 	}
 	after, _ := os.ReadFile(log)
@@ -53,20 +57,20 @@ func TestCopilotAttemptGateAndLastGood(t *testing.T) {
 	}
 	// A failed read keeps the original capture time, also after restart.
 	t.Setenv("MODELPLAN_COPILOT", filepath.Join(t.TempDir(), "missing"))
-	e := collectCopilot(ctx, nil, cache, now.Add(10*time.Minute))
-	if e.Status != "error" || !e.ObservedAt.Equal(now) {
+	e := collectCopilot(ctx, nil, cache, readAt.Add(10*time.Minute))
+	if e.Status != "error" || !e.ObservedAt.Equal(readAt) {
 		t.Fatal(e)
 	}
-	r := ReadCopilotCache(ctx, cache, now.Add(11*time.Minute))
-	if !r.Beta || r.Availability != "not_detected" || r.Freshness != "stale" || r.Reading == nil || !r.ObservedAt.Equal(now) {
+	r := ReadCopilotCache(ctx, cache, readAt.Add(11*time.Minute))
+	if !r.Beta || r.Availability != "not_detected" || r.Freshness != "stale" || r.Reading == nil || !r.ObservedAt.Equal(readAt) {
 		t.Fatal(r)
 	}
 	state := loadCopilotState(cache)
-	if !state.NextAt.Equal(now.Add(20 * time.Minute)) {
+	if !state.NextAt.Equal(readAt.Add(20 * time.Minute)) {
 		t.Fatal(state)
 	}
 	// Retry doesn't reset the gate, and a wall clock rollback waits conservatively.
-	collectCopilot(ctx, nil, cache, now.Add(19*time.Minute))
+	collectCopilot(ctx, nil, cache, readAt.Add(19*time.Minute))
 	if s := loadCopilotState(cache); !s.AttemptAt.Equal(state.AttemptAt) {
 		t.Fatal(s)
 	}
@@ -154,12 +158,20 @@ func copilotNativeStatus(t *testing.T, p Paths, at time.Time) SourceStatus {
 	t.Fatal("native Copilot source missing")
 	return SourceStatus{}
 }
-func TestCopilotNativeDispatchPublishesFailureAndPreservesHistory(t *testing.T) {
-	for _, tc := range []struct{ state, auth string }{
-		{"expired_login", `{"isAuthenticated":false}`},
-		{"not_supported_yet", `{"isAuthenticated":true,"authType":"api-key"}`},
+func TestD726_D721_CopilotNativeFailureReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, code, auth, rpcCode string
+		keepOnCard                       bool
+	}{
+		{"ordinary quota RPC", "rpc_error", "rpc_error", "", "-32000", true},
+		{"missing method", "method_missing", "schema_changed", "", "-32601", false},
+		{"login expired", "expired_login", "login_expired", "", "401", true},
+		{"logged out", "not_signed_in", "not_signed_in", `{"isAuthenticated":false}`, "", false},
+		{"unsupported login", "unsupported_login", "unsupported_login", `{"isAuthenticated":true,"authType":"api-key"}`, "", false},
+		{"bad fields", "malformed_reply", "parse_error", `{"authType":"user"}`, "", true},
+		{"unknown auth type", "malformed_reply", "parse_error", `{"isAuthenticated":true,"authType":"future-type"}`, "", true},
 	} {
-		t.Run(tc.state, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			isolateHome(t)
 			bin, log := fakeCopilot(t)
 			t.Setenv("MODELPLAN_COPILOT", bin)
@@ -174,36 +186,58 @@ func TestCopilotNativeDispatchPublishesFailureAndPreservesHistory(t *testing.T) 
 			if st := copilotNativeStatus(t, p, now); st.Status != "ok" {
 				t.Fatal(st)
 			}
-			t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", tc.auth)
-			if err := RefreshNative(ctx, p, now.Add(10*time.Minute)); err != nil {
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", tc.auth)
+			if tc.rpcCode != "" {
+				testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_CODE", tc.rpcCode)
+				testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
+			}
+			at := now.Add(10 * time.Minute)
+			if err := RefreshNative(ctx, p, at); err != nil {
 				t.Fatal(err)
 			}
-			st := copilotNativeStatus(t, p, now.Add(10*time.Minute))
-			if st.Status != "unavailable" || st.Reason != statusErrorCode(tc.state) {
+			st := copilotNativeStatus(t, p, at)
+			if st.Status != "unavailable" || st.Reason != tc.code {
 				t.Fatal(st)
 			}
-			for _, account := range Read(p, now.Add(10*time.Minute)).Accounts {
-				if account.Source == "native:copilot" {
-					t.Fatal("failed native source presented as a current account", account)
+			card := lcObserveAt(p, "copilot", "native:copilot", at)
+			if (card.account != nil) != tc.keepOnCard {
+				t.Fatalf("display reading = %+v, want retained = %t", card.account, tc.keepOnCard)
+			}
+			if card.account != nil && (!card.account.Stale || !card.account.ObservedAt.Equal(now)) {
+				t.Fatalf("failure refreshed the last good observation: %+v", card.account)
+			}
+			if tc.code == "rpc_error" {
+				if card.row == nil || len(card.row.Accounts) != 1 || card.row.Accounts[0].LastFailure == nil ||
+					card.row.Accounts[0].LastFailure.Code != rows.CodeRPCError || card.row.NextStep == nil || card.row.NextStep.Action != rows.ActionRefresh {
+					t.Fatalf("transient quota failure should offer retry with the old reading: %+v", card.row)
 				}
 			}
-			// Both caches retain original-age historical numbers, while the dispatched
-			// native entry's current status is an error. The rich cache projection makes
-			// that separation explicit for the future CLIJIT status consumer.
+			// A confirmed logout erases the prior reading. Other classified
+			// failures preserve historical values at their original age.
 			snap := loadNative(p.Cache)
-			if len(snap.Providers) != 1 || snap.Providers[0].Status != "error" || !snap.Providers[0].ObservedAt.Equal(now) || len(snap.Providers[0].Windows) != 2 {
-				t.Fatal(snap)
+			result := ReadCopilotCache(ctx, p.Cache, at)
+			good := loadCopilotState(p.Cache).Good
+			if len(snap.Providers) != 1 || snap.Providers[0].Status != "error" || result.Availability != tc.state {
+				t.Fatalf("failure classification lost: %+v, %+v", snap, result)
 			}
-			result := ReadCopilotCache(ctx, p.Cache, now.Add(10*time.Minute))
-			if result.Availability != tc.state || result.Freshness != "stale" || result.Reading == nil || !result.ObservedAt.Equal(now) || len(result.Reading.Windows) != 2 {
-				t.Fatal(result)
-			}
-			if good := loadCopilotState(p.Cache).Good; good == nil || good.Status != "ok" || !good.ObservedAt.Equal(now) {
-				t.Fatal(good)
+			if tc.code == "not_signed_in" {
+				if len(snap.Providers[0].Windows) != 0 || result.Reading != nil || good != nil {
+					t.Fatalf("prior quota survived logout: %+v, %+v", snap, result)
+				}
+			} else {
+				if !snap.Providers[0].ObservedAt.Equal(now) || len(snap.Providers[0].Windows) != 2 ||
+					result.Freshness != "stale" || result.Reading == nil || !result.ObservedAt.Equal(now) || len(result.Reading.Windows) != 2 ||
+					good == nil || good.Status != "ok" || !good.ObservedAt.Equal(now) {
+					t.Fatalf("failure changed the historical reading: %+v, %+v", snap, result)
+				}
 			}
 			calls, _ := os.ReadFile(log)
-			if bytes.Count(calls, []byte(`"method":"account.getQuota"`)) != 1 {
-				t.Fatal("quota called for unsupported/expired auth")
+			wantCalls := 1
+			if tc.rpcCode != "" {
+				wantCalls++
+			}
+			if bytes.Count(calls, []byte(`"method":"account.getQuota"`)) != wantCalls || bytes.Count(calls, []byte(`"method":"models.list"`)) != 1 {
+				t.Fatalf("unexpected SDK calls: %s", calls)
 			}
 		})
 	}
@@ -244,28 +278,28 @@ func TestCopilotCaptureGenerationIsNotAttemptGeneration(t *testing.T) {
 	if current := loadCopilotState(p.Cache); !current.AttemptAt.Equal(s.AttemptAt) || !current.NextAt.Equal(s.NextAt) {
 		t.Fatal("generation switch reset gates")
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
 	if err := RefreshNative(ctxB, p, now.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	current := loadCopilotState(p.Cache)
-	if current.LoginGeneration != genB || current.GoodGeneration != genA || current.Good == nil || !current.Good.ObservedAt.Equal(now) {
+	if current.LoginGeneration != genB || current.GoodGeneration != "" || current.Good != nil {
 		t.Fatal(current)
 	}
 	result = ReadCopilotCache(ctxB, p.Cache, now.Add(10*time.Minute))
-	if result.Reading != nil || !result.ObservedAt.IsZero() || result.Availability != "expired_login" {
+	if result.Reading != nil || !result.ObservedAt.IsZero() || result.Availability != "not_signed_in" {
 		t.Fatal("attempt generation rebound A quota to B or lost B's failure", result)
 	}
-	if st := copilotNativeStatus(t, p, now.Add(10*time.Minute)); st.Reason != "unsupported_login" {
+	if st := copilotNativeStatus(t, p, now.Add(10*time.Minute)); st.Reason != "not_signed_in" {
 		t.Fatal(st)
 	}
 	snap := loadNative(p.Cache)
 	if len(snap.Providers) != 1 || len(snap.Providers[0].Windows) != 0 || snap.Providers[0].Status != "error" {
 		t.Fatal("A quota exposed in native B slot", snap)
 	}
-	// A remains a separately scoped historical reading; its age was not refreshed.
+	// Once B dispatched, A's reading has been erased.
 	result = ReadCopilotCache(ctxA, p.Cache, now.Add(10*time.Minute))
-	if result.Reading == nil || !result.ObservedAt.Equal(now) || result.Freshness != "stale" {
+	if result.Reading != nil || !result.ObservedAt.IsZero() || result.Freshness != "unknown" {
 		t.Fatal(result)
 	}
 }
@@ -283,7 +317,7 @@ func TestCopilotLegacyNativeRecoveryKeepsBackoff(t *testing.T) {
 	if err := RefreshNative(ctx, p, now); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
 	if err := RefreshNative(ctx, p, now.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +329,7 @@ func TestCopilotLegacyNativeRecoveryKeepsBackoff(t *testing.T) {
 	}
 	// The user signs in in Copilot. No credential file is inspected and no gate is
 	// reset; only the next admitted runtime read can discover the recovery.
-	t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
 	before, _ := os.ReadFile(log)
 	if err := RefreshNative(ctx, p, now.Add(19*time.Minute)); err != nil {
 		t.Fatal(err)
@@ -322,5 +356,66 @@ func TestCopilotLegacyNativeRecoveryKeepsBackoff(t *testing.T) {
 	s := loadCopilotState(p.Cache)
 	if s.Good == nil || !s.Good.ObservedAt.Equal(now.Add(40*time.Minute)) || s.Availability != "ok" {
 		t.Fatal(s)
+	}
+}
+
+func TestD726_F02CopilotNativeSignOutThenRPCFailure(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "current cache"
+		if legacy {
+			name = "legacy signed-out cache"
+		}
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			bin, _ := fakeCopilot(t)
+			t.Setenv("MODELPLAN_COPILOT", bin)
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "copilot", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			refresh := func(at time.Time) {
+				t.Helper()
+				if err := RefreshNative(ctx, p, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			refresh(now)
+			prior := loadCopilotState(p.Cache)
+			if prior.Good == nil || len(prior.Good.Windows) == 0 {
+				t.Fatal("account A supplied no quota")
+			}
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
+			signedOut := now.Add(10 * time.Minute)
+			refresh(signedOut)
+			if st := copilotNativeStatus(t, p, signedOut); st.Reason != "not_signed_in" {
+				t.Fatal(st)
+			}
+			state := loadCopilotState(p.Cache)
+			if state.Good != nil || state.GoodGeneration != "" {
+				t.Fatal("explicit sign-out did not erase account A")
+			}
+			if legacy {
+				// Before #1736 the persisted sign-out recorded the cause but kept the payload.
+				state.Good, state.GoodGeneration = prior.Good, prior.GoodGeneration
+				if !saveCopilotState(p.Cache, state) {
+					t.Fatal("could not write legacy signed-out state")
+				}
+			}
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_CODE", "-32000")
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic quota RPC failure")
+			at := signedOut.Add(30 * time.Minute)
+			refresh(at)
+			if st := copilotNativeStatus(t, p, at); st.Reason != "rpc_error" {
+				t.Fatal(st)
+			}
+			if result := ReadCopilotCache(ctx, p.Cache, at); result.Reading != nil {
+				t.Fatalf("account A reappeared in the Copilot cache: %+v", result.Reading)
+			}
+			if card := lcObserveAt(p, "copilot", "native:copilot", at); card.account != nil {
+				t.Fatalf("account A reappeared after account B signed in: %+v", card.account)
+			}
+		})
 	}
 }

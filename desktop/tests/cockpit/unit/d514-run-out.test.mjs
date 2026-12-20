@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // D514 (owner 2026-11-30): the run-out estimate is said once per surface, one form per role, one colour.
-// The words live in cockpit/study/rocket-r1/strings/run-out-words.js (native: ModelPlanDock RunOutWording.swift); both are held to
+// The words live in cockpit/shared/runtime/strings/run-out-words.js (native: ModelPlanDock RunOutWording.swift); both are held to
 // tests/shared/run-out-wording.json. Synthetic data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,10 +8,10 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
-import {alertSentence} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
-import {RUN_OUT_TONE,RUN_OUT_TEXT_COLOUR,RUN_OUT,runOutRelative,runOutClock} from '../../../cockpit/study/rocket-r1/strings/run-out-words.js';
+import {setLanguage,tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
+import {alertSentence} from '../../../cockpit/shared/runtime/alert-sentence.js';
+import {RUN_OUT_TONE,RUN_OUT_TEXT_COLOUR,RUN_OUT,runOutRelative,runOutClock} from '../../../cockpit/shared/runtime/strings/run-out-words.js';
 
 globalThis.document??={documentElement:{}};
 const fixture=JSON.parse(readFileSync(new URL('../../shared/run-out-wording.json',import.meta.url),'utf8'));
@@ -56,11 +56,11 @@ test('D514 the tables, the alert sentence and the cell hover all take the words 
  assert.equal(s.text.en,'Codex Weekly 14% · est. out in 20h35 · resets in 1d17h');
 });
 
-for(const [lang,text] of [['en','est. out in 20h35'],['zh-CN','预计 20h35 后用完']])test('D514 the cell says the estimate exactly once, in red, and only when it runs out before the reset ('+lang+')',()=>{
+for(const [lang,text] of [['en','est. out in 20h35'],['zh-CN','预计 20h35 后用完']])test('D514 the cell says the estimate exactly once, in amber (D667), and only when it runs out before the reset ('+lang+')',()=>{
  const out=view([account('a',[win('5h',60,null),win('week',60,2460,{trend:-1,runOutMin:1235})],{runOutMin:1235})],lang);
  const est=estimateLines(out).filter(l=>l.full===text);
  assert.equal(est.length,1,'once');
- assert.match(est[0].cls,/\bcrit\b/);assert.doesNotMatch(est[0].cls,/\bwarn\b/);
+ assert.match(est[0].cls,/\bwarn\b/);assert.doesNotMatch(est[0].cls,/\bcrit\b/);
  // no run-out (the window lasts to the reset): no estimate line at all (D522)
  const calm=view([account('a',[win('5h',60,null),win('week',60,2460,{lasts:true})])],lang);
  assert.equal(estimateLines(calm).filter(l=>l.full===text).length,0);

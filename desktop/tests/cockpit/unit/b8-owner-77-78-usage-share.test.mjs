@@ -7,15 +7,15 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {usageRows,tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {card} from '../../../cockpit/study/rocket-r1/fader-view.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/faders.js';
 
 globalThis.document??={documentElement:{}};
 setLanguage('zh-CN');
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
 linkCompiledStudy();
-const {historyView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+const {historyView}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 const {cardUsageIn}=await import('../../../cockpit/.tmp/compiled/src/model-card.js');
 const {costView,windowTokens}=await import('../../../cockpit/.tmp/compiled/src/prototype-cost.js');
 

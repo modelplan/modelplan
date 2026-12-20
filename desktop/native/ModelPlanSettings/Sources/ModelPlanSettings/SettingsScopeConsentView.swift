@@ -60,6 +60,10 @@ import ModelPlanWire
     private var mountedKeyEntries: Set<ReaderKeyProvider> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
+    /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
+    /// defaults; a test replaces them and still presses the row's real button (macrevb-1407-2).
+    var restartAppURL: (String) -> URL? = { SubscriptionFixLauncher.appURL(for: $0) }
+    var restartOps: ToolAppRestart.Ops = ToolAppRestart.live
     /// The accepted rows the key entries last refreshed their status for.
     private var keyStatusRowsRevision = 0
     /// D90: the optional manual key area. Set by the app when the engine supports it.
@@ -180,6 +184,44 @@ import ModelPlanWire
         }
         if denied { return .init("Off. Turn it on to read this path.", "已关闭；打开后才会读取此路径。") }
         return .init("Not granted. Select this path and confirm to allow it.", "尚未授权；选择该读取路径并确认后才会授权。")
+    }
+    public static func routeDiagnosticLine(_ fact: WireReaderRouteFact) -> SettingsText {
+        let title: SettingsText
+        switch fact.route {
+        case "pasted-key": title = .init("Pasted API key", "手动输入的 API 密钥")
+        case "saved-login": title = .init("ZCode saved sign-in", "ZCode 已保存的登录")
+        case "api-key": title = .init("OpenCode Go API key", "OpenCode Go API 密钥")
+        case "stored-key": title = .init("OpenCode stored key", "OpenCode 已保存的密钥")
+        case "history": title = .init("Local history", "本机历史")
+        default: title = .init("Reading path", "读取路径")
+        }
+        let presence: SettingsText = fact.presence == "present" ? .init("Present", "存在") : fact.presence == "absent" ? .init("Absent", "不存在") : .init("Unknown", "未知")
+        let grant: SettingsText
+        switch fact.consent {
+        case "granted": grant = .init("Permission granted", "权限已授予")
+        case "denied": grant = .init("Permission refused", "权限已拒绝")
+        case "outdated": grant = .init("Permission outdated", "权限已过期")
+        default: grant = .init("Permission undecided", "权限尚未决定")
+        }
+        let admission: SettingsText = fact.admitted ? .init("Admitted", "已准入") : .init("Not admitted", "未准入")
+        let reason: SettingsText
+        switch fact.reason {
+        case "ready": reason = .init("Ready", "就绪")
+        case "not_detected": reason = .init("Source not found", "未找到来源")
+        case "not_selected": reason = .init("Another source is selected", "已选择其他来源")
+        case "last_login_expired": reason = .init("Last sign-in expired; sign in again", "上次登录已过期；请重新登录")
+        case "consent_required": reason = .init("Permission needed", "需要授权")
+        case "consent_denied": reason = .init("Permission refused", "授权已拒绝")
+        case "consent_outdated": reason = .init("Review permission", "请重新确认授权")
+        case "keychain_required": reason = .init("Keychain permission needed", "需要钥匙串授权")
+        case "native_off": reason = .init("Native readers off", "原生读取器已关闭")
+        case "privacy_off", "privacy_passive": reason = .init("Privacy mode blocks this path", "隐私模式禁用此路径")
+        case "history_off": reason = .init("History reading off", "历史读取已关闭")
+        case "cleanup_pending": reason = .init("Cleanup pending", "等待清理")
+        default: reason = .init("Unavailable", "不可用")
+        }
+        return .init("\(title.english) · \(presence.english) · \(grant.english) · \(admission.english) · \(reason.english)",
+                     "\(title.chinese) · \(presence.chinese) · \(grant.chinese) · \(admission.chinese) · \(reason.chinese)")
     }
     private func label(_ text: SettingsText, secondary: Bool = false, heading: Bool = false) {
         let field = NSTextField(wrappingLabelWithString: text.value(language))
@@ -337,7 +379,12 @@ import ModelPlanWire
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.pickOne")
         }
         // The three former small-print paragraphs in one (FR-9-11).
-        label(FirstRunCopy.smallPrint, secondary: true)
+        let smallPrint = FirstRunCopy.smallPrint
+        if let afterDone = controller.facts?.firstRunUsage?.afterDone {
+            label(SettingsText(afterDone.en + " " + smallPrint.english, afterDone.zh + " · " + smallPrint.chinese), secondary: true)
+        } else {
+            label(smallPrint, secondary: true)
+        }
         arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.import")
         updateScanTimer()
     }
@@ -422,6 +469,9 @@ import ModelPlanWire
         }
         // D90 / FR-9-05: first run keeps its single consent; a detected key-only tool says where a key can be added later.
         if ReaderKeyProvider(rawValue: id) != nil, tool.detected { line(Self.firstRunKeyLine, id: prefix + "keylater." + id) }
+        if let history = controller.facts?.firstRunUsage?.toolHistory[id] {
+            line(SettingsText(history.en, history.zh), id: prefix + "history." + id)
+        }
         // D87 slice 8: what the tool still needs, from the same table as the Subscriptions rows (the card replaced toolRow here).
         // The Keychain prompt is already said by the row's own keychain line above: say it once.
         let saidKeychain = tool.promptsKeychain && tool.detected && tool.block != .unsupportedLogin && !tool.scopes.isEmpty
@@ -521,6 +571,11 @@ import ModelPlanWire
             column.addArrangedSubview(field); wrappingLabels.append(field)
             field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
+        if settings {
+            for route in controller.facts?.readerRoutes ?? [] where route.scope.hasPrefix(id + ".") {
+                line(Self.routeDiagnosticLine(route), id: prefix + "route." + route.scope + "." + route.route)
+            }
+        }
         // An unsupported login is not read at all, so its row says only why (D52). A supported tool
         // that is merely signed out still says what will be read once the user signs in.
         if tool.detected, tool.block != .unsupportedLogin, !tool.scopes.isEmpty { line(Self.readLine(tool), id: prefix + "reads." + id) }
@@ -559,6 +614,13 @@ import ModelPlanWire
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
         }
+        if settings, tool.detected, controller.openCodeAPIKeyOffer(forTool: id) != nil {
+            let allow = synchronousButton(.init("Allow API key reading…", "允许读取 API 密钥…"),
+                id: prefix + "apiKey.allow." + id, enabled: controller.canMutate) { [weak self] in
+                    self?.controller.requestOpenCodeAPIKey(forTool: id)
+                }
+            column.addArrangedSubview(allow)
+        }
         // D529: a row that cannot read for want of a key, while OpenCode's own store has one, offers to read it (once).
         if settings, tool.detected, controller.openCodeStoredKeyOffer(forTool: id) != nil {
             line(Self.openCodeStoreOfferLine, id: prefix + "storedKey." + id, color: UIToken.hintNotice)
@@ -592,7 +654,7 @@ import ModelPlanWire
         column.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -(Self.boxWidth + Self.markSize + 2 * row.spacing)).isActive = true
     }
     /// The vendor's own mark, drawn in the label colour like the rest of the page; two letters
-    /// when no checked mark is available (as on the Quota Widget, G3-32).
+    /// when no checked mark is available (as on the Quota Gauges, G3-32).
     private func markView(_ tool: String) -> NSView {
         let view: NSView
         if let image = markImage?(tool) {
@@ -951,16 +1013,18 @@ import ModelPlanWire
     private func renderConfirmation(_ facts: WireConsentFacts) {
         if case .confirmation(let confirmation) = controller.phase {
             let ids = Set(confirmation.intent.allowIDs + confirmation.intent.denyIDs + confirmation.intent.forgetIDs)
-            if compactTools, case .choose = confirmation.intent.mutation {
-                // A tool choice names the tool once, not each of its reading paths.
+            switch (compactTools, confirmation.intent.mutation) {
+            case (true, .choose), (true, .revokeTool):
+                // A whole-tool change names the tool once, not each of its reading paths.
                 var seen = Set<String>()
                 for scope in facts.scopes where ids.contains(scope.scope) && seen.insert(scope.tool).inserted { label(Self.toolName(scope.tool)) }
-            } else {
+            default:
                 for scope in facts.scopes where ids.contains(scope.scope) { label(scopeTitle(scope)) }
             }
             switch confirmation.intent.mutation {
             case .allow: label(.init("Confirm the selected reading paths?", "确认授权所选读取路径？"))
             case .revoke: label(.init("Revoke this specific reading permission?", "撤销这一项读取授权？"))
+            case .revokeTool: label(.init("Revoke reading permission for the entire tool?", "撤销此工具的全部读取授权？"))
             case .forget: label(.init("Forget this saved decision and request cleanup?", "忘记这一项已保存的决定并请求清理？"))
             case .choose: label(.init("Save these reading choices?", "保存这些读取选择？"))
             }
@@ -1037,6 +1101,7 @@ import ModelPlanWire
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
         case .installTool, .installNode, .explain: return SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) != nil
         case .openTool: return true
+        case .restartTool: return restartAppURL(fix.appTool ?? row.tool) != nil
         case .openSettings: return true
         }
     }
@@ -1059,8 +1124,15 @@ import ModelPlanWire
         case .installTool, .installNode, .explain:
             if let url = SubscriptionFixLauncher.url(for: fix.target, tool: row.tool) { NSWorkspace.shared.open(url) }
         case .openTool:
-            if !SubscriptionFixLauncher.openApplication(for: row.tool) {
+            // G8: a fix may open another tool's app (Gemini's migration opens Antigravity).
+            if !SubscriptionFixLauncher.openApplication(for: fix.appTool ?? row.tool) {
                 fixNotices[row.id] = .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。"); render()
+            }
+        case .restartTool:
+            let tool = fix.appTool ?? row.tool
+            Task { @MainActor [weak self] in
+                guard let self, let notice = await SubscriptionFixLauncher.restart(tool: tool, appURL: .some(self.restartAppURL(tool)), ops: self.restartOps) else { return }
+                self.fixNotices[row.id] = notice; self.render()
             }
         case .openSettings: pathDetailsExpanded = true; render()
         }
@@ -1125,20 +1197,42 @@ public struct SubscriptionRowActions {
             case "codex": return URL(string: "https://developers.openai.com/codex/cli")
             default: return nil
             }
-        case .explain: return tool == "kiro" ? URL(string: "https://kiro.dev/docs/cli/") : SettingsAbout.consentHelpURL
+        case .explain:
+            switch tool {
+            case "kiro": return URL(string: "https://kiro.dev/docs/cli/")
+            // G8 (macrevb-1407-2): Copilot has no app of its own; its sign-in lives in GitHub's Copilot docs.
+            case "copilot": return URL(string: "https://docs.github.com/copilot")
+            default: return SettingsAbout.consentHelpURL
+            }
         default: return nil
         }
     }
+    /// The app `.openTool` opens for a tool; nil when the tool has no app (Copilot), so the fix table never offers it.
+    static func appName(for tool: String) -> String? { appNames[tool] }
     private static let appNames = ["zai": "ZCode", "opencodego": "OpenCode", "opencode": "OpenCode", "claude": "Claude", "codex": "Codex",
                                    "cursor": "Cursor", "kimi": "Kimi", "grok": "Grok", "gemini": "Gemini",
                                    "antigravity": "Antigravity"]
-    static func openApplication(for tool: String) -> Bool {
-        guard let name = appNames[tool] else { return false }
+    /// The installed app for a tool, in /Applications or ~/Applications; nil when there is none.
+    static func appURL(for tool: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> URL? {
+        guard let name = appNames[tool] else { return nil }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for folder in ["/Applications", home + "/Applications"] {
             let path = folder + "/" + name + ".app"
-            if FileManager.default.fileExists(atPath: path) { return NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            if exists(path) { return URL(fileURLWithPath: path) }
         }
-        return false
+        return nil
+    }
+    static func openApplication(for tool: String) -> Bool {
+        guard let url = appURL(for: tool) else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+    /// G8: the Settings `.restartTool` action. Quits and reopens the tool's app through ToolAppRestart; nil when that
+    /// worked, else the notice the row shows.
+    static func restart(tool: String, appURL url: URL?? = nil, ops: ToolAppRestart.Ops = ToolAppRestart.live) async -> SettingsText? {
+        switch await ToolAppRestart.restart(appAt: url ?? appURL(for: tool), ops: ops) {
+        case .reopened, .opened: return nil
+        case .didNotQuit: return .init("The app did not quit. Quit it yourself, then open it again.", "应用没有退出。请手动退出后再打开。")
+        case .notFound: return .init("Could not find the app on this Mac.", "在这台 Mac 上找不到这个应用。")
+        }
     }
 }

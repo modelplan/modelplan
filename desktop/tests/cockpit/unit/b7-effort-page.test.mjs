@@ -9,8 +9,8 @@ import {comparison,configShare} from '../../../cockpit/study/rocket-r1/mfd-pages
 import {faderModel,cardText,lcdView} from '../../../cockpit/study/rocket-r1/fader-view.js';
 import {usageRows} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {orderModels,starAbility} from '../../../cockpit/.tmp/compiled/src/model-order.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import {publicationFaders,historyUsage} from '../../../cockpit/.tmp/compiled/src/publication-faders.js';
 import {frontierOf,fleetOf} from '../../../cockpit/.tmp/compiled/src/hud-fleet.js';
 import {shortLabel} from '../../../cockpit/study/rocket-r1/short-label.js';
@@ -48,16 +48,16 @@ test('b7-owner-11e an unreported current is compared with ★ and says so, inste
  assert.deepEqual(changes(zh),['+214%','+22%']);assert.match(zh,/<span class="er-now ref">参考 ★High<\/span>/);
  // no trial and no current: the screen says so and reads the recommended effort
  const idle=comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:null});
- assert.match(idle,/<span class="er-now ref">档位未报告<\/span>/);assert.match(idle,/<span class="er-r base"[^>]*><b class="er-id">推荐 ★High<\/b>/);
+ assert.match(idle,/<span class="er-now ref">档位未报告<\/span>/);assert.match(idle,/<span class="er-r base"[^>]*><b class="er-id">推荐 <em class="er-g">★High<\/em><\/b>/);
 });
 
 test('D165 the ability index (absolute) and the cost per task are the reading line of the shown configuration',()=>{
- const reading=html=>[...html.matchAll(/<span class="er-r base[^"]*"[^>]*><b class="er-id">([^<]*)<\/b>.*?<b class="er-a">([^<]*)<\/b>.*?<b class="er-p">([^<]*)<\/b>/g)].map(m=>m.slice(1));
+ const reading=html=>[...html.matchAll(/<span class="er-r base[^"]*"[^>]*><b class="er-id">(.*?)<\/b>.*?<b class="er-a">([^<]*)<\/b>.*?<b class="er-p">([^<]*)<\/b>/g)].map(m=>[m[1].replace(/<[^>]*>/g,''),m[2],m[3]]);
  setLanguage('en');
- assert.deepEqual(reading(comparison(view,ui,{modelId:'model0',current:'High'})),[['Now High','57.6','$0.350']]);
+ assert.deepEqual(reading(comparison(view,ui,{modelId:'model0',current:'High'})),[['Now ★High · Rec','57.6','$0.350']]);
  assert.deepEqual(reading(comparison(view,ui,{modelId:'model0',current:'High',trial:'Max'})),[['Try Max','70.3','$1.10']]);
  setLanguage('zh-CN');
- assert.deepEqual(reading(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High'})),[['当前 High','57.6','$0.350']]);
+ assert.deepEqual(reading(comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High'})),[['当前 ★High · 推荐','57.6','$0.350']]);
 });
 
 test('D165 ability is a share of the model\'s own Max, even when another effort scores higher; Max is named on the gauge',()=>{

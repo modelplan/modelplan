@@ -1,0 +1,1 @@
+The lander shadow reads every status rollup page, accepts standalone macOS skips covered by the main train, and reports admissions, drafts, and mismatches in both directions across all observed heads.

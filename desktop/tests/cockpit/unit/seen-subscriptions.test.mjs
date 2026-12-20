@@ -43,6 +43,22 @@ function data(members){
  }
  return base;
 }
+
+test('D791: a rebuilt expiry notice establishes membership before the host has seen it', () => {
+ const rebuilt = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url)));
+ const value = data([{key: '0000000000000001', valueState: 'none'}, {key: '0000000000000002', valueState: 'none'}]);
+ const expired = rebuilt.result.data.projection.rows[0].accounts[0].quotaDisplay;
+ value.projection.rows[0].accounts[0].quotaDisplay = expired;
+ assert.equal(expired[0].availabilityNotice?.showWithAvailable, true);
+ try {
+  setSeenSubscriptions([]);
+  assert.deepEqual(cockpitMembers(value).map(m => m.key), ['0000000000000001']);
+  assert.deepEqual(unseenMembers(value).map(m => m.key), ['0000000000000002']);
+ } finally {
+  setSeenSubscriptions(null);
+ }
+});
+
 for(const c of fixture.columns.cases)test(`seen columns: ${c.name}`,()=>{
  try{
   setSeenSubscriptions(c.seen);

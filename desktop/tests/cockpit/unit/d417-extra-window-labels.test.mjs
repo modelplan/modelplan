@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage,checkTables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage,checkTables} from '../../../cockpit/shared/runtime/i18n.js';
 
 globalThis.document??={documentElement:{}};
 const NOW=Date.UTC(2026,10,24,12);
@@ -14,10 +14,10 @@ const render=(lang,accounts)=>engineView(engineModel({accounts,alerts:[],now:NOW
 const headings=html=>[...html.matchAll(/<span class="lb lb-other">([^<]*)<\/span>/g)].map(m=>m[1]);
 const cellTags=html=>[...html.matchAll(/data-kind="extra" data-tag="([^"]*)"/g)].map(m=>m[1]);
 
-for(const lang of ['zh-CN','en'])test(`D417 ZCode MCP names itself in the row heading and the cell (${lang})`,()=>{
+for(const lang of ['zh-CN','en'])test(`D417 / D667 ZCode MCP names itself in the cell; the row heading is the fixed 额外/Extra (${lang})`,()=>{
  setLanguage(lang);
  const html=render(lang,[account('z','ZCode',[extra('month','MCP')])]);
- assert.deepEqual(headings(html),['MCP']);
+ assert.deepEqual(headings(html),[lang==='en'?'Extra':'额外'],'D667: the heading never turns into the window name');
  assert.match(cellTags(html)[0],/^MCP/);
  assert.doesNotMatch(html,/>其他<|>Other</);
  assert.deepEqual(checkTables().missing.filter(k=>/extra\.|eng\./.test(k)),[]);
@@ -33,10 +33,10 @@ for(const lang of ['zh-CN','en'])test(`D417 mixed extra windows keep their own n
  for(const name of ['MCP','Opus','Fable'])assert.ok(attrs.some(a=>a.includes(name)),'the narrow text variants keep '+name);
 });
 
-for(const lang of ['zh-CN','en'])test(`b8-owner-1 Antigravity's Claude/GPT group names itself (${lang})`,()=>{
+for(const lang of ['zh-CN','en'])test(`b8-owner-1 / D667 Antigravity's Claude/GPT group names itself in its cell (${lang})`,()=>{
  setLanguage(lang);
  const html=render(lang,[account('a','Antigravity',[extra('week','C/GPT')])]);
- assert.deepEqual(headings(html),['C/GPT']);
+ assert.deepEqual(headings(html),[lang==='en'?'Extra':'额外']);
  assert.match(cellTags(html)[0],/^C\/GPT/);
  assert.doesNotMatch(html,/>其他<|>Other</);
 });

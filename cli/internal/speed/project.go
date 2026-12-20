@@ -62,10 +62,7 @@ func SetProjectLabels(file, cache string, on bool) error {
 	if on {
 		return nil
 	}
-	if err := ClearProjectLabels(cache); err != nil {
-		return err
-	}
-	return ClearImportedProjects(cache)
+	return errors.Join(ClearImportedProjects(cache), ClearProjectLabels(cache))
 }
 
 // ClearImportedProjects removes the project folder names kept with the imported history; the

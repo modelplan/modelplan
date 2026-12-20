@@ -1,0 +1,41 @@
+{
+ "_source": "design-zh.md section 5.1 (M1 Air, internal 2x display, cockpit visible). CPU: percent of one core, App + WebContent + GPU process + WindowServer, delta against phase closed0. Checks use the median of the per-second samples unless a p95 key is given. Missing frame log or GPU counter gives n/a, never FAIL.",
+ "growth": {
+  "openCloseRounds": 10,
+  "memGrowthMaxMB": 2
+ },
+ "classes": {
+  "closed": {
+   "cpuMedianMax": 0.1,
+   "gpuMax": 0,
+   "framesMax": 0,
+   "memMaxMB": 2
+  },
+  "still": {
+   "cpuMedianMax": 0.2,
+   "gpuMax": 0,
+   "framesMax": 1,
+   "memMaxMB": 30
+  },
+  "idle": {
+   "cpuMedianMax": 2,
+   "cpuTarget": 1,
+   "gpuMax": 3,
+   "fpsMin": 8,
+   "fpsMax": 15,
+   "memMaxMB": 40
+  },
+  "switch": {
+   "cpuMedianMax": 6,
+   "gpuMax": 8,
+   "memMaxMB": 40
+  },
+  "map_still": {
+   "cpuMedianMax": 0.5
+  },
+  "map_drag": {
+   "cpuP95Max": 40
+  },
+  "toggle": {}
+ }
+}

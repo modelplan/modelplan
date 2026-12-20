@@ -37,6 +37,7 @@ import ModelPlanWire
         }
 
         let first = try makeApp()
+        first.displayList = { [] } // D635: one display, so no Move to items
         let login = JourneyLoginService()
         let notifications = JourneyNotificationService()
         first.notificationAuthorizationService = notifications
@@ -54,6 +55,16 @@ import ModelPlanWire
             scope["defaultCheck"] = true; scope["cleanupPending"] = false; scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
             return scope
         }
+        consentObject["firstRunUsage"] = [
+            "title": ["en": "ModelPlan reads quota and usage only", "zh": "ModelPlan 只读额度和用量"],
+            "quota": ["en": "Quota: windows, what is left, reset times.", "zh": "各家的额度：窗口、余量、重置时间"],
+            "usage": ["en": "Past usage: request and token counts, models, times, effort and speed.",
+                      "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"],
+            "toolHistory": ["codex": ["en": "If you allow history for this tool, its past usage stays on this Mac.",
+                                      "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"]],
+            "afterDone": ["en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background, including project folder names where available (only the folder name, kept per day on this Mac when project labels are on).",
+                          "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量（如有项目文件夹名称且开启项目名称显示，仅将文件夹名称按天保存在本机）"],
+        ] as [String: Any]
         let facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: consentObject))
         let delivery = try XCTUnwrap(first.composition.store.snapshot.delivery)
         await first.composition.store.consume(.response(requestID: .string("synthetic-consent"), .consent(.init(envelope: try .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation, data: facts), delivery: delivery))))
@@ -74,6 +85,19 @@ import ModelPlanWire
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("first-run-" + language + ".png"))
         }
+        firstRunWindow.contentView?.layoutSubtreeIfNeeded()
+        let textIDs = ["firstRun.privacy", "firstRun.usageDisclosure", "scope.firstRun.history.codex", "scope.firstRun.import"]
+        for id in textIDs {
+            let field = try XCTUnwrap(try firstRunViews().first { $0.accessibilityIdentifier() == id } as? NSTextField)
+            let content = try XCTUnwrap(firstRunWindow.contentView)
+            let bounds = field.convert(field.bounds, to: content)
+            XCTAssertGreaterThan(bounds.width, 0, id)
+            XCTAssertGreaterThanOrEqual(bounds.minX, content.bounds.minX, id)
+            XCTAssertLessThanOrEqual(bounds.maxX, content.bounds.maxX, id)
+            let needed = try XCTUnwrap(field.cell).cellSize(forBounds: CGRect(x: 0, y: 0, width: bounds.width, height: 1000))
+            XCTAssertGreaterThanOrEqual(bounds.height + 1, needed.height, "All lines fit at 1 pt per pixel: \(id)")
+        }
+        XCTAssertFalse(try firstRunViews().contains { $0.accessibilityIdentifier() == "scope.firstRun.history.cursor" })
         try writeReviewRender("en")
         _ = try await first.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         try await Task.sleep(for: .milliseconds(200))
@@ -111,22 +135,22 @@ import ModelPlanWire
         XCTAssertTrue(dock.interactionEnvironment().active, "The normal entry must expose the official interaction projection")
         XCTAssertNotNil(dock.dockView.registeredHullPath)
         let cockpitButton = try XCTUnwrap(dock.dockView.superview?.subviews.compactMap { $0 as? NSButton }.first)
-        XCTAssertEqual(cockpitButton.accessibilityLabel(), "Open cockpit")
+        XCTAssertEqual(cockpitButton.accessibilityLabel(), "Open full panel")
         let englishMenu = try XCTUnwrap(first.liveStatusMenu)
         XCTAssertTrue(englishMenu.delegate is DockStatusMenu, "The normal status menu must use the shared component")
         let englishDockMenu = dock.menu()
         XCTAssertTrue(englishDockMenu.delegate is DockSliverMenu, "The Dock menu must use the shared component")
         // MENU-50 (WP-09): range selector, the range's total line (only with cockpit figures), then the fixed items.
-        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["Time range", "Open Cockpit", "Show Quota Widget", "Find Quota Widget", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["Time range", "Open Full Panel", "Bring Full Panel Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         XCTAssertNotNil(englishMenu.items.first?.view, "The range selector row is the first item")
-        XCTAssertEqual(Array(englishDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["Open Cockpit", "Auto-Collapse", "Settings…", "Reset Position", "Quit ModelPlan"])
-        let statusCockpit = try XCTUnwrap(englishMenu.items.first { $0.title == "Open Cockpit" })
+        XCTAssertEqual(Array(englishDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["Open Full Panel", "Auto-Collapse", "Settings…", "Reset Position", "Quit ModelPlan"])
+        let statusCockpit = try XCTUnwrap(englishMenu.items.first { $0.title == "Open Full Panel" })
         _ = (try XCTUnwrap(statusCockpit.target as? NSObject)).perform(try XCTUnwrap(statusCockpit.action), with: statusCockpit)
-        let dockCockpit = try XCTUnwrap(englishDockMenu.items.first { $0.title == "Open Cockpit" })
+        let dockCockpit = try XCTUnwrap(englishDockMenu.items.first { $0.title == "Open Full Panel" })
         _ = (try XCTUnwrap(dockCockpit.target as? NSObject)).perform(try XCTUnwrap(dockCockpit.action), with: dockCockpit)
         XCTAssertEqual(appearanceConsumer.shows, 2, "Both shared menu components must dispatch the retained cockpit route")
         XCTAssertTrue(englishMenu.items.contains { $0.title == "Settings…" })
-        XCTAssertTrue(englishMenu.items.contains { $0.title == "Open Cockpit" })
+        XCTAssertTrue(englishMenu.items.contains { $0.title == "Open Full Panel" })
         XCTAssertFalse(englishMenu.items.contains { $0.title.contains(" / ") })
         let editor = first.settingsHost.application.editor
         XCTAssertEqual(editor.snapshot?.preferences.language, .english, "A fresh install follows the macOS preferred language")
@@ -210,15 +234,15 @@ import ModelPlanWire
         let grantsAfterDone = await syntheticClient.grantCount()
         XCTAssertEqual(grantsAfterDone, 1, "Done sends the page's choices once, as the one first-run consent (G3-45)")
         XCTAssertFalse(first.scopeConsentEntry.view.arrangedSubviews.isEmpty, "Settings retains its separate consent view")
-        XCTAssertEqual(cockpitButton.accessibilityLabel(), "打开驾驶舱")
+        XCTAssertEqual(cockpitButton.accessibilityLabel(), "打开完整面板")
         let chineseMenu = try XCTUnwrap(first.liveStatusMenu)
         XCTAssertTrue(chineseMenu.delegate is DockStatusMenu)
         let chineseDockMenu = dock.menu()
         XCTAssertTrue(chineseDockMenu.delegate is DockSliverMenu)
-        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开驾驶舱", "显示额度挂件", "找到额度挂件", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
-        XCTAssertEqual(Array(chineseDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["打开驾驶舱", "自动收起", "设置…", "重置位置", "退出 ModelPlan"])
+        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(Array(chineseDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["打开完整面板", "自动收起", "设置…", "重置位置", "退出 ModelPlan"])
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "设置…" })
-        XCTAssertTrue(chineseMenu.items.contains { $0.title == "打开驾驶舱" })
+        XCTAssertTrue(chineseMenu.items.contains { $0.title == "打开完整面板" })
         XCTAssertFalse(chineseMenu.items.contains { $0.title.contains(" / ") || $0.title.contains("Dock") })
         await first.composition.stop()
 
@@ -243,7 +267,7 @@ import ModelPlanWire
         XCTAssertEqual(saved.preferences.percentageMode, .used)
         XCTAssertEqual(saved.preferences.motion, .on)
         XCTAssertEqual(saved.preferences.transparency, .on)
-        XCTAssertEqual(EngineRowsText.readingsTitle.value(.chinese), "额度挂件读数")
+        XCTAssertEqual(EngineRowsText.readingsTitle.value(.chinese), "额度条读数")
         XCTAssertEqual(EngineRowsText.waiting.value(.chinese), "等待读数")
         XCTAssertEqual(saved.preferences.dockEdge, .left)
         XCTAssertEqual(saved.preferences.dockDisplayID, "synthetic-display")

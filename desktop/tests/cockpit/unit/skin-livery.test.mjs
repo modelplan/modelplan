@@ -36,7 +36,7 @@ test('D604: every file the sheet names exists and is registered with its SHA-256
   for(const name of ['porthole-switch-open.png','porthole-switch-open@2x.png','porthole-switch-open@3x.png'])assert.ok(policy['desktop/official-visuals/cockpit/strip/assets/'+name],name);
 });
 test('D604: the page sets html[data-skin] from the host and never from its own storage',()=>{
-  const view=readFileSync(repo+'desktop/cockpit/src/view.ts','utf8');
+  const view=readFileSync(repo+'desktop/cockpit/src/skins/rocket/view.ts','utf8');
   assert.match(view,/skin\(value\)\{document\.documentElement\.dataset\.skin=value;\}/);
   assert.doesNotMatch(readFileSync(repo+'desktop/cockpit/src/bridge.ts','utf8'),/localStorage|sessionStorage/);
 });

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT
+# Workload from .github/workflows/trusted-mac.yml (transport).
+name: transport
+description: Run the transport check on the main train hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.24'
+        cache-dependency-path: cli/go.sum
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - name: Build ordinary engine and labeled test-only pipe proxy
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p .tmp
+        printf '*\n' > .tmp/.gitignore
+        {
+          git rev-parse HEAD
+          uname -srm
+          go version
+          swift --version
+        } > .tmp/source.txt
+        (cd cli && go test ./internal/swiftwire/... -run '^TestChildEnvironmentContractMatchesSupervisor$')
+        (cd cli && go build -trimpath -o ../.tmp/modelplan ./cmd/modelplan)
+        go build -trimpath -o .tmp/frame-proxy clients/swift/ModelPlanEngineClient/Tools/FrameProxy/main.go
+        shasum -a 256 .tmp/modelplan .tmp/frame-proxy > .tmp/binaries.sha256
+        swift --version
+    - name: Client tests against the real binary
+      shell: bash
+      env:
+        MODELPLAN_ENGINE_TEST_BINARY: ${{ github.workspace }}/.tmp/modelplan
+        MODELPLAN_ENGINE_TEST_PROXY: ${{ github.workspace }}/.tmp/frame-proxy
+        TMPDIR: ${{ github.workspace }}/.tmp
+      run: |
+        set -euo pipefail
+        swift test --package-path clients/swift/ModelPlanEngineClient --scratch-path .tmp/swift-build --jobs 2 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" transport | tee .tmp/tests.log
+    - name: Repeat credential result race regressions 20 times
+      shell: bash
+      env:
+        MODELPLAN_ENGINE_TEST_BINARY: ${{ github.workspace }}/.tmp/modelplan
+        MODELPLAN_ENGINE_TEST_PROXY: ${{ github.workspace }}/.tmp/frame-proxy
+        TMPDIR: ${{ github.workspace }}/.tmp
+      run: |
+        set -euo pipefail
+        for iteration in {1..20}; do
+          echo "Credential race iteration ${iteration}/20"
+          swift test --package-path clients/swift/ModelPlanEngineClient --scratch-path .tmp/swift-build --skip-build --jobs 2 --filter 'RealBinaryTests.testReal(DuplicateCredentialRequestCannotUseOperationTwice|CredentialResultCannotBeReadmittedBeforeWriteCompletion)' 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" transport
+        done 2>&1 | tee .tmp/credential-repeat.log
+    - name: Public source policy
+      shell: bash
+      run: node scripts/check-source-policy.mjs
+    - name: Preserve bounded synthetic evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: u4b-macos-15-${{ github.sha }}${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
+        path: |
+          .tmp/source.txt
+          .tmp/binaries.sha256
+          .tmp/tests.log
+          .tmp/credential-repeat.log
+        retention-days: 14
+      id: evidence
+    - name: Remove this job's completed scratch
+      if: ${{ always() && steps.evidence.outcome == 'success' && steps.evidence.outputs.artifact-id != '' }}
+      shell: bash
+      run: rm -rf -- .tmp

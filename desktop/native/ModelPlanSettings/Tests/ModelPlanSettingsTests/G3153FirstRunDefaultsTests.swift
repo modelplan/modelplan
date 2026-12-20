@@ -62,7 +62,7 @@ import ModelPlanWire
             controller.setRowForTesting("grok", state: .failed, code: code)
             XCTAssertTrue(controller.isFirstRunToolChosen("grok"), "\(code) is transient: it stays ticked")
         }
-        for code in ["no_plan", "not_signed_in", "unsupported_login", "file_missing", "file_unreadable"] {
+        for code in ["no_plan", "not_signed_in", "unsupported_login", "unsupported_client", "file_missing", "file_unreadable"] {
             controller.setRowForTesting("grok", state: .failed, code: code)
             XCTAssertFalse(controller.isFirstRunToolChosen("grok"), "\(code) is a definitive answer")
         }

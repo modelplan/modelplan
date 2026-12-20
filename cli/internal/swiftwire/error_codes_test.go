@@ -20,9 +20,9 @@ func checkSwiftErrorCodeParity(swift []byte) error {
 	if len(block) != 2 {
 		return fmt.Errorf("missing Swift wire error code declarations")
 	}
-	decl := regexp.MustCompile(`(?m)^[ \t]*public static let (protocolMismatch|busy): Int = (-?[0-9]+)[ \t]*$`)
+	decl := regexp.MustCompile(`(?m)^[ \t]*public static let (protocolMismatch|busy|consentRejected|consentChanged): Int = (-?[0-9]+)[ \t]*$`)
 	matches := decl.FindAllSubmatch(block[1], -1)
-	want := map[string]int{"protocolMismatch": wire.CodeProtocolMismatch, "busy": wire.CodeBusy}
+	want := map[string]int{"protocolMismatch": wire.CodeProtocolMismatch, "busy": wire.CodeBusy, "consentRejected": wire.CodeConsentRejected, "consentChanged": wire.CodeConsentChanged}
 	seen := map[string]bool{}
 	for _, match := range matches {
 		name := string(match[1])

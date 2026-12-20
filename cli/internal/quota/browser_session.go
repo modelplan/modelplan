@@ -17,7 +17,7 @@ import (
 // inherit the user's choice, including an explicit disable; never force it off.
 func codexBarEnvironment(access string) []string {
 	env := []string{}
-	for _, value := range os.Environ() {
+	for _, value := range toolcli.Environment(os.Environ()) {
 		if !strings.HasPrefix(value, "CODEXBAR_DISABLE_KEYCHAIN_ACCESS=") || access == "browser-session" {
 			env = append(env, value)
 		}
@@ -38,10 +38,10 @@ func codexBarConfigEnvironment(access, file string) []string {
 	return append(env, "CODEXBAR_CONFIG="+file)
 }
 
-// ClearBrowserCookies is an explicit Forget operation, never a usage read. The
+// ClearBrowserCookiesGuarded is an explicit Forget operation, never a usage read. The
 // fixed, provider-scoped CLI is documented by pinned CLICacheCommand.swift at
 // ee890b5f392e70d6e20162d3e95cf9f1be265b60. No --all, login or helper fetch.
-func ClearBrowserCookies(ctx context.Context, p Paths, provider string) error {
+func ClearBrowserCookiesGuarded(ctx context.Context, p Paths, provider string, guard consent.EraseGuard) error {
 	if os.Getenv("CODEXBAR_DISABLE_KEYCHAIN_ACCESS") == "1" {
 		return errors.New("cookie cleanup blocked by CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1; retain cleanup marker and retry when permitted")
 	}
@@ -69,6 +69,9 @@ func ClearBrowserCookies(ctx context.Context, p Paths, provider string) error {
 	cmd, err := toolcli.Command(ctx, bin, "cache", "clear", "--cookies", "--provider", provider, "--format", "json")
 	if err != nil {
 		return errors.New("CodexBar cookie cleanup unavailable; retain cleanup marker and retry")
+	}
+	if err := guard.Check(); err != nil {
+		return err
 	}
 	cmd.Env = codexBarEnvironment("browser-session")
 	cmd.Stdin = nil

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+# Workload from .github/workflows/trusted-mac.yml (sequences).
+name: sequences
+description: Run the sequences check on the main train hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - name: Prepare owned scratch and record subject
+      shell: bash
+      run: |
+        mkdir -p .tmp/tmp
+        printf '*\n' > .tmp/.gitignore
+        { git rev-parse HEAD; uname -srm; swift --version; } > .tmp/subject.txt
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - name: Event sequence tables with real Go captures
+      env:
+        TMPDIR: ${{ github.workspace }}/.tmp/tmp
+      shell: bash
+      run: |
+        set -o pipefail
+        swift test --package-path clients/swift/ModelPlanEngineStoreCore --scratch-path .tmp/swift-build --jobs 2 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" sequences | tee .tmp/sequences.log
+    - name: Source policy
+      env:
+        TMPDIR: ${{ github.workspace }}/.tmp/tmp
+      shell: bash
+      run: node scripts/check-source-policy.mjs
+    - name: Preserve synthetic test evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: u6-core-macos-15-${{ github.sha }}${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
+        path: |
+          .tmp/subject.txt
+          .tmp/sequences.log
+        retention-days: 14
+      id: evidence
+    - name: Remove owned scratch after evidence upload
+      if: ${{ always() && steps.evidence.outcome == 'success' && steps.evidence.outputs.artifact-id != '' }}
+      shell: bash
+      run: rm -rf -- .tmp

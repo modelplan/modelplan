@@ -26,7 +26,11 @@ func TestChildEnvironmentContractMatchesSupervisor(t *testing.T) {
 			t.Fatal("empty/duplicate supervision key")
 		}
 		seen[key] = true
-		input = append(input, key+"=synthetic")
+		value := "synthetic"
+		if values, ok := appserver.ChildEnvironmentRestrictedValues()[key]; ok {
+			value = values[0]
+		}
+		input = append(input, key+"="+value)
 	}
 	input = append(input, "SECRET=synthetic", "KIMI_API_KEY=synthetic", "KIMI_AUTH_TOKEN=synthetic")
 	var filtered []string
@@ -60,5 +64,42 @@ func TestChildEnvironmentContractMatchesSupervisor(t *testing.T) {
 	expected[0] = "MUTATED"
 	if appserver.ChildEnvironmentKeys()[0] == "MUTATED" {
 		t.Fatal("caller changed the canonical allow-list")
+	}
+}
+
+func TestProxyKeysReachTheChild(t *testing.T) {
+	keys := map[string]bool{}
+	for _, key := range appserver.ChildEnvironmentKeys() {
+		keys[key] = true
+	}
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"} {
+		if !keys[key] {
+			t.Fatalf("%s is not in the child environment", key)
+		}
+	}
+	got := appserver.ChildEnvironment([]string{"HTTPS_PROXY=http://proxy.invalid:1", "SSL_CERT_FILE=/x", "UNRELATED_SECRET=x"})
+	if len(got) != 1 || got[0] != "HTTPS_PROXY=http://proxy.invalid:1" {
+		t.Fatalf("child environment: %v", got)
+	}
+}
+
+func TestEngineKeepsRestrictionsAndReaderKeys(t *testing.T) {
+	keys := []string{"MODELPLAN_HISTORY", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_NATIVE", "MODELPLAN_IDENTITY", "MODELPLAN_GEMINI", "MODELPLAN_QWEN", "DEEPSEEK_API_KEY", "KIMI_CODE_API_KEY", "MINIMAX_CODING_API_KEY", "OPENCODE_API_KEY", "Z_AI_API_KEY"}
+	var input []string
+	for _, key := range keys {
+		input = append(input, key+"=synthetic-"+key)
+	}
+	if got := appserver.ChildEnvironment(input); !reflect.DeepEqual(got, input) {
+		t.Fatal("engine lost a restriction or reader credential")
+	}
+}
+
+func TestMixedUseEngineSwitchesOnlyDisable(t *testing.T) {
+	input := []string{"MODELPLAN_CODEXBAR=OFF", "MODELPLAN_EFFORT_SUGGESTION=off", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1"}
+	if got := appserver.ChildEnvironment(input); !reflect.DeepEqual(got, input) {
+		t.Fatal("lost disabling values")
+	}
+	if got := appserver.ChildEnvironment([]string{"MODELPLAN_CODEXBAR=/synthetic/tool", "MODELPLAN_EFFORT_SUGGESTION=on", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS=0"}); len(got) != 0 {
+		t.Fatal("enabled a feature or forwarded an executable override")
 	}
 }

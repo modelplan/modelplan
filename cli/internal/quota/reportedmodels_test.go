@@ -3,6 +3,7 @@ package quota
 import (
 	"bytes"
 	"context"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 	"net/http"
 	"os"
 	"strings"
@@ -251,7 +252,7 @@ func TestCopilotReportedModels(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			shortReportedTimeout(t)
 			var calls bytes.Buffer
-			raw, models, err := copilotRPC(strings.NewReader(frames(tc.models)), &calls, true)
+			raw, models, err := copilotRPC(context.Background(), strings.NewReader(frames(tc.models)), &calls, true)
 			if err != nil || len(raw) == 0 {
 				t.Fatalf("quota read affected: %v", err)
 			}
@@ -280,7 +281,7 @@ func TestCopilotModelListTimeoutNeverFailsTheQuotaRead(t *testing.T) {
 	isolateHome(t)
 	bin, _ := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
-	t.Setenv("MODELPLAN_TEST_COPILOT_MODELS", "hang")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_MODELS", "hang")
 	start := time.Now()
 	e := fetchCopilot(context.Background(), nil, "local", "", now)
 	if e.Status != "ok" || len(e.Windows) != 2 || len(e.ReportedModels) != 0 {
@@ -296,7 +297,7 @@ func TestCopilotModelListPastTheCallerDeadlineKeepsTheQuota(t *testing.T) {
 	isolateHome(t)
 	bin, log := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
-	t.Setenv("MODELPLAN_TEST_COPILOT_MODELS", "hang")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_MODELS", "hang")
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	e := fetchCopilot(ctx, nil, "local", "", now)
@@ -313,7 +314,7 @@ func TestCopilotReportedModelsThroughTheProcessAndCache(t *testing.T) {
 	isolateHome(t)
 	bin, log := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
-	t.Setenv("MODELPLAN_TEST_COPILOT_MODELS", `{"models":[{"id":"gpt-5.1"},{"id":"some@mail.example"}]}`)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_MODELS", `{"models":[{"id":"gpt-5.1"},{"id":"some@mail.example"}]}`)
 	p := nativePaths(t)
 	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "copilot", Backend: BackendNative, Enabled: true}); err != nil {
 		t.Fatal(err)

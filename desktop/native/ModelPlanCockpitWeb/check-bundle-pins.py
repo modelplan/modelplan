@@ -34,6 +34,7 @@ RESERVED_SOURCES = (
     ('assets/rack/', 'cockpit/rack/assets/'),
     ('assets/logo.svg', 'logo.svg'),
     ('assets/art/rockets/', 'runtime/field-scene/rockets/'),
+    ('assets/te/', 'te/'),
     ('assets/', 'cockpit/strip/assets/'),
 )
 THIRD_PARTY = ('assets/brands/', 'assets/SOURCES.md')

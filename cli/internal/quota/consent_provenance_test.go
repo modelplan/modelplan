@@ -18,6 +18,7 @@ func TestCodexHistoryAndRuntimeScopesAreIndependentWithPendingCleanup(t *testing
 	for _, deny := range []string{consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage} {
 		t.Run(deny, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CODEX_HOME", t.TempDir())
 			t.Setenv("MODELPLAN_CODEX_ACCOUNT", "")
 			t.Setenv("MODELPLAN_READERS", "")
 			s, err := consent.EnsureStore(consent.Path())
@@ -75,6 +76,7 @@ func TestCompletedCapturesRequireFreshReadAfterRegrantOrReset(t *testing.T) {
 		for _, kind := range []string{"managed", "aggregate", "typed"} {
 			t.Run(lifecycle+"/"+kind, func(t *testing.T) {
 				t.Setenv("HOME", t.TempDir())
+				t.Setenv("CODEX_HOME", t.TempDir())
 				t.Setenv("MODELPLAN_READERS", "")
 				t.Setenv("MODELPLAN_NATIVE", "")
 				t.Setenv("MODELPLAN_IDENTITY", "")

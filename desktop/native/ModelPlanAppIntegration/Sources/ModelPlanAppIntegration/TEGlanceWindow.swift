@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanTEShell
+import QuartzCore
+
+/// The Glance panel: borderless and nonactivating, yet key, so Esc, ⌘↩ and ⌘W reach it without activating ModelPlan
+/// (Pulse PulseDragKeyPanel: a nonactivating panel that can become key). Keys and the tear-off drag go to its owner
+/// first; everything else reaches the content as usual.
+@MainActor final class TEGlancePanel: NSPanel {
+    var onKey: ((NSEvent) -> Bool)?
+    var onDrag: ((NSEvent) -> Bool)?
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    /// ghglm-1704-3: AppKit offers a ⌘-key to the key window's performKeyEquivalent and then to the main menu before
+    /// sendEvent. While Settings is open the app menu's "Close Window" (⌘W) would take it and close the panel behind the
+    /// entry state machine's back. Glance's own ⌘-keys go to its owner first, as the Deck's panel does.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.contains(.command), onKey?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown: if onKey?(event) == true { return }
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp: if onDrag?(event) == true { return }
+        default: break
+        }
+        super.sendEvent(event)
+    }
+}
+
+/// The body plate (spec 5). The cockpit page's Glance form (D680 renderer) is installed above it in `contentHost`.
+@MainActor final class TEGlanceBodyView: NSView {
+    var finish: TEGlanceFinish = .silver { didSet { if finish != oldValue { needsDisplay = true } } }
+    private let plate = TECompactPlate()
+    override var isFlipped: Bool { false }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Match the page's header and the two-point margin around its screen.
+        let keys: [CGRect] = [
+            CGRect(x: 180, y: 12, width: 76, height: 24),
+            CGRect(x: 264, y: 12, width: 76, height: 24),
+        ]
+        let glass = CGRect(x: 10, y: 42, width: bounds.width - 20, height: bounds.height - 52)
+        // The signed Glance body is taller than the square frozen material reference.
+        if let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
+                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
+                                   reflectionHeight: 352) {
+            image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+        } else if let context = NSGraphicsContext.current?.cgContext {
+            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)
+        }
+    }
+}
+
+/// D695 / F01: the cockpit page's Glance form (#1716) that fills `contentHost`, fed by the Deck's coordinator.
+@MainActor protocol TEGlanceContent: AnyObject {
+    /// The page's view (nil while there is none: the plate alone shows).
+    var view: NSView? { get }
+    /// A new page (a rebuilt one) replaced `view`; Glance installs it.
+    var onViewChanged: (() -> Void)? { get set }
+    /// The page takes Esc first: it closes its own layers (Alerts, a preview) and then asks for `glanceEscape`.
+    var takesEscape: Bool { get }
+    /// The plate's finish was read again while Glance is on screen (a setting, or macOS switching light or dark): the page takes the same finish.
+    func finishDidChange()
+    /// Glance is about to grow: show and feed the page; `ready` runs once its data is on screen (or at once without any).
+    func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
+    /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
+    func didHide()
+    /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
+    var route: ((TEEntry) -> Void)? { get set }
+    /// The app has a Glance (the TE skin): keep a loaded page for it.
+    var enabled: Bool { get set }
+}
+
+extension TEGlanceContent {
+    func finishDidChange() {}
+}
+
+/// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should
+/// change that (a click away, Esc, ⌘↩, ⌘W, the tear-off drag) is sent back to it through `environment.route`.
+/// Open and close are interruptible: a new move starts from the current presentation (opacity = progress).
+@MainActor final class TEGlanceWindow: TEGlanceSurface {
+    struct Environment {
+        var reduceMotion: @MainActor () -> Bool = { false }
+        var finish: @MainActor () -> TEGlanceFinish = { .silver }
+        /// The mark's rect in the menu bar of `display` (nil: no drawn copy there) or, from the widget, its frame.
+        var anchor: @MainActor (TEEntryOrigin, CGRect?) -> CGRect? = { _, _ in nil }
+        /// The usable area of `display` (nil display: the main one).
+        var visibleFrame: @MainActor (CGRect?) -> CGRect? = { _ in nil }
+        /// A press on the menu-bar mark is the mark's own click (routed as `markClick`), never a click-away.
+        var isMarkPress: @MainActor (NSEvent) -> Bool = { _ in false }
+        var route: @MainActor (TEEntry) -> Void = { _ in }
+        /// Calls `changed` whenever macOS switches between light and dark; the returned token keeps the watch alive.
+        var observeSystemAppearance: @MainActor (@escaping @MainActor () -> Void) -> Any? = { changed in
+            NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) { _, _ in Task { @MainActor in changed() } }
+        }
+    }
+    enum Phase: Equatable { case hidden, opening, open, closing }
+
+    static let tearOffDistance: CGFloat = 24
+    /// tearAt: past 24 the Deck grows over the next 96 pt; let go past half of that and it becomes the Deck.
+    static let tearOffRelease: CGFloat = 24 + 48
+    static let springBackSeconds = 0.2
+
+    var onClosed: (() -> Void)?
+    var environment: Environment
+    /// The review recordings' 3x slow motion (D703); 1 in the product.
+    var slowFactor: Double = 1
+    /// F01: the page in `contentHost`. Without content (the plate tests) Glance grows at once.
+    var content: TEGlanceContent? {
+        didSet {
+            content?.onViewChanged = { [weak self] in self?.mountContent() }
+            mountContent()
+        }
+    }
+    /// F01 (no flash of an empty plate): a fresh open waits this long at most for the page's first draw.
+    static let contentWaitSeconds = 0.3
+    private(set) var phase: Phase = .hidden
+    private(set) var offersDeck = false
+    private(set) var origin: TEEntryOrigin = .mark
+    private(set) var placement: TEGlanceGeometry.Placement?
+    private(set) var panel: TEGlancePanel?
+    let body = TEGlanceBodyView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
+    /// Where the cockpit page's Glance form goes (above the plate, same bounds).
+    let contentHost = NSView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
+    private var generation = 0
+    private var monitors: [Any] = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
+    private var appearanceWatch: Any?
+
+    init(environment: Environment) { self.environment = environment }
+
+    var isVisible: Bool { phase == .opening || phase == .open }
+
+    func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?) {
+        self.offersDeck = offersDeck
+        let visible = environment.visibleFrame(display) ?? .zero
+        guard let place = TEGlanceGeometry.place(origin: origin, anchor: environment.anchor(origin, display), visible: visible) else { return }
+        let panel = self.panel ?? makePanel()
+        body.finish = environment.finish()
+        // A Glance closing at the same place reverses from where it is; anywhere else it starts at its new origin.
+        let from = (phase != .hidden && placement == place) ? currentProgress() : 0
+        self.origin = origin
+        placement = place
+        drag = nil
+        if panel.frame != place.frame { panel.setFrame(place.frame, display: false) }
+        if from == 0 { setPresentation(progress: 0) }
+        mountContent()
+        panel.makeKeyAndOrderFront(nil)
+        if let page = content?.view, page.superview === contentHost { panel.makeFirstResponder(page) }
+        startWatching()
+        guard let content, from == 0 else {
+            content?.willShow(offersDeck: offersDeck, ready: {})
+            animate(opening: true, from: from)
+            return
+        }
+        // F01: the panel is on screen at opacity 0 (WebKit paints only a visible window); it grows once the page has
+        // drawn its data, or after `contentWaitSeconds`, so the user never sees the plate without its readings.
+        generation += 1
+        let ticket = generation
+        phase = .opening
+        waitingForContent = ticket
+        content.willShow(offersDeck: offersDeck, ready: { [weak self] in self?.grow(ticket) })
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.contentWaitSeconds * slowFactor) { [weak self] in
+            MainActor.assumeIsolated { self?.grow(ticket) }
+        }
+    }
+    /// The open that waits for the page's first draw (its generation ticket); nil once it grew or was replaced.
+    private(set) var waitingForContent: Int?
+    private func grow(_ ticket: Int) {
+        guard waitingForContent == ticket, ticket == generation, phase == .opening else { return }
+        waitingForContent = nil
+        animate(opening: true, from: 0)
+    }
+
+    /// Installs the content's current view in `contentHost` (above the plate, same bounds).
+    func mountContent() {
+        guard let page = content?.view else {
+            for view in contentHost.subviews { view.removeFromSuperview() }
+            return
+        }
+        guard page.superview !== contentHost else { return }
+        for view in contentHost.subviews { view.removeFromSuperview() }
+        page.frame = contentHost.bounds
+        page.autoresizingMask = [.width, .height]
+        contentHost.addSubview(page)
+        if isVisible { panel?.makeFirstResponder(page) }
+    }
+
+    /// Re-reads the finish (a setting changed, or macOS switched while it follows the system) for the Glance on screen.
+    func refreshFinish() {
+        guard phase != .hidden else { return }
+        body.finish = environment.finish()
+        content?.finishDidChange()
+    }
+
+    func close() {
+        guard isVisible else { return }
+        waitingForContent = nil
+        stopWatching()
+        drag = nil
+        animate(opening: false, from: currentProgress())
+    }
+
+    func handOffToDeck() {
+        let wasShown = phase != .hidden
+        waitingForContent = nil
+        stopWatching()
+        generation += 1
+        phase = .hidden
+        drag = nil
+        panel?.orderOut(nil)
+        setPresentation(progress: 0)
+        if wasShown { content?.didHide() }
+    }
+
+    /// The presentation's progress (opacity), for an interrupted move.
+    func currentProgress() -> CGFloat {
+        guard let layer = panel?.contentView?.layer else { return 0 }
+        return CGFloat((layer.presentation() ?? layer).opacity)
+    }
+
+    // MARK: motion
+
+    private func transform(scale: CGFloat, lift: CGFloat = 0) -> CATransform3D {
+        guard let layer = panel?.contentView?.layer, let grow = placement?.grow else { return CATransform3DIdentity }
+        let dx = grow.x - layer.bounds.midX, dy = grow.y - layer.bounds.midY
+        var value = CATransform3DMakeTranslation(dx, dy - lift, 0)
+        value = CATransform3DScale(value, scale, scale, 1)
+        return CATransform3DTranslate(value, -dx, -dy, 0)
+    }
+    private func setPresentation(progress: CGFloat) {
+        guard let layer = panel?.contentView?.layer else { return }
+        let frame = TEGlanceMotion.frame(progress: progress, reduceMotion: environment.reduceMotion())
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.removeAllAnimations()
+        layer.opacity = Float(frame.opacity)
+        layer.sublayerTransform = transform(scale: frame.scale)
+        CATransaction.commit()
+    }
+    private func animate(opening: Bool, from: CGFloat) {
+        guard let layer = panel?.contentView?.layer else { return }
+        generation += 1
+        let ticket = generation
+        phase = opening ? .opening : .closing
+        let reduce = environment.reduceMotion()
+        let start = TEGlanceMotion.frame(progress: from, reduceMotion: reduce)
+        let end = TEGlanceMotion.frame(progress: opening ? 1 : 0, reduceMotion: reduce)
+        let seconds = TEGlanceMotion.duration(opening: opening, from: from, reduceMotion: reduce, slow: slowFactor)
+        let curve = opening ? TEGlanceMotion.openCurve : TEGlanceMotion.closeCurve
+        let timing = reduce ? CAMediaTimingFunction(name: .linear)
+            : CAMediaTimingFunction(controlPoints: Float(curve.0), Float(curve.1), Float(curve.2), Float(curve.3))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.removeAllAnimations()
+        layer.opacity = Float(end.opacity)
+        layer.sublayerTransform = transform(scale: end.scale)
+        if seconds > 0 {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = Float(start.opacity); fade.toValue = Float(end.opacity)
+            let grow = CABasicAnimation(keyPath: "sublayerTransform")
+            grow.fromValue = NSValue(caTransform3D: transform(scale: start.scale))
+            grow.toValue = NSValue(caTransform3D: transform(scale: end.scale))
+            for animation in [fade, grow] {
+                animation.duration = seconds; animation.timingFunction = timing
+                layer.add(animation, forKey: "te.glance.\(animation.keyPath ?? "")")
+            }
+        }
+        CATransaction.commit()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            MainActor.assumeIsolated { self?.finish(ticket) }
+        }
+    }
+    private func finish(_ ticket: Int) {
+        guard ticket == generation else { return }
+        switch phase {
+        case .opening: phase = .open
+        case .closing:
+            phase = .hidden
+            panel?.orderOut(nil)
+            content?.didHide()
+            onClosed?()
+        case .hidden, .open: break
+        }
+    }
+
+    // MARK: input
+
+    func key(_ event: NSEvent) -> Bool {
+        guard isVisible else { return false }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // F01: with the page up, Esc goes to it first (it closes Alerts or a preview, then asks for glanceEscape).
+        if event.keyCode == 53, flags.isEmpty {
+            if content?.takesEscape == true { return false }
+            environment.route(.glanceEscape); return true
+        }
+        if flags == .command, event.keyCode == 36 || event.keyCode == 76 { environment.route(.glanceToDeck); return true }
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" { environment.route(.glanceDismiss); return true }
+        return false
+    }
+
+    /// The tear-off drag (spec 3): Glance follows the pointer down once it is past 24 and back up again (back to rest at or
+    /// above 24, Sol G2). The release position decides: let go past 72 it becomes the Deck (through the entry state
+    /// machine); anything else springs back to rest.
+    func dragEvent(_ event: NSEvent) -> Bool {
+        guard phase == .open, let panel else { drag = nil; return false }
+        let point = panel.convertPoint(toScreen: event.locationInWindow)
+        switch event.type {
+        case .leftMouseDown:
+            drag = (point, 0, false)
+            return false
+        case .leftMouseDragged:
+            guard var current = drag else { return false }
+            current.dy = max(0, current.start.y - point.y)
+            current.lifted = current.lifted || current.dy > Self.tearOffDistance
+            drag = current
+            guard current.lifted, let layer = panel.contentView?.layer else { return false }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer.sublayerTransform = transform(scale: 1, lift: max(0, current.dy - Self.tearOffDistance))
+            CATransaction.commit()
+            return true
+        case .leftMouseUp:
+            guard var current = drag else { return false }
+            drag = nil
+            current.dy = max(0, current.start.y - point.y)
+            guard current.lifted || current.dy > Self.tearOffDistance else { return false }
+            if current.dy >= Self.tearOffRelease { environment.route(.glanceTearOff) }
+            if phase == .open, let layer = panel.contentView?.layer {
+                let back = CABasicAnimation(keyPath: "sublayerTransform")
+                back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
+                back.toValue = NSValue(caTransform3D: transform(scale: 1))
+                back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor
+                back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                layer.sublayerTransform = transform(scale: 1)
+                layer.add(back, forKey: "te.glance.spring")
+                CATransaction.commit()
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// A press anywhere but Glance and the mark closes it (through the state machine).
+    func press(_ event: NSEvent) {
+        guard isVisible else { return }
+        if let panel, event.windowNumber == panel.windowNumber { return }
+        if environment.isMarkPress(event) { return }
+        environment.route(.glanceDismiss)
+    }
+
+    private func startWatching() {
+        guard monitors.isEmpty else { return }
+        let presses: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let local = NSEvent.addLocalMonitorForEvents(matching: presses, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.press(event) }
+            return event
+        }) { monitors.append(local) }
+        // Presses in other apps never carry our mark's window.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: presses, handler: { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isVisible == true { self?.environment.route(.glanceDismiss) } }
+        }) { monitors.append(global) }
+        appearanceWatch = environment.observeSystemAppearance { [weak self] in self?.refreshFinish() }
+        // A Space or display change takes Glance's place away: it closes (through the state machine).
+        for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
+                               (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if self?.isVisible == true { self?.environment.route(.glanceDismiss) } }
+            }
+            observers.append((center, token))
+        }
+    }
+    private func stopWatching() {
+        for monitor in monitors { NSEvent.removeMonitor(monitor) }
+        monitors.removeAll()
+        for (center, token) in observers { center.removeObserver(token) }
+        observers.removeAll()
+        appearanceWatch = nil
+    }
+
+    private func makePanel() -> TEGlancePanel {
+        let frame = CGRect(origin: .zero, size: TEGlanceGeometry.size)
+        let panel = TEGlancePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
+        panel.level = .statusBar; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
+        panel.isMovable = false; panel.animationBehavior = .none
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.setAccessibilityIdentifier("te.glance")
+        let container = NSView(frame: frame)
+        container.wantsLayer = true
+        body.frame = container.bounds; body.autoresizingMask = [.width, .height]
+        contentHost.frame = container.bounds; contentHost.autoresizingMask = [.width, .height]
+        container.addSubview(body); container.addSubview(contentHost)
+        panel.contentView = container
+        panel.onKey = { [weak self] event in self?.key(event) ?? false }
+        panel.onDrag = { [weak self] event in self?.dragEvent(event) ?? false }
+        self.panel = panel
+        return panel
+    }
+}

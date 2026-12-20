@@ -266,7 +266,7 @@ snapshots and changes, so the App can notify while the cockpit is closed.
 
 Clients can declare `cockpitModelsV1`, together with `cockpitDetailsV1`, to receive
 `details.publishedModels`: public data of every published model, in publication
-order, for the launch field and the frontier. `details.publication` keeps its
+order, for the Model Map and the frontier. `details.publication` keeps its
 three-model lineup. Without the capability the field is omitted.
 
 Clients can declare `cockpitSessionsV1`, together with `cockpitDetailsV1`, to receive
@@ -328,3 +328,50 @@ account ownership, or `session-binding` when only an explicitly bound live
 session count is known. Unverified, stale, ambiguous, revoked or unrecorded
 data stay absent. Existing clients do not receive the field without the
 capability. These are local observed facts, not provider billing totals.
+
+`apiAccountsV1` (D544) permits `kind: "api"` on a rows account and
+`baseline`/`baselineSince` on its `credits`. An API account is prepaid
+pay-as-you-go money (DeepSeek): its `windows` are always empty and it has no
+`resetCards`, so no surface shows a quota window or a reset for it. A missing
+`kind` (or `"subscription"`) is a subscription. `baseline` is the highest balance this Mac has
+watched since the balance last rose, in the same currency (the ring's default
+"observed baseline" denominator); it is absent when unknown or not positive.
+Without the capability both fields are removed and the account reads as the
+balance-only account older apps already show.
+
+`windowDeadlinesV1` (Q1, "last read") adds the display deadlines Go computes once,
+so no client judges retention on its own. Each window may carry `displayUntil`
+(the earlier of its `resetsAt` and 24 hours after its own `observedAt`; a
+failed or partial refresh never renews it), `displayEnds` (`reset` or
+`retention`, which clock set it) and `nextChangeAt` (its next stale hint at
+10 minutes, `validUntil` or `displayUntil`). `credits` may carry its own
+`observedAt` and `displayUntil`, independent of every window. The account's
+`nextChangeAt` is the earliest of these, the account going stale and an
+activity lamp going out. A client drops a value at its `displayUntil` and asks
+for a new snapshot at `nextChangeAt`; it never extends a value past its
+deadline. Without the capability every one of these fields is removed.
+Captures: `rows-window-deadlines.json` / `rows-window-deadlines-legacy.json`.
+
+`quotaDisplayV1` (Q2) adds `quotaDisplay` to each account and to a row with no
+account. The first timeline entry holds at the snapshot, and later entries take
+effect at their `from` timestamp. The timeline carries the quota state (in priority order `consent`, `failed`,
+`stale`, `used_up`, `runs_out`, `normal`; `none` means no reading yet), reading
+usability, availability and order, the two overview cells, and the shown
+windows. The optional `availabilityNotice` carries localized copy and a priority
+for the Deck conclusion. An expired reading can supply a notice alongside
+available subscriptions. Clients without the capability receive neither field.
+The generator captures the timeline in `rows-quota-display.json` and the
+snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
+
+`surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
+content of the two native forms, the Glance and the widget: rows in the shared
+order, numbers, marks, the conclusion, what VoiceOver says, all in both
+languages. It reads the current view and starts no reader; the parameters are
+display preferences only. A client draws the rows and decides nothing. It asks
+again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
+reply may have no scope: before the first consent the rows say what is waiting.
+The time strip is in `days` and in each row's
+`lane`: instants, not positions, so the strip moves without a new query. While
+there is no engine to ask, the client draws `WireOfflineSurfaces`.
+Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
+-update-surfaces`.

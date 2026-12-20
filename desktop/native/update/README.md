@@ -1,0 +1,137 @@
+# App updates (D531)
+
+ModelPlan for macOS updates itself with [Sparkle 2](https://sparkle-project.org), as Pulse and CodexBar do.
+The updater is **off by default**: a build only carries it when it is packaged with `MODELPLAN_SPARKLE=1`,
+which only the updater path of `.github/workflows/macos-release.yml` sets. Every other build (CI, builds from source, test builds)
+is the D5 build: no Sparkle, no feed URL, no key; `check_app_architectures.py` refuses anything else.
+
+## What an updater build carries
+
+- `Contents/Frameworks/Sparkle.framework`, arm64 only, without the sandbox XPC services.
+- `SUFeedURL` (`https://updates.modelplan.ai/macos/appcast.xml`, fixed in `macos-release.yml`) and `SUPublicEDKey`
+  (`sparkle-public-key.txt` in this folder, the owner's committed public key).
+- `SUEnableAutomaticChecks` true: the General > "Check for updates automatically" toggle is the choice, so
+  Sparkle's own first-launch question (which an accessory app would show behind other windows) never appears.
+- Never `SUAutomaticallyUpdate` or `SUEnableSystemProfiling`: an update is offered, not installed behind the
+  user, and the check sends nothing but the request for the feed.
+
+The app checks once a day plus up to an hour of jitter (re-drawn at every launch). Settings > About has
+"Check for updates" and the update channel (stable or beta).
+
+## Two feeds, one per channel (R1393-9)
+
+`tools/distribution/update_feed.py` writes one feed per channel. Copies set to stable read `appcast.xml` (the fixed
+`SUFeedURL`); copies set to beta read `appcast-beta.xml` next to it (`AppUpdateFeed` in `AppUpdate.swift`). A beta
+release is written to `appcast-beta.xml` only, so publishing it never takes the stable offer away. A stable release is
+written to both, so beta copies are offered it too. Beta items also carry `<sparkle:channel>beta</sparkle:channel>`.
+Build numbers rise across both channels, signatures are 64-byte EdDSA, URLs plain HTTPS, notes inline in English and
+Chinese.
+
+A copy whose user has not picked a channel reads the channel its build was packaged for (`ModelPlanUpdateChannel` in
+Info.plist, from the run's `channel` input), so beta testers stay on the beta feed. The feed job publishes a build only
+on that channel.
+
+For now each feed file holds one release only (CR-1796701374), so publishing a new build replaces the previous entry
+of the feeds it writes; the GitHub releases keep every build.
+
+## Releasing
+
+1. Prepare `notes/<version>.en.md` and `notes/<version>.zh.md` (what changed, for someone deciding whether to install),
+   the CLI version and native engine pin, review inventory and acceptance checklist continuously as changes land.
+2. Pause ordinary landing briefly to establish the full candidate SHA on `main` and dispatch
+   "macOS release signing" (`macos-release.yml`) from main with `expected_sha` set to that SHA, the version and
+   channel (`updater` on). The hosted `candidate` job fails on any SHA mismatch before the Mac build is eligible.
+   Once the dispatch exists and its recorded head SHA equals `expected_sha`, the candidate is immutable. Resume
+   ordinary landing immediately, even while the train, build, review or acceptance checks are running. If the
+   dispatch selected another SHA, establish and dispatch the candidate again before treating it as valid. The
+   build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
+   notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
+   with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
+   the feed file(s) (`appcast-beta.xml`, and `appcast.xml` for stable), `SHA256SUMS` and the build receipt.
+3. Publish the reviewed draft by hand, as below.
+4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
+
+### Candidate evidence
+
+Keep a single candidate record keyed by the full `expected_sha` and the release run ID. Before accepting a candidate,
+verify all of the following against that SHA:
+
+- The exact commit has a passing, current train proof (`train-ok`, see [Main train](../../../docs/mac-ci.md#main-train-d587-wp2)).
+  Record the train run and attempt. A later green commit or a proof for an earlier commit cannot qualify this candidate.
+- Record the version and hashes from `desktop/native/consent-cli-pin.json` at the candidate commit. The build checks out
+  that commit and checks the packaged helper against its pin. A later change to the engine pin belongs to another candidate.
+- The release run's head SHA and `build-receipt.json` `sourceCommit` equal `expected_sha`, and its `workflowRun` identifies
+  the recorded run. Keep the archive SHA-256 and the existing artifact comparison and publication checks below.
+- Record the conformance decision, review inventory, acceptance checklist and applicable scenario results for this SHA
+  and the exact release archive digest. Apply the existing [proof levels](../../../docs/adr/0006-proof-levels-and-review-tiers.md)
+  and hold acceptance for missing or failing required evidence.
+
+A subsequent critical fix needed in this release explicitly invalidates the old candidate in the record. Do not accept or
+publish that candidate. Establish a new SHA and repeat the short freeze and dispatch, then obtain evidence for the new
+candidate. Ordinary later landings can proceed without invalidating the recorded candidate.
+
+An `owner_test` run (`updater` on) produces the signed and notarized owner test package (cockpit open) with
+Sparkle, the feed URL and key for the gear lamp (D665). The `build` job uploads only its parts (closed app and page);
+the `sign` job assembles, signs and notarizes the app and leaves it only in a draft release of the private repository
+`OWNER_TEST_RELEASE_REPO` (`tools/distribution/README.md`). Its receipt says `updateCandidate: false` and the `feed`
+job does not run, so it reads its channel's feed but is never in one.
+
+D770 (owner, 12-13): a release run on the **beta** channel (`owner_test` off) packages the app with the cockpit entry
+**open** (TE deck), so beta copies update straight to the cockpit; **stable** runs keep it closed. The receipt says
+`cockpitEntry` (`open`/`closed`) and `updateChannel`, and `check-upload` refuses a stable draft (`appcast.xml`)
+whose archive does not keep the entry closed (`tools/distribution/README.md`).
+
+### Testing updates end to end (R1393-6b)
+
+1. Install the owner test package from the private draft: `shasum -a 256 -c SHA256SUMS`, compare with the run summary,
+   then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
+2. Release a beta with a higher build number (any later `main` commit) as above and publish its feed.
+3. In the owner test app, Settings > About > "Check for updates" (or wait for the daily check): the gear lamp lights and
+   Sparkle offers the new version. "Later" keeps the owner test app; installing replaces it with the release app
+   (cockpit open on beta since D770, closed on stable), which also proves the install path.
+4. The install path on its own: install the previous beta release, update to the new one, check the version, `spctl`
+   and that settings are kept.
+
+Owner test builds never update to each other (they are in no feed). Rollback is the same as for releases (below); an
+owner test machine reinstalls the previous owner test draft.
+
+The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
+Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.
+
+## Publishing a reviewed draft (manual for now, CR-1796701374)
+
+The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, the feed file(s)
+(`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files are the
+run's `modelplan-macos-update-signed` artifact (kept 30 days). CI uploads nothing to the update host. The owner does
+it by hand, in this order:
+
+1. Review the run you approved (its summary lists the files and digests). The approval is that run: anyone with write
+   access can replace the draft's files, its `SHA256SUMS` and its release body together, but nobody can replace a
+   finished run's artifact (R1393-5). Never take digests from the release body.
+2. Download the draft files into an empty folder. In `build-receipt.json` check `notarized: true`, `stapled: true`,
+   `signing: Developer ID Application`, `bundleIdentifier: ai.modelplan.app`, the version and build, and `cockpitEntry`
+   with `updateChannel` (`open` only on `beta`, D770). Optional: unzip,
+   then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
+3. Right before uploading, from a main checkout with `gh` signed in:
+   `python3 desktop/native/tools/distribution/update_publish.py check-upload --draft <folder> --run-id <run id>`.
+   It checks that the run is a successful manual `main` run of `macos-release.yml`, downloads that run's artifact and
+   refuses, before anything is written, when a draft file differs from it, when a live feed it would replace already
+   offers this build or a newer one (an older draft never replaces a newer feed, R1393-8), when a beta draft carries
+   `appcast.xml`, when a stable draft (`appcast.xml`) carries an archive whose Info.plist does not keep the cockpit
+   entry closed (D770), or when a live feed cannot be read. It reads the live feeds past the CDN cache. Add
+   `--first-publication appcast.xml` (or `appcast-beta.xml`) only for a feed that has never been published. It prints
+   the files to upload, in order; upload exactly those and nothing else. A stable release older than the live beta
+   leaves `appcast-beta.xml` out of the list.
+4. Make sure `macos/<zip name>` does not exist yet in the `modelplan-updates` bucket (archives are never replaced),
+   then upload the zip first (`Content-Type: application/zip`; the host's rule serves it immutable for a year).
+5. `curl -fsS https://updates.modelplan.ai/macos/<zip name> | shasum -a 256` must print the zip's digest from the run.
+6. Only then upload the listed feed file(s) under `macos/` (`Content-Type: application/xml`; cached 5 minutes).
+7. After up to 5 minutes, `curl -fsS https://updates.modelplan.ai/macos/<feed file> | shasum -a 256` must print each
+   feed's digest from the run.
+8. Publish the GitHub draft release (the archive of every build and the "install previous" mirror).
+
+## Rolling back
+
+`update_feed.py withdraw` removes a bad build from the feed so no further copy is offered it. Copies that already
+installed it get the fix as a new, higher build (the previous code rebuilt); Sparkle never downgrades. Anyone who
+needs the previous version now downloads it from the GitHub release page.

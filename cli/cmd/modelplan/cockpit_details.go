@@ -21,6 +21,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 var cockpitSubscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
@@ -34,8 +35,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	}
 	// Publication is public but still comes from the verified local cache. The
 	// enclosing cockpit query rechecks the consent fence before delivery.
-	published, err := loadCockpitPublication(ctx, s.publicationStore)
-	if err != nil {
+	published := view.Publication
+	if appserver.CockpitPublicationStateEnabled(ctx) {
+		result.PublicationState = view.PublicationState
+	}
+	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 	result.Publication = selectCockpitPublication(published, view.Projection, nil)
@@ -142,7 +146,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	}
 	if view.ResetEvents != nil {
 		result.Sources = append(result.Sources, "reset-events")
-		result.ResetEvents = append(result.ResetEvents, wire.ProjectResetEventLinks(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx))...)
+		result.ResetEvents = append(result.ResetEvents, wire.WithoutFallbackEvents(wire.ProjectResetEventLinks(*view.ResetEvents, appserver.ResetEventLinksEnabled(ctx)))...)
 		sort.Slice(result.ResetEvents, func(i, j int) bool { return result.ResetEvents[i].ID < result.ResetEvents[j].ID })
 		if len(result.ResetEvents) > 64 {
 			result.ResetEvents = result.ResetEvents[:64]
@@ -173,7 +177,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		peaks := cockpitPeakCalendar(published, view, now)
 		result.Peaks = &peaks
 	} else if appserver.CockpitPeaksEnabled(ctx) {
-		peaks := cockpitPeaks(published, view, now)
+		base := published
+		if published != nil {
+			copy := *published
+			copy.CalendarIntervals = nil
+			copy.CalendarFrom, copy.CalendarTo = time.Time{}, time.Time{}
+			base = &copy
+		}
+		peaks := cockpitPeaks(base, view, now)
 		result.Peaks = &peaks
 	}
 	if appserver.CockpitForecastEnabled(ctx) {
@@ -200,9 +211,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	for _, scope := range admission.Scopes {
 		allowed[scope] = true
 	}
-	sourceScope := map[string]string{"codex": "codex.local_history", "claude-code": "claude.local_history", "opencode": "opencodego.local_history", "zcode": "zai.local_history"}
+	sourceScope := map[string]string{}
 	any := false
-	for _, scope := range sourceScope {
+	for _, source := range toolid.LedgerSources() {
+		scope := toolid.LocalHistoryScope(source)
+		sourceScope[source] = scope
 		any = any || allowed[scope]
 	}
 	if !any {
@@ -282,11 +295,22 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 			result.Sessions[len(result.Sessions)-1].Title = &title
 		}
 	}
+	if appserver.CockpitModelsEnabled(ctx) {
+		// arch K2: the knob's comparison reads the same verified publication the public fields were converted from.
+		sources, verified := map[string]bool{}, map[string]bool{}
+		for source, scope := range sourceScope {
+			sources[source] = allowed[scope]
+		}
+		for ref := range byRef {
+			verified[ref] = true
+		}
+		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified)
+	}
 	if appserver.CockpitSessionsEnabled(ctx) {
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)
 		var pricer speed.Pricer
 		if publishesPrices(view.PublicModels) {
-			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers)
+			pricer = newPublicationPricer(view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 		}
 		enrichRecentSessions(result.RecentSessions, perf, pricer)
 	}

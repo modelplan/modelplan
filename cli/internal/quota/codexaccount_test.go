@@ -31,12 +31,14 @@ func fakeCodex(t *testing.T, result string) (bin, log string) {
 	dir := t.TempDir()
 	bin, log = filepath.Join(dir, "codex"), filepath.Join(dir, "calls")
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 [ "$1" = app-server ] || exit 2
+email=${MODELPLAN_TEST_CODEX_EMAIL:-Someone@Example.com}
 while IFS= read -r line; do
   m=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p'); echo "$m" >> "` + log + `"
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{"userAgent":"x"}}' ;;
-    *'"method":"account/read"'*) echo '{"id":3,"result":{"account":{"type":"chatgpt","email":"Someone@Example.com","planType":"pro"},"requiresOpenaiAuth":true}}' ;;
+    *'"method":"account/read"'*) printf '{"id":3,"result":{"account":{"type":"chatgpt","email":"%s","planType":"pro"},"requiresOpenaiAuth":true}}\n' "$email" ;;
     *'"method":"model/list"'*)
       case "$line" in
         *'"cursor"'*) echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/{"id":\1,"result":{"data":[{"id":"p3","model":"native-c","hidden":false}],"nextCursor":null}}/p' ;;
@@ -156,11 +158,16 @@ func TestAccountReadingMergesWithLogsAndAddsCredits(t *testing.T) {
 	if len(alone.Accounts) != 1 || alone.Sources[0].Status != "ok" || len(alone.Accounts[0].Windows) != 2 {
 		t.Fatalf("alone = %+v", alone)
 	}
-	// Too old: ignored.
+	// D692: the age alone cannot erase a still-current weekly window.
 	stale := Report{}
-	applyAccount(&stale, cache, acctNow.Add(7*time.Hour))
-	if len(stale.Accounts) != 0 {
-		t.Fatal("a reading older than 6h is ignored")
+	at := acctNow.Add(7 * time.Hour)
+	applyAccount(&stale, cache, at)
+	if len(stale.Accounts) != 1 || len(stale.Accounts[0].Windows) != 1 || stale.Accounts[0].Windows[0].Kind != "weekly" {
+		t.Fatalf("expected only the unexpired weekly reading: %+v", stale.Accounts)
+	}
+	Evaluate(&stale.Accounts[0], at)
+	if !stale.Accounts[0].Stale {
+		t.Fatal("the weekly reading appeared fresh")
 	}
 }
 
@@ -515,6 +522,7 @@ func TestModelListIsBestEffort(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codex")
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 while IFS= read -r line; do
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{}}' ;;
@@ -557,6 +565,7 @@ func TestModelListLaterPageFailureAdvertisesNoPartialList(t *testing.T) {
 			cache := t.TempDir()
 			bin := filepath.Join(t.TempDir(), "codex")
 			script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 while IFS= read -r line; do
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{}}' ;;

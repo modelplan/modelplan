@@ -33,7 +33,7 @@ test('G3-200 recorded only: the card reads the latest reported effort; the LCD o
  const card=sol(page);
  await expect(card.locator('.cd-cur')).toHaveText('High');
  await card.locator('.fd-strip').click();
- await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
  await expect(page.locator('.fd-ch.trying')).toHaveCount(0);
  await card.locator('.fd-travel').focus();await page.keyboard.press('ArrowUp');
  await expect(card.locator('.fd-strip')).toHaveAttribute('data-card','try');

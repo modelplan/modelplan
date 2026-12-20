@@ -9,8 +9,8 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {assertChartOrder} from '../chart-order.mjs';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
 
 globalThis.document??={documentElement:{}};
@@ -18,7 +18,7 @@ setLanguage('en');
 // The compiled adapter imports the study's i18n by a relative path that tsc does not emit (as d390-fractional-hour).
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
 linkCompiledStudy();
-const {usageView}=await import('../../../cockpit/.tmp/compiled/src/prototype-history.js');
+const {usageView}=await import('../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-history.js');
 const {withoutProjectNames}=await import('../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js');
 
 const now=Date.parse('2026-11-26T20:00:00Z');

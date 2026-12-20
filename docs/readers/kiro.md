@@ -6,7 +6,7 @@
 - Review date: 2026-10-29. Public-source inspection only; no real data, credentials, installed runtime execution or live vendor request. This docs change enables no reader and changes no default.
 
 - Vendor source: [Kiro V3 ACP migration](https://kiro.dev/docs/cli/v3/acp-migration/) and [ACP reference](https://kiro.dev/docs/cli/acp/) (checked on the review date; mutable documentation).
-- References compared: [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Docs/providers/kiro.md) (Apache-2.0), [CodexBar@ee890b5f](https://github.com/steipete/CodexBar/blob/ee890b5f392e70d6e20162d3e95cf9f1be265b60/Sources/CodexBarCore/Providers/Kiro/KiroStatusProbe.swift) (MIT). Existing port attribution: [Pulse@8410d081](https://github.com/qunqin24/Pulse/blob/8410d0817d092011b2106ed6df04eb2693117ca7/Sources/Pulse/Providers/KiroACPClient.swift).
+- References compared: [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Docs/providers/kiro.md) (Apache-2.0), [CodexBar@ee890b5f](https://github.com/steipete/CodexBar/blob/ee890b5f392e70d6e20162d3e95cf9f1be265b60/Sources/CodexBarCore/Providers/Kiro/KiroStatusProbe.swift) (MIT). Existing port attribution: [Pulse@8410d081](https://github.com/qunqin24/Pulse/blob/8410d0817d092011b2106ed6df04eb2693117ca7/Sources/Pulse/Providers/KiroACPClient.swift). Pool identity (the ACP `resourceType` names a pool, not its label or position) is ported from [Pulse@637e08d](https://github.com/qunqin24/Pulse/blob/637e08d/Sources/Pulse/Providers/KiroUsageService.swift) `windows`; unlike Pulse it does not fall back to the display name, so a pool without `resourceType` reads as "Usage".
 
 ## Data
 
@@ -36,7 +36,7 @@ Plan label, billing-cycle reset date and bounded credit/resource pools. Native `
 
 ### Fixed request set and runtime side-effect review
 
-Executable selection: absolute `MODELPLAN_KIRO`, PATH, then supported install locations. Invocation is `kiro-cli acp --agent-engine v3 --auth-method cli` on private stdio.
+Executable selection: absolute `MODELPLAN_KIRO`, PATH, then supported install locations. Invocation is `kiro-cli acp --agent-engine v3 --auth-method cli` on private stdio. If the CLI rejects an option, or exits before answering `initialize`, the same two RPCs are tried once more with `kiro-cli acp` and no options (the vendor's V3 guide defaults to a CLI login; CodexBar f20961a91 retries without its harness option the same way). A CLI that answered `initialize` is never retried. The ACP reply may also carry overage (`currentOveragesWithPrecision`, `overageCapWithPrecision`, `overageConfiguration`) and `bonuses[]`; they become their own windows.
 
 | Call | Parameters / purpose | Refresh, writes or paid/state effects |
 | --- | --- | --- |

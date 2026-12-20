@@ -30,13 +30,21 @@ await cp(resolve(here,'web/index.html'),resolve(output,'index.html'));
 await cp(resolve(here,'prototype'),resolve(output,'prototype'),{recursive:true});
 // Renderer code only. Visual resources are managed separately by their owner.
 const studyModules=[
-  'alert-sentence.js','chart-colours.js','colour-mode.js','empty-bays.js','engine-model.js','engine-view.js','fader-view.js','help-routing.js','i18n.js',
-  'mfd-pages/alerts.js','mfd-pages/engine-fmt.js','mfd-pages/fmt.js','mfd-pages/frontier.js','mfd-pages/overview.js','mfd-pages/plans.js',
+  'chart-colours.js','colour-mode.js','empty-bays.js','engine-model.js','engine-view.js','fader-view.js','help-routing.js',
+  'mfd-pages/alerts.js','mfd-pages/engine-fmt.js','mfd-pages/frontier.js','mfd-pages/overview.js','mfd-pages/plans.js',
   'mfd-pages/page-range.js',
   'mfd-pages/public-helpers.js','mfd-pages/scope.js','mfd-pages/share.js','mfd-pages/tune.js','mfd-pages/views.js','mfd-pages/where.js',
-  'project-attribution.js','quota-colour.js','reserve-expiry.js','session-line.js','short-label.js','strings/common.js','strings/engine.js','strings/faders.js',
-  'strings/mfd.js','strings/review49.js','strings/run-out-words.js','strings/where-usage.js','strings/host.js','strings/plugins.js','strings/calendar.js','window-time.js',
+  'project-attribution.js','session-line.js','short-label.js','strings/engine.js','strings/faders.js',
+  'strings/review49.js','strings/where-usage.js','window-time.js',
 ];
+const sharedModules=[
+  'alert-sentence.js','i18n.js','quota-colour.js','reserve-expiry.js','mfd-pages/fmt.js',
+  'strings/calendar.js','strings/plugins.js','strings/common.js','strings/mfd.js','strings/host.js','strings/run-out-words.js',
+];
+for(const name of sharedModules){
+  const target=resolve(output,'shared/runtime',name);await mkdir(dirname(target),{recursive:true});
+  await cp(resolve(here,'shared/runtime',name),target);
+}
 for(const name of studyModules){
   const target=resolve(output,'study/rocket-r1',name);await mkdir(dirname(target),{recursive:true});
   await cp(resolve(here,'study/rocket-r1',name),target);
@@ -67,7 +75,7 @@ if (official) {
   const marks=resolve(repo,'desktop/third-party/dock-resources/Resources/Marks'),brands=resolve(output,'assets/brands');await mkdir(brands,{recursive:true});
   for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude-rounded.svg':'claude.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
   // The CSP forbids fetch, so the porthole still's placement table ships as a module carrying the
-  // default public fleet's two projections (night, day; D444: 890 only) (src/porthole-still.ts). Derived from the reserved pack,
+  // default public fleet's two projections (night, day; D444: 890 only) (src/skins/rocket/porthole-still.ts). Derived from the reserved pack,
   // it carries the pack's licence; the community edition gets null below.
   const pack=JSON.parse(await readFile(resolve(assets,'runtime/porthole-stills/manifest.json'),'utf8'));
   const fleet=pack.projections.find(p=>p.id===pack.defaultProjectionId)?.models.map(m=>m.id).join();
@@ -83,7 +91,7 @@ if (official) {
     stills.projections.push({id:p.id,theme,layout,width:p.width,height:p.height,background:p.background,
       models:p.models.map(m=>({id:m.id,name:names.get(m.id),nozzle:m.nozzle??{x:m.root.x,y:(m.flame??m.body).top},body:layer(m.body),flame:layer(m.flame),halo:layer(m.halo)}))});
   }
-  await writeFile(resolve(output,'src/porthole-stills-data.js'),'// SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0\nexport default '+JSON.stringify(stills)+';\n');
+  await writeFile(resolve(output,'src/skins/rocket/porthole-stills-data.js'),'// SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0\nexport default '+JSON.stringify(stills)+';\n');
   css+='\n'+await readFile(resolve(assets,'cockpit/cockpit.css'),'utf8');
   const strip=resolve(assets,'cockpit/strip'),stripCss=await readFile(resolve(strip,'strip.css'));
   if(createHash('sha256').update(stripCss).digest('hex')!=='b369d93fa369a81470688c91583868a308a62f3762cdfead2694377a1f5e3b02')throw Error('Unapproved cockpit strip stylesheet');
@@ -169,13 +177,18 @@ if (official) {
   await cp(resolve(assets,'LICENSE.md'),resolve(output,'VISUAL-LICENSE.md'));
   // Fonts are independently public OFL assets; keep their notices beside them.
   await cp(resolve(repo,'desktop/third-party/fonts'),resolve(output,'fonts'),{recursive:true});
-  css="@import url('./fonts/fonts.css');\n"+css;
+  const te=resolve(assets,'te'),teOut=resolve(output,'assets/te');
+  await mkdir(teOut,{recursive:true});
+  for(const mark of ['deck-silver.svg','deck-black.svg'])await cp(resolve(te,mark),resolve(teOut,mark));
+  await mkdir(resolve(teOut,'logo'),{recursive:true});
+  for(const ring of ['silver','black'])for(const size of [24,32])await cp(resolve(te,`logo/ring-${ring}-ink-${size}.svg`),resolve(teOut,`logo/ring-${ring}-ink-${size}.svg`));
+  css="@import url('./fonts/fonts.css');\n"+css+'\n'+await readFile(resolve(te,'deck.css'),'utf8');
   notices.push('Official appearance/artwork: LicenseRef-ModelPlan-Visuals-1.0; see VISUAL-LICENSE.md.','Fonts: OFL-1.1; see fonts/*/OFL.txt and fonts/README.md.','Vendor marks: third-party trademarks, not under our licences; see assets/brands/SOURCES.md.');
 } else {
   notices.push('Community edition excludes reserved artwork.');
   // The launch field is official only; its page has no place in this edition.
   await rm(resolve(output,'src/field-page.js'),{force:true});
-  await writeFile(resolve(output,'src/porthole-stills-data.js'),'// SPDX-License-Identifier: MIT\nexport default null;\n');
+  await writeFile(resolve(output,'src/skins/rocket/porthole-stills-data.js'),'// SPDX-License-Identifier: MIT\nexport default null;\n');
 }
 await writeFile(resolve(output,'cockpit.css'),css);
 await cp(resolve(repo,'LICENSE'),resolve(output,'LICENSE.txt'));

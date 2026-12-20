@@ -179,6 +179,51 @@ func TestImportRescansAnOlderImportOnce(t *testing.T) {
 	}
 }
 
+func TestProjectRescanPreservesUsageWhenLogsDisappear(t *testing.T) {
+	f := newFixture(t)
+	f.claudeLogIn("a.jsonl", secretCwd, -3)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	want := total2(l)
+	coverage := l.Coverage["claude-code"]
+	coverage.ProjectsVersion = 0
+	l.Coverage["claude-code"] = coverage
+	l.Projects = nil
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.claude, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, both())
+	l, _ = LoadImported(f.cache)
+	if want == 0 || total2(l) != want || l.Coverage["claude-code"].ProjectsVersion != 1 {
+		t.Fatalf("migration lost established usage: %+v", l)
+	}
+}
+
+func TestImportRechecksProjectLabelsBeforeCommit(t *testing.T) {
+	f := newFixture(t)
+	f.claudeLogIn("a.jsonl", secretCwd, -3)
+	file := filepath.Join(t.TempDir(), "labels.json")
+	_, err := Import(context.Background(), f.cache, ImportOptions{
+		Days: 30, Claude: &ImportRoot{Dir: f.claude}, Now: f.now, Admission: both(),
+		ProjectLabelsFile: file, Guard: func(_ string, write func() error) error {
+			if err := SetProjectLabels(file, f.cache, false); err != nil {
+				return err
+			}
+			return write()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := LoadImported(f.cache)
+	if len(l.Projects) != 0 || total2(l) == 0 {
+		t.Fatalf("labels-off commit: %+v", l)
+	}
+}
+
 func total2(l ImportLedger) (n int) {
 	for _, r := range l.Rows {
 		n += r.ObservedRequests

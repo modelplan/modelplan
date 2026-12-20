@@ -35,6 +35,8 @@ func requestSet(scope string, r *http.Request) (requestPin, bool) {
 		default:
 			valid = false
 		}
+	case consent.ScopeDeepSeekAccountUsageAPIKey:
+		valid = host == "api.deepseek.com" && path == "/user/balance"
 	case consent.ScopeClaudeAccountUsageSavedLogin:
 		p.limit = 2
 		p.headers = append(p.headers, "Anthropic-Beta")

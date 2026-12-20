@@ -115,6 +115,31 @@ private actor CountingEngine: EngineClient {
         XCTAssertEqual(observed5, 1, "the pause stops the early session before the lifecycle starts")
     }
 
+    /// b10-owner-120: a clock or time-zone change restarts the engine but is not a sleep or lock, so it must not withdraw
+    /// the presentation (the open cockpit closed on a time sync). The lifecycle never reports a pause in between.
+    func testAClockChangeRestartsTheEngineWithoutWithdrawingThePresentation() async throws {
+        let app = try await makeEntry("review-1124-clock-change")
+        await app.prepare()
+        let local = NotificationCenter()
+        app.startLifecycle(workspace: NotificationCenter(), local: local, lockEvents: NotificationCenter(), displayIDs: { [1] },
+                           onConsole: { true }, displaysAsleep: { _ in false })
+        for _ in 0..<500 where app.lifecyclePaused { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(app.lifecyclePaused, "the lifecycle is ready first")
+        for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
+            let before = try await counts()
+            local.post(name: name, object: nil)
+            var withdrawn = false
+            for _ in 0..<300 {
+                if app.lifecyclePaused { withdrawn = true }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            XCTAssertFalse(withdrawn, "\(name.rawValue) does not withdraw the presentation")
+            let after = try await counts()
+            XCTAssertEqual(after.stops, before.stops + 1, "the engine is still restarted")
+            XCTAssertEqual(after.starts, before.starts + 1)
+        }
+    }
+
     /// #10: with the OS gate open and an engine that cannot start, Settings, About and diagnostics stay reachable; no
     /// private row is shown, and an OS pause still closes Settings.
     func testSettingsOpenWhenTheEngineCannotStartAndTheOSGateIsOpen() async throws {

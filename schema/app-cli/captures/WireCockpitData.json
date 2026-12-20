@@ -1,5 +1,7 @@
 {
+  "calculatedOn": "2026-12-15",
   "details": {
+    "publicationState": "absent",
     "publication": {
       "contractVersion": 1,
       "publicationId": "0123456789abcdef01234567",
@@ -220,7 +222,8 @@
         "projectKind": "repo",
         "title": "synthetic",
         "totalTokens": 1,
-        "costUsd": 42.5
+        "costUsd": 42.5,
+        "modelDisplay": "synthetic"
       }
     ],
     "peaks": [
@@ -230,7 +233,167 @@
         "endsAt": "2026-10-29T12:00:00.123456789Z",
         "status": "synthetic"
       }
-    ]
+    ],
+    "effortComparisons": {
+      "publicationId": "synthetic",
+      "today": [
+        {
+          "scope": "all",
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ],
+          "otherModels": 1,
+          "liveModels": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ]
+        }
+      ],
+      "recent7d": [
+        {
+          "scope": "all",
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ],
+          "otherModels": 1,
+          "liveModels": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ]
+        }
+      ],
+      "recent30d": [
+        {
+          "scope": "all",
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ],
+          "otherModels": 1,
+          "liveModels": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "current": {
+                "effort": "synthetic",
+                "basis": "synthetic",
+                "source": "synthetic",
+                "observedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            }
+          ]
+        }
+      ],
+      "ladders": [
+        {
+          "model": "synthetic",
+          "current": "synthetic",
+          "baseline": {
+            "effort": "synthetic",
+            "basis": "synthetic"
+          },
+          "efforts": [
+            "synthetic"
+          ],
+          "targets": [
+            {
+              "effort": "synthetic",
+              "abilityBaseline": 42.5,
+              "abilityTarget": 42.5,
+              "abilityDelta": 42.5,
+              "abilityRelative": 42.5,
+              "abilityRatio": 42.5,
+              "abilityPercent": 1,
+              "costCurrent": 42.5,
+              "costTarget": 42.5,
+              "costRatio": 42.5,
+              "timeCurrent": 42.5,
+              "timeTarget": 42.5,
+              "speedRatio": 42.5
+            }
+          ]
+        }
+      ],
+      "fallbackLadders": [
+        {
+          "model": "synthetic",
+          "current": "synthetic",
+          "baseline": {
+            "effort": "synthetic",
+            "basis": "synthetic"
+          },
+          "efforts": [
+            "synthetic"
+          ],
+          "targets": [
+            {
+              "effort": "synthetic",
+              "abilityBaseline": 42.5,
+              "abilityTarget": 42.5,
+              "abilityDelta": 42.5,
+              "abilityRelative": 42.5,
+              "abilityRatio": 42.5,
+              "abilityPercent": 1,
+              "costCurrent": 42.5,
+              "costTarget": 42.5,
+              "costRatio": 42.5,
+              "timeCurrent": 42.5,
+              "timeTarget": 42.5,
+              "speedRatio": 42.5
+            }
+          ]
+        }
+      ],
+      "truncated": false
+    }
   },
   "history": {
     "version": 1,
@@ -271,7 +434,27 @@
               "eligibleRequests": 1
             }
           }
-        ]
+        ],
+        "usage": {
+          "today": {
+            "state": "synthetic",
+            "tokens": 1,
+            "unit": "synthetic",
+            "estimatedUsd": 42.5
+          },
+          "recent7d": {
+            "state": "synthetic",
+            "tokens": 1,
+            "unit": "synthetic",
+            "estimatedUsd": 42.5
+          },
+          "recent30d": {
+            "state": "synthetic",
+            "tokens": 1,
+            "unit": "synthetic",
+            "estimatedUsd": 42.5
+          }
+        }
       }
     ],
     "models": {
@@ -396,6 +579,7 @@
       "basis": "synthetic",
       "currency": "USD",
       "pricesAsOf": "synthetic",
+      "publicationStale": false,
       "daily": [
         {
           "at": "synthetic",
@@ -417,6 +601,9 @@
       "models": {
         "today": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -426,6 +613,9 @@
         ],
         "recent7d": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -435,6 +625,9 @@
         ],
         "recent30d": [
           {
+            "trend": [
+              1
+            ],
             "model": "synthetic",
             "source": "synthetic",
             "estimatedUsd": 42.5,
@@ -447,6 +640,25 @@
     "usage": {
       "measure": "synthetic",
       "today": {
+        "bindings": [
+          {
+            "source": "zcode",
+            "subscriptionRef": null,
+            "state": "unbound",
+            "reason": "signed_out_at_read",
+            "sessions": 1,
+            "tokens": {
+              "total": 300,
+              "input": 0,
+              "output": 300,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "complete": true
+            },
+            "costUsd": null,
+            "pricedTokens": 0
+          }
+        ],
         "tokens": {
           "total": 1,
           "input": 1,
@@ -515,6 +727,7 @@
             "costUsd": 42.5,
             "costState": "priced",
             "model": "synthetic",
+            "modelDisplay": "synthetic",
             "modelApprox": false,
             "effort": "synthetic"
           }
@@ -563,9 +776,61 @@
           "model": "synthetic",
           "modelApprox": false,
           "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-        }
+        },
+        "subscriptionProjects": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "sessionCount": 1,
+            "projects": [
+              {
+                "kind": "repo",
+                "label": "synthetic",
+                "tokens": 1,
+                "sessions": 1
+              }
+            ],
+            "otherProjects": 1,
+            "models": [
+              {
+                "model": "synthetic",
+                "modelDisplay": "synthetic",
+                "tokens": 1,
+                "effort": "synthetic",
+                "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ]
+          }
+        ],
+        "unboundModels": [
+          {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "tokens": 1,
+            "effort": "synthetic",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        ]
       },
       "recent7d": {
+        "bindings": [
+          {
+            "source": "zcode",
+            "subscriptionRef": null,
+            "state": "unbound",
+            "reason": "signed_out_at_read",
+            "sessions": 1,
+            "tokens": {
+              "total": 300,
+              "input": 0,
+              "output": 300,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "complete": true
+            },
+            "costUsd": null,
+            "pricedTokens": 0
+          }
+        ],
         "tokens": {
           "total": 1,
           "input": 1,
@@ -634,6 +899,7 @@
             "costUsd": 42.5,
             "costState": "priced",
             "model": "synthetic",
+            "modelDisplay": "synthetic",
             "modelApprox": false,
             "effort": "synthetic"
           }
@@ -682,9 +948,61 @@
           "model": "synthetic",
           "modelApprox": false,
           "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-        }
+        },
+        "subscriptionProjects": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "sessionCount": 1,
+            "projects": [
+              {
+                "kind": "repo",
+                "label": "synthetic",
+                "tokens": 1,
+                "sessions": 1
+              }
+            ],
+            "otherProjects": 1,
+            "models": [
+              {
+                "model": "synthetic",
+                "modelDisplay": "synthetic",
+                "tokens": 1,
+                "effort": "synthetic",
+                "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ]
+          }
+        ],
+        "unboundModels": [
+          {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "tokens": 1,
+            "effort": "synthetic",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        ]
       },
       "recent30d": {
+        "bindings": [
+          {
+            "source": "zcode",
+            "subscriptionRef": null,
+            "state": "unbound",
+            "reason": "signed_out_at_read",
+            "sessions": 1,
+            "tokens": {
+              "total": 300,
+              "input": 0,
+              "output": 300,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "complete": true
+            },
+            "costUsd": null,
+            "pricedTokens": 0
+          }
+        ],
         "tokens": {
           "total": 1,
           "input": 1,
@@ -753,6 +1071,7 @@
             "costUsd": 42.5,
             "costState": "priced",
             "model": "synthetic",
+            "modelDisplay": "synthetic",
             "modelApprox": false,
             "effort": "synthetic"
           }
@@ -801,11 +1120,51 @@
           "model": "synthetic",
           "modelApprox": false,
           "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
-        }
+        },
+        "subscriptionProjects": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "sessionCount": 1,
+            "projects": [
+              {
+                "kind": "repo",
+                "label": "synthetic",
+                "tokens": 1,
+                "sessions": 1
+              }
+            ],
+            "otherProjects": 1,
+            "models": [
+              {
+                "model": "synthetic",
+                "modelDisplay": "synthetic",
+                "tokens": 1,
+                "effort": "synthetic",
+                "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ]
+          }
+        ],
+        "unboundModels": [
+          {
+            "model": "synthetic",
+            "modelDisplay": "synthetic",
+            "tokens": 1,
+            "effort": "synthetic",
+            "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        ]
       }
-    }
+    },
+    "providerHistory": [
+      {
+        "tool": "codex",
+        "availability": "synthetic"
+      }
+    ]
   },
   "projection": {
+    "publicationState": "absent",
     "resetEvents": [
       {
         "version": 1,
@@ -869,6 +1228,18 @@
         }
       }
     ],
+    "unread": {
+      "records": [
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "codex",
+          "subscriptionRef": "0123456789abcdef",
+          "windowId": "five_hour:18000:main:main",
+          "severity": "critical",
+          "expiresAt": "2026-10-29T12:01:00Z"
+        }
+      ]
+    },
     "forecasts": [
       {
         "source": "synthetic",
@@ -924,6 +1295,7 @@
         },
         "accounts": [
           {
+            "kind": "subscription",
             "today": {
               "observedOutputTokens": 12000,
               "generationTps": 42,
@@ -960,6 +1332,7 @@
             },
             "refreshNotBefore": "2026-10-29T12:00:00.123456789Z",
             "route": "saved_login_api",
+            "sourceDetail": "cli",
             "subscriptionRef": "0123456789abcdef",
             "accountLocator": "0123456789abcdef",
             "plan": {
@@ -973,7 +1346,11 @@
             "credits": {
               "balance": 42.5,
               "unit": "synthetic",
-              "currency": "USD"
+              "currency": "USD",
+              "baseline": 42.5,
+              "baselineSince": "2026-10-29T12:00:00.123456789Z",
+              "observedAt": "2026-10-29T12:00:00.123456789Z",
+              "displayUntil": "2026-10-29T12:00:00.123456789Z"
             },
             "valueState": "current",
             "observedAt": "2026-10-29T12:00:00.123456789Z",
@@ -1004,7 +1381,37 @@
                 "resetsAt": "2026-10-29T12:00:00.123456789Z",
                 "observedAt": "2026-10-29T12:00:00.123456789Z",
                 "current": false,
-                "validUntil": "2026-10-29T12:00:00.123456789Z"
+                "validUntil": "2026-10-29T12:00:00.123456789Z",
+                "displayUntil": "2026-10-29T12:00:00.123456789Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ],
+            "nextChangeAt": "2026-10-29T12:00:00.123456789Z",
+            "quotaDisplay": [
+              {
+                "from": "2026-10-29T12:00:00Z",
+                "state": "runs_out",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "00812500000000040.00",
+                "limitingWindowId": "weekly",
+                "tightestWindowId": "weekly",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly",
+                    "scoped": true
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly",
+                    "state": "runs_out",
+                    "runsOutAt": "2026-10-29T12:00:00Z"
+                  }
+                ]
               }
             ]
           }
@@ -1037,7 +1444,33 @@
               }
             }
           }
-        }
+        },
+        "quotaDisplay": [
+          {
+            "from": "2026-10-29T12:00:00Z",
+            "state": "runs_out",
+            "available": true,
+            "payAsYouGo": false,
+            "readingUsable": true,
+            "order": "00812500000000040.00",
+            "limitingWindowId": "weekly",
+            "tightestWindowId": "weekly",
+            "cells": [
+              {},
+              {
+                "windowId": "weekly",
+                "scoped": true
+              }
+            ],
+            "windows": [
+              {
+                "id": "weekly",
+                "state": "runs_out",
+                "runsOutAt": "2026-10-29T12:00:00Z"
+              }
+            ]
+          }
+        ]
       }
     ],
     "rowsSummary": {
@@ -1080,6 +1513,7 @@
         {
           "tool": "codex",
           "account": {
+            "kind": "subscription",
             "today": {
               "observedOutputTokens": 12000,
               "generationTps": 42,
@@ -1116,6 +1550,7 @@
             },
             "refreshNotBefore": "2026-10-29T12:00:00.123456789Z",
             "route": "saved_login_api",
+            "sourceDetail": "cli",
             "subscriptionRef": "0123456789abcdef",
             "accountLocator": "0123456789abcdef",
             "plan": {
@@ -1129,7 +1564,11 @@
             "credits": {
               "balance": 42.5,
               "unit": "synthetic",
-              "currency": "USD"
+              "currency": "USD",
+              "baseline": 42.5,
+              "baselineSince": "2026-10-29T12:00:00.123456789Z",
+              "observedAt": "2026-10-29T12:00:00.123456789Z",
+              "displayUntil": "2026-10-29T12:00:00.123456789Z"
             },
             "valueState": "current",
             "observedAt": "2026-10-29T12:00:00.123456789Z",
@@ -1160,7 +1599,37 @@
                 "resetsAt": "2026-10-29T12:00:00.123456789Z",
                 "observedAt": "2026-10-29T12:00:00.123456789Z",
                 "current": false,
-                "validUntil": "2026-10-29T12:00:00.123456789Z"
+                "validUntil": "2026-10-29T12:00:00.123456789Z",
+                "displayUntil": "2026-10-29T12:00:00.123456789Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
+              }
+            ],
+            "nextChangeAt": "2026-10-29T12:00:00.123456789Z",
+            "quotaDisplay": [
+              {
+                "from": "2026-10-29T12:00:00Z",
+                "state": "runs_out",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "00812500000000040.00",
+                "limitingWindowId": "weekly",
+                "tightestWindowId": "weekly",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly",
+                    "scoped": true
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly",
+                    "state": "runs_out",
+                    "runsOutAt": "2026-10-29T12:00:00Z"
+                  }
+                ]
               }
             ]
           }
