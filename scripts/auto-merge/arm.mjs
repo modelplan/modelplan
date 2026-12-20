@@ -9,6 +9,7 @@
 // RELEASE_FREEZE (off | on),
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head).
 import { appendFileSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
 import { bindQueueRemoval, removalHistory, REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { SWITCH, decide, higherPriorityWaiting, parseSwitch, priority, releaseFrozen, requiredChecks } from "./decide.mjs";
@@ -71,16 +72,24 @@ export function errorCode(e) {
   return /^graphql:/.test(m) ? "graphql_error" : "error";
 }
 const safe = (v) => String(v ?? "").replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120);
+const httpStatus = error => Number.isInteger(error?.status) ? error.status :
+  /\bHTTP (\d{3})\b/.exec(String(error?.message ?? error))?.[1] ?? "unavailable";
 
 // Keep the first API diagnostic only. The shared GraphQL client truncates its JSON, so extract
 // the two allowed string fields independently. Never print the raw response, metadata or headers.
 function sweepFailures(out, token) {
   const numbers = new Set();
+  const scope = new AsyncLocalStorage();
   let runFailed = false;
   return {
+    withPr: (number, read) => scope.run(number, read),
+    retry(status) {
+      const number = scope.getStore();
+      out(`::warning::${number ? `#${number}` : "repository"}: GitHub API HTTP ${status}; retrying read`);
+    },
     run(stage, error) {
       runFailed = true;
-      out(`::error::auto-merge ${stage} failed (${errorCode(error)})`);
+      out(`::error::auto-merge ${stage} failed (${errorCode(error)}) [repository, HTTP ${httpStatus(error)}]`);
     },
     record(number, action, error, head) {
       numbers.add(number);
@@ -102,7 +111,7 @@ function sweepFailures(out, token) {
       const safeType = typeof type === "string" && /^[A-Z][A-Z_]{0,60}$/i.test(type) && (!token || !type.includes(token));
       const category = safeType ? `${code}/${type}` : code;
       const at = /^[0-9a-f]{40}$/.test(head) ? ` [head ${head}]` : "";
-      out(`::error::#${number}: ${action} failed (${category}): ${safe(message) || "GitHub supplied no diagnostic"}${at}`);
+      out(`::error::#${number}: ${action} failed (${category}): ${safe(message) || "GitHub supplied no diagnostic"} [HTTP ${httpStatus(error)}]${at}`);
     },
     finish(acted) {
       if (numbers.size) out(`::error::auto-merge failed for ${[...numbers].map(number => `#${number}`).join(", ")}`);
@@ -124,20 +133,19 @@ async function reconcile(env, { gh, now, out, failures }) {
     out("::error::a manual run or force needs a PR number; nothing done");
     return { acted: [], failed: 1 };
   }
-  gh ??= client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
+  gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const only = rawPr ? Number(rawPr) : null;
   const force = only !== null && env.FORCE === "true";
   const vars = { owner, name };
   const releaseFreeze = typeof env.RELEASE_FREEZE !== "string" || releaseFrozen(env.RELEASE_FREEZE);
-  let required = [];
-  if (!releaseFreeze) {
-    try { required = requiredChecks(await gh.get("/rules/branches/main")); }
-    catch (e) { failures.run("required-check read", e); return failures.finish([]); }
-  }
+  const loadRequired = async () => releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
   if (sw.mode === "canary") {
     const { runAsync, submitMerge } = await import("./async.mjs");
-    return runAsync({ gh, submit: gh.put ?? submitMerge(env), now, out, repo, sw, required, only, force, owner, name, releaseFreeze, failures });
+    return runAsync({ gh, submit: gh.put ?? submitMerge(env), now, out, repo, sw, loadRequired, only, force, owner, name, releaseFreeze, failures });
   }
+  let required;
+  try { required = await loadRequired(); }
+  catch (e) { failures.run("required-check read", e); return failures.finish([]); }
   const withCompleteRollup = async (pr) => {
     const commit = pr?.commits?.nodes?.[0]?.commit;
     if (releaseFreeze || !commit?.statusCheckRollup || commit.oid !== pr.headRefOid) return pr;
@@ -164,14 +172,15 @@ async function reconcile(env, { gh, now, out, failures }) {
       return { ...candidate, queueRemovalIncomplete: true };
     }
   };
-  const readOne = async (number) => prepare((await gh.graphql(ONE, { ...vars, number })).repository.pullRequest);
+  const readOne = number => failures.withPr(number, async () =>
+    prepare((await gh.graphql(ONE, { ...vars, number })).repository.pullRequest));
   const readAll = async () => {
     const prs = [];
     const seen = new Set();
     for (let after = null; ;) {
       const page = (await gh.graphql(LIST, { owner, name, after })).repository.pullRequests;
       if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new Error("incomplete PR listing");
-      for (const pr of page.nodes) prs.push(await prepare(pr));
+      for (const pr of page.nodes) prs.push(await failures.withPr(pr.number, () => prepare(pr)));
       if (!page.pageInfo.hasNextPage) return prs;
       after = page.pageInfo.endCursor;
       if (!after || seen.has(after)) throw new Error("incomplete PR listing");

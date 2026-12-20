@@ -246,7 +246,7 @@ test("a run-level HTTP 504 on required checks is recorded without creating a dec
   const result = await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh, out: line => lines.push(line) });
   assert.deepEqual(result, { acted: [], failed: 1 });
   assert.deepEqual(gh.calls, []);
-  assert.deepEqual(lines, ["::error::auto-merge required-check read failed (http_504)"]);
+  assert.deepEqual(lines, ["::error::auto-merge required-check read failed (http_504) [repository, HTTP 504]"]);
 });
 
 test("a 504 after an arm attempt records its exact head and leaves other decisions intact", async () => {
