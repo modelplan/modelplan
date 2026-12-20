@@ -908,6 +908,8 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 			status = "denied"
 		case wire.OutcomeNotFound:
 			status = "not-found"
+		case wire.OutcomeLoginExpired:
+			status = "login_expired"
 		case wire.OutcomeInteractionRequired:
 			status = "confirmation-needed"
 		default:
