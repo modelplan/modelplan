@@ -1,8 +1,8 @@
 name: desktop
 # A dispatch with pr=<N> names the run after the PR (the runs API carries no inputs; the coordinator finds the run by
 # this title). With sha=<head> too it is the PR GUI leg (D481), titled "desktop PR GUI #<N> @ <sha>": modelplan-gates
-# binds the run to the PR head through this title. Empty for every other run, so GitHub's default title stays.
-run-name: "${{ inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', inputs.pr, inputs.sha) || inputs.pr && format('desktop PR #{0} merged with main', inputs.pr) || '' }}"
+# binds the run to the PR head through this title. PR runs identify whether ready work was deferred.
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', inputs.pr, inputs.sha) || inputs.pr && format('desktop PR #{0} merged with main', inputs.pr) || '' }}"
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   workflow_call:
@@ -123,7 +123,7 @@ jobs:
   # the queue's GUI legs to the owner's GUI Mac and native-headless hosted (D246 reverted);
   # app-smoke stays on a hosted Mac (it launches the packaged AppKit app).
   queue-scope:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -977,9 +977,10 @@ jobs:
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'desktop result' || 'desktop result (non-admission)' }}
+    name: desktop result
     needs: [queue-scope, native-partition, cockpit-pins]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -995,7 +996,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-scope": "success",
-            "native-partition": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
-            "cockpit-pins": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
+            "native-partition": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "cockpit-pins": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs
