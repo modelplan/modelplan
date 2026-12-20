@@ -193,6 +193,85 @@ function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks
 const env = (sw, more = {}) => ({ GITHUB_REPOSITORY: REPO, AUTO_MERGE_ON_APPROVAL: sw, RELEASE_FREEZE: "", ...more });
 const quiet = () => {};
 
+test("08:00Z rollback replay: a scheduled sweep holds #2370's manually removed head and admits its replacement", async () => {
+  // #2357 rollback, lander run 50592491164 and merge-group run 50557796301.
+  const head = "a22cfe9540d323ecb89e1dfd975574fac8e235c5";
+  const group = "3f7abfa10a1ca1989e292ad37b90eeea50f80872";
+  const base = "6a9daec4f0178c003c22adf95998de5e2896bdf6";
+  const removal = { createdAt: "2026-12-20T00:11:51Z", reason: "manual", beforeCommit: { oid: group } };
+  const lines = [];
+  const next = pr({ number: 2370, headRefOid: H2, removals: [removal] });
+  // Simulate a later delivery of the same timeline event, including after a new head.
+  for (const candidate of [pr({ number: 2370, headRefOid: head, removals: [removal] }), next]) {
+    const gh = fakeGh([candidate]);
+    const get = gh.get;
+    gh.get = path => path === `/commits/${group}` ? { parents: [{ sha: base }, { sha: head }] } : get(path);
+    gh.pages = async path => {
+      assert.equal(path, `/actions/runs?head_sha=${group}`);
+      return { complete: true, items: [{ head_sha: group, event: "merge_group", head_repository: { full_name: REPO },
+        head_branch: `gh-readonly-queue/main/pr-2370-${base}` }] };
+    };
+    const result = await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), {
+      gh, now: Date.parse("2026-12-20T08:00:42Z"), out: line => lines.push(line),
+    });
+    assert.deepEqual(result.acted.map(action => action.head), candidate === next ? [H2] : []);
+    assert.equal(result.failed, 0);
+    assert.equal(gh.calls.filter(([action]) => action === "ARM").length, candidate === next ? 1 : 0);
+  }
+  assert.equal(lines.filter(line => line === "LANDER_SWEEP completed").length, 2);
+});
+
+test("a manual hold survives newer timeline pages and an unreadable older page fails closed", async () => {
+  for (const unreadable of [false, true]) {
+    const candidate = pr({ timelineItems: { nodes: [], pageInfo: { hasPreviousPage: true, startCursor: "older" } } });
+    const gh = fakeGh([candidate]);
+    const graphql = gh.graphql;
+    gh.graphql = async (query, variables) => {
+      if (!query.includes("before:")) return graphql(query, variables);
+      assert.deepEqual(variables, { owner: "modelplan", name: "modelplan", number: 7, before: "older" });
+      if (unreadable) throw new Error("HTTP 504");
+      return { repository: { pullRequest: { headRefOid: H, timelineItems: { pageInfo: { hasPreviousPage: false },
+        nodes: [{ reason: "manual", beforeCommit: { oid: H }, createdAt: "2026-12-04T11:00:00Z" }] } } } };
+    };
+    const result = await run(env("on"), { gh, out: quiet, now: NOW });
+    assert.deepEqual(result, { acted: [], failed: Number(unreadable) });
+    assert.equal(gh.calls.some(([action]) => action === "ARM"), false);
+  }
+});
+
+test("a run-level HTTP 504 on required checks is recorded without creating a decision", async () => {
+  const gh = fakeGh([pr()]);
+  gh.get = async () => { throw new Error("HTTP 504 fixture-secret"); };
+  const lines = [];
+  const result = await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh, out: line => lines.push(line) });
+  assert.deepEqual(result, { acted: [], failed: 1 });
+  assert.deepEqual(gh.calls, []);
+  assert.deepEqual(lines, ["::error::auto-merge required-check read failed (http_504)"]);
+});
+
+test("a 504 after an arm attempt records its exact head and leaves other decisions intact", async () => {
+  const gh = fakeGh([pr(), pr({ number: 8, id: "PR_8" })]);
+  const graphql = gh.graphql;
+  let attempts = 0;
+  gh.graphql = async (query, variables, options) => {
+    if (query === ARM) {
+      assert.deepEqual(options, { retry: false });
+      if (variables.id === "PR_x") {
+        attempts++;
+        throw new Error("HTTP 504 is in clean status");
+      }
+    }
+    return graphql(query, variables);
+  };
+  const lines = [];
+  const result = await run(env("on"), { gh, out: line => lines.push(line) });
+  assert.equal(attempts, 1);
+  assert.equal(gh.calls.some(([action]) => action === "ENQUEUE"), false);
+  assert.deepEqual(result.acted.map(action => action.number), [8]);
+  assert.equal(result.failed, 1);
+  assert.ok(lines.some(line => line.startsWith("::error::#7: arm failed (http_504)") && line.endsWith(`[head ${H}]`)));
+});
+
 test("legacy sweep never re-arms a failed queue head, but a new head or force can arm", async () => {
   const group = "c".repeat(40);
   const removals = [{ reason: "failed_checks", createdAt: new Date(NOW - 3600_000).toISOString(), beforeCommit: { oid: group } }];
@@ -456,6 +535,13 @@ test("the live workflow requires the pinned YAML parser before the token-bearing
     { name: "Verify the YAML parser", run: "python3 -I -c 'import yaml'" },
   ]);
   assert.equal(live.steps[arm].if, undefined);
+});
+
+test("eligible lander jobs share a serialized queue that retains pending scheduled sweeps", () => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8")).doc;
+  assert.equal(workflow.concurrency, undefined);
+  assert.deepEqual(workflow.on.schedule, [{ cron: "*/15 * * * *" }]);
+  assert.deepEqual(workflow.jobs.arm.concurrency, { group: "auto-merge-on-approval", queue: "max" });
 });
 
 test("the workflow keeps its trust boundary", () => {

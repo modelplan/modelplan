@@ -23,7 +23,7 @@ function pr(overrides = {}) {
     ...overrides,
   };
 }
-async function land(initial, { reads = [], closed = [], candidates = [initial], submitError, asyncResults, statuses = [gate], env = {} } = {}) {
+async function land(initial, { reads = [], closed = [], closedError, candidates = [initial], submitError, asyncResults, statuses = [gate], env = {} } = {}) {
   const writes = [], lines = [], reconciled = [];
   const gh = {
     async get(path) {
@@ -44,9 +44,14 @@ async function land(initial, { reads = [], closed = [], candidates = [initial], 
     async graphql(query, args) {
       if (query.includes("disablePullRequestAutoMerge")) { writes.push(["disarm", args]); return {}; }
       if (query.includes("dequeuePullRequest")) { writes.push(["dequeue", args]); return {}; }
+      if (query.includes("states: [CLOSED, MERGED]")) {
+        assert.doesNotMatch(query, /statusCheckRollup|timelineItems/);
+        if (closedError) throw closedError;
+        return { repository: { pullRequests: { nodes: closed, pageInfo: { hasNextPage: false } } } };
+      }
       assert.match(query, /stack \{ id \} stackEntry \{ id \}/);
       if (args.number) return { repository: { pullRequest: reads.length ? reads.shift() : candidates.find(p => p.number === args.number) } };
-      return { repository: { pullRequests: { nodes: query.includes("states: [CLOSED, MERGED]") ? closed : candidates, pageInfo: { hasNextPage: false } } } };
+      return { repository: { pullRequests: { nodes: candidates, pageInfo: { hasNextPage: false } } } };
     },
     async put(path, body, options) {
       writes.push(["put", path, body, options]);
@@ -69,6 +74,23 @@ test("standalone submit sends the exact head with rules enforced and waits for G
   assert.deepEqual(result.acted.map(a => a.action), ["submitted"]);
   assert.ok(lines.includes("#7: observed enqueued"));
   assert.ok(!lines.some(line => line.includes("observed merged")));
+});
+
+test("scheduled recovery records a closed-list 504, retains open decisions, and completes on replay", async () => {
+  const candidate = pr();
+  const closed = [pr({ number: 8, state: "CLOSED", updatedAt: timestamp })];
+  const env = { GITHUB_EVENT_NAME: "schedule" };
+  const failed = await land(candidate, { closedError: new Error("HTTP 504"), env });
+  assert.equal(failed.result.failed, 1);
+  assert.equal(failed.writes.length, 1);
+  assert.ok(failed.lines.includes("::error::auto-merge closed-PR recovery read failed (http_504)"));
+  assert.ok(!failed.lines.includes("LANDER_SWEEP completed"));
+  const recovered = await land(pr({ isInMergeQueue: true }), { closed, env });
+  assert.equal(recovered.result.failed, 0);
+  assert.deepEqual(recovered.writes, []);
+  assert.ok(recovered.lines.includes("#8: observed closed"));
+  assert.ok(recovered.lines.includes("#7: observed enqueued"));
+  assert.equal(recovered.lines.at(-1), "LANDER_SWEEP completed");
 });
 
 test("stacked and unconfirmed PRs fail closed, including a stack attached before submit", async () => {

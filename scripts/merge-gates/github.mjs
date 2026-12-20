@@ -160,8 +160,8 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   const post = async (path, body, { retry = true } = {}) => (await req("POST", path, body, retry)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
   // GraphQL (D488 reads the merge queue); a response with errors throws, like a failed REST call.
-  async function graphql(query, variables = {}) {
-    const json = (await req("POST", `${api}/graphql`, { query, variables })).json;
+  async function graphql(query, variables = {}, { retry = true } = {}) {
+    const json = (await req("POST", `${api}/graphql`, { query, variables }, retry)).json;
     if (json?.errors?.length) throw new Error(`graphql: ${JSON.stringify(json.errors).slice(0, 200)}`);
     return json?.data;
   }

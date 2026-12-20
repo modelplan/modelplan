@@ -14,7 +14,13 @@ const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
 const withOutcomes = query => query.replace("id number state", `${OUTCOME_FIELDS} id number state`);
 const ASYNC_ONE = withOutcomes(ONE);
 const ASYNC_LIST = withOutcomes(LIST);
-const RECENT_CLOSED = ASYNC_LIST.replace('states: OPEN, baseRefName: "main"', 'states: [CLOSED, MERGED], baseRefName: "main", orderBy: {field: UPDATED_AT, direction: DESC}');
+const RECENT_CLOSED = `query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: [CLOSED, MERGED], baseRefName: "main", orderBy: {field: UPDATED_AT, direction: DESC}, first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor } nodes { number state updatedAt }
+    }
+  }
+}`;
 
 // GitHub's timeline supplies the queue/close events even when no workflow ran at delivery time.
 function outcome(pr) {
@@ -146,11 +152,15 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
   } else if (!releaseFreeze) {
     // The schedule runs every 15 minutes; overlap successive sweeps to recover missed runs.
     const since = now - 24 * 60 * 60 * 1000;
-    for await (const page of pages(RECENT_CLOSED)) {
-      for (const pr of page) {
-        if (Date.parse(pr.updatedAt) >= since && inScope(sw, pr.number)) record(pr);
+    try {
+      for await (const page of pages(RECENT_CLOSED)) {
+        for (const pr of page) {
+          if (Date.parse(pr.updatedAt) >= since && inScope(sw, pr.number)) record(pr);
+        }
+        if (page.some(pr => Date.parse(pr.updatedAt) < since)) break;
       }
-      if (page.some(pr => Date.parse(pr.updatedAt) < since)) break;
+    } catch (e) {
+      failures.run("closed-PR recovery read", e);
     }
   }
 
@@ -193,6 +203,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
       continue;
     }
     let action = decision.action;
+    let head = pr.headRefOid;
     try {
       const fresh = await readOne(pr.number);
       if (!fresh) continue;
@@ -203,6 +214,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
         // while the release freeze can still disarm an existing auto-merge request.
         if (fresh.state !== "OPEN" || !releaseFreeze) continue;
       }
+      head = fresh.headRefOid;
       const higherPriority = eligible.some(c => priority(c.pr) < priority(fresh));
       const higherWaiting = unreadableHigher || eligible.some(c => c.pr.number !== fresh.number && priority(c.pr) <= 1);
       const next = await evaluate(fresh, { higherPriority, higherWaiting, fixFirst });
@@ -240,11 +252,11 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
         const after = await readOne(pr.number);
         if (after) record(after);
       } else if (next.action === "disarm") {
-        await gh.graphql(DISARM, { id: fresh.id });
+        await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
         acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
       }
     } catch (e) {
-      failures.record(pr.number, action, e);
+      failures.record(pr.number, action, e, head);
     }
   }
   await reconcileRequests(gh, requests, acted, failures, out);

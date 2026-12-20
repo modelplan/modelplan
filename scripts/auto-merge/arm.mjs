@@ -10,7 +10,7 @@
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { bindQueueRemoval } from "./queue-removals.mjs";
+import { bindQueueRemoval, removalHistory, REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { SWITCH, decide, higherPriorityWaiting, parseSwitch, priority, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
@@ -23,7 +23,7 @@ const fields = `id number state isDraft baseRefName headRefOid isCrossRepository
   labels(first: 50) { nodes { name } }
   autoMergeRequest { enabledAt enabledBy { login } }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } } } } }
-  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } } }`;
+  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }`;
 export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } } }`;
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
@@ -76,8 +76,13 @@ const safe = (v) => String(v ?? "").replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 1
 // the two allowed string fields independently. Never print the raw response, metadata or headers.
 function sweepFailures(out, token) {
   const numbers = new Set();
+  let runFailed = false;
   return {
-    record(number, action, error) {
+    run(stage, error) {
+      runFailed = true;
+      out(`::error::auto-merge ${stage} failed (${errorCode(error)})`);
+    },
+    record(number, action, error, head) {
       numbers.add(number);
       const raw = String(error?.message ?? error);
       const field = (key) => {
@@ -96,16 +101,17 @@ function sweepFailures(out, token) {
         .trim();
       const safeType = typeof type === "string" && /^[A-Z][A-Z_]{0,60}$/i.test(type) && (!token || !type.includes(token));
       const category = safeType ? `${code}/${type}` : code;
-      out(`::error::#${number}: ${action} failed (${category}): ${safe(message) || "GitHub supplied no diagnostic"}`);
+      const at = /^[0-9a-f]{40}$/.test(head) ? ` [head ${head}]` : "";
+      out(`::error::#${number}: ${action} failed (${category}): ${safe(message) || "GitHub supplied no diagnostic"}${at}`);
     },
     finish(acted) {
       if (numbers.size) out(`::error::auto-merge failed for ${[...numbers].map(number => `#${number}`).join(", ")}`);
-      return { acted, failed: numbers.size };
+      return { acted, failed: numbers.size + Number(runFailed) };
     },
   };
 }
 
-export async function run(env, { gh = null, now = Date.now(), out = console.log } = {}) {
+async function reconcile(env, { gh, now, out, failures }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -122,9 +128,12 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
   const only = rawPr ? Number(rawPr) : null;
   const force = only !== null && env.FORCE === "true";
   const vars = { owner, name };
-  const failures = sweepFailures(out, env.GH_TOKEN);
   const releaseFreeze = typeof env.RELEASE_FREEZE !== "string" || releaseFrozen(env.RELEASE_FREEZE);
-  const required = releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
+  let required = [];
+  if (!releaseFreeze) {
+    try { required = requiredChecks(await gh.get("/rules/branches/main")); }
+    catch (e) { failures.run("required-check read", e); return failures.finish([]); }
+  }
   if (sw.mode === "canary") {
     const { runAsync, submitMerge } = await import("./async.mjs");
     return runAsync({ gh, submit: gh.put ?? submitMerge(env), now, out, repo, sw, required, only, force, owner, name, releaseFreeze, failures });
@@ -142,13 +151,12 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
   };
   const prepare = async pr => {
     const candidate = await withCompleteRollup(pr);
-    const removals = candidate?.timelineItems?.nodes;
-    if (releaseFreeze || candidate?.isInMergeQueue || (force && candidate?.number === only)
-      || !removals?.some(event => event.reason === "failed_checks")) return candidate;
+    if (!candidate || releaseFreeze || candidate.isInMergeQueue || (force && candidate.number === only)) return candidate;
     const nodes = [];
     try {
-      for (const event of removals) {
-        nodes.push(event.reason === "failed_checks" ? (await bindQueueRemoval(gh, candidate, event, repo)).event : event);
+      for (const event of await removalHistory(gh, candidate, repo)) {
+        const bind = event.reason === "failed_checks" || event.reason === "manual";
+        nodes.push(bind ? (await bindQueueRemoval(gh, candidate, event, repo)).event : event);
       }
       return { ...candidate, timelineItems: { ...candidate.timelineItems, nodes } };
     } catch (e) {
@@ -195,37 +203,59 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log 
   const acted = [];
   for (const p of prs) {
     let d = decide(p, ctx);
-    if (d.action === "none") { if (only !== null) out(`#${p.number}: none (${safe(d.why)})`); continue; }
+    if (d.action === "none") {
+      if (only !== null || d.why.startsWith("removed from the merge queue by hand"))
+        out(`#${p.number}: none (${safe(d.why)})`);
+      continue;
+    }
+    let head = p.headRefOid;
+    let action = "fresh PR read";
     try {
       const fresh = await readOne(p.number);
       const again = fresh ? await freshDecision(fresh) : { action: "none", why: "PR unreadable" };
       if (again.action !== d.action) { out(`#${p.number}: ${d.action} dropped on a fresh read (${safe(again.why)})`); continue; }
       d = again;
+      head = fresh.headRefOid;
+      action = d.action;
       if (d.action === "arm") {
-        let target = fresh;
         try {
-          await gh.graphql(ARM, { id: fresh.id, head: fresh.headRefOid });
+          await gh.graphql(ARM, { id: fresh.id, head }, { retry: false });
         } catch (e) {
-          if (!CLEAN.test(String(e.message))) throw e;
+          if (errorCode(e) !== "graphql_error" || !CLEAN.test(String(e.message))) throw e;
           // The direct queue entry is a new decision: read the PR again (a hold label may have arrived since).
-          target = await readOne(p.number);
+          action = "pre-enqueue read";
+          const target = await readOne(p.number);
           const last = target ? await freshDecision(target) : { action: "none", why: "PR unreadable" };
           if (last.action !== "arm") { out(`#${p.number}: enqueue dropped on a fresh read (${safe(last.why)})`); continue; }
-          await gh.graphql(ENQUEUE, { id: target.id, head: target.headRefOid });
+          action = "enqueue";
+          head = target.headRefOid;
+          await gh.graphql(ENQUEUE, { id: target.id, head }, { retry: false });
         }
-        fresh.headRefOid = target.headRefOid;
       } else {
-        await gh.graphql(DISARM, { id: fresh.id });
+        await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
       }
-      acted.push({ number: p.number, action: d.action, head: fresh.headRefOid, why: d.why });
-      out(`#${p.number}: ${d.action === "arm" ? "armed" : "disarmed"} at ${String(fresh.headRefOid).slice(0, 12)} (${safe(d.why)})`);
+      acted.push({ number: p.number, action: d.action, head, why: d.why });
+      out(`#${p.number}: ${d.action === "arm" ? "armed" : "disarmed"} at ${String(head).slice(0, 12)} (${safe(d.why)})`);
     } catch (e) {
-      failures.record(p.number, d.action, e);
+      failures.record(p.number, action, e, head);
       const code = errorCode(e);
       if (code === "no_rights") out(`::error::the author token (PR_REVIEW_COMMENT_TOKEN) needs Pull requests and Contents write on ${repo} to arm auto-merge`);
     }
   }
   return failures.finish(acted);
+}
+
+export async function run(env, { gh = null, now = Date.now(), out = console.log } = {}) {
+  const failures = sweepFailures(out, env.GH_TOKEN);
+  try {
+    const result = await reconcile(env, { gh, now, out, failures });
+    if (env.GITHUB_EVENT_NAME === "schedule" && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
+      out("LANDER_SWEEP completed");
+    return result;
+  } catch (e) {
+    failures.run("reconcile", e);
+    return failures.finish([]);
+  }
 }
 
 async function main() {
