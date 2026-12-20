@@ -29,12 +29,16 @@ export const REPO = "modelplan/modelplan";
 export const TRUSTED = Object.freeze({ login: "guanbear", id: 11829005 });
 // Workflows that belong to the gate itself never count as CI for the head they judge.
 export const SELF_WORKFLOWS = Object.freeze([".github/workflows/merge-gates.yml", ".github/workflows/merge-gates-probe.yml"]);
+export const REPORT_ONLY_WORKFLOWS = Object.freeze([
+  ".github/workflows/te-fidelity-report.yml",
+  ".github/workflows/rocket-widget-report.yml",
+  ".github/workflows/design-captures.yml",
+]);
 // Report-only workflows and the retired CI shadow are never gate evidence.
 const IGNORED_WORKFLOWS = new Set([
   ...SELF_WORKFLOWS,
   ".github/workflows/ci-ok.yml",
-  ".github/workflows/te-fidelity-report.yml",
-  ".github/workflows/rocket-widget-report.yml",
+  ...REPORT_ONLY_WORKFLOWS,
 ]);
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created
 // with it, so its completion means the head's run list is complete.

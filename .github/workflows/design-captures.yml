@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: MIT
+name: design-captures
+run-name: "design-captures PR #${{ github.event.pull_request.number || inputs.pr }} @ ${{ github.event.pull_request.head.sha || inputs.sha }}"
+
+on:
+  pull_request:
+    types: [ready_for_review, synchronize]
+    paths:
+      - 'desktop/native/**'
+      - '.github/workflows/design-captures.yml'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        type: string
+        required: true
+      sha:
+        description: Full current PR head SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: design-captures-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  design-captures:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify the current PR head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sha }}
+        run: |
+          if ! [[ "$PR" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Supply a PR number and its full 40-character head SHA"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
+            jq -e --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" \
+              '.state == "open" and .head.sha == $sha
+               and ($event == "pull_request" or .head.repo.full_name == $repo)'
+          printf 'pr=%s\nsha=%s\n' "$PR" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.head.outputs.sha }}
+          persist-credentials: false
+      - name: Capture the production Settings window
+        timeout-minutes: 23
+        env:
+          MODELPLAN_DESIGN_CAPTURE_OUT: ${{ runner.temp }}/design-captures
+          MODELPLAN_DESIGN_CAPTURE_SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$MODELPLAN_DESIGN_CAPTURE_SHA"
+          sw_vers
+          xcodebuild -version
+          launchctl managername
+          swift test --package-path desktop/native/ModelPlanAppIntegration \
+            --scratch-path "$RUNNER_TEMP/design-capture-build" --jobs 2 \
+            --filter G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral
+          test -s "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"
+          test -s "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: design-captures-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
+          path: ${{ runner.temp }}/design-captures/
+          if-no-files-found: error
+          retention-days: 14
