@@ -35,7 +35,8 @@ runtime is added. Playwright and TypeScript are development dependencies only.
 
 `generate-wire.mjs` derives `generated/wire.ts`, including `WireCockpitData`,
 from the Go-generated `schema/app-cli/app-server.json`. `npm run generate` updates
-it; `npm run check` rejects drift. The reachable schema is also the production
+it; `npm run check` rejects drift. For a contract change or merge conflict,
+follow the [complete wire regeneration procedure](../../clients/swift/ModelPlanWire/README.md#one-source-and-reproducible-generation). The reachable schema is also the production
 runtime validator. Unknown fields, unsupported generator keywords, invalid enum
 values, malformed timestamps, duplicate keys, unsafe numbers and invalid
 identities fail closed. The renderer uses verified subscription references from the Go DTO; otherwise it uses session-only row-and-route keys. Colliding fallback keys receive ordered `#1`, `#2`, … suffixes and are retired on replacement rather than treated as durable identities. The renderer does not calculate recommendations.

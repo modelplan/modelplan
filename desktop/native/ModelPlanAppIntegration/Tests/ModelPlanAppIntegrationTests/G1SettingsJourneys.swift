@@ -39,7 +39,7 @@ private actor G1SettingsEngine: EngineClient {
 /// Waits on concrete state: yields first so a state that is already true costs nothing, then polls every 2 ms.
 /// On timeout it fails with what was awaited and stops the test; it never falls through to the next step.
 private struct G1WaitTimedOut: Error {}
-@MainActor private func g1Wait(_ what: String, seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line,
+@MainActor func g1Wait(_ what: String, seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line,
                           _ ready: () async -> Bool) async throws {
     let end = ContinuousClock.now + .seconds(seconds)
     var spins = 0
@@ -52,8 +52,23 @@ private struct G1WaitTimedOut: Error {}
 
 /// Window journeys are compiled locally; execution requires an admitted GUI CI runner.
 @MainActor final class G1SettingsJourneys: XCTestCase {
-    private func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
-                       startsComposition: Bool = true, handshake: Bool = false) async throws -> EngineDockMenuApplication {
+    func testHostedDesignCaptureSettingsGeneral() async throws {
+        guard let capture = try HostedDesignCapture() else {
+            throw XCTSkip("Design captures require an explicit output directory")
+        }
+        let locale = "en-US"
+        NSApplication.shared.setActivationPolicy(.regular)
+        let app = try await entry(locale: locale)
+        let window = try await settings(app, pane: "general")
+        window.appearance = NSAppearance(named: .aqua)
+        window.center()
+        let image = try await capture.capture(window, scenario: "settings-general", locale: locale)
+        try capture.writeManifest(image)
+    }
+
+    func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
+                       startsComposition: Bool = true, handshake: Bool = false,
+                       updateService: (any AppUpdateServing)? = nil, automaticUpdates: Bool? = nil) async throws -> EngineDockMenuApplication {
         let profile = profileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("g1-settings-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -86,13 +101,15 @@ private struct G1WaitTimedOut: Error {}
             facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object))
         }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
+        if let automaticUpdates { try await store.update { $0.automaticUpdates = automaticUpdates } }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        app.updateService = updateService
         await app.prepare()
         if startsComposition { await app.composition.start() }
         return app
     }
-    private func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }
+    func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }
     /// First run v1 (#881, owner 11-12 answer 3): Done opens with the reader's handshake. Wait for that state change.
     private func waitUntilEnabled(_ button: NSButton, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await g1Wait("the first-run Done button to enable (reader handshake answered)", file: file, line: line) { button.isEnabled }
@@ -109,7 +126,7 @@ private struct G1WaitTimedOut: Error {}
         let root = try XCTUnwrap(window.contentView)
         return try XCTUnwrap(flatten(root).first { $0.accessibilityIdentifier() == id } as? T, "Missing \(id)")
     }
-    private func settings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
+    func settings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
