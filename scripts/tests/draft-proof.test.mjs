@@ -10,8 +10,9 @@ const head = "b".repeat(40);
 const tree = "c".repeat(40);
 const revision = "d".repeat(40);
 const merge = "e".repeat(40);
+const routeBase = "f".repeat(40);
 const pr = 42;
-const context = { repo, base, head, tree, revision, pr, runNumber: 3 };
+const context = { repo, base, routeBase, head, tree, revision, pr, runNumber: 3 };
 const workflow = ".github/workflows/ci.yml";
 
 function fixture() {
@@ -24,24 +25,30 @@ function fixture() {
     name, status: "completed", conclusion,
     steps: steps.map((name) => ({ name, status: "completed", conclusion: "success" })),
   }));
+  jobs.find((job) => job.name === "checks").steps.unshift({
+    name: "mac-scope: does a ready PR need the claude-code macOS leg",
+    status: "completed", conclusion: "skipped",
+  });
   const run = {
     id: 99, run_number: 2, run_attempt: 1, status: "completed", conclusion: "success",
     event: "pull_request", path: workflow, head_sha: head, head_repository: { full_name: repo },
-    pull_requests: [{ number: pr, head: { sha: head }, base: { ref: "main", sha: base } }],
+    pull_requests: [{ number: pr, head: { sha: head }, base: { ref: "main", sha: routeBase } }],
     referenced_workflows: [{ ref: `refs/pull/${pr}/merge`, path: `${repo}/.github/workflows/mac-tail.yml@${merge}`, sha: merge }],
   };
   const commit = { sha: merge, parents: [{ sha: base }, { sha: head }], tree: { sha: tree } };
   const file = { type: "file", sha: revision };
+  const main = { object: { sha: base } };
   const endpoints = {
+    "git/ref/heads/main": main,
     [`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`]: { workflow_runs: [run] },
     [`git/commits/${merge}`]: commit,
     [`contents/${workflow}?ref=${merge}`]: file,
     "actions/runs/99/attempts/1/jobs?per_page=100": { total_count: jobs.length, jobs },
   };
-  return { jobs, run, commit, file, prove: () => findDraftProof({ ...context, api: (path) => endpoints[path] }) };
+  return { jobs, run, commit, file, main, prove: () => findDraftProof({ ...context, api: (path) => endpoints[path] }) };
 }
 
-test("a completed earlier run with the same tested tree, workflow and directly passed jobs is reusable", () => {
+test("a completed draft with the same proof is reusable when the route base differs from the merge parent", () => {
   assert.equal(fixture().prove(), 99);
 });
 
@@ -51,6 +58,7 @@ for (const [name, mismatch, unreadable] of [
   ["applicable job set", (f) => { f.jobs[1].name = "other"; }, (f) => { f.jobs.pop(); }],
   ["tested base", (f) => { f.commit.parents[0].sha = tree; }, (f) => { delete f.commit.parents[0].sha; }],
   ["reported PR base", (f) => { f.run.pull_requests[0].base.sha = tree; }, (f) => { delete f.run.pull_requests[0].base.sha; }],
+  ["live main tip", (f) => { f.main.object.sha = tree; }, (f) => { delete f.main.object; }],
 ]) {
   test(`rerun when the ${name} differs or is unreadable`, () => {
     for (const alter of [mismatch, unreadable]) {
@@ -83,7 +91,7 @@ test("a successful ready push and a success without executed test work are ineli
   for (const name of ["cli", "codex", "checks"]) {
     const prior = fixture();
     const job = prior.jobs.find((job) => job.name === name);
-    job.steps[0].conclusion = "skipped";
+    job.steps.find((step) => step.conclusion === "success").conclusion = "skipped";
     assert.equal(prior.prove(), null, name);
   }
 });
@@ -97,7 +105,9 @@ test("the job evidence covers the workflow and the ready-only scope remains outs
   assert.equal(matchingJobs({ total_count: jobs.length + 1, jobs }), false);
   const [scope] = yaml.split(/^  cli:$/m);
   assert.match(scope, /^  queue-reuse:\n +if: .*merge_group.*pull_request.*ready_for_review.*!github\.event\.pull_request\.draft/m);
+  assert.match(scope, /id: macscope\n\s+#[^\n]*\n\s+if: .*merge_group.*steps\.draft-proof\.outputs\.reuse == 'true'/);
   assert.match(yaml, /name: Draft CI evidence\n\s+if: .*pull_request.*&& github\.event\.pull_request\.draft/);
+  assert.match(yaml, /name: "mac-scope: does a ready PR need the claude-code macOS leg"\n\s+id: scope\n\s+if: .*pull_request.*!github\.event\.pull_request\.draft/);
   for (const name of ["cli", "codex", "checks"]) {
     assert.match(yaml, new RegExp(`^  ${name}:\\n +needs: queue-reuse\\n +if: .*&& !\\(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true'\\)`, "m"));
   }

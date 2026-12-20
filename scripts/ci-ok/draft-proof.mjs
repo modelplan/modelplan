@@ -21,6 +21,7 @@ const executedSteps = {
   codex: "Codex plugin on Node 24",
   checks: "skill: evals",
 };
+const readyOnlyScope = "mac-scope: does a ready PR need the claude-code macOS leg";
 
 function passedStep(job, name) {
   return Array.isArray(job.steps) && job.steps.some((step) =>
@@ -37,19 +38,21 @@ export function matchingJobs({ total_count, jobs }) {
     if (name === "ci result") return passedStep(job, "Draft CI evidence");
     if (!Object.hasOwn(executedSteps, name)) return true;
     return passedStep(job, executedSteps[name]) && job.steps.every((step) =>
-      step?.status === "completed" && step.conclusion === "success");
+      step?.status === "completed" && (step.conclusion === "success"
+        || (name === "checks" && step.name === readyOnlyScope && step.conclusion === "skipped")));
   });
 }
 
-export function findDraftProof({ api, repo, pr, base, head, tree, revision, runNumber }) {
-  if (!positive(pr) || !positive(runNumber) || ![base, head, tree, revision].every(sha)) return null;
+export function findDraftProof({ api, repo, pr, base, routeBase, head, tree, revision, runNumber }) {
+  if (!positive(pr) || !positive(runNumber) || ![base, routeBase, head, tree, revision].every(sha)) return null;
   try {
+    if (api("git/ref/heads/main").object?.sha !== base) return null;
     const runs = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=100`).workflow_runs;
     const prior = runs.filter((run) => run.path === workflow && run.event === "pull_request"
       && run.head_repository?.full_name === repo && run.head_sha === head
       && positive(run.run_number) && run.run_number < runNumber
       && run.pull_requests?.some((pull) => pull.number === pr && pull.head?.sha === head
-        && pull.base?.ref === "main" && pull.base.sha === base))
+        && pull.base?.ref === "main" && pull.base.sha === routeBase))
       .sort((a, b) => b.run_number - a.run_number)[0];
     if (prior?.status !== "completed" || prior.conclusion !== "success"
       || !positive(prior.id) || !positive(prior.run_attempt)) return null;
@@ -61,7 +64,8 @@ export function findDraftProof({ api, repo, pr, base, head, tree, revision, runN
     if (refs?.length !== 1) return null;
     const merge = refs[0].sha;
     const commit = api(`git/commits/${merge}`);
-    // The CLI includes base-relative route tests, so bind the base too.
+    // The synthetic merge parent can differ from the PR payload base used by
+    // the CLI route tests. Both must match their counterparts in the ready run.
     if (commit.sha !== merge || commit.tree?.sha !== tree || commit.parents?.length !== 2
       || commit.parents[0].sha !== base || commit.parents[1].sha !== head) return null;
 
@@ -88,8 +92,8 @@ function main() {
       && pr.head?.repo?.full_name === env.GITHUB_REPOSITORY && sha(env.GITHUB_SHA)
       && env.WORKFLOW_SHA === env.GITHUB_SHA && git("rev-parse", "HEAD") === env.GITHUB_SHA) {
       const [base, head, ...extra] = git("rev-list", "--parents", "-n", "1", "HEAD").split(" ").slice(1);
-      if (base === pr.base.sha && head === pr.head.sha && extra.length === 0) {
-        proof = findDraftProof({ api, repo: env.GITHUB_REPOSITORY, pr: pr.number, base, head,
+      if (head === pr.head.sha && extra.length === 0) {
+        proof = findDraftProof({ api, repo: env.GITHUB_REPOSITORY, pr: pr.number, base, routeBase: pr.base.sha, head,
           tree: git("rev-parse", "HEAD^{tree}"), revision: git("rev-parse", `HEAD:${workflow}`),
           runNumber: Number(env.GITHUB_RUN_NUMBER) });
       }
