@@ -439,6 +439,7 @@ const TRANSLATOR_WORKFLOW = [
   "      - run: node scripts/pr-review/app-review.mjs",
   "        env:",
   "          TRANSLATE_CONNECTOR: 'true'",
+  "          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}",
   "          CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}",
   "          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}",
 ].join("\n");
