@@ -2,7 +2,7 @@
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
 import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
-import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
+import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
 import { all, bindQueueRemoval } from './queue-removals.mjs';
@@ -104,10 +104,10 @@ export async function queueEvidence(gh, pr, repo) {
     if (removal.reason !== 'failed_checks') continue;
     for (const r of runs) {
       if (r.status !== 'completed' || r.conclusion !== 'failure' || !QUEUE_WORKFLOWS.includes(r.path)) continue;
-      const producer = producerSpec(r.path);
+      const resultName = resultNames[r.path];
       for (const job of await gh.runJobs(r)) {
         // A producer's final job reports upstream status without independent product-failure evidence.
-        if (job.conclusion !== 'failure' || (producer && job.name === FINAL_JOB)) continue;
+        if (job.conclusion !== 'failure' || (resultName && (job.name === resultName || job.name === 'result'))) continue;
         const step = failingStep(job);
         if (step && !SETUP_STEPS.some(re => re.test(step))) failures.push({ head: pr.headRefOid, group, workflow: r.path, job: job.name, step });
       }

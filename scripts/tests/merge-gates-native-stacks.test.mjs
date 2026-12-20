@@ -150,9 +150,10 @@ test("verified native stack passes per-head admission and joint queue landing wi
   const f = await fixture(t);
   assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
   assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"]);
-  assert.ok(f.requests.includes(`/commits/${f.lowerGroup}/check-runs`));
+  assert.ok(!f.requests.includes(`/commits/${f.lowerGroup}/check-runs`), "ALLGREEN checks the earlier entry on its own SHA");
   f.green.set(f.lowerGroup, false);
-  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["pending"], "a green final commit is insufficient without predecessor CI");
+  assert.deepEqual(states(await f.evaluate("--group", f.lowerGroup)), ["pending"], "the predecessor publishes its policy result on its own SHA");
+  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"], "GitHub enforces the predecessor separately");
 });
 
 test("bottom-only queue landing is independent of a failed child and supports GitHub retargeting the survivor", async (t) => {

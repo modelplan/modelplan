@@ -54,6 +54,7 @@ containers and failure ID retain their required-key checks.
 | Field | Declaration | Producer and consumer behavior |
 | --- | --- | --- |
 | CockpitDetails.Publication | forbidden | Omission means no verified publication; explicit null is not a publication. The producer never synthesizes one. |
+| CockpitDetails.PublicationState | forbidden | The producer includes the view’s publication cache status with `cockpitPublicationStateV1`. Omission means the status is unavailable or was not negotiated; `absent`, `stale`, `rejected` and `current` are distinct reported states. The cockpit decoder rejects explicit null and malformed values, and preserves future string values as `.unknown`. |
 | CockpitPublicationEffort.Multiplier | forbidden | Omission means no published multiplier; null is not a published value. The producer does not calculate one. |
 | CockpitPublicationEffort.Ability | coalesced | Null is an unknown published ability, never zero. |
 | CockpitPublicationEffort.Cost | coalesced | Null is an unknown published cost, never zero. |
@@ -68,6 +69,7 @@ containers and failure ID retain their required-key checks.
 | CockpitDetails.PublishedModels | forbidden | Omission means not negotiated or nothing published; explicit null is rejected. |
 | CockpitDetails.Forecasts | forbidden | Omission means not negotiated or nothing to report; explicit null is rejected. |
 | RowsProjection.Forecasts | forbidden | Omission means not negotiated; explicit null is rejected. |
+| RowsProjection.PublicationState | forbidden | The rows producer supplies the same negotiated cache status as cockpit details. Omission means the status is unavailable or was not negotiated. The generated rows decoder rejects explicit null, preserves future strings as `.unknown`, and drops a malformed non-string value so valid rows survive. A missing or unknown status supplies no evidence that the cache is current. |
 | RowsProjection.Unread | forbidden | Omission means not negotiated. A negotiated empty set contains `records: []`. |
 | CockpitCycleShare.Model | coalesced | Null means no verified publication ID; the local string never crosses. |
 | CockpitCycleShare.Effort | coalesced | Null means an unknown or default effort. |

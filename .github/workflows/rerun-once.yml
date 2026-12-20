@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Existing automatic retry for required workflows and bounded retries for confirmed hosted Mac capacity misses.
+# Bounded retries for confirmed hosted Mac capacity misses.
 # The worker checks out main and reads the triggering run as data.
 name: rerun once
 on:
@@ -8,7 +8,7 @@ on:
     types: [completed]
 permissions:
   contents: read
-  actions: write   # rerun-failed-jobs and the merge-gates workflow_dispatch
+  actions: write   # rerun-failed-jobs
   checks: read
   pull-requests: read   # verify the current PR head and producer concurrency scope before retrying
   issues: write    # one coordinator incident when automatic hosted capacity retries stop

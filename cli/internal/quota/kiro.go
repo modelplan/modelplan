@@ -40,10 +40,9 @@ func (kiroAdapter) Detect(context.Context) adapterTarget { return adapterTarget{
 func (kiroAdapter) Vendor() string { return "kiro" }
 
 func (kiroAdapter) Routes() []contract.Route {
-	return []contract.Route{{ID: "kiro.runtime", Permission: consent.ScopeKiroRuntimeUsage, Priority: 1, BudgetGroup: "kiro.runtime"}}
+	return []contract.Route{{Owner: "kiro", ID: "kiro.runtime", Permission: consent.ScopeKiroRuntimeUsage, Priority: 1, BudgetGroup: "kiro.runtime"}}
 }
 
-func (kiroAdapter) ConsentScope() string    { return consent.ScopeKiroRuntimeUsage }
 func (kiroAdapter) DiagnosticRoute() string { return "acp" }
 func (kiroAdapter) Read() *nativeReader     { return kiroReader }
 func (kiroAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {

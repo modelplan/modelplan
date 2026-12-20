@@ -24,6 +24,7 @@
 //  3. No job outside the table may depend on a job in it (scripts/tests/queue-mac.test.mjs reads main's workflows), so a
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { canHaveCapacityMiss } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
@@ -230,6 +231,37 @@ export function sharedQueueScope(runs, sha) {
   return { state: "success", decisions };
 }
 
+function requiredJobNames(entry) {
+  const task = { "transport-linux": "transport", "sequences-linux": "sequences" }[entry.key];
+  if (task) return [`${entry.label} / ${task}`];
+  if (entry.key === "webkit-shard") return [1, 2, 3, 4].map((n) => `${entry.label} / ${n}`);
+  return [entry.label];
+}
+
+export { touchesProducerScope } from "../ci-ok/producer-scope.mjs";
+
+// The trusted table names the real jobs, including matrix shards and reusable
+// jobs. A producer change must prove all of them without a scope exemption.
+export function producerJobsState(runs) {
+  const byPath = new Map(runs.map((run) => [String(run.path ?? "").split("@")[0], run]));
+  let pending;
+  for (const entry of TRAIN_REQUIRED) {
+    // The desktop result does not depend on the separately gated native smoke.
+    if (!Object.hasOwn(resultNames, entry.workflow) || entry.key === "native-smoke") continue;
+    const run = byPath.get(entry.workflow);
+    for (const name of requiredJobNames(entry)) {
+      const matches = run?.jobs?.filter((job) => job.name === name) ?? [];
+      const label = `${family(entry.workflow)}: ${name}`;
+      if (matches.length > 1 || matches.some((job) => job.status === "completed" && job.conclusion !== "success")
+          || (!matches.length && run?.status === "completed" && Array.isArray(run.jobs))) {
+        return { state: "failure", why: `${label} must succeed when producer scope changes` };
+      }
+      if (matches[0]?.status !== "completed") pending ??= { state: "pending", why: `waiting for ${label} on this group SHA` };
+    }
+  }
+  return pending ?? { state: "success" };
+}
+
 // Evidence problems of jobs that are required: {missing: [...] (pending), unexpected: [...] (failure)}.
 function requiredEvidence(entries, jobs, shared = null) {
   const missing = [], unexpected = [];
@@ -255,10 +287,8 @@ function requiredEvidence(entries, jobs, shared = null) {
       // Reusable calls list their other, intentionally skipped children too. The
       // applicable task itself must succeed; a skipped caller is the only proof of
       // an out-of-scope call. A matrix that ran must list all of its shards.
-      const task = { "transport-linux": "transport", "sequences-linux": "sequences" }[e.key];
-      const requiredNames = task ? [`${e.label} / ${task}`] : e.key === "webkit-shard" ? [1, 2, 3, 4].map((n) => `${e.label} / ${n}`) : [e.label];
       if (expected === "success" && complete) {
-        for (const name of requiredNames) {
+        for (const name of requiredJobNames(e)) {
           if (f.jobs.filter((j) => j.name === name && j.conclusion === "success").length !== 1)
             unexpected.push(`${name} must succeed under shared ${e.gate.out}=true`);
         }
@@ -341,7 +371,7 @@ export function queueRequiredEvidence(runs, shared = null, hasMacCover = () => f
   return { missing, unexpected };
 }
 
-// The production reader of one queue commit's job lists (evaluate.mjs readQueueCommit, for the head and every member; desktop's
+// The production reader of one queue commit's job lists (evaluate.mjs readQueueCommit, for the current candidate; desktop's
 // run is read there separately). Legacy reads the D314 hosted workflows and completed reruns (a suite id spans attempts). Train reads every queue run, green ones
 // too, so every scope decision record is read (macrevb-1541-1). runJobs(run) -> jobs (gh.runJobs); rethrow(e): errors that stop
 // the evaluation (rate limit); any other read error is recorded as missing evidence for the queue judge.

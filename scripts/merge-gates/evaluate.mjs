@@ -19,12 +19,12 @@ import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmis
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, sharedQueueScope } from "./queue-mac.mjs";
-import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, visualRequiredFromDiff } from "./visual.mjs";
+import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, sharedQueueScope, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
+import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, rerunPending, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, DATA_SYNC } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -406,7 +406,8 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   ]);
   const { comments, reviews } = reviewEvidence;
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
-  const current = await selectRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
+  const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref, strictVisual: skinSplit(pr) });
+  const current = await selectRuns(policyRuns.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
   await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readHostedRetries(current);
   await readPrGuiJobs(pr, runs);
@@ -416,7 +417,6 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   // REVIEW_GLM_TIERS (repository variable, default empty): the tiers the (ghglm) workflow lane may decide.
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
-  if (current.some((run) => rerunPending(run, now))) invalidateEvidence?.();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
   const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
@@ -476,17 +476,21 @@ async function evaluatePrAndPost(number, expectedHead) {
   return { head: verdict.head, state: verdict.state, unchanged, autoCarried: verdict.autoCarried };
 }
 
-// One merge-queue commit's own CI evidence: its merge_group runs, commit statuses, check runs, desktop jobs and GUI cover.
-async function readQueueCommit(sha) {
+// Read Mac evidence for this exact queue commit. Only legacy and workflow changes need the full job records.
+async function readQueueCommit(sha, macExempt) {
+  const nativeSmokeOnly = queueMac === TRAIN && macExempt;
   const [queueRuns, combined, queueCheckRuns] = await Promise.all([
     gh.all(`/actions/runs?head_sha=${sha}`, "workflow_runs", 500),
     gh.get(`/commits/${sha}/status`),
-    gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
+    nativeSmokeOnly ? [] : gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
-  const selected = await selectRuns(queueRuns, queueRunScope(repo));
+  if (!Array.isArray(combined?.statuses)) throw new Error("queue status evidence unreadable");
+  const selected = nativeSmokeOnly ? latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true })
+    : await selectRuns(queueRuns, queueRunScope(repo));
   const desktop = selected.find((r) => String(r.path).split("@")[0] === DESKTOP_WORKFLOW);
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
+  if (nativeSmokeOnly) return { queueRuns: selected, queueStatuses: combined.statuses ?? [], desktopJobs };
   const others = selected.filter((r) => r !== desktop);
   // D314 hosted workflows and completed reruns in legacy mode; in train mode every selected run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
   // No GUI or macOS cover is read in train mode (the gate does not judge one).
@@ -580,12 +584,6 @@ async function refreshGroupsForPrHead(head) {
   }
 }
 
-// One queue commit's evidence: its own CI (readQueueCommit) and its D489 visual report. Read once per pass (group-pass.mjs).
-const queueEvidence = (sha, reads) => reads.once(queueKey(sha), async () => {
-  const own = await readQueueCommit(sha);
-  return { ...own, ...(await readQueueVisual(sha, own.queueRuns)) };
-});
-
 // The group commit's result to post, or null when there is nothing to post. reads: this pass's read set (group-pass.mjs).
 // D576 (Astra 02:24Z): a green result only on job lists of attempts their runs still name; otherwise evaluated again on a
 // fresh read set (group-pass.mjs greenOnCurrentAttempts).
@@ -651,12 +649,23 @@ async function groupResultOnce(groupSha, reads) {
     c = p[0];
   }
   if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
-  const { queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, desktopRunId, visual, visualRequired } = await queueEvidence(groupSha, reads);
-  // HEADGREEN merges the whole group on the head's status alone: every earlier entry's own queue commit is judged here too,
-  // with its own D489 comparison (macrevb-1445-1).
-  const members = await Promise.all(steps.slice(0, -1).map(async (s) => ({ pr: s.pr, sha: s.sha, ...(await queueEvidence(s.sha, reads)) })));
-  const result = evaluateGroup({ steps, queueRuns, queueStatuses, queueCheckRuns, desktopJobs, guiCover, groupSha, desktopRunId, repo, visual, visualRequired, members, queueMac });
-  return { steps, group: steps.map((s) => s.pr), queueMac, ...result, previousGate: gateStatus(queueStatuses) };
+  const macExempt = steps.every(({ prResult }) => prResult.hostedExempt === true);
+  const diff = G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", c, groupSha], { allowFail: true });
+  if (diff === null) return { state: PENDING, why: "queue diff unavailable for producer scope validation" };
+  const requireProducerJobs = touchesProducerScope(diff.split("\0"));
+  const own = await readQueueCommit(groupSha, macExempt && !requireProducerJobs);
+  const producer = requireProducerJobs ? producerJobsState(latestRuns(own.queueRuns,
+    (run) => run.head_sha === groupSha && queueRunScope(repo)(run), { keepCancelled: true })) : null;
+  const visual = await readQueueVisual(groupSha, own.queueRuns);
+  // Earlier entries report their own required CI and Mac results. Re-read only
+  // their visual evidence: a comparison for this group cannot show their changes.
+  const members = await Promise.all(steps.slice(0, -1).map((step) => reads.once(queueKey(step.sha), async () => {
+    const runs = await gh.all(`/actions/runs?head_sha=${step.sha}`, "workflow_runs", 500);
+    return { pr: step.pr, sha: step.sha, ...(await readQueueVisual(step.sha, runs)) };
+  })));
+  const mac = queueMac === TRAIN && macExempt ? queueNativeSmoke({ ...own, groupSha, repo }) : null;
+  const result = evaluateGroup({ steps, ...own, ...visual, groupSha, repo, members, queueMac, mac, producer });
+  return { steps, group: steps.map((s) => s.pr), queueMac, ...result, previousGate: gateStatus(own.queueStatuses) };
 }
 
 // Failed targeted runs retain their group SHA in Actions even when the App had

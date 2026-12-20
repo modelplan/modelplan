@@ -35,7 +35,9 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -43,6 +45,7 @@ jobs:
           QUEUE_PATHS: ^(scripts/u11a-aggregate\.py$|scripts/tests/test_u11a_aggregate\.py$|scripts/testdata/u11a/|docs/u11a-aggregation\.md$|\.github/workflows/u11a-aggregate\.yml$)
         run: |
           set -eu
+          full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508 / WP3.1: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the run's result job), never read as "no watched path".
           queue_paths_changed() {
@@ -61,7 +64,7 @@ jobs:
               fi
               ;;
             merge_group)
-              if queue_paths_changed "$BASE" "the queue base"; then
+              if queue_paths_changed "$BASE" "the queue base" || [ "$full_ci" = true ]; then
                 echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
               else
                 echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"

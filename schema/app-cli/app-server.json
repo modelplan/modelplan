@@ -815,6 +815,15 @@
         "publication": {
           "$ref": "#/$defs/CockpitPublication"
         },
+        "publicationState": {
+          "enum": [
+            "absent",
+            "stale",
+            "rejected",
+            "current"
+          ],
+          "type": "string"
+        },
         "publishedModels": {
           "items": {
             "$ref": "#/$defs/CockpitPublicationModel"
@@ -6717,6 +6726,15 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "publicationState": {
+          "enum": [
+            "absent",
+            "stale",
+            "rejected",
+            "current"
+          ],
+          "type": "string"
         },
         "resetEvents": {
           "items": {
