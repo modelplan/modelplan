@@ -142,9 +142,9 @@ final class AgentTests: XCTestCase {
             #"{"claudeAiOauth":{"accessToken":"U7_FAKE_CANARY","expiresAt":4102444800000}}"#,
             #"{"claudeAiOauth":{"accessToken":"U7_FAKE_CANARY","expiresAt":true,"scopes":["user:profile"]}}"#,
         ]
-        for json in cases {
+        for (index, json) in cases.enumerated() {
             let result = await NativeCredentialAgent(reader: FakeReader(data: Data(json.utf8)), isCurrent: { _ in true }).handle(try operation())
-            XCTAssertEqual(result.outcome, .error, json); XCTAssertNil(result.accessToken); XCTAssertNil(result.expiresAt)
+            XCTAssertEqual(result.outcome, index == 0 ? .loginExpired : .error, json); XCTAssertNil(result.accessToken); XCTAssertNil(result.expiresAt)
         }
     }
     func testInteractiveRequiresExplicitAction() async throws {

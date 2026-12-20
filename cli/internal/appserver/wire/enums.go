@@ -37,6 +37,7 @@ const (
 	OutcomeInteractionRequired CredentialOutcome = "interaction_required"
 	OutcomeTimeout             CredentialOutcome = "timeout"
 	OutcomeError               CredentialOutcome = "error"
+	OutcomeLoginExpired        CredentialOutcome = "login_expired"
 )
 
 type HealthState string

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 2c47131c2f92711bbb7a9d37631cb83aaadf953c0b396ffaccddb9f6a9572a46
+// Schema SHA-256: 97d022ac4ae902c012709dd5bbb8aff5c2db80f90b87e54311ee18f0114756dc
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {

@@ -273,6 +273,8 @@ func (s *kiroStderr) rejectedEngineFlag() bool {
 func kiroReason(msg string) string {
 	m := strings.ToLower(msg)
 	switch {
+	case strings.Contains(m, "subscription expired") || strings.Contains(m, "subscription has expired") || strings.Contains(m, "no active subscription"):
+		return "No active Kiro subscription"
 	case strings.Contains(m, "sign in") || strings.Contains(m, "not authenticated") || strings.Contains(m, "login"):
 		return "Kiro CLI is signed out (kiro-cli login)"
 	case strings.Contains(m, "agent-engine") || strings.Contains(m, "auth-method"):
@@ -517,6 +519,8 @@ func finiteF(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func kiroMessageCode(message string) string {
 	switch kiroReason(message) {
+	case "No active Kiro subscription":
+		return "no_plan"
 	case "Kiro CLI is signed out (kiro-cli login)":
 		return "not_signed_in"
 	case kiroNoUsageCall:
