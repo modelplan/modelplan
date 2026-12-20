@@ -4,7 +4,7 @@ run-name: "design-captures PR #${{ github.event.pull_request.number || inputs.pr
 
 on:
   pull_request:
-    types: [ready_for_review, synchronize]
+    types: [opened, ready_for_review, synchronize]
     paths:
       - 'desktop/native/**'
       - '.github/workflows/design-captures.yml'
@@ -29,7 +29,11 @@ concurrency:
 
 jobs:
   design-captures:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == 'modelplan/modelplan' &&
+       github.event.pull_request.head.ref == 'codex/design-captures-pilot-2417') ||
+      (github.event.action != 'opened' && github.event.pull_request.draft == false)
     runs-on: macos-15
     timeout-minutes: 25
     defaults:
@@ -47,16 +51,26 @@ jobs:
             echo "::error::Supply a PR number and its full 40-character head SHA"
             exit 1
           fi
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
-            jq -e --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" \
-              '.state == "open" and .head.sha == $sha
-               and ($event == "pull_request" or .head.repo.full_name == $repo)'
+          details=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          jq -e --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" \
+            '.state == "open" and .head.sha == $sha
+             and ($event == "pull_request" or .head.repo.full_name == $repo)' <<< "$details"
           printf 'pr=%s\nsha=%s\n' "$PR" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          if jq -e --arg repo "$GITHUB_REPOSITORY" \
+            '.head.repo.full_name == $repo and .head.ref == "codex/design-captures-pilot-2417"' \
+            <<< "$details" > /dev/null; then
+            subject=a586be404333d36389321fa9b4a7357cee6121b5
+            gh api "repos/$GITHUB_REPOSITORY/pulls/2417" |
+              jq -e --arg sha "$subject" --arg repo "$GITHUB_REPOSITORY" \
+                '.state == "open" and .head.sha == $sha and .head.repo.full_name == $repo'
+            printf 'subject=%s\n' "$subject" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.head.outputs.sha }}
           persist-credentials: false
       - name: Capture the production Settings window
+        if: steps.head.outputs.subject == ''
         timeout-minutes: 23
         env:
           MODELPLAN_DESIGN_CAPTURE_OUT: ${{ runner.temp }}/design-captures
@@ -71,6 +85,36 @@ jobs:
             --filter G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral
           test -s "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"
           test -s "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"
+      - uses: actions/checkout@v4
+        if: steps.head.outputs.subject != ''
+        with:
+          ref: ${{ steps.head.outputs.subject }}
+          path: capture-subject
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.head.outputs.subject != ''
+        with:
+          node-version: "24"
+      - name: Capture the Settings and TE Alerts pilot
+        if: steps.head.outputs.subject != ''
+        timeout-minutes: 23
+        env:
+          MODELPLAN_DESIGN_CAPTURE_OUT: ${{ runner.temp }}/design-captures
+          MODELPLAN_DESIGN_CAPTURE_SHA: ${{ steps.head.outputs.subject }}
+          MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"
+          test "$(git -C capture-subject rev-parse HEAD)" = "$MODELPLAN_DESIGN_CAPTURE_SHA"
+          tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
+          cp "$tests/HostedDesignCapture.swift" "$tests/G1SettingsJourneys.swift" \
+            desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift "capture-subject/$tests/"
+          cd capture-subject
+          npm ci --prefix desktop/cockpit --ignore-scripts
+          npm run build:official --prefix desktop/cockpit
+          swift test --package-path desktop/native/ModelPlanAppIntegration \
+            --scratch-path "$RUNNER_TEMP/design-capture-build" --jobs 2 \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter G1SettingsJourneys/testHostedDesignCapture2417
+          python3 ../desktop/native/tools/ci/design-capture-pilot/verify.py
       - uses: actions/upload-artifact@v4
         with:
           name: design-captures-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}

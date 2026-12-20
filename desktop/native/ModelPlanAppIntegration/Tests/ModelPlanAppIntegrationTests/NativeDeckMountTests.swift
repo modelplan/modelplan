@@ -34,21 +34,6 @@ import XCTest
 
 import ModelPlanSettings
 import ModelPlanShellInterface
-import ScreenCaptureKit
-
-@MainActor
-func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGImage {
-    let available = try await SCShareableContent.current
-    let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber },
-                                "Window \(window.windowNumber) is missing from ScreenCaptureKit's shareable content")
-    let filter = SCContentFilter(desktopIndependentWindow: subject)
-    let config = SCStreamConfiguration()
-    config.width = Int(window.frame.width * scale)
-    config.height = Int(window.frame.height * scale)
-    config.showsCursor = false
-    config.ignoreShadowsSingleWindow = true
-    return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-}
 
 extension NativeDeckMountTests {
     #if MODELPLAN_TEST_ONLY_SPI
