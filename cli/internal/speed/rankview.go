@@ -341,22 +341,24 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 				last = d.Day
 			}
 		}
+		var responseTokens TokenSums
+		var hasResponses bool
+		if accounted[s.Source] || !row.Tokens.Complete {
+			responseTokens, hasResponses = v.responseTokens(s, from, responseEnd)
+		}
 		if admitted != nil {
 			ref := s.SubscriptionRef
 			if ref == "" {
-				w.UnboundModels = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source], w.UnboundModels)
+				w.UnboundModels = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source] && hasResponses, w.UnboundModels)
 			} else if admitted(ref) {
-				models[ref] = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source], models[ref])
+				models[ref] = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source] && hasResponses, models[ref])
 			}
 		}
-		// b8-owner-7: a day recorded before token kinds has no total, yet its responses price the row. The tokens
-		// then come from those same responses, so tokens, cost and share agree.
-		bindingEvidence := !accounted[s.Source]
-		if !bindingEvidence || !row.Tokens.Complete {
-			if t, ok := v.responseTokens(s, from, responseEnd); ok {
-				row.Tokens = t
-				bindingEvidence = true
-			}
+		// Response-accounted sources use the same partition for ranked rows
+		// and bindings. A day total can overlap responses withheld by the
+		// cutoff, even when no response remains in the subscription.
+		if hasResponses {
+			row.Tokens = responseTokens
 		}
 		if row.Tokens.Output == 0 && row.Tokens.Total == 0 {
 			continue
@@ -375,7 +377,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			row.SubscriptionRefs = []string{s.SubscriptionRef}
 		}
 		row.Cost = v.sessionCostThrough(s, from, responseEnd, p)
-		if bindingEvidence && (admitted == nil || s.SubscriptionRef == "" || admitted(s.SubscriptionRef)) {
+		if admitted == nil || s.SubscriptionRef == "" || admitted(s.SubscriptionRef) {
 			key := [3]string{s.Source, s.SubscriptionRef, string(s.SessionBindingReason())}
 			i, ok := bindings[key]
 			if !ok {
@@ -868,18 +870,20 @@ func projectRows(sessions []UsageRow, share func(int64) float64) (int, []UsageRo
 
 // sessionCost prices a session's window. Responses its log recorded (Codex, Claude Code) are priced one by one,
 // each as the Pricer prices a single request; a session without them is priced by its days' totals.
-// responseTokens sums the window's recorded responses of a session, the ones sessionCost prices. ok is false when
-// the session has none in the window.
+// responseTokens sums the responses covered by the cutoff. Its bool reports
+// whether the session has accounting evidence anywhere in the window.
 func (v PerfView) responseTokens(s PerfSession, from string, end time.Time) (TokenSums, bool) {
 	t := TokenSums{Complete: true}
 	found := false
 	for _, r := range v.Ledger.UsageSessions[s.Key] {
 		d := day(r.At)
-		if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(end) || reviewResponse(r, true) {
+		if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
 			continue
 		}
 		found = true
-		t.addResponse(r.Buckets)
+		if !r.At.After(end) {
+			t.addResponse(r.Buckets)
+		}
 	}
 	return t, found
 }

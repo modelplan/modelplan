@@ -88,6 +88,38 @@ func TestAccountingUnfinishedModelAwaitsAccountEvidence(t *testing.T) {
 	}
 }
 
+func TestAccountingLegacyRoundedCutoffCountsResponseOnce(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 5, 0, 0, time.UTC)
+	cutoff := now.Add(-5 * time.Minute)
+	date := day(now)
+	view := PerfView{OK: true, Now: now, Ledger: PerfLedger{
+		UsageRows: []PerfRow{{Day: date, Source: "codex"}},
+		UsageSessions: map[string][]SessionResponse{"file": {{Source: "codex", Model: "m", Response: Response{
+			At: cutoff.Add(30 * time.Second), Buckets: tokenacct.Buckets{Output: 100},
+		}}}},
+		Sessions: []PerfSession{{
+			Key: "file", Source: "codex", SubscriptionRef: "account", LastAt: cutoff,
+			Days: []SessionDay{{Day: date, Model: "m", ObservedRequests: 1, ObservedOutputTokens: 100,
+				Kinds: &TokenKinds{InputTokens: i64(0), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}}},
+		}},
+	}}
+	w := view.UsageCappedWithProjectScopes(nil, RankCap, func(string) bool { return true }).Today
+	if w.Total.Total != 100 || w.Sessions != 0 || len(w.SessionRows) != 0 || len(w.ProjectScopes) != 0 || len(w.Bindings) != 1 {
+		t.Fatalf("expected a single unbound response and no overlapping session rows: %+v", w)
+	}
+	b := w.Bindings[0]
+	if b.SubscriptionRef != "" || b.Tokens.Total != 100 {
+		t.Fatalf("ambiguous response should remain unbound: %+v", b)
+	}
+	view.Ledger.UsageSessions["other"] = view.Ledger.UsageSessions["file"]
+	delete(view.Ledger.UsageSessions, "file")
+	w = view.UsageCappedWithProjectScopes(nil, RankCap, func(string) bool { return true }).Today
+	if w.Total.Total != 200 || w.Sessions != 1 || len(w.ProjectScopes) != 1 || len(w.Bindings) != 2 ||
+		w.Bindings[1].SubscriptionRef != "account" || w.Bindings[1].Tokens.Total != 100 {
+		t.Fatalf("accounting in another session must preserve non-overlapping stored usage: %+v", w)
+	}
+}
+
 // Opt-in read-only comparison harness. Prints only aggregates, never log text or identities.
 func TestAccountingReferenceLocalLogs(t *testing.T) {
 	root := os.Getenv("MODELPLAN_ACCOUNTING_VALIDATE_ROOT")
