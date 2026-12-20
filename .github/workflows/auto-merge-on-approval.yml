@@ -45,6 +45,7 @@ jobs:
     # Filter unrelated events before they can take the reconciliation slot.
     concurrency:
       group: auto-merge-on-approval
+      queue: max
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     environment: pr-review
