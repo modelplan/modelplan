@@ -1,6 +1,21 @@
 package speed
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestLegacyUnboundSessionCannotAcquireAnAccount(t *testing.T) {
+	now := time.Now()
+	for _, source := range []string{"codex", "claude-code"} {
+		ledger := PerfLedger{subscription: "account"}
+		session := PerfSession{Source: source, FirstAt: now}
+		ledger.bindSession(&session, now, false, false)
+		if session.SubscriptionRef != "" || !session.Unbound || session.BindingReason != SignedOutAtRead {
+			t.Fatalf("%s legacy session adopted account: %+v", source, session)
+		}
+	}
+}
 
 func TestApplyBinding(t *testing.T) {
 	for _, policy := range []BindingPolicy{AccountAtRead, RecordCarriesAccount, NoAccount} {

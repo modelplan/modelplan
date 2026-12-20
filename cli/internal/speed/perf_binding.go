@@ -98,7 +98,11 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 	if !first && s.SubscriptionRef == "" && s.FirstAt.Before(l.subscriptionSince) {
 		cutoff = true
 	}
-	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, s.BindingReason, l.subscription, cutoff)
+	reason := s.BindingReason
+	if !first {
+		reason = s.SessionBindingReason()
+	}
+	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, reason, l.subscription, cutoff)
 	s.SubscriptionRef, s.BindingReason = decision.SubscriptionRef, decision.Reason
 	if decision.State == BindingBound {
 		return

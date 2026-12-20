@@ -32,6 +32,16 @@ func TestAccountingUnfinishedResponsesNotSpeedSamples(t *testing.T) {
 	if s.EligibleRequests != 0 || s.GenMs != 0 {
 		t.Fatal("accounting invented speed samples")
 	}
+	usage := view(t, cache, now).UsageCappedWithProjectScopes(nil, RankCap, func(string) bool { return false }).Today
+	if usage.Sessions != 0 || len(usage.Bindings) != 1 {
+		t.Fatalf("expected accounting usage without a completed session: %+v", usage)
+	}
+	if b := usage.Bindings[0]; b.SubscriptionRef != "" || b.Source != "codex" || b.Tokens.Total != 3030 {
+		t.Fatalf("unfinished response accounting lost attribution or tokens: %+v", b)
+	}
+	if got := usage.UnboundModels[UsageModelKey{Source: "codex", Model: "gpt-5.2"}].Tokens; got != 3030 {
+		t.Fatalf("unfinished model usage = %d, want 3030", got)
+	}
 	observeCx(t, cache, now.Add(time.Second), path)
 	if got := view(t, cache, now).TodayTotals()[0].Sums.ObservedOutputTokens; got != 30 {
 		t.Fatalf("re-read double-counted: %d", got)
