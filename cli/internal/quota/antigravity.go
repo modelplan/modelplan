@@ -49,12 +49,11 @@ func (antigravityAdapter) Vendor() string { return "antigravity" }
 func (antigravityAdapter) Routes() []contract.Route {
 	fallback := []string{"not_found", "no_figures"}
 	route := func(id string, priority int) contract.Route {
-		return contract.Route{ID: id, Permission: consent.ScopeAntigravityRuntimeUsage, Priority: priority, BudgetGroup: "antigravity.runtime", FallbackOn: fallback}
+		return contract.Route{ID: id, Owner: "antigravity", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: priority, BudgetGroup: "antigravity.runtime", FallbackOn: fallback}
 	}
 	return []contract.Route{route("antigravity.hub", 1), route("antigravity.language_server", 2), route("antigravity.agy_cli", 3)}
 }
 
-func (antigravityAdapter) ConsentScope() string    { return consent.ScopeAntigravityRuntimeUsage }
 func (antigravityAdapter) DiagnosticRoute() string { return "loopback" }
 func (antigravityAdapter) Read() *nativeReader     { return antigravityReader }
 func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {

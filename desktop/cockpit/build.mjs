@@ -38,7 +38,7 @@ const studyModules=[
   'strings/review49.js','strings/where-usage.js','window-time.js',
 ];
 const sharedModules=[
-  'alert-sentence.js','i18n.js','quota-colour.js','reserve-expiry.js','mfd-pages/fmt.js',
+  'alert-sentence.js','model-display.js','i18n.js','quota-colour.js','reserve-expiry.js','mfd-pages/fmt.js',
   'strings/calendar.js','strings/plugins.js','strings/common.js','strings/mfd.js','strings/host.js','strings/run-out-words.js',
 ];
 for(const name of sharedModules){

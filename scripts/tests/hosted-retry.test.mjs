@@ -98,27 +98,25 @@ test("the existing worker retries the PR-only compile smoke when its hosted Mac 
   assert.deepEqual(posts, [`/actions/runs/${job.run_id}/rerun-failed-jobs`]);
 });
 
-test("#2247: the retry worker retries a cancelled updater compile despite an older green run", async () => {
+test("#2293: the retry worker finds a cancelled updater compile beneath a duplicate", async () => {
   const { job } = fixtures.smoke;
   const run = desktopRun({ ...prHead, id: job.run_id, path: ".github/workflows/macos-updater-compile.yml",
     head_sha: job.head_sha, conclusion: "cancelled" });
   const green = { ...run, id: run.id - 1, conclusion: "success" };
+  const duplicate = { ...run, id: run.id + 1 };
   const live = [{ number: 12, draft: false, head: { sha: run.head_sha } }];
-  const { io, posts } = worker(run, { 1: [job] }, live, [green]);
+  const { io, posts } = worker(run, { 1: [job] }, live, [duplicate, green]);
   await main({ ...env, RUN_ID: String(run.id) }, io);
   assert.deepEqual(posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 });
 
-test("hosted misses leave one real-failure retry available after two capacity attempts", async () => {
-  const run = desktopRun({ run_attempt: 3 });
-  const attempts = { 1: [fixtures.desktop.job], 2: [fixtures.desktopAgain.job], 3: [fixtures.ran.job], 4: [fixtures.ran.job] };
-  const w = worker(run, attempts);
-  await main(env, w.io);
-  assert.deepEqual(w.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
-  assert.deepEqual(w.waits, []);
-  w.move({ ...run, run_attempt: 4 });
-  await main(env, w.io);
-  assert.equal(w.posts.length, 1);
+test("#2451: the retry worker allows only one attempt after a native smoke acquisition miss", async () => {
+  for (const attempt of [1, 2]) {
+    const run = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture", run_attempt: attempt });
+    const { io, posts } = worker(run, { [attempt]: [{ ...fixtures.desktop.job, name: "native-smoke" }] });
+    await main(env, io);
+    assert.deepEqual(posts, [attempt === 1 ? `/actions/runs/${run.id}/rerun-failed-jobs` : "/issues"]);
+  }
 });
 
 test("six misses terminate the gate and emit one coordinator incident across replays", async () => {
@@ -246,28 +244,13 @@ for (const code of [403, 502]) {
 }
 
 for (const path of HOSTED_RETRY_WORKFLOWS) {
-  test(`${path} gives a recorded step failure one ordinary retry with or without prior capacity misses`, async () => {
-    for (const n of [1, 2]) {
-      const run = desktopRun({ ...prHead, path, run_attempt: n });
-      const failed = [fixtures.ran.job];
-      const attempts = { 1: [fixtures.smoke.job], [n]: failed, [n + 1]: failed };
-      const w = worker(run, attempts, [{ number: 12, draft: false, head: { sha: run.head_sha } }]);
-      const evidence = { ...run, jobs: failed };
-      const gate = (r, now = w.io.now()) => ciState([r], [], { required: [], now });
-      await readHostedRetry(w.gh, evidence, w.io.now());
-      assert.match(gate(evidence).why, /one automatic retry pending/);
-      assert.equal(gate(evidence, w.io.now() + 10 * 60_000).state, "failure");
-      await main(env, w.io);
-      assert.deepEqual(w.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
-      const retry = { ...run, run_attempt: n + 1 };
-      assert.equal(gate({ ...retry, conclusion: "success" }).state, "success");
-      w.move(retry);
-      await main(env, w.io);
-      assert.equal(w.posts.length, 1);
-      const retryEvidence = { ...retry, jobs: failed };
-      await readHostedRetry(w.gh, retryEvidence, w.io.now());
-      assert.equal(gate(retryEvidence).state, "failure");
-    }
+  test(`${path} reports a recorded step failure without an acquisition retry`, async () => {
+    const run = desktopRun({ ...prHead, path, jobs: [fixtures.ran.job] });
+    const w = worker(run, { 1: run.jobs });
+    await readHostedRetry(w.gh, run, w.io.now());
+    assert.equal(ciState([run], [], { required: [], now: w.io.now() }).state, "failure");
+    await main(env, w.io);
+    assert.deepEqual(w.posts, []);
   });
 }
 
@@ -287,7 +270,6 @@ test("historical attempts do not prevent an exempt hosted leg from passing curre
   const gh = client({ repo: REPO });
   const evidence = { ...run, jobs: await gh.runJobs(run) };
   await readHostedRetry(gh, evidence, Date.parse(run.updated_at));
-  assert.equal(evidence.firstRealAttempt, true);
   assert.equal(ciState([evidence], [], { required: [], hosted: true, now: Date.parse(run.updated_at) }).state, "success");
   assert.deepEqual(await gh.confirmJobAttempts(), []);
   await gh.runJobs(run);

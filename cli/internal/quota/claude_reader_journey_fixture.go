@@ -70,6 +70,7 @@ type journeyClaudeTransport struct{}
 func (journeyClaudeTransport) ReaderSingleAttempt() {}
 
 func (journeyClaudeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	testenv.RecordJourneyRequest()
 	if r.URL.Host != "api.anthropic.com" || r.Method != http.MethodGet ||
 		r.Header.Get("Authorization") != "Bearer synthetic-d726-claude" {
 		return nil, errors.New("unexpected fixture request")

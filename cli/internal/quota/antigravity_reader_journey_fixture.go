@@ -47,6 +47,7 @@ func journeyAntigravityServer(hub bool) {
 		key = "0123456789abcdef0123456789abcdef"
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		testenv.RecordJourneyRequest()
 		if r.Header.Get("X-Codeium-Csrf-Token") != key {
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -96,4 +97,5 @@ func journeyAntigravityServer(hub bool) {
 
 const journeyAgy = `
 if [ "$1" = --version ]; then echo 1.5.22; exit; fi
+printf 'request\n' >> "$HOME/journey-requests.log" || exit 5
 printf '%%s\n' '{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":%q,"buckets":[{"window":"weekly","remaining_fraction":0.65,"reset_time":"FIXTURE_RESET"}]}]}}}'`
