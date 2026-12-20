@@ -323,6 +323,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			sum.TokenKinds.add(kinds, sum.ObservedRequests == 0)
 			sum.ObservedRequests += d.ObservedRequests
 			sum.ObservedOutputTokens = sat(sum.ObservedOutputTokens, d.ObservedOutputTokens)
+			sum.Slots = append(sum.Slots, d.Slots...)
 			sessionDays[key] = sum
 			for _, endpoint := range d.EndpointBuckets {
 				providers := sessionEndpoints[key]
@@ -913,7 +914,8 @@ func (v PerfView) sessionCostThrough(s PerfSession, from string, end time.Time, 
 		if d.Day < from || d.Day > day(v.Now) || d.Model == "" {
 			continue
 		}
-		row := PerfRow{ObservedOutputTokens: d.ObservedOutputTokens}
+		row := PerfRow{Day: d.Day, Source: s.Source, Model: d.Model, EffortStatus: d.EffortStatus, Effort: d.Effort,
+			Speed: d.Speed, GrantEpoch: s.GrantEpoch, ObservedRequests: d.ObservedRequests, ObservedOutputTokens: d.ObservedOutputTokens}
 		if d.Kinds != nil {
 			row.TokenKinds = *d.Kinds
 		}
@@ -921,6 +923,23 @@ func (v PerfView) sessionCostThrough(s PerfSession, from string, end time.Time, 
 		// The day's recorded total, as the day rows' cost reads it: tokens beyond the classified
 		// buckets have no price (b15-audit1212-f03).
 		reported := row.TotalTokens
+		if timed, ok := p.(TimedPricer); ok && timed.TimeSensitive(s.Source, d.Model) {
+			slots := d.Slots
+			if len(slots) == 0 && known {
+				slots = v.exactLegacySessionSlots(row, b)
+			}
+			sum := slotsSum(slots)
+			if _, covers := without(b, sum); !known || covers {
+				for _, slot := range slots {
+					part := slot.buckets()
+					usd, priced, approx := priceCostSlot(p, s.Source, d.Model, slot.Provider, slotTime(slot), part)
+					c.add(usd, part.Sum(), priced)
+					c.approximate = c.approximate || approx
+				}
+				b, _, reported = leaveSlots(b, known, reported, sum)
+			}
+			known = false
+		}
 		if regional, ok := p.(ProviderPricer); ok && s.Source == "zcode" && len(d.EndpointBuckets) > 0 {
 			var accounted tokenacct.Buckets
 			for _, bucket := range d.EndpointBuckets {
@@ -944,6 +963,25 @@ func (v PerfView) sessionCostThrough(s PerfSession, from string, end time.Time, 
 	}
 	c.settle()
 	return c
+}
+
+// Older session days can reuse source slots only when the source's entire
+// matching configuration is accounted for by this session.
+func (v PerfView) exactLegacySessionSlots(session PerfRow, tokens tokenacct.Buckets) []CostSlot {
+	var slots []CostSlot
+	found := false
+	for i := range v.Ledger.Rows {
+		row := &v.Ledger.Rows[i]
+		if row.Origin == OriginImport || row.bindingDayKey() != session.bindingDayKey() {
+			continue
+		}
+		b, known := rowBuckets(row)
+		if found || row.ObservedRequests != session.ObservedRequests || !known || b != tokens {
+			return nil
+		}
+		slots, found = row.Slots, true
+	}
+	return slots
 }
 
 // reviewRuns folds the window's Codex background review responses into one row, priced as the dated fallback.

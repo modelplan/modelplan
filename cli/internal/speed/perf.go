@@ -149,6 +149,8 @@ type SessionDay struct {
 	Kinds *TokenKinds `json:"tokenKinds,omitempty"`
 	// EndpointBuckets record only the portion read with a verified provider.
 	EndpointBuckets []sessionEndpointBucket `json:"endpointBuckets,omitempty"`
+	// Slots record the known time buckets for sources with time-sensitive pricing.
+	Slots []CostSlot `json:"slots,omitempty"`
 }
 
 type sessionEndpointBucket struct {
@@ -522,6 +524,11 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		x.Kinds.add(q.TokenKinds, x.ObservedRequests == 0)
 		if source == "zcode" && q.priceProvider != "" {
 			x.addEndpoint(q)
+		}
+		if slotted(source) {
+			row := PerfRow{Slots: x.Slots}
+			row.addSlot(q)
+			x.Slots = row.Slots
 		}
 		x.ObservedRequests++
 		x.ObservedOutputTokens += q.out

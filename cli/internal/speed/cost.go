@@ -104,6 +104,16 @@ func bindingRemainderCost(p Pricer, row, retained PerfRow, endpoints map[string]
 			}
 			used = subtractBindingBuckets(used, proved)
 		}
+		timedEvidence := map[CostSlot]tokenacct.Buckets{}
+		if timedPricing {
+			for _, slot := range retained.Slots {
+				key := CostSlot{At: slot.At, Provider: slot.Provider}
+				b := timedEvidence[key]
+				b.Add(slot.buckets())
+				timedEvidence[key] = b
+			}
+			used = subtractBindingBuckets(used, slotsSum(retained.Slots))
+		}
 		if usedKnown || retained.ObservedRequests == 0 {
 			var pricedSlots tokenacct.Buckets
 			for _, key := range groupOrder {
@@ -111,6 +121,7 @@ func bindingRemainderCost(p Pricer, row, retained PerfRow, endpoints map[string]
 				// A retained token with no slot evidence could have come from any
 				// group. Price only the part that must remain in this group.
 				b = subtractBindingBuckets(b, used)
+				b = subtractBindingBuckets(b, timedEvidence[key])
 				if providerPricing && !timedPricing {
 					b = subtractBindingBuckets(b, endpoints[key.Provider])
 				}
