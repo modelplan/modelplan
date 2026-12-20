@@ -1,0 +1,1 @@
+The engine now decides each subscription's quota state once, and the Deck and Glance draw that decision. An early run-out is announced only from a fresh reading with a known reset ahead, an old overage reading no longer reads as used up, and a reading that just expired turns grey instead of disappearing.

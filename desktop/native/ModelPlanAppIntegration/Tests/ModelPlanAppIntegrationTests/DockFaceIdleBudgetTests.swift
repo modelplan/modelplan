@@ -178,12 +178,9 @@ import ModelPlanWire
         let size: CGFloat = tile.width <= 48 ? 16 : tile.width <= 56 ? 19 : 22
         let top: CGFloat = tile.width <= 48 ? 15 : tile.width <= 56 ? 17 : 19
         let readout = CGRect(x: tile.minX + 4, y: tile.minY + top, width: tile.width - 7, height: size + 6)
-        let plate = NSColor(white: 0.025, alpha: 1)
         let band = TEWidgetLayout.riskBand(side: tile.width).offsetBy(dx: tile.minX, dy: tile.minY)
         let expected = try self.bitmap(size: viewSize) {
-            // The tile is black; only the number band is light, with a black number and a #3a3a38 percent sign.
-            plate.setFill()
-            tile.fill()
+            // The light band contains a black number and a #3a3a38 percent sign.
             DockInstrumentView.teWidgetLegendInk.setFill()
             band.fill()
             let digits = NSMutableAttributedString(string: String(percent.dropLast()), attributes: [
@@ -195,11 +192,11 @@ import ModelPlanWire
             ]))
             digits.draw(in: readout)
         }
-        // Skip the window caption above y=19. The bars and time needle start below the readout.
-        let firstY = tile.width <= 48 ? Int(readout.minY) : Int(tile.minY) + 19
+        // The caller checks the dark glass outside the band. Compare the band itself against its opaque reference.
+        let bandReadout = readout.intersection(band)
         var darkestExpected: CGFloat = 1
         var greatestDifference: CGFloat = 0
-        for y in firstY..<Int(readout.maxY) {
+        for y in Int(bandReadout.minY)..<Int(bandReadout.maxY) {
             for x in Int(readout.minX)..<Int(tile.maxX) - 1 {
                 let actual = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
                 let target = try XCTUnwrap(expected.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent

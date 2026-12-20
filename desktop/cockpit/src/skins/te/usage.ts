@@ -8,7 +8,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { providerHistoryNotice, quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
+import { providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -135,7 +135,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
     for (const [ref, value] of hourlyTotals) if (!totals.has(ref)) totals.set(ref, value);
   }
 
-  return { bars, totals, trends, trendSize, recordTrend, owner };
+  return { bars, totals, trends, trendSize, recordTrend };
 }
 
 export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
@@ -174,14 +174,12 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const retained = range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
-  const { bars, totals, trends, trendSize, recordTrend, owner } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
+  const { bars, totals, trends, trendSize, recordTrend } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
 
   const total = zero();
   for (const value of totals.values()) add(total, value);
-  const modelWindow = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const models = new Map<string, UsageCount>();
-  if (selected && (currentDay || retained)) for (const entry of cost?.models[modelWindow] ?? []) {
-    if (owner(entry.source) !== selected.id || entry.model === 'unknown') continue;
+  if (selected && (currentDay || retained)) for (const entry of subscriptionUsageModelRows(bindings, range, selected.id)) {
     const count = models.get(entry.model) ?? zero();
     add(count, { tokens: entry.pricedTokens + entry.unpricedTokens, priced: entry.pricedTokens, usd: entry.estimatedUsd ?? 0 });
     models.set(entry.model, count);

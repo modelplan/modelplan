@@ -15,8 +15,8 @@ import { TRUSTED } from "../merge-gates/rules.mjs";
 
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 export const HOLD_LABEL = "hold";
-// A head the queue removed for failing checks is re-armed once, after this wait (one retry, like a rerun of a failed
-// job); a second removal at the same head, or a manual removal, holds it until a new head or a dispatch with force.
+// Failed checks and manual removals hold a head until a new head or a dispatch with force.
+// Other removal reasons retain the existing retry limit and delay.
 export const RETRY_AFTER_MS = 20 * 60 * 1000;
 export const MAX_QUEUE_FAILURES = 1;
 const SHA = /^[0-9a-f]{40}$/;
@@ -34,6 +34,7 @@ export function inScope(sw, number) {
   return sw.mode === "on" || (sw.mode === "canary" && sw.prs.has(Number(number)));
 }
 
+const prLabels = pr => (pr.labels?.nodes ?? []).map(l => l?.name);
 // GET /repos/{repo}/rules/branches/main -> the contexts the active rulesets require. Empty means unknown: never arm.
 export function requiredContexts(rules) {
   return [...new Set(requiredChecks(rules).map((c) => c.context))].sort();
@@ -87,14 +88,38 @@ export function queueHold(removals, headCommittedAt, now, force = false, head = 
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   if (!mine.length) return null;
   if (mine.some((r) => r.reason === "manual")) return "removed from the merge queue by hand at this head (new head or dispatch with force)";
+  if (mine.some(r => r.reason === "failed_checks")) return "merge queue checks failed at this head (new head or dispatch with force)";
   if (mine.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${mine.length} times at this head (new head or dispatch with force)`;
   const wait = Date.parse(mine.at(-1).createdAt) + RETRY_AFTER_MS - now;
   if (wait > 0) return `removed from the merge queue (${safe(mine.at(-1).reason)}); one retry in ${Math.ceil(wait / 60000)} min`;
   return null;
 }
 
+// Queue-unblock and pipeline precede P0/P1; P2/P3 may fill otherwise free places.
+export function priority(pr) {
+  const labels = (pr.labels?.nodes ?? []).map(l => l?.name);
+  if (labels.includes("queue-unblock")) return -2;
+  if (labels.includes("pipeline") || labels.includes("fix-main")) return -1;
+  return Math.min(4, ...labels.map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
+}
+
+export function releaseFrozen(raw) {
+  return !['', 'off', 'false'].includes(String(raw ?? ''));
+}
+
+// A ready higher-priority PR still waits until it actually enters the queue, even if already armed.
+export function higherPriorityWaiting(prs, ctx) {
+  return prs.some(pr => {
+    if (priority(pr) > 1 || pr.isInMergeQueue) return false;
+    const candidate = decide({ ...pr, autoMergeRequest: null }, { ...ctx, sw: parseSwitch("on"), force: false });
+    if (candidate.action === "arm") return true;
+    // An unreadable rollup can hide ready higher-tier work.
+    return candidate.why === "incomplete status rollup evidence" || candidate.why === "incomplete queue removal evidence";
+  });
+}
+
 // pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
-export function decide(pr, { sw, required, now = Date.now(), force = false, repo }) {
+export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);
   if (pr.state !== "OPEN") return none(`PR is ${String(pr.state).toLowerCase()}`);
@@ -107,7 +132,8 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
     && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo;
   if (pr.baseRefName !== "main") return none(`base is ${pr.baseRefName}`);
   if (!trusted) return none("not a trusted same-repository PR");
-  const labels = (pr.labels?.nodes ?? []).map((l) => l?.name);
+  if (releaseFreeze !== false) return armed ? { action: "disarm", why: "armed but freeze" } : none("freeze");
+  const labels = prLabels(pr);
   const commit = pr.commits?.nodes?.[0]?.commit;
   // Reasons that withdraw an existing arm: the PR is held, a draft, or its current head is not approved and green
   // (after a push the new head has no passing gate yet, so this is "disarm on push").
@@ -116,11 +142,19 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   else if (labels.includes(HOLD_LABEL)) notReady = `label ${HOLD_LABEL}`;
   else if (!SHA.test(head) || commit?.oid !== head) notReady = "head unreadable";
   else if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.reviewDecision === "REVIEW_REQUIRED") notReady = `review decision ${pr.reviewDecision.toLowerCase()}`;
+  else if (pr.statusRollupIncomplete) return none("incomplete status rollup evidence");
   else notReady = requiredNotGreen(commit?.statusCheckRollup?.contexts?.nodes, required);
+  const rank = priority(pr);
+  if (!notReady && rank > 3) notReady = "priority-unset";
+  if (!notReady && rank >= 2 && rank <= 3) {
+    if (pr.mergeStateStatus !== "CLEAN") notReady = "not clean";
+    else if (higherWaiting !== false) notReady = "waits-for-higher-priority";
+  }
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
+  if (pr.queueRemovalIncomplete && !force) return none("incomplete queue removal evidence");
+  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
+  if (held) return armed ? { action: "disarm", why: held } : none(held);
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
-  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
-  if (held) return none(held);
   return { action: "arm", why: `approved and green at ${head.slice(0, 12)}` };
 }
