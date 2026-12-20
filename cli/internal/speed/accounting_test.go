@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 func TestAccountingUnfinishedResponsesNotSpeedSamples(t *testing.T) {
@@ -45,6 +47,34 @@ func TestAccountingUnfinishedResponsesNotSpeedSamples(t *testing.T) {
 	observeCx(t, cache, now.Add(time.Second), path)
 	if got := view(t, cache, now).TodayTotals()[0].Sums.ObservedOutputTokens; got != 30 {
 		t.Fatalf("re-read double-counted: %d", got)
+	}
+}
+
+func TestAccountingUnfinishedModelInRetainedScope(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	date := day(now)
+	view := PerfView{OK: true, Now: now, Ledger: PerfLedger{
+		UsageRows: []PerfRow{{Day: date, Source: "codex"}},
+		UsageSessions: map[string][]SessionResponse{
+			"file": {
+				{Source: "codex", Model: "finished", Response: Response{At: now.Add(-time.Hour), Buckets: tokenacct.Buckets{Output: 30}}},
+				{Source: "codex", Model: "unfinished", Response: Response{At: now.Add(-time.Minute), Buckets: tokenacct.Buckets{Output: 70}}},
+			},
+		},
+		Sessions: []PerfSession{{
+			Key: "file", Source: "codex", SubscriptionRef: "account", LastAt: now.Add(-time.Hour),
+			Days: []SessionDay{{Day: date, Model: "finished", ObservedRequests: 1, ObservedOutputTokens: 30,
+				Kinds: &TokenKinds{InputTokens: i64(0), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}}},
+		}},
+	}}
+	usage := view.UsageCappedWithProjectScopes(nil, RankCap, func(ref string) bool { return ref == "account" }).Today
+	if len(usage.Bindings) != 1 || usage.Bindings[0].Tokens.Total != 100 || len(usage.ProjectScopes) != 1 {
+		t.Fatalf("retained session did not account for both responses: %+v", usage)
+	}
+	models := usage.ProjectScopes[0].Models
+	if models[UsageModelKey{Source: "codex", Model: "finished"}].Tokens != 30 ||
+		models[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 70 {
+		t.Fatalf("scoped model usage does not match the response evidence: %+v", models)
 	}
 }
 

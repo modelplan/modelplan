@@ -339,9 +339,9 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		if admitted != nil {
 			ref := s.SubscriptionRef
 			if ref == "" {
-				w.UnboundModels = v.observeScopeModels(s, from, through, w.UnboundModels)
+				w.UnboundModels = v.observeScopeModels(s, from, through, accounted[s.Source], w.UnboundModels)
 			} else if admitted(ref) {
-				models[ref] = v.observeScopeModels(s, from, through, models[ref])
+				models[ref] = v.observeScopeModels(s, from, through, accounted[s.Source], models[ref])
 			}
 		}
 		// b8-owner-7: a day recorded before token kinds has no total, yet its responses price the row. The tokens
@@ -582,12 +582,13 @@ func bindingDayRemainingKinds(all, observed TokenKinds) TokenKinds {
 
 // observeScopeModels uses the configurations that account for a session's usage. The representative
 // session model and its top-three configuration list are for display and cannot attribute the thread total.
-func (v PerfView) observeScopeModels(s PerfSession, from, through string, models map[UsageModelKey]UsageModelObservation) map[UsageModelKey]UsageModelObservation {
+func (v PerfView) observeScopeModels(s PerfSession, from, through string, accounted bool, models map[UsageModelKey]UsageModelObservation) map[UsageModelKey]UsageModelObservation {
 	type dayKey struct{ date, model string }
 	type modelDay struct {
 		tokens, responseTokens, output int64
 		effort, effortStatus           string
 		incomplete                     bool
+		lastResponse                   time.Time
 	}
 	days := map[dayKey]modelDay{}
 	hasIncomplete := false
@@ -612,24 +613,40 @@ func (v PerfView) observeScopeModels(s PerfSession, from, through string, models
 		}
 		days[key] = entry
 	}
-	if hasIncomplete {
+	if accounted || hasIncomplete {
 		for _, r := range v.Ledger.UsageSessions[s.Key] {
 			key := dayKey{day(r.At), r.Model}
-			entry, ok := days[key]
-			if !ok || !entry.incomplete || r.Source != s.Source || r.At.After(v.Now) {
+			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) ||
+				r.At.After(v.Now) || key.date < from || key.date > through || unnamedModel(r.Model) || reviewResponse(r, true) {
 				continue
 			}
+			entry, ok := days[key]
+			if !accounted && (!ok || !entry.incomplete) {
+				continue
+			}
+			if !ok {
+				entry.effortStatus = "unreported"
+			}
 			entry.responseTokens = sat(entry.responseTokens, max(0, r.Buckets.Sum()))
+			if r.At.After(entry.lastResponse) {
+				entry.lastResponse = r.At
+			}
 			days[key] = entry
 		}
 	}
 	for key, d := range days {
+		if accounted && d.lastResponse.IsZero() {
+			continue
+		}
 		at, err := time.ParseInLocation(time.DateOnly, key.date, time.Local)
 		if err != nil {
 			continue
 		}
 		if day(s.LastAt) == key.date && s.LastAt.After(at) && !s.LastAt.After(v.Now) {
 			at = s.LastAt
+		}
+		if d.lastResponse.After(at) {
+			at = d.lastResponse
 		}
 		if models == nil {
 			models = map[UsageModelKey]UsageModelObservation{}
@@ -638,7 +655,11 @@ func (v PerfView) observeScopeModels(s PerfSession, from, through string, models
 		entry := models[id]
 		// Same-day response totals can recover old observations. The two sources can cover
 		// the same requests, so take their largest accounted subtotal instead of adding both.
-		entry.Tokens = sat(entry.Tokens, max(d.tokens, d.responseTokens))
+		tokens := max(d.tokens, d.responseTokens)
+		if accounted {
+			tokens = d.responseTokens
+		}
+		entry.Tokens = sat(entry.Tokens, tokens)
 		if at.After(entry.LastAt) || (at.Equal(entry.LastAt) && d.effortStatus == "reported" &&
 			(entry.EffortStatus != "reported" || d.effort < entry.Effort)) {
 			entry.LastAt, entry.Effort, entry.EffortStatus = at, d.effort, d.effortStatus
