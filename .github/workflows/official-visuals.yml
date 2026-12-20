@@ -43,7 +43,9 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -51,6 +53,7 @@ jobs:
           QUEUE_PATHS: ^(desktop/official-visuals/|desktop/third-party/fonts/|source-policy\.json$|scripts/check-visual-pack\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/check-font-pack\.mjs$|scripts/check-source-policy\.mjs$|scripts/tests/visual-pack\.test\.mjs$|scripts/tests/porthole-pack\.test\.mjs$|scripts/tests/font-pack\.test\.mjs$|scripts/workflow-policy\.mjs$|\.github/workflows/official-visuals\.yml$)
         run: |
           set -eu
+          full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508 / WP3.1: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the run's result job), never read as "no watched path".
           queue_paths_changed() {
@@ -69,7 +72,7 @@ jobs:
               fi
               ;;
             merge_group)
-              if queue_paths_changed "$BASE" "the queue base"; then
+              if queue_paths_changed "$BASE" "the queue base" || [ "$full_ci" = true ]; then
                 echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
               else
                 echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
