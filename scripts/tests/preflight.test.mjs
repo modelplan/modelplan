@@ -9,6 +9,7 @@ import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkOutcome, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goPackageLines, importedPaths, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
 const names = (c) => c.map((x) => x.name);
@@ -342,4 +343,22 @@ test("preflight passes a changed registered route fixture", (t) => {
   const r = preflight();
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /PASS  reader route inputs:/);
+});
+
+test("unit tests use fixtures for GitHub and merge queue state (#2341)", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+  const violations = [...new Set(files)].filter((file) => /\.test\.[cm]?[jt]sx?$|_test\.go$|(?:^|\/)test_[^/]+\.py$/.test(file))
+    .filter((file) => existsSync(join(root, file)))
+    .flatMap((file) => liveStateViolations(file, readFileSync(join(root, file), "utf8")));
+  assert.deepEqual(violations, [], "Use synthetic fixtures for GitHub and merge queue reads");
+});
+
+test("live-state lint rejects seeded network and remote-ref reads, accepts fixture data", () => {
+  const fixture = (name) => readFileSync(new URL(`fixtures/live-state-${name}.txt`, import.meta.url), "utf8");
+  const violations = liveStateViolations("seed.test.mjs", fixture("violation"));
+  assert.equal(violations.length, 5, violations.join("\n"));
+  assert.ok(violations.every((message) => /^seed\.test\.mjs:\d+:/.test(message)));
+  assert.deepEqual(liveStateViolations("seed.test.mjs", fixture("valid")), []);
 });
