@@ -194,7 +194,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   };
   // Like Usage, this ranks source-wide totals for the current verified binding. They supply no session or effort evidence.
   const withUsageModels = (liveKeys: ModelKey[]) => {
-    if (all || !currentDay || !rows[0]) return liveKeys;
+    if (all || !currentDay || !rows[0] || data.history?.usage?.[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d']?.bindings) return liveKeys;
     const totals = new Map<string, number>();
     for (const entry of subscriptionUsageModelRows(usageSourceBindings(data, rows), range, rows[0].id)) {
       totals.set(entry.model, (totals.get(entry.model) ?? 0) + entry.pricedTokens + entry.unpricedTokens);

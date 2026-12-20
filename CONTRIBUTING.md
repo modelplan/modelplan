@@ -28,7 +28,7 @@ Ground rules:
 - Read-only and anonymous: no accounts, no telemetry, no uploads. Quota stays on the user's machine.
 - Never switch the user's model or effort; advise only.
 - Keep English and Chinese text in step (READMEs, Skill answers, CLI strings). Release notes are English only.
-- Small, focused PRs with a clear description. CI must be green.
+- Keep PRs small and focused, describe the change clearly, and make sure CI passes.
 
 ### Reader and release regression checks
 

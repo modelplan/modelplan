@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { run } from "../auto-merge/arm.mjs";
-import { DEQUEUE } from "../auto-merge/async.mjs";
 
 const repo = "modelplan/modelplan";
 const head = "a".repeat(40);
@@ -44,7 +43,7 @@ async function land(initial, { reads = [], closed = [], candidates = [initial], 
     },
     async graphql(query, args) {
       if (query.includes("disablePullRequestAutoMerge")) { writes.push(["disarm", args]); return {}; }
-      if (query === DEQUEUE) { writes.push(["dequeue", args]); return {}; }
+      if (query.includes("dequeuePullRequest")) { writes.push(["dequeue", args]); return {}; }
       assert.match(query, /stack \{ id \} stackEntry \{ id \}/);
       if (args.number) return { repository: { pullRequest: reads.length ? reads.shift() : candidates.find(p => p.number === args.number) } };
       return { repository: { pullRequests: { nodes: query.includes("states: [CLOSED, MERGED]") ? closed : candidates, pageInfo: { hasNextPage: false } } } };
@@ -157,15 +156,24 @@ test("reconciliation records a manual dequeue without resubmitting and observes 
   assert.match(lines.join("\n"), /removed from the merge queue by hand/);
 });
 
-test("a changed head drops submission and reconciliation withdraws a stale queue entry by PR ID", async () => {
+test("a changed head drops submission", async () => {
   const initial = pr();
   const moved = pr({ headRefOid: changed });
   assert.deepEqual((await land(initial, { reads: [initial, moved] })).writes, []);
-  const stale = pr({ headRefOid: changed, isInMergeQueue: true,
-    mergeQueueEntry: { id: "MQE_7", enqueuer: { login: "guanbear", databaseId: 11829005 }, headCommit: { oid: head } },
+});
+
+test("an already-queued PR with an unchanged head and a synthetic merge-group commit is a no-op", async () => {
+  const queued = pr({ isInMergeQueue: true,
+    mergeQueueEntry: { id: "MQE_7", enqueuer: { login: "guanbear", databaseId: 11829005 },
+      headCommit: { oid: changed, parents: { nodes: [{ oid: "d".repeat(40) }, { oid: head }] } } },
   });
-  assert.deepEqual((await land(stale)).writes, [["dequeue", { id: "PR_7" }]]);
-  assert.deepEqual((await land({ ...stale, mergeQueueEntry: { ...stale.mergeQueueEntry, enqueuer: { login: "other" } } })).writes, []);
+  const { writes, result, lines } = await land(queued);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(result.acted, []);
+  assert.equal(result.failed, 0);
+  assert.ok(lines.includes("#7: observed enqueued"));
+  assert.ok(lines.includes("#7: none (in the merge queue)"));
+  assert.deepEqual((await land(pr(), { reads: [pr(), queued] })).writes, []);
 });
 
 test("the async submit still requires the right gate publisher and respects release freeze", async () => {
