@@ -1,0 +1,189 @@
+{
+  "glance": {
+    "state": "ready",
+    "title": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "range": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "sentence": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "note": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "rows": [
+      {
+        "kind": "subscription",
+        "memberId": "0123456789abcdef",
+        "rowId": "codex",
+        "vendorKey": "openai",
+        "markDimmed": false,
+        "name": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "plan": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "label": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "labelLong": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "value": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "unit": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "detail": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "mark": "warning",
+        "emphasis": "value",
+        "bar": {
+          "lit": 7,
+          "needle": 0.5
+        },
+        "secondBar": 7,
+        "runningUntil": "2026-10-29T12:00:00Z",
+        "peak": false,
+        "spoken": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "lane": {
+          "bands": [
+            {
+              "usable": true,
+              "until": "2026-10-29T12:00:00Z"
+            },
+            {
+              "usable": false
+            }
+          ],
+          "resets": [
+            "2026-10-29T12:00:00Z"
+          ]
+        }
+      }
+    ],
+    "restRows": [],
+    "days": [
+      {
+        "at": "2026-10-29T12:00:00Z",
+        "label": {
+          "en": "Weekly",
+          "zh": "周"
+        }
+      }
+    ]
+  },
+  "widget": {
+    "state": "ready",
+    "title": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "range": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "sentence": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "note": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "rows": [
+      {
+        "kind": "subscription",
+        "memberId": "0123456789abcdef",
+        "rowId": "codex",
+        "vendorKey": "openai",
+        "markDimmed": false,
+        "name": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "plan": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "label": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "labelLong": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "value": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "unit": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "detail": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "mark": "warning",
+        "emphasis": "value",
+        "bar": {
+          "lit": 7,
+          "needle": 0.5
+        },
+        "secondBar": 7,
+        "runningUntil": "2026-10-29T12:00:00Z",
+        "peak": false,
+        "spoken": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "lane": {
+          "bands": [
+            {
+              "usable": true,
+              "until": "2026-10-29T12:00:00Z"
+            },
+            {
+              "usable": false
+            }
+          ],
+          "resets": [
+            "2026-10-29T12:00:00Z"
+          ]
+        }
+      }
+    ],
+    "restRows": [],
+    "days": [
+      {
+        "at": "2026-10-29T12:00:00Z",
+        "label": {
+          "en": "Weekly",
+          "zh": "周"
+        }
+      }
+    ]
+  },
+  "nextChangeAt": "2026-10-29T12:00:00Z"
+}

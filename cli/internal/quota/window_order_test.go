@@ -45,11 +45,14 @@ func TestZCodeWindowsListFiveHoursWeekMCP(t *testing.T) {
 		}
 		for _, a := range row.Accounts {
 			for _, w := range a.Windows {
+				if w.Role == rows.RoleSession && w.Label.ZH != "5 小时" {
+					t.Errorf("five-hour Chinese label = %q", w.Label.ZH)
+				}
 				got = append(got, string(w.Role)+"/"+w.Label.EN)
 			}
 		}
 	}
-	if want := "session/Session weekly/Weekly monthly/MCP"; strings.Join(got, " ") != want {
+	if want := "session/5 hours weekly/Weekly monthly/MCP"; strings.Join(got, " ") != want {
 		t.Fatalf("windows = %q, want %q", strings.Join(got, " "), want)
 	}
 }

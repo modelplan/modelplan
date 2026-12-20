@@ -8,21 +8,21 @@ const macTail = ".github/workflows/mac-tail.yml";
 const sha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const evidenceJobs = {
-  "queue-reuse": ["success", "skipped"],
-  cli: ["success"],
-  codex: ["success"],
-  checks: ["success"],
-  "mac-tail": ["skipped"],
-  "claude-code-macos": ["skipped"],
-  result: ["success"],
+  "queue-reuse": "skipped",
+  cli: "success",
+  codex: "success",
+  checks: "success",
+  "mac-tail": "skipped",
+  "claude-code-macos": "skipped",
+  "ci result": "success",
 };
 
 export function matchingJobs({ total_count, jobs }) {
   const names = Object.keys(evidenceJobs);
-  return total_count === names.length && jobs?.length === names.length && names.every((name) => {
-    const records = jobs.filter((job) => job.name === name);
+  return total_count === names.length && Array.isArray(jobs) && jobs.length === names.length && names.every((name) => {
+    const records = jobs.filter((job) => job?.name === name);
     return records.length === 1 && records[0].status === "completed"
-      && evidenceJobs[name].includes(records[0].conclusion);
+      && records[0].conclusion === evidenceJobs[name];
   });
 }
 

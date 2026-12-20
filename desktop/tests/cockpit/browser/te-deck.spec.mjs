@@ -22,7 +22,7 @@ function readings() {
       account.valueState = 'current';
       const seed = account.windows[0];
       account.windows = [
-        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5时' } },
+        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5 小时' } },
         { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' } },
       ];
       for (const window of account.windows) {
@@ -923,6 +923,7 @@ test('D700: a full window that allows overage leaves the subscription available'
   data.projection.rows = [copilot];
   expect(await receive('display', { data })).toBe(true);
   await expect(page.getByRole('heading', { name: 'Available: Copilot' })).toBeVisible();
+  await expect(page.locator('.te-lower .te-tape-note')).toHaveText('Copilot back within quota 13:00 (pay-as-you-go now)');
 });
 
 test('D712: quota shows the complete overage reset beneath 0% on one line when there is room', async ({ page }) => {
@@ -1268,7 +1269,8 @@ test('D710 N1: a single subscription reads down its windows with their cadence a
   const windows = page.getByRole('table', { name: 'Quota · Codex' }).getByRole('row')
     .filter({ has: page.locator('[data-role=quota-value]') });
   await expect(windows).toHaveCount(3);
-  await expect(windows.nth(0)).toContainText(/5 hours.*Every 5 hours.*10%.*In 1h.*Above even pace/s);
+  await expect(windows.nth(0)).toContainText(/5 hours.*10%.*In 1h.*Above even pace/s);
+  await expect(windows.nth(0)).not.toContainText('Every 5 hours');
   await expect(windows.nth(1)).toContainText(/Week.*Every 7 days.*79%.*Below even pace/s);
   await expect(windows.nth(2)).toContainText(/Extra model.*Used.*Wait for the reset/s);
   const tops = await windows.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
@@ -2073,7 +2075,7 @@ test.describe('P2-58 Deck forecasts', () => {
 
     expect(await receive('display', { data })).toBe(true);
     expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-    await expect(conclusion).toHaveText('Codex 5时额约 12:30 用完（按当前速度）');
+    await expect(conclusion).toHaveText('Codex 5 小时额约 12:30 用完（按当前速度）');
 
     if (!captureDir) return;
     for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
@@ -2179,7 +2181,7 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(value.getByText('时间未知', { exact: true })).toBeVisible();
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-zh@2x.png`);
     await page.getByRole('button', { name: /Codex/ }).click();
-    const single = page.getByRole('row').filter({ hasText: '5时' }).first();
+    const single = page.getByRole('row').filter({ hasText: '5 小时' }).first();
     await expect(single.getByText('时间未知', { exact: true })).toBeVisible();
     await expect(single).not.toContainText(/0分后|恢复|用完/);
   });

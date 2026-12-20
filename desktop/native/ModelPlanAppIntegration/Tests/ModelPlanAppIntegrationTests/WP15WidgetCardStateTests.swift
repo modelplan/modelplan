@@ -74,7 +74,7 @@ enum WP15Rows {
             var w = windowTemplate
             let weekly = id == Self.weekly
             w["id"] = id; w["role"] = weekly ? "weekly" : "session"; w["durationSeconds"] = weekly ? 604_800 : 18_000
-            w["label"] = weekly ? ["en": "Weekly", "zh": "每周"] : ["en": "Session", "zh": "会话"]
+            w["label"] = weekly ? ["en": "Weekly", "zh": "每周"] : ["en": "5 hours", "zh": "5 小时"]
             w["limitKey"] = "main"; w["poolKey"] = "main"; w["current"] = current
             // The WP-15 legacy cases derive their deadlines from the resets set here.
             for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt"] { w.removeValue(forKey: key) }
@@ -87,6 +87,9 @@ enum WP15Rows {
         var forecasts: [[String: Any]] = []
         func makeRow(_ order: Int, _ member: Member) -> [String: Any] {
             var row = template, account = accountTemplate
+            // These synthetic windows and forecasts exercise the legacy wire path, without a captured display verdict.
+            row.removeValue(forKey: "quotaDisplay")
+            account.removeValue(forKey: "quotaDisplay")
             row["id"] = member.rawValue.lowercased(); row["order"] = order + 1; row["vendorKey"] = "openai"
             row["name"] = ["en": member.name, "zh": member.name]; row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
             account["subscriptionRef"] = member.ref; account["accountLocator"] = member.ref; account["route"] = "runtime_rpc"

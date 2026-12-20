@@ -69,7 +69,6 @@ const (
 	keepFiveHour = 28 * 24 * time.Hour
 	keepLonger   = 84 * 24 * time.Hour
 	maxCycles    = 600
-	lockStale    = 10 * time.Second
 )
 
 // Path is the ledger file.
@@ -293,19 +292,7 @@ func (l *Ledger) prune(now time.Time) {
 }
 
 func lockNamed(cache, name string) (func(), bool) {
-	p := filepath.Join(cache, "observed", name)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return nil, false
-	}
-	if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > lockStale {
-		_ = os.Remove(p) // left behind by a killed process
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, false
-	}
-	f.Close()
-	return func() { _ = os.Remove(p) }, true
+	return consent.TryCacheLock(filepath.Join(cache, "observed", name))
 }
 
 func write(p string, b []byte) error {
