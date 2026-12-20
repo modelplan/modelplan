@@ -30,7 +30,7 @@ test('a late lamp mutation fails the timing contract',()=>{
 
 for(const changeLive of [false,true]){
  test(`D612 outgoing bell cleanup ${changeLive?'still records a late live update':'satisfies the interaction budget'}`,async({page})=>{
-  await page.addInitScript(watch);
+  await page.addInitScript(watch,{waitForBellFade:true});
   await page.goto('data:text/html,<div class="ck-base-out" aria-hidden="true"><i class="bz"></i></div><div id="live"></div>');
   await page.addStyleTag({content:'@keyframes bz-swap-out { to { opacity: 0 } } .bz { animation: bz-swap-out 60s }'});
   await page.evaluate(changeLive=>{

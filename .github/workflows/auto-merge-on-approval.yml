@@ -5,22 +5,22 @@
 #
 # Switch: repository variable AUTO_MERGE_ON_APPROVAL = off (or unset) | canary:<pr>[,<pr>] | on. Off starts no job.
 #
-# Triggers: every completed merge-gates evaluation (a VERDICT, a review or a finished CI run re-evaluates the gate, and
-# that evaluation is what can make a head approved and green; it also follows a push, so a moved head is disarmed),
-# a 15-minute sweep for a missed event, and a manual dispatch for one PR (force re-arms a head the queue removed).
+# Triggers: modelplan-gates status changes, ci and repo checks completions for PRs, periodic reconciliation,
+# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility.
 #
-# Trust boundary: workflow_run, schedule and workflow_dispatch run main's definition; the checkout is main's scripts
+# Trust boundary: the job runs only from main's definition; the checkout is main's scripts
 # only and no PR code is fetched or run. The arm must come from the owner account, because trusted-mac.yml admits
 # owner-Mac jobs in a merge group only for that actor, so the author's token (secret PR_REVIEW_COMMENT_TOKEN of the
 # pr-review environment, as mac-compile-sweep.yml uses) is named once, in the arm step. decide.mjs arms only trusted
 # same-repository PRs by that account: a stranger's or a fork's PR is never armed as the owner.
 name: auto-merge on approval
 on:
+  status:
   workflow_run:
-    workflows: [merge-gates]
+    workflows: [ci, repo checks]
     types: [completed]
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -32,17 +32,20 @@ on:
         type: boolean
         default: false
 permissions: {}
-# One reconcile at a time; each run re-reads every PR, so a newer pending run may replace an older pending one.
-concurrency:
-  group: auto-merge-on-approval
-  cancel-in-progress: false
 jobs:
   arm:
     if: >-
       ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
       && vars.AUTO_MERGE_ON_APPROVAL != '' && vars.AUTO_MERGE_ON_APPROVAL != 'off'
-      && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'merge_group'))
+      && (github.event_name != 'status' || github.event.context == 'modelplan-gates')
+      && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch != 'main'))
       && (github.event_name != 'workflow_dispatch' || github.actor_id == '11829005') }}
+    # Filter unrelated events before they can take the reconciliation slot.
+    concurrency:
+      group: auto-merge-on-approval
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     environment: pr-review
     timeout-minutes: 5
