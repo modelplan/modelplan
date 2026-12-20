@@ -17,9 +17,9 @@ export const SCENARIOS = [
   { id: 'knob-drag-hold', fixture: 'normal', title: 'drag the knob across two detents, hold to compare, release', frameCrop: 'knob',
     steps: [T('rest'), { op: 'down', part: 'knob', frame: true }, { op: 'moveBy', dy: -30 }, T('one-detent'), { op: 'moveBy', dy: -30 }, T('two-detents'), { op: 'up' }, { op: 'advance', ms: 300 }, T('released'),
       { op: 'down', part: 'knob' }, { op: 'advance', ms: 400 }, T('held'), { op: 'up' }, { op: 'advance', ms: 300 }, T('hold-released')] },
-  { id: 'time-slider', fixture: 'normal', title: 'drag the time slider to half a detent and release', frameCrop: 'time-slider', range: '7d',
-    // 7 days: detent every 3 h; 61.5 h is half way between detent 20 (60 h) and 21 (63 h)
-    steps: [T('rest'), { op: 'tapeDown', at: 0.1, frame: true }, { op: 'tapeTo', at: 61.5 / 168 }, T('dragging'), { op: 'up' }, T('released'), { op: 'advance', ms: 500 }, T('settled')] },
+  { id: 'time-slider', fixture: 'normal', title: 'drag the time tape between its events and release', frameCrop: 'time-slider', range: '7d',
+    // L-02: this position is outside the snap radius of each event in the normal scenario.
+    steps: [T('rest'), { op: 'tapeDown', at: 0.1, frame: true }, { op: 'tapeTo', at: 61.4 / 168 }, T('dragging'), { op: 'up' }, T('released'), { op: 'advance', ms: 500 }, T('settled')] },
   // fixture states (D815 review macrevb-1798-2): each state the prototype can show runs on both sides and its rest state is compared as a result;
   // stale has no prototype state, so it runs as a scenario that reports the gap.
   ...['pending-consent', 'read-failed', 'stale', 'warning', 'exhausted'].map(fixture => ({ id: 'state-' + fixture, fixture, restIsResult: true,
