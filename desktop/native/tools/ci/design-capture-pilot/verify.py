@@ -31,9 +31,14 @@ if {path.name for path in output.glob("*.png")} != {f"{scenario}.png" for scenar
     raise SystemExit("Capture directory does not match the pilot inventory")
 for item in captures:
     scenario = item["scenarioID"]
-    appearance = "NSAppearanceNameDarkAqua" if scenario.endswith("-dark") else "NSAppearanceNameAqua"
+    dark = scenario.endswith("-dark")
+    # The Deck's production host always uses Dark Aqua. Its independent finish
+    # is chosen by the cockpit theme and read from the rendered page.
+    appearance = "NSAppearanceNameDarkAqua" if dark or scenario.startswith("te-deck-") else "NSAppearanceNameAqua"
     if (item["headSHA"], item["runAttempt"], item["appearance"], item["locale"]) != (head, attempt, appearance, "en-US"):
-        raise SystemExit(f"{scenario}: capture metadata does not match its scenario")
+        raise SystemExit(f"{scenario}: capture metadata does not match its scenario (AppKit appearance: {item['appearance']})")
+    if scenario.startswith("te-") and item.get("teFinish") != ("black" if dark else "silver"):
+        raise SystemExit(f"{scenario}: rendered TE finish does not match its scenario")
     name = f"{scenario}.png"
     digest = hashlib.sha256((output / name).read_bytes()).hexdigest()
     if item["sha256"] != {name: digest}:

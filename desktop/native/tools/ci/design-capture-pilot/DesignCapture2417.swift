@@ -210,7 +210,9 @@ extension G1SettingsJourneys {
         try await waitForAlertDOM(web, surface: surface, "\(key)?.dataset.unread === '1' && \(root)?.dataset.finish === '\(finish)' && \(root)?.dataset.active === 'true'")
         try await toggle()
         try await waitForAlertDOM(web, surface: surface, "\(list)?.querySelectorAll('[data-level=blue][data-unread=true]').length === 1 && \(list)?.textContent.includes('App update available')")
-        let before = try await capture.capture(window, scenario: "te-\(surface)-alerts-before-\(appearance)", locale: "en-US")
+        var before = try await capture.capture(window, scenario: "te-\(surface)-alerts-before-\(appearance)", locale: "en-US")
+        let beforeFinish = try await web.evaluateJavaScript("\(root).dataset.finish") as? String
+        before["teFinish"] = try XCTUnwrap(beforeFinish)
 
         try await toggle()
         try await g1Wait("the \(surface) to acknowledge the offer") { app.teUpdateReminder == nil }
@@ -218,7 +220,9 @@ extension G1SettingsJourneys {
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "9.8.7")
         try await toggle()
         try await waitForAlertDOM(web, surface: surface, "\(list)?.textContent.includes('No reminders') && !\(list)?.textContent.includes('App update available')")
-        let after = try await capture.capture(window, scenario: "te-\(surface)-alerts-after-\(appearance)", locale: "en-US")
+        var after = try await capture.capture(window, scenario: "te-\(surface)-alerts-after-\(appearance)", locale: "en-US")
+        let afterFinish = try await web.evaluateJavaScript("\(root).dataset.finish") as? String
+        after["teFinish"] = try XCTUnwrap(afterFinish)
         return [before, after]
     }
 
