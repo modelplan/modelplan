@@ -124,7 +124,7 @@ type PerfSession struct {
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
-	// Unbound (ZCode, ZC-1b; ruling 1641c): the session's totals may mix accounts, so it is filed under
+	// Unbound: the session's totals may mix accounts, so it is filed under
 	// no account for good; no later request binds it again.
 	Unbound       bool          `json:"unbound,omitempty"`
 	BindingReason BindingReason `json:"bindingReason,omitempty"`
@@ -751,16 +751,19 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 	}
 }
 
-// LedgerSchema is the schema of perf.json and daily-long.json this build writes; it also reads 1 and 2. An engine
+// LedgerSchema is the schema of perf.json and daily-long.json this build writes; it also reads 1 through 3. An engine
 // that does not know a ledger's schema neither reads nor writes it.
 //
 //	1: before the ZCode cache split and the source-row reconciliation, which are not idempotent.
 //	2: after them. v0.5.83 to v0.5.89 read it and write 1 back, so it does not keep an older engine out.
 //	3: perf.json holds PerfSession.Unbound (#1641 ZC-1b). Every older engine refuses it, so none can erase the mark.
+//	4: permanent unbinding and BindingReason apply across local-history sources (#2106). Schema 3 writers
+//	   could rebind non-ZCode sessions and discard the reason, so they must refuse both ledgers.
 //
-// The app's bundled engine and the plugins (consent-cli-pin.json, cli-pin.json) must name an engine that reads 3 in
-// the release that ships it; an older one stops updating the history until it is upgraded.
-const LedgerSchema = 3
+// The app's bundled engine and the plugins (consent-cli-pin.json, cli-pin.json) must name an engine that reads 4 in
+// the release that ships it. After cutting that CLI release, run scripts/pin-cli.mjs with its tag and --native
+// to update all pins together; an older engine stops updating history until upgraded.
+const LedgerSchema = 4
 
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
 const projectRule = 2

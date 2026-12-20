@@ -114,6 +114,7 @@ for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbo
       } else {
         assert.match(accountUsage.top, /data-reading-value="9300"/);
         assert.match(accountWhere.top, /data-reading-value="9300"/);
+        assert.match(accountUsage.lower, /data-role="te-usage-bar"/);
       }
     }
   });
@@ -136,4 +137,29 @@ test('incomplete session bindings use output tokens throughout the Usage range t
   assert.match(all.top, /data-reading-value="110" data-reading-unit="output"/);
   assert.match(all.top, /data-reading-value="20" data-reading-unit="output:/);
   assert.match(all.lower, /130 output tokens/);
+});
+
+// Source-wide time buckets cannot describe an account when another session is unbound.
+test('mixed session attribution hides account chart bars across all ranges', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const wire = scenario.mut(scenes[scenario.scene]().data);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(wire, instant);
+  const [row] = rows;
+  for (const [range, key] of [['today', 'today'], ['7d', 'recent7d'], ['30d', 'recent30d']]) {
+    const window = wire.history.usage[key];
+    const [unbound] = window.bindings;
+    window.bindings = [
+      { ...unbound, tokens: { ...unbound.tokens, total: 9200 } },
+      { ...unbound, subscriptionRef: row.id, state: 'bound', reason: undefined,
+        tokens: { ...unbound.tokens, total: 100 } },
+    ];
+    const all = usageHTML(wire, rows, rows, undefined, [], instant, instant, range, 'en', () => '', () => '', () => '');
+    const account = usageHTML(wire, rows, rows, row, [], instant, instant, range, 'en', () => '', () => '', () => '');
+    assert.match(all.lower, /9\.3K tokens/);
+    assert.match(all.lower, /data-role="te-usage-bar"/);
+    assert.match(account.lower, /100 tokens/);
+    assert.match(account.lower, /No account-scoped time breakdown/);
+    assert.doesNotMatch(account.lower, /data-role="te-usage-bar"/);
+  }
 });

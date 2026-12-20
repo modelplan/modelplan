@@ -1,1 +1,1 @@
-Declare local session binding policies and expose unassigned usage with attribution reasons in the cockpit.
+Declare local session binding policies and expose unassigned usage with attribution reasons in the cockpit. Usage omits account-scoped charts when source-wide time buckets cannot be attributed to that account. The shared history ledgers move to schema 4; older engines stop reading and writing history until upgraded. Ship the app, plugins and Skill pins together after releasing the schema 4 CLI (`node scripts/pin-cli.mjs <release-tag> --native`).

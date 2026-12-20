@@ -85,6 +85,7 @@ export function nextUsageDeadline(instant: number, range: CockpitRange) {
 function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBindings>, range: CockpitRange,
     instant: number, rangeDay: Date, slots: readonly Slot[], counted: boolean) {
   const bars = slots.map(() => zero());
+  const chartSources = new Set<string>();
   const totals = new Map<string, UsageCount>();
   const trendSize = range === 'today' ? 24 : range === '7d' ? 7 : 30;
   const days = new Map(Array.from({ length: range === 'today' ? 1 : trendSize }, (_, age) => [dayKey(localDay(rangeDay, -age)), age]));
@@ -117,6 +118,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
     record(totals, bucket.source, value);
     if (range !== 'today') {
       recordTrend(ref, trendSize - 1 - age, value.tokens);
+      chartSources.add(bucket.source);
       add(bars[range === '7d' ? 6 - age : 4 - Math.floor(age / 7)], value);
     }
   }
@@ -129,6 +131,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
       // A 24-slot wall-clock chart folds a repeated local hour into one slot.
       const value = bucketCount(bucket);
       const hour = new Date(at).getHours();
+      chartSources.add(bucket.source);
       add(bars[hour], value);
       recordTrend(ref, hour, value.tokens);
       record(hourlyTotals, bucket.source, value);
@@ -136,7 +139,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
     for (const [ref, value] of hourlyTotals) if (!totals.has(ref)) totals.set(ref, value);
   }
 
-  return { bars, totals, trends, trendSize, recordTrend };
+  return { bars, chartSources, totals, trends, trendSize, recordTrend };
 }
 
 export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
@@ -175,7 +178,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const retained = range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
-  const { bars, totals, trends, trendSize, recordTrend } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
+  const { bars, chartSources, totals, trends, trendSize, recordTrend } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
 
   const modelWindow = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const usage = currentDay || retained ? bindings.history?.usage?.[modelWindow] : undefined;
@@ -278,6 +281,14 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         </span><span role="cell">${html(usagePrice(value))}</span></div>`);
     }
   }
+  // Time buckets describe whole sources. In an account scope they are usable only when
+  // every contributing source is exclusively attributed to that account in this range.
+  const chartBindings = usage?.bindings;
+  const chartScoped = !selected || !chartBindings || (chartSources.size > 0 &&
+    [...chartSources].every(source => chartBindings.some(binding => binding.source === source && binding.subscriptionRef === selected.id && binding.state === 'bound') &&
+      chartBindings.every(binding => binding.source !== source || (binding.subscriptionRef === selected.id && binding.state === 'bound'))) &&
+    chartBindings.every(binding => binding.subscriptionRef !== selected.id || chartSources.has(binding.source)) &&
+    usageUnit === (cost ? 'total' : 'output') && bars.reduce((sum, bar) => sum + bar.tokens, 0) === total.tokens);
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));
@@ -318,7 +329,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
-      ${hasTotals ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
+      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.noAccountBreakdown}</p>`) : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
   };
 }
