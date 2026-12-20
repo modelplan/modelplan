@@ -822,7 +822,9 @@ for (const [locale, name, reason, more] of [
 ]) {
   test(`a blank model key or More key keeps a name and a disabled reason in the accessibility tree (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale } });
-    expect(await receive('display', { data: readings() })).toBe(true);
+    const data = readings();
+    data.details.publication.models[0].name = 'GPT-6 Astra';
+    expect(await receive('display', { data })).toBe(true);
     const keys = page.locator('[data-role=te-model-key]');
     const blank = keys.nth(2), enabled = keys.nth(0);
     await expect(blank).toBeDisabled();
@@ -834,7 +836,7 @@ for (const [locale, name, reason, more] of [
     await expect(keys.nth(3)).toHaveAccessibleName(more);
     await expect(keys.nth(3)).toHaveAccessibleDescription(reason);
     await expect(enabled).toBeEnabled();
-    await expect(enabled).not.toHaveAttribute('aria-label');
+    await expect(enabled).toHaveAccessibleName('GPT-6 Astra');
   });
 }
 
