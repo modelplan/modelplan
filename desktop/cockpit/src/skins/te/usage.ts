@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { nameHTML } from './label.js';
+import { modelNameHTML, nameHTML } from './label.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
@@ -178,6 +178,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
 
   const total = zero();
   for (const value of totals.values()) add(total, value);
+  const names = publishedModelLookup(data?.details);
   const models = new Map<string, UsageCount>();
   if (selected && (currentDay || retained)) for (const entry of subscriptionUsageModelRows(bindings, range, selected.id)) {
     const count = models.get(entry.model) ?? zero();
@@ -185,7 +186,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     models.set(entry.model, count);
     if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
-  const names = publishedModelLookup(data?.details);
+  const modelNames = [...models.keys()].flatMap(id => names.get(id)?.name ?? []);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
   const amount = (value: UsageCount) => usageNumber(value.tokens).join('');
   const rangeLabel = teRangeNames[locale][range];
@@ -211,11 +212,12 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
       `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
     const effort = modelID && efforts.get(modelID);
+    const title = modelID && names.has(modelID) ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
     const detail = selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${effortMark(effort.current)}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
-      <div class="te-usage-name" role="rowheader">${brand(row)}${nameHTML(name, 'b')}${detail}</div>
+      <div class="te-usage-name" role="rowheader">${brand(row)}${title}${detail}</div>
       <div role="cell">${trendHTML(modelID ?? key)}</div>
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
