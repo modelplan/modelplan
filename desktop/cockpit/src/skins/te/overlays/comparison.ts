@@ -4,7 +4,7 @@ import { teCommonWords } from '../../../strings/te/common.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { effortMark } from '../dot.js';
 import { bar } from '../page.js';
-import type { ModelKey } from '../quota.js';
+import { unusedEffort, type ModelKey } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
@@ -37,10 +37,12 @@ function abilityChange(change: number | null | undefined) {
 
 export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const showing = c.preview && !c.holdingDial;
-  const effort = showing ? c.preview : key.base;
+  const unused = unusedEffort(key);
+  const baseEffort = key.base ?? unused;
+  const effort = showing ? c.preview : baseEffort;
   const recommended = !!key.base && !key.current;
   const targets = key.ladder?.targets ?? [];
-  const baseline = targets.find(target => target.effort === key.base);
+  const baseline = targets.find(target => target.effort === baseEffort);
   const target = targets.find(target => target.effort === effort);
   const scale = barScale(targets);
   const measures = [
@@ -53,12 +55,12 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const star = '<i class="star">★</i>';
   const baseStar = key.base && key.base === key.model.recommended ? star : '';
   const badgeStar = !showing && (recommended || markCurrent) ? baseStar : '';
-  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended ? words.recommended : words.current;
+  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended ? words.recommended : unused ? '' : words.current;
   const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${effortMark(effort)}</span> ` : '';
   const note = showing ? words.compareOnly : hint;
-  const base = effortMark(key.base);
-  const marker = recommended ? words.recommendedMark : words.nowMark;
-  const basis = key.base ? words.vs + (recommended ? '★' : '') + base + ' · ' : '';
+  const base = effortMark(baseEffort);
+  const marker = recommended ? words.recommendedMark : unused ? '' : words.nowMark;
+  const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + ' · ' : '';
   return `<h2 class="te-compare-head">${badge}${nameHTML(key.model.name, 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
