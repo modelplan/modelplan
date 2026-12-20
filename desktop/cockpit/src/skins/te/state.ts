@@ -46,6 +46,7 @@ export interface TE {
   page: number;
   scope: string;
   alerts: boolean;
+  openedUpdateReminder?: string;
   lastReminderGlow?: number;
   wokeAt?: number;
   tapeLearned?: boolean;
