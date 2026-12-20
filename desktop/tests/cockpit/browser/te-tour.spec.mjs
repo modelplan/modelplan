@@ -34,6 +34,7 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
       await expect(guide).toContainText('The key with the orange lamp is this page');
     }
     if (step === 5) {
+      await expect(guide.locator('[data-tour=skip]')).toHaveCount(0);
       await expect(guide.getByRole('heading')).toHaveText('Glance, Full Panel, Quota Bar');
       await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Full Panel on that one');
       await expect(guide).toContainText('⌘↩ switches Glance and Full Panel. Close or ⌘W closes');

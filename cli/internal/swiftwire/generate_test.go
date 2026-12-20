@@ -70,6 +70,44 @@ func TestRowsWindowResetTimestampUsesBoundedStrictDecode(t *testing.T) {
 	}
 }
 
+// The initializer for an unreadable row is hand-written text in the generator.
+// A field it forgets is a Swift compile error, which Linux checks cannot see.
+func TestInvalidRowInitializerSetsEveryField(t *testing.T) {
+	generated, err := Generate(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, row, ok := strings.Cut(string(generated), "public struct RowsRow: ")
+	if !ok {
+		t.Fatal("no RowsRow in the generated Swift")
+	}
+	fields, rest, ok := strings.Cut(row, "private enum CodingKeys")
+	if !ok {
+		t.Fatal("no stored fields in RowsRow")
+	}
+	_, rest, ok = strings.Cut(rest, "fileprivate init(invalidID:")
+	if !ok {
+		t.Fatal("no initializer for an unreadable row")
+	}
+	body, _, _ := strings.Cut(rest, "\n    }")
+	checked := 0
+	for _, line := range strings.Split(fields, "\n") {
+		name, ok := strings.CutPrefix(strings.TrimSpace(line), "public let ")
+		if !ok {
+			continue
+		}
+		name, _, _ = strings.Cut(name, ":")
+		name = strings.Trim(name, "`")
+		checked++
+		if !strings.Contains(body, "self."+name+" = ") {
+			t.Errorf("the initializer for an unreadable row does not set %s", name)
+		}
+	}
+	if checked < 10 {
+		t.Fatalf("checked only %d fields", checked)
+	}
+}
+
 func TestGeneratedSwiftMatchesProductionContract(t *testing.T) {
 	root := repoRoot(t)
 	a, err := Generate(root)

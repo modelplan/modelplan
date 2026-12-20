@@ -1013,11 +1013,12 @@ import ModelPlanWire
     private func renderConfirmation(_ facts: WireConsentFacts) {
         if case .confirmation(let confirmation) = controller.phase {
             let ids = Set(confirmation.intent.allowIDs + confirmation.intent.denyIDs + confirmation.intent.forgetIDs)
-            if compactTools, case .choose = confirmation.intent.mutation {
-                // A tool choice names the tool once, not each of its reading paths.
+            switch (compactTools, confirmation.intent.mutation) {
+            case (true, .choose), (true, .revokeTool):
+                // A whole-tool change names the tool once, not each of its reading paths.
                 var seen = Set<String>()
                 for scope in facts.scopes where ids.contains(scope.scope) && seen.insert(scope.tool).inserted { label(Self.toolName(scope.tool)) }
-            } else {
+            default:
                 for scope in facts.scopes where ids.contains(scope.scope) { label(scopeTitle(scope)) }
             }
             switch confirmation.intent.mutation {

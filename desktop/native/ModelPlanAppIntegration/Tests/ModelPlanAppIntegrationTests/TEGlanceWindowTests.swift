@@ -46,7 +46,11 @@ import XCTest
         let panel = try XCTUnwrap(glance.panel)
         XCTAssertEqual(panel.frame, CGRect(x: 1038, y: 556, width: 352, height: 396))
         XCTAssertEqual(glance.phase, .opening)
-        waitFor(.open, glance)
+        // The phase timer can finish before Core Animation's presentation reaches its final opacity.
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while (glance.phase != .open || abs(glance.currentProgress() - 1) > 0.001),
+              ProcessInfo.processInfo.systemUptime < deadline { wait(0.02) }
+        XCTAssertEqual(glance.phase, .open)
         XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.001)
         glance.close()
         waitFor(.hidden, glance)

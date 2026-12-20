@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 const claudeAppRequired = "Open the app, or use a credentials file"
@@ -91,7 +93,7 @@ func WithClaudeCredential(p Paths, outcome, token string, expiresAt *time.Time) 
 // changing the retained value's stamp or the remote attempt/budget. The caller
 // holds ReaderLock, and Publish fences the status against a concurrent revoke.
 func recordClaudeCredentialOutcome(p Paths, g ReaderGrant, profileKey, status string, now time.Time) error {
-	unlock, ok := lockFile(readerPath(p.Cache, "claude")+".lock", now, time.Minute)
+	unlock, ok := consent.TryCacheLock(readerPath(p.Cache, "claude") + ".lock")
 	if !ok {
 		return errors.New("another provider read is running")
 	}

@@ -64,6 +64,7 @@
         "ConsentCoreQ2Tests",
         "ConsentHostDisplayTests",
         "D380ZCodeKeychainJourneyTests",
+        "D726ReaderRouteJourneys",
         "DockCodexRuntimeRealServerTests",
         "DockFaceIdleBudgetTests",
         "DockHoverExplanationTests",
@@ -301,6 +302,10 @@
           "leg": "gui",
           "reason": "requires a Metal device to mount the native Deck; skips only on runners without one"
         },
+        "NativeDeckDefaultTests/testNativeDeckUsesTheCustomShadowForBothFinishes": {
+          "leg": "gui",
+          "reason": "requires a Metal device to mount the native Deck in both finishes; skips only on runners without one"
+        },
         "NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales": {
           "leg": "gui",
           "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass"
@@ -313,6 +318,10 @@
           "leg": "headless",
           "reason": "gallery producer runs only with MODELPLAN_S1_GOLDEN_DIR and MODELPLAN_S1_GALLERY_DIR"
         },
+        "D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute": {
+          "leg": "headless",
+          "reason": "the desktop workflow's hosted cockpit-spi-tests job supplies the fixture-enabled app server and requires this test to pass"
+        },
         "DockCodexRuntimeRealServerTests/testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
@@ -324,6 +333,10 @@
         "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
+        },
+        "TEGlanceFinishTests/testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits": {
+          "leg": "gui",
+          "reason": "requires a Metal device to compare the rendered Glance hull and key shadows; skips only when no device is available"
         },
         "TEGlanceMountTests/testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply": {
           "leg": "gui",
