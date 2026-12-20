@@ -3049,7 +3049,7 @@ test("D239: widget, menu-bar and native-shell PRs name an allowed reference (ref
   const AI = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/";
   const widget = [file("desktop/native/ModelPlanDock/Native/DockCardView.swift")];
   const widgetHost = [file(`${AI}StaticDockPreviewHost.swift`)];
-  const shell = [file(`${AI}EngineLifecycleController.swift`)];
+  const shell = [file(`${AI}AppLifecycleCoordinator.swift`)];
   const names = (p) => R.referenceGroups([p]).map((g) => g.name);
   for (const p of ["desktop/native/ModelPlanDock/Logic/DockEdgeGeometry.swift", `${AI}DockEdgeControllerBinding.swift`, `${AI}DockInteractionHostPort.swift`,
     `${AI}CommunityPlacementBinding.swift`, `${AI}StaticDockPreviewApplication.swift`,
@@ -3496,7 +3496,7 @@ test("D482 routing: privacy/consent/credentials/security, gates/CI/release and l
   for (const p of [
     "desktop/native/Sources/ModelPlanCore/Wire.swift", "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/HostDeadlineFence.swift",
     "cli/internal/readers/transport.go", "cli/internal/appserver/server.go", "cli/internal/quota/kimi.go",
-    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineLifecycleController.swift",
+    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/AppLifecycleCoordinator.swift",
     "desktop/native/Sources/ModelPlanCore/CLITransport.swift", "cli/internal/speed/lock_unix.go", "cli/internal/localusage/codex.go",
     "desktop/native/ModelPlanShell/MainThreadHangWatchdog.swift", "desktop/cockpit/src/bridge/host.ts",
     "desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift", "cli/internal/render/quota.go",
