@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
 import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+linkCompiledStudy();
 
 const clean = () => ({ dupIds: [], unresolved: [], clipped: [], images: [], backgrounds: [], lanes: [], readings: 0, modelKeys: [], usageBars: 0, gaps: 0, text: 'ok', attrText: '', legend: [], points: 0 });
 const who = (over = {}) => ({ rows: ['A', 'B'], failed: [], consent: [], unknownReset: [], api: [], peak: [], ...over });
@@ -343,14 +346,16 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
 });
 
-// The short form never discards the GPT version or shortens a family-less name.
-test('compact GPT model names retain family and version', async () => {
-  const { compactModelName } = await import('../../../cockpit/.tmp/compiled/src/skins/te/label.js');
+test('shared short GPT names retain family, version, and required snapshot dates', async () => {
+  const { shortModelName } = await import('../../../cockpit/shared/runtime/model-display.js');
   for (const [full, compact] of [
     ['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.2 Sol', 'Sol 6.2'], ['GPT-6.3 Astra', 'Astra 6.3'],
     ['GPT-6 Luna', 'Luna 6'], ['GPT-5.5', 'GPT-5.5'], ['GLM-5.3-Flash', 'GLM-5.3-Flash'],
     ['GPT-5.5 Pro', 'GPT-5.5 Pro'], ['GPT-5 Mini', 'GPT-5 Mini'], ['GPT-5 nano', 'GPT-5 nano'],
-  ]) assert.equal(compactModelName(full), compact);
+  ]) assert.equal(shortModelName(full, [full]), compact);
+  const snapshot = 'GPT-6 Luna 1104';
+  assert.equal(shortModelName(snapshot, [snapshot, 'GPT-6.2 Sol']), 'Luna 6');
+  assert.equal(shortModelName(snapshot, [snapshot, 'GPT-6 Luna']), 'Luna 6 1104');
 });
 
 // Both sessions count toward the source-wide model totals. Only the explicitly

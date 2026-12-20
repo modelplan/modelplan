@@ -160,7 +160,7 @@ test("evaluate.mjs keys PR readings by number and exact head and earlier visual 
   assert.match(src, /reads\.once\(prKey\(pulls\[0\]\.number, p\[1\]\)/);
   assert.match(src, /reads\.once\(queueKey\(step\.sha\)/);
   assert.match(src, /readQueueVisual\(step\.sha, runs\)/);
-  assert.match(src, /readQueueCommit\(groupSha, macExempt && !requireProducerJobs\)/, "the current group reads its own full evidence");
+  assert.match(src, /readQueueCommit\(groupSha, macExempt, requireProducerJobs\)/, "the queue reader receives the current group's scope requirements");
   assert.match(src, /settleStack\(shas, \(sha, reads\) => groupResult\(sha, reads\)/);
   assert.doesNotMatch(src, /readQueueCommit\((?:s|step)\.sha/, "earlier group members supply visual evidence only");
   assert.doesNotMatch(src, /groupPrReads|readPr\(/, "no time-based PR reuse across passes");

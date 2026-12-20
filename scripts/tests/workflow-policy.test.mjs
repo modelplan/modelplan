@@ -770,7 +770,7 @@ test("macrevb-1904-2: source policy excludes a block-scalar header comment from 
   const harmless = canonical.replace("    if: >-\n", "    if: >- # synthetic note\n");
   assert.notEqual(harmless, canonical);
   assert.deepEqual(workflowProblems(harmless, AUTO_MERGE_PATH), []);
-  const required = canonical.match(/github\.event\.workflow_run\.event != '[^']+'/)[0];
+  const required = canonical.match(/github\.actor_id == '[^']+'/)[0];
   const candidate = canonical.replace(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
   if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
   assert.ok(workflowProblems(candidate, AUTO_MERGE_PATH).some((p) => p.includes("job condition must keep " + required)));

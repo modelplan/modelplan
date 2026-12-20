@@ -4,7 +4,7 @@ import { readThreads } from "../merge-gates/codex.mjs";
 import { isReviewerApp } from "../merge-gates/rules.mjs";
 
 // The workflow serializes all translator deliveries, including the reconciliation sweep.
-export async function translate({ gh, repo, number }) {
+export async function translate({ gh, repo, number, loopMode = process.env.CODEX_LOOP_MODE }) {
   const pr = await gh.get(`/pulls/${number}`);
   if (pr?.state !== "open" || pr.draft || pr.base?.repo?.full_name !== repo) return "wait";
   const head = pr.head?.sha;
@@ -20,17 +20,16 @@ export async function translate({ gh, repo, number }) {
       readThreads(gh, repo, number), read(`/pulls/${number}/reviews`),
     ]);
     reviews = nativeReviews;
-    request = connectorDecision({ head, comments, reviewComments, threads });
+    request = connectorDecision({ head, comments, reviewComments, threads, loopMode });
   } catch { return "wait"; }
   if (!request) return "wait";
   const current = await gh.get(`/pulls/${number}`);
   if (current.state !== "open" || current.draft || current.head?.sha !== head || current.base?.ref !== pr.base?.ref || current.base?.sha !== pr.base?.sha) return "wait";
   const marker = request.body.split("\n")[0];
-  // GitHub returns reviews in chronological order. The latest effective review
-  // controls the verdict; a matching older fingerprint cannot hide a reopening.
+  // GitHub returns reviews in chronological order. A dismissal is a deliberate
+  // decision for its evidence, even when an older effective review remains.
   const appReviews = reviews.filter((r) => isReviewerApp(r.user) && r.commit_id === head);
-  const effective = appReviews.findLast((r) => ["APPROVED", "CHANGES_REQUESTED"].includes(r.state));
-  const latest = effective ?? appReviews.findLast((r) => r.state === "DISMISSED");
+  const latest = appReviews.findLast((r) => ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state));
   const expectedState = request.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED";
   if (latest && (latest.state === expectedState || latest.state === "DISMISSED") && String(latest.body).split("\n")[0] === marker) return "duplicate";
   const review = await gh.post(`/pulls/${number}/reviews`, request, { retry: false });

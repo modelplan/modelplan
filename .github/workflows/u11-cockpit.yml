@@ -351,31 +351,27 @@ jobs:
           path: .tmp/visual/diff/
           if-no-files-found: ignore
           retention-days: 14
-      - name: Capture TE model names at the exact PR head
-        if: ${{ github.event_name == 'pull_request' }}
-        id: te-model-captures
+      - name: Render TE pages at the exact PR head
+        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ steps.base.outputs.base }}
-          PR_HEAD: ${{ steps.base.outputs.head }}
+          HEAD_SHA: ${{ steps.base.outputs.head }}
+          COCKPIT_TE_VISUAL_OUT: ${{ github.workspace }}/.tmp/visual/te
         run: |
           set -eu
-          changed=$(git diff --name-only "$BASE" HEAD -- desktop/cockpit/src/skins/te/{controls,label,usage,where}.ts \
-            desktop/tests/cockpit/browser/te-models.spec.mjs)
-          [ -n "$changed" ] || exit 0
-          git worktree add -q --detach .tmp/visual-head "$PR_HEAD"
-          test "$(git -C .tmp/visual-head rev-parse HEAD)" = "$PR_HEAD"
-          ln -s "$GITHUB_WORKSPACE/desktop/cockpit/node_modules" .tmp/visual-head/desktop/cockpit/node_modules
-          cd .tmp/visual-head/desktop/cockpit
+          git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
+          git worktree add -q --detach .tmp/visual-te-head "$HEAD_SHA"
+          test "$(git -C .tmp/visual-te-head rev-parse HEAD)" = "$HEAD_SHA"
+          ln -s "$GITHUB_WORKSPACE/desktop/cockpit/node_modules" .tmp/visual-te-head/desktop/cockpit/node_modules
+          cd .tmp/visual-te-head/desktop/cockpit
           node build.mjs --official
-          COCKPIT_TE_MODEL_CAPTURES=1 npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour \
-            --grep 'TE visual review: compact model names$' --output "$RUNNER_TEMP/te-model-names" te-models.spec.mjs
-          echo 'captured=true' >> "$GITHUB_OUTPUT"
-      - name: Preserve exact-head TE model name captures
-        if: ${{ steps.te-model-captures.outputs.captured == 'true' }}
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour te-models.spec.mjs --grep 'TE display visual evidence'
+          printf '%s\n' "$HEAD_SHA" > "$COCKPIT_TE_VISUAL_OUT/head-sha.txt"
+      - name: Preserve the TE captures
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: cockpit-te-model-names-${{ steps.base.outputs.head }}
-          path: ${{ runner.temp }}/te-model-names/**/*.png
+          name: cockpit-te-visual-${{ steps.base.outputs.head }}
+          path: .tmp/visual/te/
           if-no-files-found: error
           retention-days: 14
 
