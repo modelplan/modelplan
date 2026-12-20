@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -154,4 +155,86 @@ func TestReadOnlyBackendLeavesConsentFilesUntouched(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A shutdown during a background erasure must let the eraser release its exclusive
+// cache markers. Otherwise a restarted engine cannot retry the durable obligation.
+func TestShutdownDrainsPendingCleanup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := consent.Grant{RequestID: "owed-at-shutdown", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, Deny: []string{consent.ScopeCopilotRuntimeUsage, "retired.old_path"}}
+	result, err := consent.ApplyGrant(consent.Path(), request, consent.GrantHooks{Cleanup: func(string, bool) error { return consent.ErrBusy }})
+	if err != nil || result.Code != "cleanup_pending" {
+		t.Fatal(result, err)
+	}
+	entered, release, erased := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		select {
+		case <-erased:
+		case <-time.After(2 * time.Second):
+			t.Error("cleanup did not finish")
+		}
+	}()
+	marker := filepath.Join(home, "native.lock")
+	b, err := NewSharedBackend(SharedConfig{Detect: func() detect.Report { return detect.Report{} }, Paths: func(a consent.Admission) quota.Paths {
+		return quota.Paths{Cache: filepath.Join(home, "cache"), Admission: &a}
+	}, Cleanup: func(string, bool, consent.EraseGuard) error {
+		defer close(erased)
+		if err := os.WriteFile(marker, nil, 0600); err != nil {
+			return err
+		}
+		close(entered)
+		<-release
+		return os.Remove(marker)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := startClient(t, Config{Backend: b})
+	c.initialize(t)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup retry never acquired the marker")
+	}
+	c.send(t, 2, "shutdown", wire.Empty{})
+	if reply := c.response(t, 2); reply["error"] != nil {
+		t.Fatal("shutdown failed", reply["error"])
+	}
+	select {
+	case <-c.done:
+		t.Fatal("server exited with a cleanup marker still held")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-c.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not exit after cleanup released its marker")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("cleanup marker survived shutdown", err)
+	}
+	current, err := consent.Load(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := current.Requests[consent.ReceiptKey(state.StoreEpoch, request.RequestID)].PendingForget
+	if len(pending) != 1 || pending[0] != "retired.old_path" {
+		t.Fatal("shutdown must preserve just the unstarted scope", pending)
+	}
+	replay, err := consent.ApplyGrant(consent.Path(), request, consent.GrantHooks{})
+	if err != nil || !replay.Replayed || replay.Code != "cleanup_pending" || len(replay.CleanupPending) != 2 {
+		t.Fatal("shutdown rewrote the historical receipt", replay, err)
+	}
 }
