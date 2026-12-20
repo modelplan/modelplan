@@ -292,14 +292,18 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		source, session string
 		epoch           GrantEpoch
 	}
-	retained := map[responseKey]bool{}
+	retained := map[responseKey]time.Time{}
 	accounted := map[string]bool{}
 	for _, r := range v.Ledger.UsageRows {
 		accounted[r.Source] = true
 	}
 	through := day(v.Now)
 	for _, s := range v.Ledger.Sessions {
-		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = true
+		responseEnd := v.Now
+		if accounted[s.Source] && s.SubscriptionRef != "" {
+			responseEnd = s.attributedResponseEnd(v.Now)
+		}
+		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = responseEnd
 		projectRef, projectLabel, kind := s.Project()
 		row := UsageRow{Ref: s.Ref, Source: s.Source, Sources: []string{s.Source}, ProjectRef: refOrNil(projectRef), ProjectKind: kind,
 			SubscriptionRef: refOrNil(s.SubscriptionRef), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
@@ -339,16 +343,16 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		if admitted != nil {
 			ref := s.SubscriptionRef
 			if ref == "" {
-				w.UnboundModels = v.observeScopeModels(s, from, through, accounted[s.Source], w.UnboundModels)
+				w.UnboundModels = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source], w.UnboundModels)
 			} else if admitted(ref) {
-				models[ref] = v.observeScopeModels(s, from, through, accounted[s.Source], models[ref])
+				models[ref] = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source], models[ref])
 			}
 		}
 		// b8-owner-7: a day recorded before token kinds has no total, yet its responses price the row. The tokens
 		// then come from those same responses, so tokens, cost and share agree.
 		bindingEvidence := !accounted[s.Source]
 		if !bindingEvidence || !row.Tokens.Complete {
-			if t, ok := v.responseTokens(s, from); ok {
+			if t, ok := v.responseTokens(s, from, responseEnd); ok {
 				row.Tokens = t
 				bindingEvidence = true
 			}
@@ -369,7 +373,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		if s.SubscriptionRef != "" {
 			row.SubscriptionRefs = []string{s.SubscriptionRef}
 		}
-		row.Cost = v.sessionCost(s, from, p)
+		row.Cost = v.sessionCostThrough(s, from, responseEnd, p)
 		if bindingEvidence && (admitted == nil || s.SubscriptionRef == "" || admitted(s.SubscriptionRef)) {
 			key := [3]string{s.Source, s.SubscriptionRef, string(s.SessionBindingReason())}
 			i, ok := bindings[key]
@@ -451,8 +455,9 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	for session, responses := range v.Ledger.UsageSessions {
 		for _, r := range responses {
 			date := day(r.At)
+			end, hasSession := retained[responseKey{r.Source, session, bindingDayEpoch(r.GrantEpoch)}]
 			if !accounted[r.Source] || date < from || date > through || r.At.After(v.Now) ||
-				retained[responseKey{r.Source, session, bindingDayEpoch(r.GrantEpoch)}] || reviewResponse(r, false) {
+				(hasSession && !r.At.After(end)) || reviewResponse(r, hasSession) {
 				continue
 			}
 			b := ordinary[r.Source]
@@ -582,7 +587,7 @@ func bindingDayRemainingKinds(all, observed TokenKinds) TokenKinds {
 
 // observeScopeModels uses the configurations that account for a session's usage. The representative
 // session model and its top-three configuration list are for display and cannot attribute the thread total.
-func (v PerfView) observeScopeModels(s PerfSession, from, through string, accounted bool, models map[UsageModelKey]UsageModelObservation) map[UsageModelKey]UsageModelObservation {
+func (v PerfView) observeScopeModels(s PerfSession, from, through string, responseEnd time.Time, accounted bool, models map[UsageModelKey]UsageModelObservation) map[UsageModelKey]UsageModelObservation {
 	type dayKey struct{ date, model string }
 	type modelDay struct {
 		tokens, responseTokens, output int64
@@ -617,7 +622,7 @@ func (v PerfView) observeScopeModels(s PerfSession, from, through string, accoun
 		for _, r := range v.Ledger.UsageSessions[s.Key] {
 			key := dayKey{day(r.At), r.Model}
 			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) ||
-				r.At.After(v.Now) || key.date < from || key.date > through || unnamedModel(r.Model) || reviewResponse(r, true) {
+				r.At.After(responseEnd) || key.date < from || key.date > through || unnamedModel(r.Model) || reviewResponse(r, true) {
 				continue
 			}
 			entry, ok := days[key]
@@ -864,12 +869,12 @@ func projectRows(sessions []UsageRow, share func(int64) float64) (int, []UsageRo
 // each as the Pricer prices a single request; a session without them is priced by its days' totals.
 // responseTokens sums the window's recorded responses of a session, the ones sessionCost prices. ok is false when
 // the session has none in the window.
-func (v PerfView) responseTokens(s PerfSession, from string) (TokenSums, bool) {
+func (v PerfView) responseTokens(s PerfSession, from string, end time.Time) (TokenSums, bool) {
 	t := TokenSums{Complete: true}
 	found := false
 	for _, r := range v.Ledger.UsageSessions[s.Key] {
 		d := day(r.At)
-		if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
+		if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(end) || reviewResponse(r, true) {
 			continue
 		}
 		found = true
@@ -879,6 +884,10 @@ func (v PerfView) responseTokens(s PerfSession, from string) (TokenSums, bool) {
 }
 
 func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
+	return v.sessionCostThrough(s, from, v.Now, p)
+}
+
+func (v PerfView) sessionCostThrough(s PerfSession, from string, end time.Time, p Pricer) Cost {
 	var c Cost
 	if p == nil {
 		c.settle()
@@ -887,7 +896,7 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 	if rs := v.Ledger.UsageSessions[s.Key]; len(rs) > 0 {
 		for _, r := range rs {
 			d := day(r.At)
-			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(v.Now) || reviewResponse(r, true) {
+			if r.Source != s.Source || !sameEpoch(r.GrantEpoch, s.GrantEpoch) || d < from || d > day(v.Now) || r.At.After(end) || reviewResponse(r, true) {
 				continue
 			}
 			model := r.Model

@@ -90,6 +90,21 @@ func (s PerfSession) SessionBindingReason() BindingReason {
 	return ""
 }
 
+// attributedResponseEnd is the latest completed-turn evidence. Response
+// accounting can run ahead of the turn that checks for an account change.
+func (s PerfSession) attributedResponseEnd(now time.Time) time.Time {
+	end := s.LastAt
+	if end.After(now) {
+		end = time.Time{}
+	}
+	for _, request := range s.LastRequests {
+		if request.At.After(end) && !request.At.After(now) {
+			end = request.At
+		}
+	}
+	return end
+}
+
 func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattributed bool) {
 	if s.Unbound {
 		return

@@ -50,8 +50,8 @@ func TestAccountingUnfinishedResponsesNotSpeedSamples(t *testing.T) {
 	}
 }
 
-func TestAccountingUnfinishedModelInRetainedScope(t *testing.T) {
-	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+func TestAccountingUnfinishedModelAwaitsAccountEvidence(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 15, 0, time.UTC)
 	date := day(now)
 	view := PerfView{OK: true, Now: now, Ledger: PerfLedger{
 		UsageRows: []PerfRow{{Day: date, Source: "codex"}},
@@ -62,19 +62,29 @@ func TestAccountingUnfinishedModelInRetainedScope(t *testing.T) {
 			},
 		},
 		Sessions: []PerfSession{{
-			Key: "file", Source: "codex", SubscriptionRef: "account", LastAt: now.Add(-time.Hour),
+			Key: "file", Source: "codex", SubscriptionRef: "account", LastAt: now.Add(-time.Hour).Truncate(time.Minute),
+			LastRequests: []SessionRequest{{Model: "finished", At: now.Add(-time.Hour), Exact: true}},
 			Days: []SessionDay{{Day: date, Model: "finished", ObservedRequests: 1, ObservedOutputTokens: 30,
 				Kinds: &TokenKinds{InputTokens: i64(0), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}}},
 		}},
 	}}
 	usage := view.UsageCappedWithProjectScopes(nil, RankCap, func(ref string) bool { return ref == "account" }).Today
-	if len(usage.Bindings) != 1 || usage.Bindings[0].Tokens.Total != 100 || len(usage.ProjectScopes) != 1 {
-		t.Fatalf("retained session did not account for both responses: %+v", usage)
+	if len(usage.Bindings) != 2 || usage.Bindings[0].SubscriptionRef != "" || usage.Bindings[0].Tokens.Total != 70 ||
+		usage.Bindings[1].SubscriptionRef != "account" || usage.Bindings[1].Tokens.Total != 30 || len(usage.ProjectScopes) != 1 {
+		t.Fatalf("unfinished response must stay visible without inheriting the account: %+v", usage)
 	}
 	models := usage.ProjectScopes[0].Models
 	if models[UsageModelKey{Source: "codex", Model: "finished"}].Tokens != 30 ||
-		models[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 70 {
-		t.Fatalf("scoped model usage does not match the response evidence: %+v", models)
+		models[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 0 ||
+		usage.UnboundModels[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 70 {
+		t.Fatalf("unfinished model must still be unbound: scoped %+v, unbound %+v", models, usage.UnboundModels)
+	}
+	s := &view.Ledger.Sessions[0]
+	s.LastRequests = append(s.LastRequests, SessionRequest{Model: "unfinished", At: now.Add(-time.Minute), Exact: true})
+	usage = view.UsageCappedWithProjectScopes(nil, RankCap, func(ref string) bool { return ref == "account" }).Today
+	if len(usage.Bindings) != 1 || usage.Bindings[0].SubscriptionRef != "account" || usage.Bindings[0].Tokens.Total != 100 ||
+		len(usage.ProjectScopes) != 1 || usage.ProjectScopes[0].Models[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 70 {
+		t.Fatalf("response should follow the account after a completed turn confirms it: %+v", usage)
 	}
 }
 
