@@ -43,7 +43,7 @@ import XCTest
         popup.selectItem(at: index); XCTAssertTrue(popup.sendAction(popup.action, to: popup.target))
         await fulfillment(of: [committed], timeout: 3)
     }
-    func testIssue2390AboutUpdateStatesAndSeparateDiagnostics() async throws {
+    func testD831AboutUpdateStatesAndSeparateDiagnostics() async throws {
         let editor = try await makeEditor()
         editor.onHostRequest = { _ in }
         var context = editor.context

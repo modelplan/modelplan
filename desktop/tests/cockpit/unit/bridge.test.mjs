@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
+import { reminderUnreadIDs } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { appearance,capture,rawCommands as commands,pageId,sessionId,source,shell } from '../fixture.mjs';
@@ -637,8 +638,7 @@ for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
   });
 }
 
-test('one update offer is included once in the shared unread report and acknowledged by identity', async () => {
-  const { reminderUnreadIDs } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/reminders.js');
+test('D667: one update offer is included once in the shared unread report and acknowledged by identity', () => {
   const offer = '00000000-0000-4000-8000-000000000123';
   const ordinary = 'a'.repeat(32);
   assert.deepEqual(reminderUnreadIDs([ordinary, ordinary], offer), [ordinary, offer]);

@@ -20,7 +20,7 @@ import (
 
 // review1813 runs the real cockpitHistory entry at 2026-11-05 12:00 UTC with Codex bound to one subscription and
 // Claude Code to another. claudeGrant is the Claude history grant time (zero: implicit first grant).
-func review1813(t *testing.T, since, claudeGrant time.Time, live []speed.PerfRow, imp *speed.ImportLedger) map[string]*wire.CockpitSubscriptionUsage {
+func review1813(t *testing.T, since, claudeGrant time.Time, live []speed.PerfRow, imp *speed.ImportLedger) (map[string]*wire.CockpitSubscriptionUsage, *wire.CockpitUsage) {
 	t.Helper()
 	oldLocal, oldNow := time.Local, cockpitHistoryNow
 	time.Local, cockpitHistoryNow = time.UTC, func() time.Time { return time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC) }
@@ -47,7 +47,8 @@ func review1813(t *testing.T, since, claudeGrant time.Time, live []speed.PerfRow
 		live[i].GrantEpoch = epoch
 	}
 	cache := t.TempDir()
-	writeHistoryLedger(t, cache, speed.PerfLedger{SchemaVersion: 1, Since: since, Rows: live})
+	refCodex, refClaude := "0123456789abcdef", "fedcba9876543210"
+	writeHistoryLedger(t, cache, speed.PerfLedger{SchemaVersion: 1, Since: since, Rows: live, Sessions: boundFixtureSessions(live, map[string]string{"codex": refCodex, "claude-code": refClaude})})
 	if imp != nil {
 		for i := range imp.Rows {
 			imp.Rows[i].GrantEpoch = epoch
@@ -59,7 +60,6 @@ func review1813(t *testing.T, since, claudeGrant time.Time, live []speed.PerfRow
 		writeImportLedger(t, cache, *imp)
 	}
 	now := cockpitHistoryNow()
-	refCodex, refClaude := "0123456789abcdef", "fedcba9876543210"
 	view := appserver.View{PublicModels: []digest.Model{{ID: "gpt-5.3"}, {ID: "sonnet"}}, QuotaReport: quota.Report{Accounts: []quota.Account{
 		{Source: "codex", Subscription: &quota.Binding{Ref: refCodex, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
 		{Source: "claude-code", Subscription: &quota.Binding{Ref: refClaude, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
@@ -79,7 +79,7 @@ func review1813(t *testing.T, since, claudeGrant time.Time, live []speed.PerfRow
 			out["claude-code"] = sub.Usage
 		}
 	}
-	return out
+	return out, data.Usage
 }
 
 func review1813Row(back int, source, model string, out int64) speed.PerfRow {
@@ -100,7 +100,7 @@ func TestReview1813ImportGap(t *testing.T) {
 			r.Origin = speed.OriginImport
 			return r
 		}()}}
-	u := review1813(t, now.AddDate(0, 0, -21), now.Add(-2*time.Hour),
+	u, _ := review1813(t, now.AddDate(0, 0, -21), now.Add(-2*time.Hour),
 		[]speed.PerfRow{review1813Row(10, "codex", "gpt-5.3", 700), review1813Row(0, "claude-code", "sonnet", 50)}, imp)
 	if r := u["claude-code"].Recent30d; r.State != "not-reported" {
 		t.Fatalf("claude 30d across an import-to-live gap = %+v, want not-reported", r)
@@ -120,9 +120,21 @@ func TestReview1813ContiguousImportCovers(t *testing.T) {
 			r.Origin = speed.OriginImport
 			return r
 		}()}}
-	u := review1813(t, since, time.Time{}, []speed.PerfRow{review1813Row(10, "codex", "gpt-5.3", 700)}, imp)
-	if r := u["codex"].Recent30d; r.State != "measured" || r.Tokens != 1100 {
-		t.Fatalf("codex 30d with a contiguous import = %+v, want measured 1100", r)
+	u, history := review1813(t, since, time.Time{}, []speed.PerfRow{review1813Row(10, "codex", "gpt-5.3", 700)}, imp)
+	if r := u["codex"].Recent30d; r.State != "measured" || r.Tokens != 700 {
+		t.Fatalf("codex 30d with a contiguous import = %+v, want measured 700 from bound live sessions", r)
+	}
+	if history.Recent30d.Bindings == nil {
+		t.Fatal("missing imported attribution")
+	}
+	var unbound int64
+	for _, b := range *history.Recent30d.Bindings {
+		if b.Source == "codex" && b.SubscriptionRef == nil && b.Reason == "imported_without_session" {
+			unbound += b.Tokens.Output
+		}
+	}
+	if unbound != 400 || u["codex"].Recent30d.Tokens+unbound != 1100 {
+		t.Fatalf("contiguous import lost traffic: unbound=%d, bound=%d", unbound, u["codex"].Recent30d.Tokens)
 	}
 }
 
@@ -130,11 +142,11 @@ func TestReview1813ContiguousImportCovers(t *testing.T) {
 // local-midnight start covers it.
 func TestReview1813PartialLiveStart(t *testing.T) {
 	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-	u := review1813(t, now.Add(-2*time.Hour), time.Time{}, []speed.PerfRow{review1813Row(0, "codex", "gpt-5.3", 700)}, nil)
+	u, _ := review1813(t, now.Add(-2*time.Hour), time.Time{}, []speed.PerfRow{review1813Row(0, "codex", "gpt-5.3", 700)}, nil)
 	if r := u["codex"].Today; r.State != "not-reported" {
 		t.Fatalf("today from a 10:00 ledger start = %+v, want not-reported", r)
 	}
-	midnight := review1813(t, time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC), time.Time{}, []speed.PerfRow{review1813Row(0, "codex", "gpt-5.3", 700)}, nil)
+	midnight, _ := review1813(t, time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC), time.Time{}, []speed.PerfRow{review1813Row(0, "codex", "gpt-5.3", 700)}, nil)
 	if r := midnight["codex"].Today; r.State != "measured" || r.Tokens != 700 {
 		t.Fatalf("today from a midnight ledger start = %+v, want measured 700", r)
 	}
@@ -173,7 +185,7 @@ func TestReview1813ImportBridgeDropsPartialBoundaryDay(t *testing.T) {
 				r.Origin = speed.OriginImport
 				return r
 			}()}}
-	u := review1813(t, start, time.Time{}, []speed.PerfRow{review1813Row(0, "codex", "gpt-5.3", 700)}, imp)
+	u, _ := review1813(t, start, time.Time{}, []speed.PerfRow{review1813Row(0, "codex", "gpt-5.3", 700)}, imp)
 	for name, r := range map[string]wire.CockpitRangeUsage{"today": u["codex"].Today, "7d": u["codex"].Recent7d, "30d": u["codex"].Recent30d} {
 		if r.State != "not-reported" {
 			t.Errorf("codex %s across a 10:00 import-to-live boundary = %+v, want not-reported", name, r)

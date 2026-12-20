@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { cautionItems, type CautionItem } from '../../../caution.js';
+import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
-
-/** Deck and Glance use the same report, with a single identity for each unread item. */
-export function reminderUnreadIDs(ids: readonly string[], updateID?: string): string[] {
-  return [...new Set(updateID ? [...ids, updateID] : ids)];
-}
 
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;

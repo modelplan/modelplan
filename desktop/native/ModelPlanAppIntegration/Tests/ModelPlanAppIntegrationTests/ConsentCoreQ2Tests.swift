@@ -137,7 +137,7 @@ import ModelPlanCore
             let counts = await wire.counts(); XCTAssertEqual(counts, [2, 1])
         }
     }
-    func testAboutUnverifiedStatusAndManualCleanupLinkAreHumanAndReadOnly() throws {
+    func testUnverifiedAboutStatusAndDiagnosticsCleanupLinkAreHumanAndReadOnly() throws {
         let root = try bundle()
         let context = CommunityApplicationFactory.makeSettingsContext(bundle: root, availability: .unverified,
             operatingSystem: .init(majorVersion: 15, minorVersion: 4, patchVersion: 3))
@@ -149,7 +149,8 @@ import ModelPlanCore
         let status = try XCTUnwrap(rows.first { $0.key == .cliStatus })
         if case .text(let copy) = status.value { XCTAssertTrue(copy.contains("核验")); XCTAssertNotEqual(copy, "unavailable") }
         else { XCTFail("Expected human status") }
-        let help = try XCTUnwrap(rows.first { $0.key == .consentHelp })
+        let diagnostics = try SettingsCatalogue.rows(preferences: chinese, context: context, paneID: "diagnostics")
+        let help = try XCTUnwrap(diagnostics.first { $0.key == .consentHelp })
         if case .link(let url) = help.value { XCTAssertEqual(url, SettingsAbout.consentHelpURL) }
         else { XCTFail("Expected read-only instructions link") }
     }

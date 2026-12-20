@@ -71,8 +71,7 @@ private actor IdleEngineClient: EngineClient {
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
         XCTAssertNil(app.teUpdateReminder, "Automatic checks off: a manual offer never creates an unread reminder")
-        var enabled = SettingsPreferences(); enabled.updateChannel = .beta; enabled.automaticUpdates = true
-        app.applyUpdatePreferences(enabled)
+        try await app.settingsHost.application.editor.commit(SettingsB21Edit.automaticUpdates(true))
         let id = try XCTUnwrap(app.teUpdateReminder)
         app.acknowledgeTEUpdate(id)
         XCTAssertNil(app.teUpdateReminder)

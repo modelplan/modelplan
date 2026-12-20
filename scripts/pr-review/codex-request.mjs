@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT
 // codex-review.yml: the ready-when-green Codex request and its fallback (WP4b, vars.CODEX_REVIEW_MODE), and the verdict watch
 // (review-watch.mjs, vars.VERDICT_WATCH_MODE): a review at the head with no machine-readable verdict gets one verdict-only
-// re-request, then after 30 minutes one VERDICT-FALLBACK note and a dispatch of the workflow reviewer. The official Codex app reviews a PR by itself
-// only when it is opened, so for every later head this asks once with "@codex review" after ci.yml passed there; if no Codex
-// review of the head arrives within 30 minutes of the request, or Codex answers that its quota/usage limit is out, it posts
-// one "CODEX-FALLBACK: timeout|quota @ <head>" marker and dispatches pr-review-sol.yml, whose GLM routing then reviews the head.
-// x182: a completed summary that still flags unresolved findings while all Codex threads were read and are resolved gets ONE more
-// "@codex review" at the same head (unarmed resolver rule only; the 10-minute sweep picks it up), and the fallback clock then runs from it.
+// re-request, then after 30 minutes one VERDICT-FALLBACK note and a dispatch of the workflow reviewer. Automatic Codex reviews
+// run on every push. After the 30-minute CI grace period, ask once with "@codex review" if no usable review arrives.
+// A queued or running review also gets an hour from its last update. Confirmed quota exhaustion or a timed-out request follows the workflow fallback.
 // Routine (NORMAL tier-1/2) heads only: sensitive IMPORTANT heads (D566: credentials, privacy/consent, CI trust) keep the Sol review and tier 0 needs none.
 //
 // Runs main's code only (checkout of main, no PR code); the PR is read through the API. The owner's comment token (GH_TOKEN,
@@ -14,9 +11,10 @@
 // only from the owner. It is used for the API only and never printed.
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
-import { closeOutdatedCodexThreads, codexNext, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
+import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
@@ -59,12 +57,18 @@ async function one(n, triggerSha = "") {
   }
   const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codexOn, admittedDataSync && !connectorScope ? null : localScope);
   let ciGreen = !!triggerSha;
-  if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
+  let ciSucceededAt, ciStartedAt;
+  if (/^[0-9a-f]{40}$/.test(head)) {
     const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
     const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${event}&per_page=20`)).workflow_runs ?? [];
-    const scoped = admittedDataSync ? runs.filter(prRunScope(pr)) : runs;
+    const scoped = runs.filter(prRunScope(pr));
     const last = scoped.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
-    ciGreen = !!last && last.status === "completed" && last.conclusion === "success";
+    const success = !!last && last.status === "completed" && last.conclusion === "success";
+    ciGreen ||= success;
+    if (success) {
+      ciSucceededAt = last.updated_at;
+      ciStartedAt = last.created_at;
+    }
   }
   // Verdict watch (every tier and class): a review at this head without a machine-readable verdict.
   if (watchOn && !connectorOnly) {
@@ -99,7 +103,8 @@ async function one(n, triggerSha = "") {
   const codex = routine && ciGreen
     ? await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)) })
     : null;
-  const next = codexNext({ pr, comments, routine, ciGreen, admittedDataSync, reviewed: settled(items), codex, localOnly, now });
+  const decide = (pr, comments) => codexNext({ pr, comments, routine, ciGreen, ciSucceededAt, ciStartedAt, admittedDataSync, reviewed: settled(feed(comments, reviews)), codex, localOnly, now });
+  const next = decide(pr, comments);
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   let fallbackRun;
   if (next.action === "check-fallback") {
@@ -121,6 +126,10 @@ async function one(n, triggerSha = "") {
     return say(`#${n}: reran fallback run ${next.runId} once`);
   }
   if (next.action === "request") {
+    // A changed summary needs a fresh findings read on the next sweep.
+    const latest = await gh.all(`/issues/${n}/comments`);
+    if (!isDeepStrictEqual(codexState(comments), codexState(latest))) return say(`#${n}: Codex summary changed; nothing posted`);
+    if (decide(current, latest).action !== "request") return say(`#${n}: review state changed; nothing posted`);
     await gh.post(`/issues/${n}/comments`, { body: requestBody(head) });
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
   }
