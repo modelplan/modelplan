@@ -7,6 +7,7 @@ export const HOSTED_WAIT = "waiting for a hosted Mac";
 export const HOSTED_ATTEMPTS = 6;
 export const HOSTED_BUDGET_MS = 4 * 60 * 60 * 1000;
 const OK = new Set(["success", "skipped", "neutral"]);
+const retryJobs = (jobs) => jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
 
 const unassigned = (job) => job?.status === "completed"
   && !job.runner_id && !job.runner_name && Array.isArray(job.steps) && job.steps.length === 0 && onHostedMac(job);
@@ -28,10 +29,18 @@ export const isCapacityMiss = (job, notes, eligible = unstarted) => !job?.invali
 // The failed-jobs endpoint retries the entire failed set. Only use the capacity budget
 // when every job it would retry is a confirmed acquisition miss.
 export async function readCapacityOnly(gh, jobs) {
-  const failed = jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
+  const failed = retryJobs(jobs);
   if (!failed.length || !failed.every(unstarted)) return false;
   const notes = await capacityNotes(gh, failed);
   return failed.every((job) => isCapacityMiss(job, notes));
+}
+
+export async function classifyHostedCapacity(gh, run, jobs) {
+  run.hostedCapacityOnly = await readCapacityOnly(gh, jobs);
+  if (run.hostedCapacityOnly && run.event === "merge_group" && run.path === ".github/workflows/desktop.yml") {
+    const failed = retryJobs(jobs);
+    run.nativeSmokeCapacity = failed.length === 1 && failed[0].name === "native-smoke";
+  }
 }
 
 export const canHaveCapacityMiss = (run) => run.status === "completed" && ["failure", "cancelled"].includes(run.conclusion);
@@ -46,7 +55,7 @@ export function hostedRetryDelay(run) {
 
 export function hostedRetryStop(run, now) {
   if (run.hostedRetryStopped) return "automatic retry stopped (see coordinator issue)";
-  if (run.run_attempt >= HOSTED_ATTEMPTS) return "attempt limit reached";
+  if (run.run_attempt >= (run.nativeSmokeCapacity ? 2 : HOSTED_ATTEMPTS)) return "attempt limit reached";
   if (now >= hostedRetryDeadline(run)) return "time limit reached";
   if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
       !Number.isFinite(hostedRetryDeadline(run)) || !Number.isFinite(Date.parse(run.updated_at)))
@@ -66,7 +75,7 @@ export async function hostedIncident(gh, run) {
 
 // Attach the same retry evidence for PR and merge-group judgments.
 export async function readHostedRetry(gh, run, now = Date.now(), issuesGh = gh) {
-  run.hostedCapacityOnly = await readCapacityOnly(gh, run.jobs);
+  await classifyHostedCapacity(gh, run, run.jobs);
   if (run.hostedCapacityOnly) {
     run.hostedRetryStopped = false;
     if (!hostedRetryStop(run, now)) run.hostedRetryStopped = await hostedIncident(issuesGh, run);

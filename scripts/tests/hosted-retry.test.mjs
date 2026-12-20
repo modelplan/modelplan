@@ -98,15 +98,25 @@ test("the existing worker retries the PR-only compile smoke when its hosted Mac 
   assert.deepEqual(posts, [`/actions/runs/${job.run_id}/rerun-failed-jobs`]);
 });
 
-test("#2247: the retry worker retries a cancelled updater compile despite an older green run", async () => {
+test("#2293: the retry worker finds a cancelled updater compile beneath a duplicate", async () => {
   const { job } = fixtures.smoke;
   const run = desktopRun({ ...prHead, id: job.run_id, path: ".github/workflows/macos-updater-compile.yml",
     head_sha: job.head_sha, conclusion: "cancelled" });
   const green = { ...run, id: run.id - 1, conclusion: "success" };
+  const duplicate = { ...run, id: run.id + 1 };
   const live = [{ number: 12, draft: false, head: { sha: run.head_sha } }];
-  const { io, posts } = worker(run, { 1: [job] }, live, [green]);
+  const { io, posts } = worker(run, { 1: [job] }, live, [duplicate, green]);
   await main({ ...env, RUN_ID: String(run.id) }, io);
   assert.deepEqual(posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
+});
+
+test("#2451: the retry worker allows only one attempt after a native smoke acquisition miss", async () => {
+  for (const attempt of [1, 2]) {
+    const run = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture", run_attempt: attempt });
+    const { io, posts } = worker(run, { [attempt]: [{ ...fixtures.desktop.job, name: "native-smoke" }] });
+    await main(env, io);
+    assert.deepEqual(posts, [attempt === 1 ? `/actions/runs/${run.id}/rerun-failed-jobs` : "/issues"]);
+  }
 });
 
 test("six misses terminate the gate and emit one coordinator incident across replays", async () => {
