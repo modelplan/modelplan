@@ -19,7 +19,7 @@ test('selected provider local history explains empty usage independently of quot
     const data = { subscriptions: [], history: { coverage: 'unavailable', providerHistory: [{ tool: 'antigravity', availability }] } };
     const usage = usageHTML(data, [selected], [selected], selected, [], now, now, '30d', 'en', () => '', () => '', () => '');
     assert.match(usage.lower, new RegExp(message));
-    const models = createModelsPage().render({ screenPage: 3, local: name => name.en }, {
+    const models = createModelsPage().render({ screenPage: 3, detected: [], local: name => name.en }, {
       model: { data }, appearance: { locale: 'en' }, rows: [selected], selected, models: [], preview: null,
     });
     assert.match(models.top, new RegExp(message));
