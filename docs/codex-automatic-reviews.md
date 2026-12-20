@@ -8,3 +8,9 @@ Owner checklist, after PR 2a lands:
 - Confirm GitHub counts the App review on genuine product, sensitive, stacked and data-sync PRs before requiring native approval. Retain existing review enforcement through PR 1b and the review paths until the PR 2b canary decision. Keep the legacy scheduled model reviewers off for the canary, as they are today, and leave their code available for rollback. Verify automatic review coverage before retiring the legacy request scheduler.
 
 The translator uses the existing reviewer App installation. No ruleset or repository settings are changed by PR 2a.
+
+## Automatic review wait and recovery (#2414)
+
+The legacy scheduler waits for the authenticated Codex summary's `codex-review-state` marker to name the current head. A running or completed review at that head suppresses the initial explicit request. A missing, unreadable or older-head state receives a 30-minute grace period starting at the successful CI run's completion time. After that period, the scheduler can post one recovery request for that head. The existing timeout and quota fallback after an explicit request remains in place. A trusted Codex quota reply since the current head's CI run began can trigger the configured fallback immediately.
+
+The merge gate continues to require the same usable review evidence and applies the same finding and fallback rules. After a day of observed automatic review coverage, remove the recovery request path in a follow-up.

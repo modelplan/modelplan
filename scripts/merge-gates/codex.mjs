@@ -243,7 +243,7 @@ export async function recordDispatchedFallback({ gh, repo, pr, comments, head, r
   return [...comments, marker];
 }
 const requestTimes = (comments, sha) => comments.filter((c) => isTrusted(c.user) && String(c.body ?? "").includes(requestMark(sha))).map((c) => String(c.created_at ?? "")).sort();
-// The newest request: the fallback clock runs from it (one request per head, or the one second request below).
+// The newest request: the fallback clock runs from it (including second requests recorded before #2414).
 const requestedAt = (comments, sha) => requestTimes(comments, sha).at(-1) ?? null;
 
 // x182: are all of Codex's finding threads resolved? Pure part: at least one Codex finding, and every one has a resolved thread.
@@ -266,7 +266,7 @@ export function reviewSettled(lanes, tier, cls, glmTiers) {
   return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
-export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codex, localOnly = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, ciStartedAt = ciSucceededAt, admittedDataSync = false, reviewed = false, codex, localOnly = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
@@ -277,8 +277,7 @@ export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSyn
   if (codex?.state === "incomplete") return none(codex.why);
   if (reviewed) return none("a workflow verdict already exists at this head");
   const st = codexState(comments);
-  // AUD-04: "completed" alone is not a review the gate can use (unresolved findings it cannot read, no severity); then the normal request/fallback
-  // clock applies, so the GLM fallback stays eligible.
+  // AUD-04: "completed" alone is not a review the gate can use. An already-requested head keeps its fallback clock.
   const codexUsable = !codex || codex.state === "pass" || codex.state === "block";
   if (st && !st.unreadable && st.sha === head && st.status === "completed" && codexUsable) return none("Codex reviewed this head");
   if (fallbackMarked(comments, head)) {
@@ -287,13 +286,11 @@ export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSyn
     return !localOnly && runId ? { action: "check-fallback", runId } : none("fallback already taken for this head");
   }
   const asked = requestedAt(comments, head);
-  if (!asked) return { action: "request", reason: "no request for this head" };
-  // x182: the summary names this head, completed, still flags unresolved findings (the gate cannot use it), and every Codex thread was
-  // read and is resolved since: Codex refreshes its flag only on a review, so ask once more. One second request per head: it must
-  // be the only request so far and older than the summary; the fallback clock then runs from it.
-  if (codex?.threadsResolved && st && !st.unreadable && st.sha === head && st.status === "completed" && st.unresolved === true) {
-    const times = requestTimes(comments, head);
-    if (times.length === 1 && times[0] <= st.at) return { action: "request", reason: "all Codex threads resolved, summary still flags unresolved" };
+  if (!asked) {
+    if (Number.isFinite(Date.parse(ciStartedAt)) && codexQuota(comments, ciStartedAt)) return { action: "fallback", reason: "quota" };
+    if (st?.sha === head && st.status) return none("waiting for automatic Codex review");
+    if (now - Date.parse(ciSucceededAt) >= waitMs) return { action: "request", reason: "no automatic Codex review state within 30 minutes of CI success" };
+    return none("waiting for automatic Codex review");
   }
   if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };
   if (now - Date.parse(asked) > waitMs) return { action: "fallback", reason: "timeout" };
