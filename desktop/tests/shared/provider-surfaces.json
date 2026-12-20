@@ -20607,9 +20607,9 @@
               }
             ],
             "tokens": {
-              "total": 0,
-              "input": 0,
-              "output": 0,
+              "total": 9300,
+              "input": 9000,
+              "output": 300,
               "cacheRead": 0,
               "cacheWrite": 0,
               "complete": true
@@ -20623,28 +20623,28 @@
             "otherProjects": {
               "count": 0,
               "tokens": {
-                "total": 0,
-                "input": 0,
-                "output": 0,
+                "total": 9300,
+                "input": 9000,
+                "output": 300,
                 "cacheRead": 0,
                 "cacheWrite": 0,
                 "complete": true
               },
-              "share": 0,
+              "share": 1,
               "costUsd": null,
               "costState": "unpriced"
             },
             "otherSessions": {
               "count": 0,
               "tokens": {
-                "total": 0,
-                "input": 0,
-                "output": 0,
+                "total": 9300,
+                "input": 9000,
+                "output": 300,
                 "cacheRead": 0,
                 "cacheWrite": 0,
                 "complete": true
               },
-              "share": 0,
+              "share": 1,
               "costUsd": null,
               "costState": "unpriced"
             },
