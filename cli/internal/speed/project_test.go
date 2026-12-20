@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,8 @@ func TestUsageBindingsKeepAggregateAfterSessionPruning(t *testing.T) {
 	if len(ledger.Sessions) != maxSessions || ledger.Sessions[0].Ref != "kept" {
 		t.Fatal("fixture did not prune only the older session")
 	}
-	bindings := (PerfView{Ledger: ledger, Now: now, OK: true}).Usage(nil).Today.Bindings
+	w := (PerfView{Ledger: ledger, Now: now, OK: true}).Usage(fixedPricer()).Today
+	bindings := w.Bindings
 	if len(bindings) != 2 {
 		t.Fatalf("got %#v", bindings)
 	}
@@ -43,6 +45,103 @@ func TestUsageBindingsKeepAggregateAfterSessionPruning(t *testing.T) {
 	}
 	if bound.SubscriptionRef != "account" || bound.Tokens.Total != 50 || bound.Tokens.Output != 20 || !bound.Tokens.Complete {
 		t.Fatalf("bound = %#v", bound)
+	}
+	if w.Total.Total != 150 || w.Total.Output != 130 || w.Total.Complete || w.OtherSessions.Tokens != unbound.Tokens || w.OtherProjects.Tokens != unbound.Tokens {
+		t.Fatalf("pruned and imported usage missing from window or rankings: %+v", w)
+	}
+	if w.OtherSessions.Count != 0 || w.OtherProjects.Count != 0 || w.Sessions != 1 {
+		t.Fatal("aggregate usage must not invent session or project identities")
+	}
+	assertUsageTotalsAgree(t, w)
+}
+
+func TestUsageBindingsPreserveHistoryAfterAccountSwitch(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.Local)
+	date := day(now)
+	v := PerfView{OK: true, Now: now, Ledger: PerfLedger{Sessions: []PerfSession{
+		{Ref: "old", Key: "old", Source: "zcode", SubscriptionRef: "account-a", LastAt: now.Add(-time.Hour), Days: []SessionDay{usageDay(date, "fixture", 70, 30, 0, 0)}},
+		{Ref: "new", Key: "new", Source: "zcode", SubscriptionRef: "account-b", LastAt: now, Days: []SessionDay{usageDay(date, "fixture", 20, 30, 0, 0)}},
+	}}}
+	for _, account := range []string{"account-a", "account-b"} {
+		u := v.UsageCappedWithProjectScopes(fixedPricer(), RankCap, func(ref string) bool { return ref == account })
+		for _, w := range []UsageWindow{u.Today, u.Recent7d, u.Recent30d} {
+			if len(w.Bindings) != 2 || w.Bindings[0].SubscriptionRef != "" || w.Bindings[0].Sessions != 1 || w.Bindings[1].SubscriptionRef != account {
+				t.Fatalf("wrong bindings after switching to %s: %+v", account, w.Bindings)
+			}
+			wantBound := int64(50)
+			if account == "account-a" {
+				wantBound = 100
+			}
+			if w.Bindings[1].Tokens.Total != wantBound || w.Bindings[0].Tokens.Total != 150-wantBound || w.Total.Total != 150 || len(w.ProjectScopes) != 1 || w.ProjectScopes[0].SubscriptionRef != account {
+				t.Fatalf("historical usage lost or assigned to the current account: %+v", w)
+			}
+			assertUsageTotalsAgree(t, w)
+		}
+	}
+	if v.Ledger.Sessions[0].SubscriptionRef != "account-a" || v.Ledger.Sessions[1].SubscriptionRef != "account-b" {
+		t.Fatal("switching the viewed account changed stored attribution")
+	}
+}
+
+func TestUsageWindowTotalsIncludeImportedHistoryAndCappedRows(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.Local)
+	date := day(now)
+	old := day(now.AddDate(0, 0, -2))
+	v := PerfView{OK: true, Now: now, Ledger: PerfLedger{
+		Sessions: []PerfSession{
+			{Ref: "first", Key: "first", Source: "zcode", ProjectRef: "first-project", ProjectKind: KindRepo, ProjectRule: projectRule, LastAt: now, Days: []SessionDay{usageDay(date, "fixture", 70, 30, 0, 0)}},
+			{Ref: "second", Key: "second", Source: "zcode", ProjectRef: "second-project", ProjectKind: KindRepo, ProjectRule: projectRule, LastAt: now, Days: []SessionDay{usageDay(date, "fixture", 20, 30, 0, 0)}},
+		},
+		Rows: []PerfRow{{Source: "zcode", Day: old, Model: "fixture", Origin: OriginImport, ObservedRequests: 1, ObservedOutputTokens: 80, TokenKinds: TokenKinds{InputTokens: i64(20), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}}},
+	}}
+	u := v.UsageCapped(fixedPricer(), 1)
+	for _, w := range []UsageWindow{u.Today, u.Recent7d, u.Recent30d} {
+		if w.OtherSessions.Count != 1 || w.OtherProjects.Count != 1 || w.Sessions != 2 || w.Projects != 2 {
+			t.Fatalf("unexpected ranking counts: %+v", w)
+		}
+		assertUsageTotalsAgree(t, w)
+	}
+	if u.Today.Total.Total != 150 || u.Recent7d.Total.Total != 250 || u.Recent30d.Total.Total != 250 || u.Recent7d.OtherSessions.Tokens.Total != 150 || u.Recent7d.OtherProjects.Tokens.Total != 150 {
+		t.Fatalf("incorrect window boundaries or aggregate rankings: %+v", u)
+	}
+}
+
+func assertUsageTotalsAgree(t *testing.T, w UsageWindow) {
+	t.Helper()
+	check := func(tokens TokenSums, cost Cost) {
+		t.Helper()
+		if tokens != w.Total || cost.PricedTokens() != w.Cost.PricedTokens() || cost.USD == nil || w.Cost.USD == nil || math.Abs(*cost.USD-*w.Cost.USD) > 1e-9 {
+			t.Fatalf("breakdown tokens/cost %+v/%+v disagree with window %+v/%+v", tokens, cost, w.Total, w.Cost)
+		}
+	}
+	tokens := TokenSums{Complete: true}
+	var cost Cost
+	for _, b := range w.Bindings {
+		tokens.merge(b.Tokens)
+		cost.merge(b.Cost)
+	}
+	check(tokens, cost)
+	for _, ranking := range []struct {
+		rows  []UsageRow
+		other UsageOther
+	}{{w.SessionRows, w.OtherSessions}, {w.ProjectRows, w.OtherProjects}} {
+		tokens, cost := ranking.other.Tokens, ranking.other.Cost
+		tokens.merge(w.Review.Tokens)
+		// An empty background-review row has no token observations.
+		if w.Review.Runs == 0 {
+			tokens.Complete = ranking.other.Tokens.Complete
+		}
+		cost.merge(w.Review.Cost)
+		share := ranking.other.Share + w.Review.Share
+		for _, r := range ranking.rows {
+			tokens.merge(r.Tokens)
+			cost.merge(r.Cost)
+			share += r.Share
+		}
+		check(tokens, cost)
+		if math.Abs(share-1) > 1e-9 {
+			t.Fatalf("ranking share sum = %v", share)
+		}
 	}
 }
 
