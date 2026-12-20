@@ -786,9 +786,10 @@ async function fromEvent() {
   }
 
   const path = String(wr?.path ?? "").split("@")[0];
-  // Repo checks queues PR metadata events, and the probe also signals gate-relevant edits and labels.
-  // Neither completion needs to walk unrelated PRs. The schedule catches events replaced in the shared slot.
-  const targetedPr = wr?.event === "pull_request" && [DATA_SYNC.repoChecks, ".github/workflows/merge-gates-probe.yml"].includes(path);
+  // A producer or review completion identifies its subject even without a linked PR list.
+  // Read live PRs matching the exact head; reconciliation covers events replaced in the shared slot.
+  const targetedPr = ["pull_request", "pull_request_review"].includes(wr?.event) &&
+    (RETRY_WORKFLOWS.includes(path) || path === ".github/workflows/merge-gates-probe.yml");
   if (targetedPr && !SHA.test(wr.head_sha ?? "")) return log({ skipped: "invalid PR wake head" });
   const prHead = targetedPr ? wr.head_sha : undefined;
 

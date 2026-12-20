@@ -836,6 +836,20 @@ test("#2312 only exact-attempt jobs and complete in-scope shards count in either
   }
 });
 
+test("#2312 the train fast path rejects a failed u14-macos scope on the current group", () => {
+  const c = bindJobs(localCompatibilityGroup());
+  const verdict = () => R.queueNativeSmoke({ ...c, groupSha: c.sha, now: T0 });
+  assert.equal(verdict().state, R.SUCCESS, "the group has complete scope evidence and a green desktop smoke");
+
+  mutateFamily(c, ".github/workflows/u14-macos.yml", (run) => {
+    run.jobs.find((j) => j.name === "queue-scope").conclusion = "failure";
+    run.conclusion = "failure";
+  });
+  const failed = verdict();
+  assert.equal(failed.state, R.FAILURE);
+  assert.match(failed.why, /u14-macos: queue-scope/);
+});
+
 test("#2312 missing, conflicting, mixed and unreadable scope evidence blocks admission", () => {
   for (const make of scopeLayouts) {
     const c = bindJobs(make());
