@@ -115,6 +115,22 @@ test('provider contract detects loss of each rendered surface while its wire evi
   }
 });
 
+test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {
+  const provider = { name: 'Kimi' };
+  const state = ctx({
+    view: { kind: 'deck', page: 3, range: 'today', scope: 'all' },
+    who: who({ withData: { ref: 'member', quota: true, usage: 0, bound: false } }),
+    expect: { provider, variant: 'quota-only' },
+  });
+  const facts = { chart: ['Kimi · unused'], nonRingPoints: 0, keys: [] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  for (const invalid of [{ nonRingPoints: 1 }, { keys: ['Kimi'] }]) {
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, ...invalid } }, state), [{
+      invariant: 'provider-data-visible', detail: 'Models (unexpected model data on quota-only input): Kimi has no matching rendered data',
+    }]);
+  }
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
