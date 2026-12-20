@@ -977,7 +977,7 @@ jobs:
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'desktop result' || 'desktop result (non-admission)' }}
+    name: desktop result
     needs: [queue-scope, native-partition, cockpit-pins]
     # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
     if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}

@@ -3,6 +3,7 @@ package publication
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -81,5 +82,66 @@ func TestLoadSharedVerifiesAnUnchangedPublicationOnce(t *testing.T) {
 	}
 	if d, _, err := LoadShared(st); d != nil || err == nil {
 		t.Fatal("a removed object was served from the memo")
+	}
+}
+
+// A pre-source-map cache can still supply a verified revision to the current
+// engine. Conversely, the current sync writer still produces a cache that the
+// pre-view-binding loader (Load) can verify without a migration.
+func TestPublicationCacheAcrossEngineVersions(t *testing.T) {
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	first := publish(f, "legacy", 50, false)
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Sync(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The older writer knew only these fields.
+	type legacyState struct {
+		PublicationID string    `json:"publicationId"`
+		ManifestHash  string    `json:"manifestHash"`
+		Component     string    `json:"component"`
+		ComponentHash string    `json:"componentHash"`
+		CheckedAt     time.Time `json:"checkedAt"`
+	}
+	old, err := json.Marshal(legacyState{state.PublicationID, state.ManifestHash, state.Component, state.ComponentHash, state.CheckedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.StatePath(), old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := LoadSharedWindows(st)
+	if err != nil || d.PublicationID != first || *d.Model("m1").Rec().Ability != 50 {
+		t.Fatalf("old cache: %v", err)
+	}
+	second := publish(f, "current", 70, false)
+	if _, err := client.Sync(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(st.StatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacy legacyState
+	if err := json.Unmarshal(raw, &legacy); err != nil || legacy.PublicationID != second {
+		t.Fatalf("current cache state for old reader: %v", err)
+	}
+	oldDigest, err := LoadOwn(st, store.State{PublicationID: legacy.PublicationID, ManifestHash: legacy.ManifestHash, Component: legacy.Component, ComponentHash: legacy.ComponentHash, CheckedAt: legacy.CheckedAt}, true)
+	if err != nil || oldDigest.PublicationID != second || *oldDigest.Model("m1").Rec().Ability != 70 {
+		t.Fatalf("legacy reader: %v", err)
 	}
 }

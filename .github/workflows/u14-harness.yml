@@ -150,7 +150,7 @@ jobs:
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'u14-harness result' || 'u14-harness result (non-admission)' }}
+    name: u14-harness result
     needs: [queue-scope, engine]
     # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
     if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}

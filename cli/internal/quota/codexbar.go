@@ -417,7 +417,9 @@ type codexbarEntry struct {
 	// ReportedModels (D99): model slugs the tool itself lists for the signed-in account; slugs only.
 	ReportedModels []string `json:"reportedModels,omitempty"`
 	// Cards: the account's reserve (extra resets) when the reader reads one (ZCode Coding Plan, zcode_reset.go).
-	Cards []Card `json:"cards,omitempty"`
+	Cards   []Card   `json:"cards,omitempty"`
+	PoolKey string   `json:"pool,omitempty"`
+	Balance *Credits `json:"balance,omitempty"`
 
 	identity string
 }
