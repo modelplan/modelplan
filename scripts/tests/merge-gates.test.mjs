@@ -658,6 +658,18 @@ test("D709: sparse gate checkouts include the advisory workflow table", () => {
   }
 });
 
+test("design captures do not provide or block required PR CI", () => {
+  const report = ".github/workflows/design-captures.yml";
+  for (const [status, conclusion] of [
+    ["queued", null], ["completed", "failure"], ["completed", "cancelled"],
+  ]) {
+    assert.equal(R.ciState([...greenCi, run(report, conclusion, 5, status)]).state, R.SUCCESS, conclusion ?? status);
+  }
+  const captured = run(report, "success", 5);
+  assert.equal(R.ciState([captured]).state, R.PENDING);
+  assert.equal(R.ciState([...greenCi, captured, run(".github/workflows/desktop.yml", "failure", 6)]).state, R.FAILURE);
+});
+
 test("CI scope: a fork's newer passing run for the same head sha never masks our failing run", () => {
   const CI = ".github/workflows/ci.yml";
   const ours = run(CI, "failure", 1);
@@ -2080,15 +2092,9 @@ test("#1916: a completed manual PR check wakes the merge group it left pending",
 test("#1916: every PR check that can be run by hand is able to wake a merge group", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   const listed = new Set(/workflows:\n((?:\s+- .+\n)+)/.exec(gates)[1].split("\n").map((l) => l.replace(/^\s+- /, "").trim()));
-  // These workflows produce design evidence outside merge-queue CI.
-  const ignored = new Set([
-    ".github/workflows/te-fidelity-report.yml",
-    ".github/workflows/rocket-widget-report.yml",
-    ".github/workflows/design-captures.yml",
-  ]);
   const manual = readdirSync(join(root, ".github/workflows")).map((name) => `.github/workflows/${name}`).filter((path) => {
     const text = readFileSync(join(root, path), "utf8");
-    return /^  pull_request:/m.test(text) && /^  workflow_dispatch:/m.test(text) && !ignored.has(path);
+    return /^  pull_request:/m.test(text) && /^  workflow_dispatch:/m.test(text) && !R.REPORT_ONLY_WORKFLOWS.includes(path);
   });
   assert.ok(manual.includes(".github/workflows/repo-checks.yml"));
   for (const path of manual) {
