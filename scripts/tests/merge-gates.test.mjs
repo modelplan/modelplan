@@ -2315,22 +2315,27 @@ function repo() {
 const MAINREF = "refs/remotes/origin/main";
 
 test("wire conflict recorder captures the unmerged index and distinguishes inherited overlap", () => {
-  const generated = "schema/app-cli/app-server.json";
+  const generated = [
+    "clients/swift/ModelPlanWire/Sources/ModelPlanWire/OfflineSurfaces.swift",
+    "schema/app-cli/app-server.json",
+  ];
   for (const mode of ["generated-only", "source-plus-generated", "inherited stack overlap"]) {
     const r = repo();
     try {
-      mkdirSync(join(r.dir, "schema/app-cli"), { recursive: true });
-      r.put(generated, "base\n");
+      for (const path of generated) {
+        mkdirSync(dirname(join(r.dir, path)), { recursive: true });
+        r.put(path, "base\n");
+      }
       r.g("add", "."); r.g("commit", "-qm", "generated base");
       r.g("checkout", "-qb", "stack");
-      r.put(generated, "stack\n");
+      for (const path of generated) r.put(path, "stack\n");
       if (mode === "source-plus-generated") r.put("a.txt", "stack\n");
       r.g("commit", "-qam", "stack changes");
       const stack = r.sha();
       r.g("checkout", "-qb", "pr");
       r.put("b.txt", "own change\n"); r.g("commit", "-qam", "own change");
       r.g("checkout", "-q", "main");
-      r.put(generated, "main\n");
+      for (const path of generated) r.put(path, "main\n");
       if (mode === "source-plus-generated") r.put("a.txt", "main\n");
       r.g("commit", "-qam", "main changes");
       r.g("update-ref", MAINREF, "HEAD");
@@ -2338,7 +2343,7 @@ test("wire conflict recorder captures the unmerged index and distinguishes inher
       assert.throws(() => r.g("merge", "--no-edit", "main"));
       const record = recordConflicts(r.dir, mode === "inherited stack overlap" ? stack : undefined);
       assert.equal(record.category, mode);
-      assert.deepEqual(record.conflicts, mode === "source-plus-generated" ? ["a.txt", generated] : [generated]);
+      assert.deepEqual(record.conflicts, mode === "source-plus-generated" ? ["a.txt", ...generated] : generated);
       assert.deepEqual(JSON.parse(readFileSync(join(r.dir, ".git/wire-conflicts.jsonl"), "utf8")), record);
       r.g("add", ".");
       assert.throws(() => recordConflicts(r.dir), /before resolution/);

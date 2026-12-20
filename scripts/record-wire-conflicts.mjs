@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { git, isAncestor, mergeBase } from "./merge-gates/git.mjs";
 
-const generated = /^(schema\/app-cli\/(captures\/[^/]+|app-server\.json|child-environment\.json|provider-descriptors\.json)|clients\/swift\/ModelPlanWire\/(Sources\/ModelPlanWire\/Generated(?:Providers)?\.swift|Tests\/ModelPlanWireTests\/CaptureTypes\.swift)|cli\/internal\/providerdesc\/generated\.go|desktop\/cockpit\/generated\/(wire|providers)\.ts)$/;
+const generated = /^(schema\/app-cli\/(captures\/[^/]+|app-server\.json|child-environment\.json|provider-descriptors\.json)|clients\/swift\/ModelPlanWire\/(Sources\/ModelPlanWire\/(Generated(?:Providers)?|OfflineSurfaces)\.swift|Tests\/ModelPlanWireTests\/CaptureTypes\.swift)|cli\/internal\/providerdesc\/generated\.go|desktop\/cockpit\/generated\/(wire|providers)\.ts)$/;
 const paths = (cwd, args) => git(cwd, args).split("\0").filter(Boolean);
 
 export function recordConflicts(cwd, parentRef) {

@@ -46,7 +46,7 @@ node desktop/cockpit/generate-wire.mjs
 
 The Go schema is the input to the Swift and cockpit generators. The
 `cli/internal/swiftwire/cmd/main.go` entry point writes the Go captures, Swift
-DTOs and capture dispatcher, child-environment contract, and Go, JSON and Swift
+DTOs, capture dispatcher and offline surfaces, the child-environment contract, and Go, JSON and Swift
 provider catalogue outputs together. `desktop/cockpit/generate-wire.mjs` then
 writes the cockpit wire and provider TypeScript from the generated JSON.
 
@@ -59,6 +59,10 @@ Run the same drift and contract checks used by CI before staging the outputs:
 node desktop/cockpit/generate-wire.mjs --check
 MODELPLAN_CAPTURE_DIR="$PWD/schema/app-cli/captures" swift test --package-path clients/swift/ModelPlanWire
 ```
+
+`swiftwire --check` and the hosted Go capture test use the same comparison.
+They reject missing captures, obsolete files in the capture directory and byte
+drift. The rows generator checks `rows-model-scope.json` separately.
 
 Keep the generated artifacts checked in. During a merge or branch refresh,
 run `node scripts/record-wire-conflicts.mjs` immediately after Git reports
@@ -75,7 +79,7 @@ Resolve source and schema-input conflicts first. If the generated
 compilable temporary copy from `HEAD` in the working tree without staging it;
 the Go generator must compile before it can replace that file. Regenerate all
 derived outputs using the procedure above, remove obsolete generated captures
-reported by the inventory check, and run the drift and contract checks.
+reported by `swiftwire --check`, and run the drift and contract checks.
 Never accept either generated side as the final resolution, hand-merge generated
 outputs, use an automatic "ours" merge driver, or invoke generators from a
 merge driver.
