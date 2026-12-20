@@ -2080,7 +2080,12 @@ test("#1916: a completed manual PR check wakes the merge group it left pending",
 test("#1916: every PR check that can be run by hand is able to wake a merge group", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   const listed = new Set(/workflows:\n((?:\s+- .+\n)+)/.exec(gates)[1].split("\n").map((l) => l.replace(/^\s+- /, "").trim()));
-  const ignored = new Set([".github/workflows/te-fidelity-report.yml", ".github/workflows/rocket-widget-report.yml"]);
+  // These workflows produce design evidence outside merge-queue CI.
+  const ignored = new Set([
+    ".github/workflows/te-fidelity-report.yml",
+    ".github/workflows/rocket-widget-report.yml",
+    ".github/workflows/design-captures.yml",
+  ]);
   const manual = readdirSync(join(root, ".github/workflows")).map((name) => `.github/workflows/${name}`).filter((path) => {
     const text = readFileSync(join(root, path), "utf8");
     return /^  pull_request:/m.test(text) && /^  workflow_dispatch:/m.test(text) && !ignored.has(path);

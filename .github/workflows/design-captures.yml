@@ -24,8 +24,8 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: design-captures-pr-${{ github.event.pull_request.number || inputs.pr }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+  group: design-captures-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   design-captures:
