@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { onHostedMac } from "./hosted.mjs";
+import { MAX_ATTEMPTS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } from "../train/shared-mac.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
 export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smoke.yml", ".github/workflows/macos-updater-compile.yml"];
@@ -105,7 +106,11 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   // Suppress the ordinary cancelled-train full rerun after a capacity miss.
   // The publisher still reports the final attempt using its normal verdict.
   if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
-  const eligible = misses.filter((j) => byName.get(j.name).size === 1);
+  const eligible = misses.filter((j) => {
+    const limit = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].includes(j.name) ? MAX_ATTEMPTS : 2;
+    const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
+    return confirmed.length < limit;
+  });
   if (!eligible.length) return done;
 
   const current = attempts.at(-1);

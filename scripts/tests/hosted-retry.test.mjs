@@ -353,6 +353,36 @@ test("a second train acquisition miss is final, and a successful retry is publis
   }
 });
 
+test("#2454: shared Mac receives a third acquisition attempt, then stops", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  for (const name of ["hosted-mac-checks", "hosted-mac-evidence"]) {
+    const first = trainMiss({ name });
+    const second = { ...first, id: 8102, run_attempt: 2, conclusion: "failure" };
+    const w = trainRetryFixture([second], { attempt: 2, prior: [first] });
+    assert.equal((await retryTrainAcquisition(w)).pending, true);
+    assert.deepEqual(w.posts, [`/actions/runs/${w.run.id}/rerun-failed-jobs`]);
+    const third = { ...second, id: 8103, run_attempt: 3 };
+    const final = trainRetryFixture([third], { attempt: 3, prior: [first, second] });
+    assert.equal((await retryTrainAcquisition(final)).pending, false);
+    assert.deepEqual(final.posts, []);
+  }
+});
+
+test("#2454: skipped, successful and unconfirmed jobs never spend acquisition retries", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  for (const prior of [
+    trainMiss({ conclusion: "skipped" }),
+    trainMiss({ conclusion: "success" }),
+    trainMiss({ annotations: [{ message: NOT_ACQUIRED + "." }] }),
+    trainMiss({ runner_id: 42 }),
+  ]) {
+    const miss = trainMiss({ id: 8102, run_attempt: 2, conclusion: "failure" });
+    const w = trainRetryFixture([miss], { attempt: 2, prior: [prior] });
+    assert.equal((await retryTrainAcquisition(w)).pending, true);
+    assert.deepEqual(w.posts, [`/actions/runs/${w.run.id}/rerun-failed-jobs`]);
+  }
+});
+
 test("a superseding push or train prevents an acquisition retry", async () => {
   const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
   const old = trainRetryFixture([trainMiss()]);
