@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { displayEffort } from '../../../display-effort.js';
-import { nameHTML } from '../label.js';
+import { displayEffort } from '../../../../shared/runtime/model-display.js';
+import { modelNameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { effortMark } from '../dot.js';
@@ -38,8 +38,10 @@ function abilityChange(change: number | null | undefined) {
 
 export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const showing = c.preview && !c.holdingDial;
-  const effort = showing ? c.preview : key.base;
-  const recommended = !!key.base && !key.current;
+  const fallback = !key.base && !key.model.recommended ? displayEffort(key.model.efforts, '').effort : null;
+  const baseEffort = key.base ?? fallback?.effort ?? null;
+  const effort = showing ? c.preview : baseEffort;
+  const recommended = !!key.base && !key.current && key.base === key.model.recommended;
   const targets = key.ladder?.targets ?? [];
   const baseline = targets.find(target => target.effort === key.base);
   const target = targets.find(target => target.effort === effort);
@@ -54,13 +56,14 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const star = '<i class="star">★</i>';
   const baseStar = key.base && key.base === key.model.recommended ? star : '';
   const badgeStar = !showing && (recommended || markCurrent) ? baseStar : '';
-  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended ? '' : words.current;
+  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended || fallback ? '' : words.current;
   const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${effortMark(effort)}</span> ` : '';
   const note = showing ? words.compareOnly : hint;
-  const base = effortMark(key.base);
+  const base = effortMark(baseEffort);
+  const provisional = key.model.efforts.some(level => level.effort === baseEffort && level.provisional);
   const marker = recommended ? words.recommendedMark : words.nowMark;
-  const basis = key.base ? words.vs + (recommended ? '★' : '') + base + ' · ' : '';
-  return `<h2 class="te-compare-head">${badge}${nameHTML(key.model.name, 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
+  const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + (provisional ? words.provisional : '') + ' · ' : '';
+  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
@@ -70,8 +73,8 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
 }
 
 export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
-  const baseline = displayEffort(selected.model).effort;
-  const target = displayEffort(other.model).effort;
+  const baseline = displayEffort(selected.model.efforts, selected.model.recommended).effort;
+  const target = displayEffort(other.model.efforts, other.model.recommended).effort;
   if (!baseline || !target) return compare(c, selected, true);
   const words = teModelWords[c.appearance.locale];
   const ratio = (a: number | null, b: number | null) => a != null && b != null && b > 0 ? a / b : null;
@@ -79,16 +82,16 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
   const close = Math.abs(target.ability! - baseline.ability!) <= .815;
   const title = (key: ModelKey) => key.model.name;
   const tier = (key: ModelKey) => {
-    const effort = displayEffort(key.model);
+    const effort = displayEffort(key.model.efforts, key.model.recommended);
     return (effort.isStar ? '★' : '') + effortMark(effort.effort?.effort);
   };
   const values = [close ? words.close : abilityChange(ability == null ? null : Math.round((ability - 1) * 100)),
     multiplier(ratio(target.cost, baseline.cost)), multiplier(ratio(baseline.time, target.time))];
-  return `<h2 class="te-compare-head"><span class="te-badge">${tier(other)}</span> ${nameHTML(other.model.name, 'span', 'te-compare-name')}<small>${html(words.vs + title(selected) + ' ' + tier(selected) + ' · ' + words.compareOnly)}</small></h2>
+  return `<h2 class="te-compare-head"><span class="te-badge">${tier(other)}</span> ${modelNameHTML(other.model.name, c.chartModels.map(key => key.model.name), 'span', 'te-compare-name')}<small>${html(words.vs + title(selected) + ' ' + tier(selected) + ' · ' + words.compareOnly)}</small></h2>
     <div class="te-comparison">${values.map((value, index) => `<div><span>${[c.text('ability'), c.text('cost'), c.text('speed')][index]}</span><strong data-role="comparison-value">${value}</strong><small>${words.captions[index]}</small></div>`).join('')}</div>`;
 }
 
 export function moreModelsHTML(c: TE) {
   return `<h2>${c.text('moreModels')}</h2>${c.models.slice(3).map((entry, index) =>
-      `<button type="button" data-act="extra:${index}">${nameHTML(entry.model.name)}</button>`).join('')}`;
+      `<button type="button" data-act="extra:${index}">${modelNameHTML(entry.model.name, c.models.map(key => key.model.name))}</button>`).join('')}`;
 }

@@ -1,4 +1,5 @@
 name: U4b engine client
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || '' }}"
 on:
   workflow_dispatch:
   pull_request:
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   # Scope PRs and queue commits inside the workflow so the required result always reports.
   queue-scope:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -36,7 +37,9 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         env:
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
@@ -44,6 +47,7 @@ jobs:
           QUEUE_PATHS: ^(clients/swift/ModelPlanEngineClient/.*$|clients/swift/ModelPlanWire/.*$|schema/app-cli/child-environment\.json$|cli/cmd/modelplan/.*$|cli/internal/appserver/.*$|cli/internal/consent/.*$|cli/internal/quota/.*$|\.github/workflows/u4b-engine-client\.yml$)
         run: |
           set -eu
+          full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
           queue_paths_changed() {
@@ -54,7 +58,7 @@ jobs:
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
-          if queue_paths_changed; then
+          if queue_paths_changed || [ "$full_ci" = true ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
@@ -113,9 +117,10 @@ jobs:
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'u4b-engine-client result' || 'u4b-engine-client result (non-admission)' }}
+    name: u4b-engine-client result
     needs: [queue-scope, transport-linux]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -131,6 +136,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-scope": "success",
-            "transport-linux": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
+            "transport-linux": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

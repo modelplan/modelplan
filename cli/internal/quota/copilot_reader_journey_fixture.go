@@ -21,6 +21,7 @@ while IFS= read -r header; do
   n=$(printf '%s' "$n" | tr -d '\r')
   IFS= read -r blank || exit 3
   request=$(/bin/dd bs=1 count="$n" 2>/dev/null)
+  printf 'request\n' >> "$HOME/journey-requests.log" || exit 5
   case "$request" in
     *'"method":"connect"'*) body='{"id":1,"result":{"protocolVersion":3}}' ;;
     *'"method":"auth.getStatus"'*) body='{"id":3,"result":{"isAuthenticated":true,"authType":"user"}}' ;;

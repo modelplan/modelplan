@@ -826,6 +826,7 @@
       },
       "reader": "codex",
       "scope": "codex.runtime_usage",
+      "additionalPermissions": ["codex.account_usage.saved_login"],
       "status": "pilot",
       "summary": "Codex's saved ChatGPT sign-in (~/.codex/auth.json, read-only, never refreshed) sent to chatgpt.com wham/usage; the first route (b9-owner-105, #1493)",
       "ours": [

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { displayEffort, observedModelName } from '../../../shared/runtime/model-display.js';
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
-import { displayEffort } from '../../display-effort.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
@@ -164,10 +164,7 @@ export interface ModelKey {
   ladder?: WireCockpitEffortLadder;
   unused?: boolean;
   chartExcluded?: boolean;
-}
-
-export function indicatedEffort(key: ModelKey | undefined): string | null {
-  return key?.current ?? key?.model.efforts.find(level => level.effort === key.model.recommended || level.star)?.effort ?? null;
+  unlisted?: boolean;
 }
 
 export function publishedModelLookup(details: WireCockpitData['details']) {
@@ -203,10 +200,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       carrier.models ? carrier.models.has(model.id) : (carrier.makerIDs as readonly string[]).includes(model.developerId);
     const offered = (model: WireCockpitPublicationModel) => carriers.some(carrier => carriesModel(carrier, model));
     const usedIDs = new Set(used.map(key => key.model.id));
-    const ability = (model: ModelKey['model']) => displayEffort(model).effort?.ability ?? -Infinity;
+    const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
     const strongest = new Set(carriers.flatMap(carrier => {
-      const model = ordered.find(entry => carriesModel(carrier, entry) && displayEffort(entry).isStar);
+      const model = ordered.find(entry => carriesModel(carrier, entry) && displayEffort(entry.efforts, entry.recommended).isStar);
       return model ? [model.id] : [];
     }));
     const unused = ordered.filter(model => !usedIDs.has(model.id))
@@ -217,9 +214,15 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     return [...used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
       { ...key, chartExcluded: true } : key), ...unused];
   };
+  const unlistedModel = (display?: string) => {
+    const observed = observedModelName(null, display);
+    return observed.kind === 'unlisted' ? {
+      id: 'unlisted:' + observed.name, name: observed.name, efforts: [], recommended: '',
+    } : undefined;
+  };
   // Like Usage, this ranks source-wide totals for the current verified binding. They supply no session or effort evidence.
   const withUsageModels = (liveKeys: ModelKey[]) => {
-    if (all || !currentDay || !rows[0]) return liveKeys;
+    if (all || !currentDay || !rows[0] || data.history?.usage?.[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d']?.bindings) return liveKeys;
     const totals = new Map<string, number>();
     for (const entry of subscriptionUsageModelRows(usageSourceBindings(data, rows), range, rows[0].id)) {
       totals.set(entry.model, (totals.get(entry.model) ?? 0) + entry.pricedTokens + entry.unpricedTokens);
@@ -236,15 +239,14 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      const rankedKeys = [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
-        const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
-          { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
+      const rankedKeys = [...ranked.models, ...ranked.liveModels ?? []].flatMap<ModelKey>(entry => {
+        const model = byID.get(entry.model) ?? (entry.model === 'unknown' ? unlistedModel(entry.modelDisplay) : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
         const ladder = publicationMatches && current && model.efforts.some(level => level.effort === current) ?
           comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
           undefined;
-        return ladder && current ? [{ model, current, base: current, ladder }] : [fallbackKey(model)];
+        return ladder && current ? [{ model, current, base: current, ladder }] : [{ ...fallbackKey(model), unlisted: !byID.has(model.id) }];
       });
       return complete(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys));
     }
@@ -256,10 +258,11 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const catalog = new Map<string, ModelKey['model']>(byID);
   const observedID = (id: string | null, display?: string) => {
     if (id && catalog.has(id)) return id;
-    if ((id && id !== 'unknown') || !display) return;
-    const unlisted = 'unlisted:' + display;
-    if (!catalog.has(unlisted)) catalog.set(unlisted, { id: unlisted, name: display, efforts: [], recommended: '' });
-    return unlisted;
+    if (id && id !== 'unknown') return;
+    const unlisted = unlistedModel(display);
+    if (!unlisted) return;
+    catalog.set(unlisted.id, unlisted);
+    return unlisted.id;
   };
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
@@ -327,7 +330,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
+  const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
   return complete(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys));
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { historyConsentOffer } from '../overlays/consent.js';
 import { nameHTML } from '../label.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
@@ -14,6 +15,8 @@ export function createModelsPage(): ModelsPage {
     id: 'models',
     get wireframe() { return wireframe; },
     render(c, v) {
+      const offer = historyConsentOffer(c, v.selected?.row.id);
+      if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const words = teModelWords[v.appearance.locale];
       // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
       // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
