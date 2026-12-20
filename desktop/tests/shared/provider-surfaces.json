@@ -6057,7 +6057,7 @@
             "id": "gpt-contract-05",
             "name": "Model 05",
             "developerId": "openai",
-            "recommended": "high",
+            "recommended": "",
             "efforts": [
               {
                 "effort": "low",
@@ -6078,7 +6078,7 @@
               {
                 "effort": "high",
                 "label": "high",
-                "star": true,
+                "star": false,
                 "ability": 45,
                 "cost": 2,
                 "time": 3
@@ -6129,7 +6129,8 @@
                 "star": true,
                 "ability": 45,
                 "cost": 2,
-                "time": 3
+                "time": 3,
+                "provisional": true
               },
               {
                 "effort": "xhigh",
@@ -7098,10 +7099,6 @@
             {
               "model": "gpt-contract-05",
               "current": "",
-              "baseline": {
-                "effort": "high",
-                "basis": "recommended"
-              },
               "efforts": [
                 "low",
                 "medium",
@@ -7109,82 +7106,7 @@
                 "xhigh",
                 "max"
               ],
-              "targets": [
-                {
-                  "effort": "low",
-                  "abilityBaseline": null,
-                  "abilityTarget": null,
-                  "abilityDelta": null,
-                  "abilityRelative": null,
-                  "abilityPercent": null,
-                  "costCurrent": 2,
-                  "costTarget": 1,
-                  "costRatio": 0.5,
-                  "timeCurrent": 3,
-                  "timeTarget": 1,
-                  "speedRatio": 3
-                },
-                {
-                  "effort": "medium",
-                  "abilityBaseline": 44,
-                  "abilityTarget": 40,
-                  "abilityDelta": -4,
-                  "abilityRelative": -0.09090909090909091,
-                  "abilityRatio": 0.9090909090909091,
-                  "abilityPercent": -9,
-                  "costCurrent": 2,
-                  "costTarget": 1.5,
-                  "costRatio": 0.75,
-                  "timeCurrent": 3,
-                  "timeTarget": 2,
-                  "speedRatio": 1.5
-                },
-                {
-                  "effort": "high",
-                  "abilityBaseline": 44,
-                  "abilityTarget": 44,
-                  "abilityDelta": 0,
-                  "abilityRelative": 0,
-                  "abilityRatio": 1,
-                  "abilityPercent": 0,
-                  "costCurrent": 2,
-                  "costTarget": 2,
-                  "costRatio": 1,
-                  "timeCurrent": 3,
-                  "timeTarget": 3,
-                  "speedRatio": 1
-                },
-                {
-                  "effort": "xhigh",
-                  "abilityBaseline": 44,
-                  "abilityTarget": 46,
-                  "abilityDelta": 2,
-                  "abilityRelative": 0.045454545454545456,
-                  "abilityRatio": 1.0454545454545454,
-                  "abilityPercent": 5,
-                  "costCurrent": 2,
-                  "costTarget": 3,
-                  "costRatio": 1.5,
-                  "timeCurrent": 3,
-                  "timeTarget": 4,
-                  "speedRatio": 0.75
-                },
-                {
-                  "effort": "max",
-                  "abilityBaseline": 44,
-                  "abilityTarget": 47.58,
-                  "abilityDelta": 3.5799999999999983,
-                  "abilityRelative": 0.08136363636363632,
-                  "abilityRatio": 1.0813636363636363,
-                  "abilityPercent": 8,
-                  "costCurrent": 2,
-                  "costTarget": 4,
-                  "costRatio": 2,
-                  "timeCurrent": 3,
-                  "timeTarget": 8,
-                  "speedRatio": 0.375
-                }
-              ]
+              "targets": []
             },
             {
               "model": "gpt-contract-06",
@@ -21052,9 +20974,9 @@
               }
             ],
             "tokens": {
-              "total": 0,
-              "input": 0,
-              "output": 0,
+              "total": 9300,
+              "input": 9000,
+              "output": 300,
               "cacheRead": 0,
               "cacheWrite": 0,
               "complete": true
@@ -21065,6 +20987,1090 @@
             "projectCount": 0,
             "projects": [],
             "sessions": [],
+            "otherProjects": {
+              "count": 0,
+              "tokens": {
+                "total": 9300,
+                "input": 9000,
+                "output": 300,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "complete": true
+              },
+              "share": 1,
+              "costUsd": null,
+              "costState": "unpriced"
+            },
+            "otherSessions": {
+              "count": 0,
+              "tokens": {
+                "total": 9300,
+                "input": 9000,
+                "output": 300,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "complete": true
+              },
+              "share": 1,
+              "costUsd": null,
+              "costState": "unpriced"
+            },
+            "backgroundReview": null,
+            "subscriptionProjects": [],
+            "unboundModels": [
+              {
+                "model": "glm-5.4",
+                "tokens": 9300,
+                "effort": null,
+                "lastObservedAt": "2026-10-25T00:00:00Z"
+              }
+            ]
+          }
+        }
+      },
+      "projection": {
+        "rowsVersion": 1,
+        "rows": [
+          {
+            "id": "zai",
+            "kind": "tool",
+            "order": 7,
+            "name": {
+              "en": "ZCode / GLM",
+              "zh": "ZCode / GLM"
+            },
+            "vendorKey": "glm",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "fresh",
+            "reason": {
+              "code": "ok",
+              "text": {
+                "en": "Reading available",
+                "zh": "已读到用量"
+              }
+            },
+            "nextStep": null,
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "api_key_api",
+                "subscriptionRef": "0123456789abcdef",
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro",
+                    "zh": "Pro"
+                  }
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-11-04T11:55:00Z",
+                "freshUntil": "2026-11-04T12:55:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 60,
+                    "resetsAt": "2026-11-04T15:00:00Z",
+                    "observedAt": "2026-11-04T11:55:00Z",
+                    "current": true,
+                    "validUntil": "2026-11-04T12:55:00Z",
+                    "displayUntil": "2026-11-04T15:00:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-11-04T12:05:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-11-04T12:05:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "runs_out",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "008206196349999040.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "runs_out",
+                        "runsOutAt": "2026-11-04T14:47:30Z"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:05:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000040.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:55:00.001Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000040.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-11-04T15:00:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": "2026-11-04T12:55:00Z",
+            "stateAfterExpiry": {
+              "state": "stale",
+              "reason": {
+                "code": "stale_reading",
+                "text": {
+                  "en": "A retained reading is shown",
+                  "zh": "正在显示保留的旧读数"
+                }
+              },
+              "nextStep": {
+                "action": "refresh",
+                "text": {
+                  "en": "Refresh when permitted",
+                  "zh": "在允许时刷新"
+                }
+              }
+            }
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      },
+      "subscriptions": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "accounts": [
+            {
+              "tool": "zai",
+              "account": {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "api_key_api",
+                "subscriptionRef": "0123456789abcdef",
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro",
+                    "zh": "Pro"
+                  }
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-11-04T11:55:00Z",
+                "freshUntil": "2026-11-04T12:55:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 60,
+                    "resetsAt": "2026-11-04T15:00:00Z",
+                    "observedAt": "2026-11-04T11:55:00Z",
+                    "current": true,
+                    "validUntil": "2026-11-04T12:55:00Z",
+                    "displayUntil": "2026-11-04T15:00:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-11-04T12:05:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-11-04T12:05:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "runs_out",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "008206196349999040.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "runs_out",
+                        "runsOutAt": "2026-11-04T14:47:30Z"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:05:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000040.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:55:00.001Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000040.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-11-04T15:00:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "zcode-mixed": {
+    "display": {
+      "calculatedOn": "2026-11-04",
+      "details": {
+        "publication": {
+          "contractVersion": 1,
+          "publicationId": "0123456789abcdef01234567",
+          "publishedAt": "2026-11-03T12:00:00Z",
+          "source": "client",
+          "models": [
+            {
+              "id": "glm-5.4",
+              "name": "GLM-5.4",
+              "developerId": "zai",
+              "recommended": "high",
+              "efforts": [
+                {
+                  "effort": "low",
+                  "label": "low",
+                  "star": false,
+                  "ability": 30,
+                  "cost": 1,
+                  "time": 1
+                },
+                {
+                  "effort": "medium",
+                  "label": "medium",
+                  "star": false,
+                  "ability": 40,
+                  "cost": 1.5,
+                  "time": 2
+                },
+                {
+                  "effort": "high",
+                  "label": "high",
+                  "star": true,
+                  "ability": 45,
+                  "cost": 2,
+                  "time": 3
+                },
+                {
+                  "effort": "xhigh",
+                  "label": "xhigh",
+                  "star": false,
+                  "ability": 50.2,
+                  "cost": 3,
+                  "time": 4
+                },
+                {
+                  "effort": "max",
+                  "label": "max",
+                  "star": false,
+                  "ability": 48.79,
+                  "cost": 4,
+                  "time": 8
+                }
+              ]
+            }
+          ],
+          "truncated": false
+        },
+        "version": 1,
+        "sources": [
+          "quota-reserve",
+          "quota-thresholds"
+        ],
+        "subscriptions": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "resetCounts": [],
+            "credits": null,
+            "today": []
+          }
+        ],
+        "sessions": [],
+        "sessionCoverage": "unavailable",
+        "resetEvents": [],
+        "alerts": [],
+        "recentSessions": [
+          {
+            "sessionRef": "1234567890abcdee",
+            "source": "zcode",
+            "subscriptionRef": null,
+            "model": "glm-5.4",
+            "effort": null,
+            "projectLabel": null,
+            "projectState": "none",
+            "lastObservedAt": "2026-11-04T11:57:00Z"
+          },
+          {
+            "sessionRef": "1234567890abcdef",
+            "source": "zcode",
+            "subscriptionRef": "0123456789abcdef",
+            "model": "glm-5.4",
+            "effort": null,
+            "projectLabel": null,
+            "projectState": "none",
+            "lastObservedAt": "2026-11-04T11:56:00Z",
+            "projectKind": "none"
+          }
+        ],
+        "effortComparisons": {
+          "publicationId": "0123456789abcdef01234567",
+          "today": [
+            {
+              "scope": "all",
+              "models": [
+                {
+                  "model": "glm-5.4",
+                  "tokens": 18600,
+                  "current": null
+                }
+              ],
+              "otherModels": 0
+            },
+            {
+              "scope": "0123456789abcdef",
+              "models": [
+                {
+                  "model": "glm-5.4",
+                  "tokens": 9300,
+                  "current": null
+                }
+              ],
+              "otherModels": 0
+            }
+          ],
+          "recent7d": [
+            {
+              "scope": "all",
+              "models": [
+                {
+                  "model": "glm-5.4",
+                  "tokens": 18600,
+                  "current": null
+                }
+              ],
+              "otherModels": 0
+            },
+            {
+              "scope": "0123456789abcdef",
+              "models": [
+                {
+                  "model": "glm-5.4",
+                  "tokens": 9300,
+                  "current": null
+                }
+              ],
+              "otherModels": 0
+            }
+          ],
+          "recent30d": [
+            {
+              "scope": "all",
+              "models": [
+                {
+                  "model": "glm-5.4",
+                  "tokens": 18600,
+                  "current": null
+                }
+              ],
+              "otherModels": 0
+            },
+            {
+              "scope": "0123456789abcdef",
+              "models": [
+                {
+                  "model": "glm-5.4",
+                  "tokens": 9300,
+                  "current": null
+                }
+              ],
+              "otherModels": 0
+            }
+          ],
+          "ladders": [],
+          "fallbackLadders": [
+            {
+              "model": "glm-5.4",
+              "current": "",
+              "baseline": {
+                "effort": "high",
+                "basis": "recommended"
+              },
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "targets": [
+                {
+                  "effort": "low",
+                  "abilityBaseline": null,
+                  "abilityTarget": null,
+                  "abilityDelta": null,
+                  "abilityRelative": null,
+                  "abilityPercent": null,
+                  "costCurrent": 2,
+                  "costTarget": 1,
+                  "costRatio": 0.5,
+                  "timeCurrent": 3,
+                  "timeTarget": 1,
+                  "speedRatio": 3
+                },
+                {
+                  "effort": "medium",
+                  "abilityBaseline": 44,
+                  "abilityTarget": 40,
+                  "abilityDelta": -4,
+                  "abilityRelative": -0.09090909090909091,
+                  "abilityRatio": 0.9090909090909091,
+                  "abilityPercent": -9,
+                  "costCurrent": 2,
+                  "costTarget": 1.5,
+                  "costRatio": 0.75,
+                  "timeCurrent": 3,
+                  "timeTarget": 2,
+                  "speedRatio": 1.5
+                },
+                {
+                  "effort": "high",
+                  "abilityBaseline": 44,
+                  "abilityTarget": 44,
+                  "abilityDelta": 0,
+                  "abilityRelative": 0,
+                  "abilityRatio": 1,
+                  "abilityPercent": 0,
+                  "costCurrent": 2,
+                  "costTarget": 2,
+                  "costRatio": 1,
+                  "timeCurrent": 3,
+                  "timeTarget": 3,
+                  "speedRatio": 1
+                },
+                {
+                  "effort": "xhigh",
+                  "abilityBaseline": 44,
+                  "abilityTarget": 46,
+                  "abilityDelta": 2,
+                  "abilityRelative": 0.045454545454545456,
+                  "abilityRatio": 1.0454545454545454,
+                  "abilityPercent": 5,
+                  "costCurrent": 2,
+                  "costTarget": 3,
+                  "costRatio": 1.5,
+                  "timeCurrent": 3,
+                  "timeTarget": 4,
+                  "speedRatio": 0.75
+                },
+                {
+                  "effort": "max",
+                  "abilityBaseline": 44,
+                  "abilityTarget": 47.58,
+                  "abilityDelta": 3.5799999999999983,
+                  "abilityRelative": 0.08136363636363632,
+                  "abilityRatio": 1.0813636363636363,
+                  "abilityPercent": 8,
+                  "costCurrent": 2,
+                  "costTarget": 4,
+                  "costRatio": 2,
+                  "timeCurrent": 3,
+                  "timeTarget": 8,
+                  "speedRatio": 0.375
+                }
+              ]
+            }
+          ],
+          "truncated": false
+        }
+      },
+      "history": {
+        "version": 1,
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
+        "recordingSince": "2026-10-04T12:00:00Z",
+        "subscriptions": [
+          {
+            "subscriptionRef": "0123456789abcdef",
+            "sources": [
+              {
+                "source": "zcode",
+                "bindingBasis": "session-binding",
+                "recent7d": {
+                  "inputTokens": 9000,
+                  "outputTokens": 300,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "cacheHitRatio": 0,
+                  "generationTps": null,
+                  "observedRequests": 1,
+                  "eligibleRequests": 0
+                },
+                "recent30d": {
+                  "inputTokens": 9000,
+                  "outputTokens": 300,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "cacheHitRatio": 0,
+                  "generationTps": null,
+                  "observedRequests": 1,
+                  "eligibleRequests": 0
+                }
+              }
+            ],
+            "usage": {
+              "today": {
+                "state": "measured",
+                "tokens": 9300,
+                "unit": "total"
+              },
+              "recent7d": {
+                "state": "measured",
+                "tokens": 9300,
+                "unit": "total"
+              },
+              "recent30d": {
+                "state": "measured",
+                "tokens": 9300,
+                "unit": "total"
+              }
+            }
+          }
+        ],
+        "models": {
+          "measure": "observed-output-tokens",
+          "attribution": "unattributed",
+          "recent7d": {
+            "entities": 1,
+            "totalObservedOutputTokens": 600,
+            "top": [
+              {
+                "name": "glm-5.4",
+                "observedRequests": 2,
+                "observedOutputTokens": 600,
+                "share": 1
+              }
+            ]
+          },
+          "recent30d": {
+            "entities": 1,
+            "totalObservedOutputTokens": 600,
+            "top": [
+              {
+                "name": "glm-5.4",
+                "observedRequests": 2,
+                "observedOutputTokens": 600,
+                "share": 1
+              }
+            ]
+          }
+        },
+        "tools": {
+          "measure": "observed-output-tokens",
+          "attribution": "unattributed",
+          "recent7d": {
+            "entities": 1,
+            "totalObservedOutputTokens": 600,
+            "top": [
+              {
+                "name": "zcode",
+                "observedRequests": 2,
+                "observedOutputTokens": 600,
+                "share": 1
+              }
+            ]
+          },
+          "recent30d": {
+            "entities": 1,
+            "totalObservedOutputTokens": 600,
+            "top": [
+              {
+                "name": "zcode",
+                "observedRequests": 2,
+                "observedOutputTokens": 600,
+                "share": 1
+              }
+            ]
+          }
+        },
+        "dailyFrom": "2026-10-04",
+        "daily": [
+          {
+            "at": "2026-11-04",
+            "source": "zcode",
+            "origin": "live",
+            "observedOutputTokens": 600
+          }
+        ],
+        "hourly": [
+          {
+            "at": "2026-11-04T11:00:00Z",
+            "source": "zcode",
+            "origin": "live",
+            "observedOutputTokens": 600
+          }
+        ],
+        "projects": {
+          "recent7d": [],
+          "recent30d": []
+        },
+        "cycles": [],
+        "cost": {
+          "basis": "api-list-price",
+          "currency": "USD",
+          "pricesAsOf": null,
+          "publicationStale": false,
+          "daily": [
+            {
+              "at": "2026-11-04",
+              "source": "zcode",
+              "estimatedUsd": 0,
+              "pricedTokens": 0,
+              "unpricedTokens": 18600
+            }
+          ],
+          "hourly": [
+            {
+              "at": "2026-11-04T11:00:00Z",
+              "source": "zcode",
+              "estimatedUsd": 0,
+              "pricedTokens": 0,
+              "unpricedTokens": 18600
+            }
+          ],
+          "models": {
+            "today": [
+              {
+                "trend": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  18600,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "model": "glm-5.4",
+                "source": "zcode",
+                "estimatedUsd": null,
+                "pricedTokens": 0,
+                "unpricedTokens": 18600
+              }
+            ],
+            "recent7d": [
+              {
+                "trend": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  18600
+                ],
+                "model": "glm-5.4",
+                "source": "zcode",
+                "estimatedUsd": null,
+                "pricedTokens": 0,
+                "unpricedTokens": 18600
+              }
+            ],
+            "recent30d": [
+              {
+                "trend": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  18600
+                ],
+                "model": "glm-5.4",
+                "source": "zcode",
+                "estimatedUsd": null,
+                "pricedTokens": 0,
+                "unpricedTokens": 18600
+              }
+            ]
+          }
+        },
+        "usage": {
+          "measure": "total-tokens",
+          "today": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              },
+              {
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
+            "tokens": {
+              "total": 18600,
+              "input": 18000,
+              "output": 600,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "complete": true
+            },
+            "costUsd": null,
+            "costState": "unpriced",
+            "sessionCount": 2,
+            "projectCount": 1,
+            "projects": [
+              {
+                "ref": "unattributed",
+                "kind": "none",
+                "label": null,
+                "sessions": 2,
+                "sources": [
+                  "zcode"
+                ],
+                "subscriptionRefs": [
+                  "0123456789abcdef"
+                ],
+                "firstObservedAt": "2026-11-04T11:55:00Z",
+                "lastObservedAt": "2026-11-04T11:57:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 18600,
+                  "input": 18000,
+                  "output": 600,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 1,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              }
+            ],
+            "sessions": [
+              {
+                "sessionRef": "1234567890abcdee",
+                "source": "zcode",
+                "subscriptionRef": null,
+                "projectRef": null,
+                "projectKind": "none",
+                "projectLabel": null,
+                "projectState": "none",
+                "title": null,
+                "firstObservedAt": "2026-11-04T11:56:00Z",
+                "lastObservedAt": "2026-11-04T11:57:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 0.5,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              },
+              {
+                "sessionRef": "1234567890abcdef",
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "projectRef": null,
+                "projectKind": "none",
+                "projectLabel": null,
+                "projectState": "none",
+                "title": null,
+                "firstObservedAt": "2026-11-04T11:55:00Z",
+                "lastObservedAt": "2026-11-04T11:56:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 0.5,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              }
+            ],
             "otherProjects": {
               "count": 0,
               "tokens": {
@@ -21094,13 +22100,427 @@
               "costState": "unpriced"
             },
             "backgroundReview": null,
-            "subscriptionProjects": [],
+            "subscriptionProjects": [
+              {
+                "subscriptionRef": "0123456789abcdef",
+                "sessionCount": 1,
+                "projects": [
+                  {
+                    "kind": "none",
+                    "label": null,
+                    "tokens": 9300,
+                    "sessions": 1
+                  }
+                ],
+                "otherProjects": 0,
+                "models": [
+                  {
+                    "model": "glm-5.4",
+                    "tokens": 9300,
+                    "effort": null,
+                    "lastObservedAt": "2026-11-04T11:56:00Z"
+                  }
+                ]
+              }
+            ],
             "unboundModels": [
               {
                 "model": "glm-5.4",
                 "tokens": 9300,
                 "effort": null,
-                "lastObservedAt": "2026-10-25T00:00:00Z"
+                "lastObservedAt": "2026-11-04T11:57:00Z"
+              }
+            ]
+          },
+          "recent7d": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              },
+              {
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
+            "tokens": {
+              "total": 18600,
+              "input": 18000,
+              "output": 600,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "complete": true
+            },
+            "costUsd": null,
+            "costState": "unpriced",
+            "sessionCount": 2,
+            "projectCount": 1,
+            "projects": [
+              {
+                "ref": "unattributed",
+                "kind": "none",
+                "label": null,
+                "sessions": 2,
+                "sources": [
+                  "zcode"
+                ],
+                "subscriptionRefs": [
+                  "0123456789abcdef"
+                ],
+                "firstObservedAt": "2026-11-04T11:55:00Z",
+                "lastObservedAt": "2026-11-04T11:57:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 18600,
+                  "input": 18000,
+                  "output": 600,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 1,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              }
+            ],
+            "sessions": [
+              {
+                "sessionRef": "1234567890abcdee",
+                "source": "zcode",
+                "subscriptionRef": null,
+                "projectRef": null,
+                "projectKind": "none",
+                "projectLabel": null,
+                "projectState": "none",
+                "title": null,
+                "firstObservedAt": "2026-11-04T11:56:00Z",
+                "lastObservedAt": "2026-11-04T11:57:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 0.5,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              },
+              {
+                "sessionRef": "1234567890abcdef",
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "projectRef": null,
+                "projectKind": "none",
+                "projectLabel": null,
+                "projectState": "none",
+                "title": null,
+                "firstObservedAt": "2026-11-04T11:55:00Z",
+                "lastObservedAt": "2026-11-04T11:56:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 0.5,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              }
+            ],
+            "otherProjects": {
+              "count": 0,
+              "tokens": {
+                "total": 0,
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "complete": true
+              },
+              "share": 0,
+              "costUsd": null,
+              "costState": "unpriced"
+            },
+            "otherSessions": {
+              "count": 0,
+              "tokens": {
+                "total": 0,
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "complete": true
+              },
+              "share": 0,
+              "costUsd": null,
+              "costState": "unpriced"
+            },
+            "backgroundReview": null,
+            "subscriptionProjects": [
+              {
+                "subscriptionRef": "0123456789abcdef",
+                "sessionCount": 1,
+                "projects": [
+                  {
+                    "kind": "none",
+                    "label": null,
+                    "tokens": 9300,
+                    "sessions": 1
+                  }
+                ],
+                "otherProjects": 0,
+                "models": [
+                  {
+                    "model": "glm-5.4",
+                    "tokens": 9300,
+                    "effort": null,
+                    "lastObservedAt": "2026-11-04T11:56:00Z"
+                  }
+                ]
+              }
+            ],
+            "unboundModels": [
+              {
+                "model": "glm-5.4",
+                "tokens": 9300,
+                "effort": null,
+                "lastObservedAt": "2026-11-04T11:57:00Z"
+              }
+            ]
+          },
+          "recent30d": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              },
+              {
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
+            "tokens": {
+              "total": 18600,
+              "input": 18000,
+              "output": 600,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "complete": true
+            },
+            "costUsd": null,
+            "costState": "unpriced",
+            "sessionCount": 2,
+            "projectCount": 1,
+            "projects": [
+              {
+                "ref": "unattributed",
+                "kind": "none",
+                "label": null,
+                "sessions": 2,
+                "sources": [
+                  "zcode"
+                ],
+                "subscriptionRefs": [
+                  "0123456789abcdef"
+                ],
+                "firstObservedAt": "2026-11-04T11:55:00Z",
+                "lastObservedAt": "2026-11-04T11:57:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 18600,
+                  "input": 18000,
+                  "output": 600,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 1,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              }
+            ],
+            "sessions": [
+              {
+                "sessionRef": "1234567890abcdee",
+                "source": "zcode",
+                "subscriptionRef": null,
+                "projectRef": null,
+                "projectKind": "none",
+                "projectLabel": null,
+                "projectState": "none",
+                "title": null,
+                "firstObservedAt": "2026-11-04T11:56:00Z",
+                "lastObservedAt": "2026-11-04T11:57:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 0.5,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              },
+              {
+                "sessionRef": "1234567890abcdef",
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "projectRef": null,
+                "projectKind": "none",
+                "projectLabel": null,
+                "projectState": "none",
+                "title": null,
+                "firstObservedAt": "2026-11-04T11:55:00Z",
+                "lastObservedAt": "2026-11-04T11:56:00Z",
+                "running": false,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "share": 0.5,
+                "costUsd": null,
+                "costState": "unpriced",
+                "model": "glm-5.4",
+                "modelApprox": false,
+                "effort": null
+              }
+            ],
+            "otherProjects": {
+              "count": 0,
+              "tokens": {
+                "total": 0,
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "complete": true
+              },
+              "share": 0,
+              "costUsd": null,
+              "costState": "unpriced"
+            },
+            "otherSessions": {
+              "count": 0,
+              "tokens": {
+                "total": 0,
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "complete": true
+              },
+              "share": 0,
+              "costUsd": null,
+              "costState": "unpriced"
+            },
+            "backgroundReview": null,
+            "subscriptionProjects": [
+              {
+                "subscriptionRef": "0123456789abcdef",
+                "sessionCount": 1,
+                "projects": [
+                  {
+                    "kind": "none",
+                    "label": null,
+                    "tokens": 9300,
+                    "sessions": 1
+                  }
+                ],
+                "otherProjects": 0,
+                "models": [
+                  {
+                    "model": "glm-5.4",
+                    "tokens": 9300,
+                    "effort": null,
+                    "lastObservedAt": "2026-11-04T11:56:00Z"
+                  }
+                ]
+              }
+            ],
+            "unboundModels": [
+              {
+                "model": "glm-5.4",
+                "tokens": 9300,
+                "effort": null,
+                "lastObservedAt": "2026-11-04T11:57:00Z"
               }
             ]
           }

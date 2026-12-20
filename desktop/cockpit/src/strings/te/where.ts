@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 export const teWhereWords = {
   en: {
+    unlistedModel: ' · Unlisted', unknownModel: 'Unknown model', noLinkedSessions: 'Sessions can’t be linked to an account',
     localUnattributed: "Local counts cannot be linked to an account’s sessions (unattributed).", allCount: "All {count}", sessions: "Sessions", projects: "Projects", tokens: "Tokens", model: "Model",
     independent: "Independent chats", home: "Home folder", noProject: "No project", unnamed: "Unnamed project",
     hidden: "Project name hidden", running: "Running", last: "{at} ago", count: "{n} sessions", oneSession: "1 session", countSeparator: " · ", activeCount: "{n} running", projectTotalsUnavailable: "Project totals unavailable",
@@ -13,6 +14,7 @@ export const teWhereWords = {
     sessionsMayBeUnlisted: "This page may have unlisted sessions", listedSessionCount: "{count} listed",
   },
   "zh-CN": {
+    unlistedModel: ' · 未收录', unknownModel: '未知型号', noLinkedSessions: '会话无法归到账号',
     localUnattributed: "本地计数无法归到账号的会话。", allCount: "全部 {count} 家", sessions: "会话", projects: "项目", tokens: "token", model: "型号",
     independent: "独立对话", home: "主目录", noProject: "没有项目", unnamed: "未命名项目",
     hidden: "项目名已隐藏", running: "运行中", last: "{at}前", count: "{n} 个会话", oneSession: "1 个会话", countSeparator: " ", activeCount: "运行中 {n} 个", projectTotalsUnavailable: "暂无项目合计",
