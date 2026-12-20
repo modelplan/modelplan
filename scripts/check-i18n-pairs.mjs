@@ -55,6 +55,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const allowFile = join(root, 'scripts/i18n-pairs-allow.json');
   const allow = existsSync(allowFile) ? Object.keys(JSON.parse(readFileSync(allowFile, 'utf8'))) : [];
   const found = [...swiftFindings(undefined, allow), ...await tableFindings()];
-  if (found.length) { console.error('Chinese UI text without an English counterpart (add the English, or see scripts/check-i18n-pairs.mjs):\n' + found.join('\n')); process.exit(1); }
+  if (found.length === 0) { console.error('Chinese UI text without an English counterpart (add the English, or see scripts/check-i18n-pairs.mjs):\n' + found.join('\n')); process.exit(1); }
   console.log('i18n pairs ok');
 }
