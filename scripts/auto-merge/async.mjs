@@ -4,10 +4,8 @@ import { completeRollup, errorCode, LIST, ONE, DISARM } from "./arm.mjs";
 import { decide, inScope, priority } from "./decide.mjs";
 import { admission, fix, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
-import { TRUSTED } from "../merge-gates/rules.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
-  mergeQueueEntry { id enqueuer { login ... on User { databaseId } } headCommit { oid } }
   outcomes: timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
     nodes { __typename ... on AddedToMergeQueueEvent { createdAt }
       ... on RemovedFromMergeQueueEvent { createdAt } ... on ClosedEvent { createdAt }
@@ -17,7 +15,6 @@ const withOutcomes = query => query.replace("id number state", `${OUTCOME_FIELDS
 const ASYNC_ONE = withOutcomes(ONE);
 const ASYNC_LIST = withOutcomes(LIST);
 const RECENT_CLOSED = ASYNC_LIST.replace('states: OPEN, baseRefName: "main"', 'states: [CLOSED, MERGED], baseRefName: "main", orderBy: {field: UPDATED_AT, direction: DESC}');
-export const DEQUEUE = `mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { clientMutationId } }`;
 
 // GitHub's timeline supplies the queue/close events even when no workflow ran at delivery time.
 function outcome(pr) {
@@ -102,15 +99,7 @@ function asyncDecision(pr, ctx) {
   if (ctx.releaseFreeze) return decide(pr, ctx);
   if (pr.stack || pr.stackEntry) return none("stacked PR waits for #2304");
   if (pr.stack !== null || pr.stackEntry !== null) return none("GitHub stack membership unavailable");
-  const { repo } = ctx;
-  const owner = pr.author;
-  const enqueuer = pr.mergeQueueEntry?.enqueuer;
-  const queuedHead = pr.mergeQueueEntry?.headCommit?.oid;
-  if (pr.baseRefName === "main" && pr.isInMergeQueue && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo
-      && owner?.login === TRUSTED.login && Number(owner.databaseId) === TRUSTED.id
-      && enqueuer?.login === TRUSTED.login && Number(enqueuer.databaseId) === TRUSTED.id
-      && /^[0-9a-f]{40}$/.test(pr.headRefOid) && /^[0-9a-f]{40}$/.test(queuedHead) && queuedHead !== pr.headRefOid)
-    return { action: "dequeue", why: "queued head changed" };
+  // GitHub owns queued entries, whose commits may be synthetic merge-group heads.
   if (pr.isInMergeQueue) return none("in the merge queue");
   const decision = admission(pr, ctx);
   if (decision.action === "arm" && pr.autoMergeRequest) return none("legacy auto-merge already active");
@@ -211,8 +200,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
         out(`#${pr.number}: action dropped on changed head or closed PR`);
         record(fresh);
         // A pushed head supersedes the old submission. The API's sha prevents delayed admission,
-        // and a stale queue entry already visible on this read can still be withdrawn.
-        if (fresh.state !== "OPEN" || (!releaseFreeze && asyncDecision(fresh, ctx).action !== "dequeue")) continue;
+        // while the release freeze can still disarm an existing auto-merge request.
+        if (fresh.state !== "OPEN" || !releaseFreeze) continue;
       }
       const higherPriority = eligible.some(c => priority(c.pr) < priority(fresh));
       const higherWaiting = unreadableHigher || eligible.some(c => c.pr.number !== fresh.number && priority(c.pr) <= 1);
@@ -250,9 +239,6 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
         action = "observe submission";
         const after = await readOne(pr.number);
         if (after) record(after);
-      } else if (next.action === "dequeue") {
-        await gh.graphql(DEQUEUE, { id: fresh.id });
-        acted.push({ number: pr.number, action: "withdrawal requested", head: fresh.headRefOid, why: next.why });
       } else if (next.action === "disarm") {
         await gh.graphql(DISARM, { id: fresh.id });
         acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
