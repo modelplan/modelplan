@@ -1160,6 +1160,14 @@
       "type": "WireCockpitDetails",
       "optional": [
         {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "publication",
           "omission": true,
           "null": false,
@@ -2532,6 +2540,14 @@
       "type": "WireConsentFacts",
       "optional": [
         {
+          "field": "readerRoutes",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
           "field": "firstRunUsage",
           "omission": true,
           "null": true,
@@ -3151,6 +3167,19 @@
       ]
     },
     {
+      "file": "WireReaderRouteFact.json",
+      "type": "WireReaderRouteFact",
+      "optional": [],
+      "required": [
+        "route",
+        "scope",
+        "consent",
+        "presence",
+        "admitted",
+        "reason"
+      ]
+    },
+    {
       "file": "WireRefreshDecision.json",
       "type": "WireRefreshDecision",
       "optional": [],
@@ -3258,6 +3287,14 @@
       "file": "WireRowsProjection.json",
       "type": "WireRowsProjection",
       "optional": [
+        {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "resetEvents",
           "omission": true,

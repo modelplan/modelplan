@@ -8,6 +8,7 @@
   "data": {
     "sequence": 7,
     "projection": {
+      "publicationState": "absent",
       "resetEvents": [
         {
           "version": 1,
