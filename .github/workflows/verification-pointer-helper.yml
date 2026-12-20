@@ -5,6 +5,7 @@ on:
   workflow_call:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'desktop/native/verification/bin/pointer_drive*'
       - 'desktop/native/verification/bin/status_menu_drive.swift'

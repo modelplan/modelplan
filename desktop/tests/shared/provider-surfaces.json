@@ -55,8 +55,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -246,8 +246,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -550,8 +550,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -741,8 +741,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -1263,10 +1263,8 @@
             "sources": [
               {
                 "source": "claude-code",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -1277,8 +1275,6 @@
                   "eligibleRequests": 0
                 },
                 "recent30d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -1513,6 +1509,24 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "claude-code",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -1632,13 +1646,31 @@
                     "model": "claude-sonnet-4.6",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:01Z"
                   }
                 ]
               }
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "claude-code",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -1758,13 +1790,31 @@
                     "model": "claude-sonnet-4.6",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:01Z"
                   }
                 ]
               }
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "claude-code",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -1884,7 +1934,7 @@
                     "model": "claude-sonnet-4.6",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:01Z"
                   }
                 ]
               }
@@ -1945,8 +1995,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -2136,8 +2186,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -2321,8 +2371,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -2512,8 +2562,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -3033,10 +3083,8 @@
             "sources": [
               {
                 "source": "codex",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -3044,11 +3092,9 @@
                   "cacheHitRatio": 0,
                   "generationTps": null,
                   "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "eligibleRequests": 0
                 },
                 "recent30d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -3056,7 +3102,7 @@
                   "cacheHitRatio": 0,
                   "generationTps": null,
                   "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "eligibleRequests": 0
                 }
               }
             ],
@@ -3283,6 +3329,24 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -3402,13 +3466,31 @@
                     "model": "gpt-6.3-astra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -3528,13 +3610,31 @@
                     "model": "gpt-6.3-astra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -3654,7 +3754,7 @@
                     "model": "gpt-6.3-astra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -3719,8 +3819,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -3914,8 +4014,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -4435,10 +4535,8 @@
             "sources": [
               {
                 "source": "codex",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -4446,11 +4544,9 @@
                   "cacheHitRatio": 0,
                   "generationTps": null,
                   "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "eligibleRequests": 0
                 },
                 "recent30d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -4458,7 +4554,7 @@
                   "cacheHitRatio": 0,
                   "generationTps": null,
                   "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "eligibleRequests": 0
                 }
               }
             ],
@@ -4685,6 +4781,24 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -4804,13 +4918,31 @@
                     "model": "gpt-6.1-terra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -4930,13 +5062,31 @@
                     "model": "gpt-6.1-terra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -5056,7 +5206,7 @@
                     "model": "gpt-6.1-terra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -5121,8 +5271,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -5316,8 +5466,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -7418,8 +7568,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -7613,8 +7763,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -7742,6 +7892,428 @@
       ]
     }
   },
+  "codex-mixed-accounts": {
+    "display": {
+      "calculatedOn": "2026-11-04",
+      "projection": {
+        "rowsVersion": 1,
+        "rows": [
+          {
+            "id": "codex",
+            "kind": "tool",
+            "order": 1,
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "vendorKey": "openai",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "stale",
+            "reason": {
+              "code": "stale_reading",
+              "text": {
+                "en": "A retained reading is shown",
+                "zh": "正在显示保留的旧读数"
+              }
+            },
+            "nextStep": {
+              "action": "refresh",
+              "text": {
+                "en": "Refresh when permitted",
+                "zh": "在允许时刷新"
+              }
+            },
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "unknown",
+                "subscriptionRef": "0123456789abcdef",
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro 200",
+                    "zh": "Pro 200"
+                  }
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-11-04T11:59:00Z",
+                "freshUntil": "2026-11-04T13:00:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 75,
+                    "resetsAt": "2026-11-04T12:15:00Z",
+                    "observedAt": "2026-11-04T11:59:00Z",
+                    "current": true,
+                    "validUntil": "2026-11-04T12:15:00Z",
+                    "displayUntil": "2026-11-04T12:15:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-11-04T12:09:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-11-04T12:09:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "normal",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000025.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "normal"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:09:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000025.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:15:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "unknown",
+                "subscriptionRef": null,
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro 200",
+                    "zh": "Pro 200"
+                  }
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "retained",
+                "observedAt": "2026-11-04T11:00:00Z",
+                "freshUntil": "2026-11-04T13:00:00Z",
+                "lastFailure": {
+                  "code": "parse_error",
+                  "at": "2026-11-04T12:00:00Z"
+                },
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 35,
+                    "resetsAt": "2026-11-04T12:05:00Z",
+                    "observedAt": "2026-11-04T11:59:00Z",
+                    "current": false,
+                    "validUntil": "2026-11-04T12:05:00Z",
+                    "displayUntil": "2026-11-04T12:05:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-11-04T12:05:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-11-04T12:05:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "failed",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000065.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "failed"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-11-04T12:05:00Z",
+                    "state": "failed",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": "2026-11-04T12:15:00Z",
+            "stateAfterExpiry": {
+              "state": "stale",
+              "reason": {
+                "code": "stale_reading",
+                "text": {
+                  "en": "A retained reading is shown",
+                  "zh": "正在显示保留的旧读数"
+                }
+              },
+              "nextStep": {
+                "action": "refresh",
+                "text": {
+                  "en": "Refresh when permitted",
+                  "zh": "在允许时刷新"
+                }
+              }
+            }
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      },
+      "subscriptions": [
+        {
+          "subscriptionRef": "0123456789abcdef",
+          "accounts": [
+            {
+              "tool": "codex",
+              "account": {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "unknown",
+                "subscriptionRef": "0123456789abcdef",
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro 200",
+                    "zh": "Pro 200"
+                  }
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-11-04T11:59:00Z",
+                "freshUntil": "2026-11-04T13:00:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 75,
+                    "resetsAt": "2026-11-04T12:15:00Z",
+                    "observedAt": "2026-11-04T11:59:00Z",
+                    "current": true,
+                    "validUntil": "2026-11-04T12:15:00Z",
+                    "displayUntil": "2026-11-04T12:15:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-11-04T12:09:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-11-04T12:09:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "normal",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000025.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "normal"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:09:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000025.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {}
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-11-04T12:15:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
   "codex-quota-only": {
     "display": {
       "calculatedOn": "2026-11-04",
@@ -7802,8 +8374,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -7997,8 +8569,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -8518,10 +9090,8 @@
             "sources": [
               {
                 "source": "codex",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -8529,11 +9099,9 @@
                   "cacheHitRatio": 0,
                   "generationTps": null,
                   "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "eligibleRequests": 0
                 },
                 "recent30d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
                   "inputTokens": 9000,
                   "outputTokens": 300,
                   "cacheReadTokens": 0,
@@ -8541,7 +9109,7 @@
                   "cacheHitRatio": 0,
                   "generationTps": null,
                   "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "eligibleRequests": 0
                 }
               }
             ],
@@ -8768,6 +9336,24 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -8887,13 +9473,31 @@
                     "model": "gpt-6.2-sol",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -9013,13 +9617,31 @@
                     "model": "gpt-6.2-sol",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -9139,7 +9761,7 @@
                     "model": "gpt-6.2-sol",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -9204,8 +9826,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -9399,8 +10021,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -9872,51 +10494,44 @@
             "sources": [
               {
                 "source": "codex",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
-                  "inputTokens": 9000,
-                  "outputTokens": 300,
-                  "cacheReadTokens": 0,
-                  "cacheWriteTokens": 0,
-                  "cacheHitRatio": 0,
+                  "inputTokens": null,
+                  "outputTokens": 0,
+                  "cacheReadTokens": null,
+                  "cacheWriteTokens": null,
+                  "cacheHitRatio": null,
                   "generationTps": null,
-                  "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "observedRequests": 0,
+                  "eligibleRequests": 0
                 },
                 "recent30d": {
-                  "totalTokens": 9300,
-                  "reasoningTokens": 0,
-                  "inputTokens": 9000,
-                  "outputTokens": 300,
-                  "cacheReadTokens": 0,
-                  "cacheWriteTokens": 0,
-                  "cacheHitRatio": 0,
+                  "inputTokens": null,
+                  "outputTokens": 0,
+                  "cacheReadTokens": null,
+                  "cacheWriteTokens": null,
+                  "cacheHitRatio": null,
                   "generationTps": null,
-                  "observedRequests": 1,
-                  "eligibleRequests": 1
+                  "observedRequests": 0,
+                  "eligibleRequests": 0
                 }
               }
             ],
             "usage": {
               "today": {
                 "state": "measured",
-                "tokens": 9300,
-                "unit": "total",
-                "estimatedUsd": 0.0096
+                "tokens": 0,
+                "unit": "total"
               },
               "recent7d": {
                 "state": "measured",
-                "tokens": 9300,
-                "unit": "total",
-                "estimatedUsd": 0.0096
+                "tokens": 0,
+                "unit": "total"
               },
               "recent30d": {
                 "state": "measured",
-                "tokens": 9300,
-                "unit": "total",
-                "estimatedUsd": 0.0096
+                "tokens": 0,
+                "unit": "total"
               }
             }
           }
@@ -10122,6 +10737,25 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -10227,11 +10861,30 @@
                 "model": "gpt-6.1-terra",
                 "tokens": 9300,
                 "effort": "high",
-                "lastObservedAt": "2026-11-04T11:55:00Z"
+                "lastObservedAt": "2026-11-04T11:55:03Z"
               }
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -10337,11 +10990,30 @@
                 "model": "gpt-6.1-terra",
                 "tokens": 9300,
                 "effort": "high",
-                "lastObservedAt": "2026-11-04T11:55:00Z"
+                "lastObservedAt": "2026-11-04T11:55:03Z"
               }
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "codex",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -10447,7 +11119,7 @@
                 "model": "gpt-6.1-terra",
                 "tokens": 9300,
                 "effort": "high",
-                "lastObservedAt": "2026-11-04T11:55:00Z"
+                "lastObservedAt": "2026-11-04T11:55:03Z"
               }
             ]
           }
@@ -10510,8 +11182,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -10705,8 +11377,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -14857,8 +15529,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -15051,8 +15723,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -15239,8 +15911,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -15433,8 +16105,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -16603,7 +17275,7 @@
             "sources": [
               {
                 "source": "opencode",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
                   "totalTokens": 9300,
                   "inputTokens": 9000,
@@ -16851,6 +17523,24 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "opencode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -16977,6 +17667,24 @@
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "opencode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -17103,6 +17811,24 @@
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "opencode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": 0.0096,
+                "pricedTokens": 9300
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -17283,8 +18009,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -17473,8 +18199,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -17657,8 +18383,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -17847,8 +18573,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -18447,7 +19173,7 @@
             "sources": [
               {
                 "source": "zcode",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
                   "inputTokens": 9000,
                   "outputTokens": 300,
@@ -18690,6 +19416,24 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -18816,6 +19560,24 @@
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -18942,6 +19704,24 @@
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": "0123456789abcdef",
+                "state": "bound",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -19126,8 +19906,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -19321,8 +20101,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -19550,7 +20330,7 @@
             "sources": [
               {
                 "source": "zcode",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
                   "inputTokens": null,
                   "outputTokens": 0,
@@ -19562,13 +20342,13 @@
                   "eligibleRequests": 0
                 },
                 "recent30d": {
-                  "inputTokens": 9000,
-                  "outputTokens": 300,
-                  "cacheReadTokens": 0,
-                  "cacheWriteTokens": 0,
-                  "cacheHitRatio": 0,
+                  "inputTokens": null,
+                  "outputTokens": 0,
+                  "cacheReadTokens": null,
+                  "cacheWriteTokens": null,
+                  "cacheHitRatio": null,
                   "generationTps": null,
-                  "observedRequests": 1,
+                  "observedRequests": 0,
                   "eligibleRequests": 0
                 }
               }
@@ -19713,6 +20493,7 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [],
             "tokens": {
               "total": 0,
               "input": 0,
@@ -19759,6 +20540,7 @@
             "subscriptionProjects": []
           },
           "recent7d": {
+            "bindings": [],
             "tokens": {
               "total": 0,
               "input": 0,
@@ -19805,10 +20587,29 @@
             "subscriptionProjects": []
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "imported_without_session",
+                "sessions": 0,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
             "tokens": {
-              "total": 0,
-              "input": 0,
-              "output": 0,
+              "total": 9300,
+              "input": 9000,
+              "output": 300,
               "cacheRead": 0,
               "cacheWrite": 0,
               "complete": true
@@ -19822,33 +20623,41 @@
             "otherProjects": {
               "count": 0,
               "tokens": {
-                "total": 0,
-                "input": 0,
-                "output": 0,
+                "total": 9300,
+                "input": 9000,
+                "output": 300,
                 "cacheRead": 0,
                 "cacheWrite": 0,
                 "complete": true
               },
-              "share": 0,
+              "share": 1,
               "costUsd": null,
               "costState": "unpriced"
             },
             "otherSessions": {
               "count": 0,
               "tokens": {
-                "total": 0,
-                "input": 0,
-                "output": 0,
+                "total": 9300,
+                "input": 9000,
+                "output": 300,
                 "cacheRead": 0,
                 "cacheWrite": 0,
                 "complete": true
               },
-              "share": 0,
+              "share": 1,
               "costUsd": null,
               "costState": "unpriced"
             },
             "backgroundReview": null,
-            "subscriptionProjects": []
+            "subscriptionProjects": [],
+            "unboundModels": [
+              {
+                "model": "glm-5.4",
+                "tokens": 9300,
+                "effort": null,
+                "lastObservedAt": "2026-10-25T00:00:00Z"
+              }
+            ]
           }
         }
       },
@@ -19909,8 +20718,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -20104,8 +20913,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -20293,8 +21102,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -20488,8 +21297,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -20858,25 +21667,25 @@
             "sources": [
               {
                 "source": "zcode",
-                "bindingBasis": "source-wide-current-binding",
+                "bindingBasis": "session-binding",
                 "recent7d": {
-                  "inputTokens": 9000,
-                  "outputTokens": 300,
-                  "cacheReadTokens": 0,
-                  "cacheWriteTokens": 0,
-                  "cacheHitRatio": 0,
+                  "inputTokens": null,
+                  "outputTokens": 0,
+                  "cacheReadTokens": null,
+                  "cacheWriteTokens": null,
+                  "cacheHitRatio": null,
                   "generationTps": null,
-                  "observedRequests": 1,
+                  "observedRequests": 0,
                   "eligibleRequests": 0
                 },
                 "recent30d": {
-                  "inputTokens": 9000,
-                  "outputTokens": 300,
-                  "cacheReadTokens": 0,
-                  "cacheWriteTokens": 0,
-                  "cacheHitRatio": 0,
+                  "inputTokens": null,
+                  "outputTokens": 0,
+                  "cacheReadTokens": null,
+                  "cacheWriteTokens": null,
+                  "cacheHitRatio": null,
                   "generationTps": null,
-                  "observedRequests": 1,
+                  "observedRequests": 0,
                   "eligibleRequests": 0
                 }
               }
@@ -20884,17 +21693,17 @@
             "usage": {
               "today": {
                 "state": "measured",
-                "tokens": 9300,
+                "tokens": 0,
                 "unit": "total"
               },
               "recent7d": {
                 "state": "measured",
-                "tokens": 9300,
+                "tokens": 0,
                 "unit": "total"
               },
               "recent30d": {
                 "state": "measured",
-                "tokens": 9300,
+                "tokens": 0,
                 "unit": "total"
               }
             }
@@ -21101,6 +21910,25 @@
         "usage": {
           "measure": "total-tokens",
           "today": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -21211,6 +22039,25 @@
             ]
           },
           "recent7d": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -21321,6 +22168,25 @@
             ]
           },
           "recent30d": {
+            "bindings": [
+              {
+                "source": "zcode",
+                "subscriptionRef": null,
+                "state": "unbound",
+                "reason": "signed_out_at_read",
+                "sessions": 1,
+                "tokens": {
+                  "total": 9300,
+                  "input": 9000,
+                  "output": 300,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "complete": true
+                },
+                "costUsd": null,
+                "pricedTokens": 0
+              }
+            ],
             "tokens": {
               "total": 9300,
               "input": 9000,
@@ -21489,8 +22355,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -21684,8 +22550,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",

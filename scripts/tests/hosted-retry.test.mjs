@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import fixtures from "./fixtures/hosted-not-acquired.json" with { type: "json" };
 import { client } from "../merge-gates/github.mjs";
-import { capacityNotes, readCapacityOnly, isCapacityMiss, readHostedRetry, HOSTED_RETRY_WORKFLOWS } from "../merge-gates/hosted-retry.mjs";
+import { NOT_ACQUIRED, capacityNotes, readCapacityOnly, isCapacityMiss, readHostedRetry, HOSTED_RETRY_WORKFLOWS } from "../merge-gates/hosted-retry.mjs";
 import { ciState, queueCommitState, QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 import { main } from "../rerun-once.mjs";
 import { judgeTrain, POLICY } from "../train/train.mjs";
@@ -31,7 +31,7 @@ function worker(run, attempts, prs = [], replacements = []) {
       const id = Number(path.split("/")[2]);
       return Object.values(fixtures).find((x) => x.job.id === id)?.annotations ?? [];
     },
-    async runJobs({ run_attempt }) { return attempts[run_attempt]; },
+    async runJobs({ id, run_attempt }) { return id === run.id ? attempts[run_attempt] : []; },
     async all(path) {
       if (path.startsWith("/pulls?")) return prs;
       if (path.startsWith(`/actions/workflows/${run.workflow_id}/runs?`)) return replacements;
@@ -98,16 +98,15 @@ test("the existing worker retries the PR-only compile smoke when its hosted Mac 
   assert.deepEqual(posts, [`/actions/runs/${job.run_id}/rerun-failed-jobs`]);
 });
 
-test("hosted misses leave one real-failure retry available after two capacity attempts", async () => {
-  const run = desktopRun({ run_attempt: 3 });
-  const attempts = { 1: [fixtures.desktop.job], 2: [fixtures.desktopAgain.job], 3: [fixtures.ran.job], 4: [fixtures.ran.job] };
-  const w = worker(run, attempts);
-  await main(env, w.io);
-  assert.deepEqual(w.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
-  assert.deepEqual(w.waits, []);
-  w.move({ ...run, run_attempt: 4 });
-  await main(env, w.io);
-  assert.equal(w.posts.length, 1);
+test("#2247: the retry worker retries a cancelled updater compile despite an older green run", async () => {
+  const { job } = fixtures.smoke;
+  const run = desktopRun({ ...prHead, id: job.run_id, path: ".github/workflows/macos-updater-compile.yml",
+    head_sha: job.head_sha, conclusion: "cancelled" });
+  const green = { ...run, id: run.id - 1, conclusion: "success" };
+  const live = [{ number: 12, draft: false, head: { sha: run.head_sha } }];
+  const { io, posts } = worker(run, { 1: [job] }, live, [green]);
+  await main({ ...env, RUN_ID: String(run.id) }, io);
+  assert.deepEqual(posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 });
 
 test("six misses terminate the gate and emit one coordinator incident across replays", async () => {
@@ -179,11 +178,11 @@ test("a newer eligible run on the same PR head prevents an older rerun after bac
   await main(env, cancelled.io);
   assert.deepEqual(cancelled.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 
-  const superseded = worker({ ...run, conclusion: "cancelled" }, { 1: [fixtures.desktop.job] }, live, [
+  const confirmed = worker({ ...run, conclusion: "cancelled" }, { 1: [fixtures.desktop.job] }, live, [
     { ...run, id: run.id - 1, conclusion: "success" },
   ]);
-  await main(env, superseded.io);
-  assert.deepEqual(superseded.posts, []);
+  await main(env, confirmed.io);
+  assert.deepEqual(confirmed.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
 
   const group = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture" });
   const groupDuplicate = { ...group, id: group.id + 1, conclusion: "cancelled" };
@@ -235,28 +234,13 @@ for (const code of [403, 502]) {
 }
 
 for (const path of HOSTED_RETRY_WORKFLOWS) {
-  test(`${path} gives a recorded step failure one ordinary retry with or without prior capacity misses`, async () => {
-    for (const n of [1, 2]) {
-      const run = desktopRun({ ...prHead, path, run_attempt: n });
-      const failed = [fixtures.ran.job];
-      const attempts = { 1: [fixtures.smoke.job], [n]: failed, [n + 1]: failed };
-      const w = worker(run, attempts, [{ number: 12, draft: false, head: { sha: run.head_sha } }]);
-      const evidence = { ...run, jobs: failed };
-      const gate = (r, now = w.io.now()) => ciState([r], [], { required: [], now });
-      await readHostedRetry(w.gh, evidence, w.io.now());
-      assert.match(gate(evidence).why, /one automatic retry pending/);
-      assert.equal(gate(evidence, w.io.now() + 10 * 60_000).state, "failure");
-      await main(env, w.io);
-      assert.deepEqual(w.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
-      const retry = { ...run, run_attempt: n + 1 };
-      assert.equal(gate({ ...retry, conclusion: "success" }).state, "success");
-      w.move(retry);
-      await main(env, w.io);
-      assert.equal(w.posts.length, 1);
-      const retryEvidence = { ...retry, jobs: failed };
-      await readHostedRetry(w.gh, retryEvidence, w.io.now());
-      assert.equal(gate(retryEvidence).state, "failure");
-    }
+  test(`${path} reports a recorded step failure without an acquisition retry`, async () => {
+    const run = desktopRun({ ...prHead, path, jobs: [fixtures.ran.job] });
+    const w = worker(run, { 1: run.jobs });
+    await readHostedRetry(w.gh, run, w.io.now());
+    assert.equal(ciState([run], [], { required: [], now: w.io.now() }).state, "failure");
+    await main(env, w.io);
+    assert.deepEqual(w.posts, []);
   });
 }
 
@@ -276,7 +260,6 @@ test("historical attempts do not prevent an exempt hosted leg from passing curre
   const gh = client({ repo: REPO });
   const evidence = { ...run, jobs: await gh.runJobs(run) };
   await readHostedRetry(gh, evidence, Date.parse(run.updated_at));
-  assert.equal(evidence.firstRealAttempt, true);
   assert.equal(ciState([evidence], [], { required: [], hosted: true, now: Date.parse(run.updated_at) }).state, "success");
   assert.deepEqual(await gh.confirmJobAttempts(), []);
   await gh.runJobs(run);
@@ -298,4 +281,141 @@ test("main train recognizes a real hosted acquisition miss even when no Mac leg 
   const plan = { name: POLICY.planJob, status: "completed", conclusion: "success" };
   const v = await judgeTrain(gh, { run, jobs: [plan, job], sha: job.head_sha, policy: POLICY });
   assert.equal(v.failed.find((f) => f.key === "u7-credential-agent:fake-contract")?.cls, "not-acquired");
+});
+
+// Train retries use physical job IDs and immutable attempt records. GitHub creates
+// new job IDs on a rerun, while the job names identify the same workflow jobs.
+function trainRetryFixture(jobs, { attempt = 1, newer = [], prior = [], head } = {}) {
+  const run = { ...desktopRun(), path: POLICY.workflow, head_branch: "main", event: "push", run_attempt: attempt };
+  const records = [...prior, ...jobs];
+  const posts = [], logs = [];
+  const gh = {
+    async all(path) {
+      assert.equal(path, "/actions/workflows/train.yml/runs?branch=main");
+      return [run, ...newer];
+    },
+    async runJobs({ run_attempt }) { return records.filter((job) => job.run_attempt === run_attempt); },
+    async get(path) {
+      if (path === "/git/ref/heads/main") return { object: { sha: head ?? run.head_sha } };
+      const job = records.find((j) => path === `/check-runs/${j.id}/annotations`);
+      assert.ok(job, path);
+      return job.annotations ?? fixtures.desktop.annotations;
+    },
+    async post(path) { posts.push(path); },
+  };
+  return { run, gh, posts, logs, say: (record) => logs.push(record) };
+}
+
+const trainMiss = (overrides = {}) => ({ ...fixtures.desktop.job, ...overrides });
+
+for (const conclusion of ["cancelled", "failure"]) {
+  test(`train retries one exact ${conclusion} acquisition miss and defers publication`, async () => {
+    const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+    const w = trainRetryFixture([trainMiss({ conclusion })]);
+    assert.equal((await retryTrainAcquisition(w)).pending, true);
+    assert.deepEqual(w.posts, [`/actions/runs/${w.run.id}/rerun-failed-jobs`]);
+    assert.ok(w.logs.some((log) => log.run === w.run.id && log.jobs.includes(fixtures.desktop.job.id)));
+  });
+}
+
+test("train retries only the acquisition miss alongside real failures", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  const miss = trainMiss();
+  const real = trainMiss({ id: 8200, name: "real failure", conclusion: "failure", steps: fixtures.ran.job.steps });
+  const unannotated = trainMiss({ id: 8201, name: "no exact annotation", annotations: [{ message: NOT_ACQUIRED + "." }] });
+  const assigned = trainMiss({ id: 8202, name: "runner assigned", runner_id: 42 });
+  const failures = [real, unannotated, assigned];
+  const mixed = trainRetryFixture([miss, ...failures]);
+  assert.equal((await retryTrainAcquisition(mixed)).pending, true);
+  assert.deepEqual(mixed.posts, [`/actions/jobs/${miss.id}/rerun`]);
+  const onlyReal = trainRetryFixture(failures);
+  assert.equal((await retryTrainAcquisition(onlyReal)).pending, false);
+  assert.deepEqual(onlyReal.posts, []);
+});
+
+test("a second train acquisition miss is final, and a successful retry is publishable", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  const prior = [trainMiss()];
+  for (const conclusion of ["cancelled", "success"]) {
+    const retry = trainMiss({ id: 8102, run_attempt: 2, conclusion });
+    const w = trainRetryFixture([retry], { attempt: 2, prior });
+    const originalConclusion = w.run.conclusion;
+    w.run.conclusion = "cancelled";
+    assert.deepEqual(await retryTrainAcquisition(w), {
+      pending: false, capacityCancelled: conclusion === "cancelled" ? w.run.id + "#2" : "",
+    });
+    w.run.conclusion = originalConclusion;
+    assert.deepEqual(w.posts, []);
+    const policy = { ...POLICY, hostedMain: false, sharedMain: false, legs: [{ key: "fixture", job: retry.name, runner: "any" }] };
+    const plan = { name: policy.planJob, status: "completed", conclusion: "success", run_attempt: 1, head_sha: w.run.head_sha };
+    const verdict = await judgeTrain(w.gh, { run: w.run, jobs: [retry], sha: w.run.head_sha, policy, carried: [plan, ...prior] });
+    assert.equal(verdict.state, conclusion === "success" ? "pass" : "unverified");
+  }
+});
+
+test("a superseding push or train prevents an acquisition retry", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  const old = trainRetryFixture([trainMiss()]);
+  const newer = { ...old.run, id: old.run.id + 1, status: "queued", head_sha: "b".repeat(40) };
+  for (const options of [{ newer: [newer] }, { head: newer.head_sha }]) {
+    const w = trainRetryFixture([trainMiss()], options);
+    assert.equal((await retryTrainAcquisition(w)).pending, false);
+    assert.deepEqual(w.posts, []);
+  }
+});
+
+test("two train acquisition misses are both retried once", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  const prior = [trainMiss(), trainMiss({ id: 8300, name: "second hosted job" })];
+  const first = trainRetryFixture(prior);
+  assert.equal((await retryTrainAcquisition(first)).pending, true);
+  assert.deepEqual(first.posts, [`/actions/runs/${first.run.id}/rerun-failed-jobs`]);
+  assert.deepEqual(first.logs.at(-1).jobs, prior.map((j) => j.id));
+  const w = trainRetryFixture(prior.map((j) => ({ ...j, id: j.id + 100, run_attempt: 2 })), { attempt: 2, prior });
+  assert.equal((await retryTrainAcquisition(w)).pending, false);
+  assert.deepEqual(w.posts, []);
+});
+
+test("mixed train retries a second untouched miss on the next completed attempt", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  const a = trainMiss();
+  const b = trainMiss({ id: 8300, name: "second hosted job" });
+  const real = trainMiss({ id: 8400, name: "real failure", conclusion: "failure", steps: fixtures.ran.job.steps });
+  const first = trainRetryFixture([a, b, real]);
+  assert.equal((await retryTrainAcquisition(first)).pending, true);
+  assert.deepEqual(first.posts, [`/actions/jobs/${a.id}/rerun`]);
+  const aAgain = { ...a, id: 8500, run_attempt: 2 };
+  const second = trainRetryFixture([aAgain], { attempt: 2, prior: [a, b, real] });
+  assert.equal((await retryTrainAcquisition(second)).pending, true);
+  assert.deepEqual(second.posts, [`/actions/jobs/${b.id}/rerun`]);
+  const final = trainRetryFixture([{ ...b, id: 8600, run_attempt: 3 }], { attempt: 3, prior: [a, b, real, aAgain] });
+  final.run.conclusion = "cancelled";
+  assert.deepEqual(await retryTrainAcquisition(final), { pending: false, capacityCancelled: final.run.id + "#3" });
+  assert.deepEqual(final.posts, []);
+});
+
+
+test("train publisher entry point selects acquisition retries or owner candidate reservations", async () => {
+  const { runTrainRequeue } = await import("../train/requeue.mjs");
+  const env = { GITHUB_REPOSITORY: REPO, GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/train-ok.yml@refs/heads/main`, GITHUB_EVENT_NAME: "workflow_run" };
+  const automatic = trainRetryFixture([trainMiss()]);
+  assert.equal((await runTrainRequeue({ ...automatic, env })).pending, true);
+  assert.deepEqual(automatic.posts, [`/actions/runs/${automatic.run.id}/rerun-failed-jobs`]);
+  const dry = trainRetryFixture([trainMiss()]);
+  assert.equal((await runTrainRequeue({ ...dry, env, dryRun: true })).pending, false);
+  assert.deepEqual(dry.posts, []);
+
+  const candidate = { ...automatic.run, conclusion: "cancelled" };
+  const reservationEnv = { ...env, GITHUB_EVENT_NAME: "workflow_dispatch", TRAIN_CANDIDATE_SHA: candidate.head_sha,
+    GITHUB_ACTOR_ID: "11829005", GITHUB_ACTOR: "guanbear", GITHUB_TRIGGERING_ACTOR: "guanbear" };
+  const posts = [];
+  const gh = {
+    async pages(path) { return { complete: true, items: path.includes(`head_sha=${candidate.head_sha}`) ? [candidate] : [] }; },
+    async post(path) { posts.push(path); },
+  };
+  await assert.rejects(runTrainRequeue({ gh, env: { ...reservationEnv, GITHUB_TRIGGERING_ACTOR: "other" } }), /owner-only/);
+  assert.deepEqual(posts, []);
+  assert.equal((await runTrainRequeue({ gh, env: reservationEnv })).run, candidate.id);
+  assert.deepEqual(posts, [`/actions/runs/${candidate.id}/rerun`]);
 });

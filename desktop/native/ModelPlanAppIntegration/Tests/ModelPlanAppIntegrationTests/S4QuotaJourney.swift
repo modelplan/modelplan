@@ -545,6 +545,8 @@ actor S4RowsClient: EngineClient {
         var row=(projection["rows"] as! [[String:Any]])[0]
         row["state"]="fresh";row["surfaces"]=["dock","menu"];row["expiresAt"]="2099-01-01T00:00:00Z"
         var account=(row["accounts"] as! [[String:Any]])[0]
+        // This fixture rewrites the window IDs and tests the presentation fallback for engines without a verdict.
+        row.removeValue(forKey:"quotaDisplay");account.removeValue(forKey:"quotaDisplay")
         account["valueState"]="current";account["freshUntil"]="2099-01-01T00:00:00Z"
         let original=(account["windows"] as! [[String:Any]])[0]
         func window(_ id:String,_ role:String,_ remaining:Double,_ duration:Int) -> [String:Any] {
@@ -800,7 +802,7 @@ actor S4RowsClient: EngineClient {
             account["plan"]=["id":"codex","name":["en":"Standard plan","zh":"标准方案"]]
             account["valueState"]="current";account["observedAt"]="2026-01-01T00:00:00Z";account["freshUntil"]="2099-01-01T00:00:00Z"
             account["credits"]=["balance":12.5,"unit":unit]
-            window["id"]="quota";window["role"]="session";window["label"]=["en":"Session quota","zh":"会话额度"]
+            window["id"]="quota";window["role"]="session";window["label"]=["en":"5 hours","zh":"5 小时"]
             window["limitKey"]="main";window["poolKey"]="main";window["current"]=true;window["remainingPercent"]=50
             window["resetsAt"]="2099-01-01T00:00:00Z";window["validUntil"]="2099-01-01T00:00:00Z";account["windows"]=[window]
             return account

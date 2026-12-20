@@ -179,6 +179,18 @@ func TestProviderSurfaceWire(t *testing.T) {
 				if history.Usage == nil || len(history.Usage.Today.Sessions) != 1 || len(sessions) != 1 {
 					t.Fatal("session did not reach both cockpit producers")
 				}
+				for _, window := range []wire.CockpitUsageWindow{history.Usage.Today, history.Usage.Recent7d, history.Usage.Recent30d} {
+					if window.Bindings == nil || len(*window.Bindings) != 1 {
+						t.Fatalf("missing explicit binding for %s: %+v", tc.name, window.Bindings)
+					}
+					binding := (*window.Bindings)[0]
+					if binding.Source != tc.source || binding.Tokens.Total != 9300 || binding.Sessions != 1 {
+						t.Fatalf("binding sums: %+v", binding)
+					}
+					if tc.bound && (binding.State != "bound" || binding.SubscriptionRef == nil || *binding.SubscriptionRef != ref || binding.Reason != "") || !tc.bound && (binding.State != "unbound" || binding.SubscriptionRef != nil || binding.Reason != "signed_out_at_read") {
+						t.Fatalf("binding state: %+v", binding)
+					}
+				}
 				for _, got := range []*string{history.Usage.Today.Sessions[0].SubscriptionRef, sessions[0].SubscriptionRef} {
 					if tc.bound && (got == nil || *got != ref) || !tc.bound && got != nil {
 						t.Fatalf("wrong wire account binding for %s", tc.name)
@@ -216,10 +228,35 @@ func TestProviderSurfaceWire(t *testing.T) {
 	t.Run("codex-comparison", func(t *testing.T) {
 		samples["codex-comparison"] = providerSurfaceWire{Display: providerComparisonWire(t, now)}
 	})
+	t.Run("codex-mixed-accounts", func(t *testing.T) {
+		observed, retainedAt, freshUntil, reset := now.Add(-time.Minute), now.Add(-time.Hour), now.Add(time.Hour), now.Add(15*time.Minute)
+		retainedReset := now.Add(5 * time.Minute)
+		duration, current, retained := int64(18000), 75.0, 35.0
+		ref := surfaceSubscription
+		input := rows.Input{Now: now,
+			Catalogue: []rows.CatalogueEntry{{ToolID: "codex", Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: "codex", State: rows.ConsentAllowed}},
+			Profiles: []rows.ProfileState{
+				{ToolID: "codex", ProfileKey: "a", LatestAttempt: rows.AttemptResultSucceeded, ObservedAt: &observed, WithinFreshness: true, FreshUntil: &freshUntil},
+				{ToolID: "codex", ProfileKey: "b", LatestAttempt: rows.AttemptResultFailed, ObservedAt: &retainedAt, WithinFreshness: true, FreshUntil: &freshUntil, LastFailure: &rows.FailureInput{Code: "parse_error", At: &now}},
+			},
+			Accounts: []rows.AccountInput{
+				{ToolID: "codex", ProfileKey: "a", SubscriptionRef: &ref, PlanID: "pro", Windows: []rows.WindowInput{{Kind: "five_hour", DurationSeconds: &duration, RemainingPercent: &current, ResetMode: "fixed", ResetsAt: &reset, ObservedAt: &observed}}},
+				{ToolID: "codex", ProfileKey: "b", PlanID: "pro", Windows: []rows.WindowInput{{Kind: "five_hour", DurationSeconds: &duration, RemainingPercent: &retained, ResetMode: "fixed", ResetsAt: &retainedReset, ObservedAt: &observed}}},
+			},
+		}
+		display := queryCockpitData(t, rows.Build(input), []string{"cockpit", appserver.CapabilityAPIAccountsV1, appserver.CapabilityWindowDeadlinesV1, appserver.CapabilityQuotaDisplayV1})
+		row := display.Projection.Rows[0]
+		if row.State != rows.StateStale || len(row.Accounts) != 2 || row.Accounts[0].ValueState != rows.ValueStateCurrent || row.Accounts[1].ValueState != rows.ValueStateRetained || !row.Accounts[0].Windows[0].Current || row.Accounts[1].Windows[0].Current {
+			t.Fatal("expected mixed current and retained accounts in a stale row")
+		}
+		display.CalculatedOn = now.Format(time.DateOnly)
+		samples["codex-mixed-accounts"] = providerSurfaceWire{Display: display}
+	})
 	if t.Failed() {
 		return
 	}
-	if len(samples) != len(providers)+16 {
+	if len(samples) != len(providers)+17 {
 		t.Fatalf("incomplete provider fixture set: %d entries", len(samples))
 	}
 	body, err = json.MarshalIndent(samples, "", "  ")

@@ -31,6 +31,24 @@ final class D661BindingWindowTests: XCTestCase {
         let r = try DockInstrumentProjection.evaluate(input([week, window("5h", .fiveHour, 100, reset: 5 * hour, duration: 5 * hour)]), now: base)
         XCTAssertEqual(r.selectedWindowID, "week")
     }
+
+    func testD661_tapePreviewRecomputesTheBindingWindowAfterReset() throws {
+        let week = window("week", .week, 40, reset: day, duration: 7 * day)
+        let five = window("5h", .fiveHour, 30, reset: hour, duration: 5 * hour)
+        var live = input([week, five])
+        live.engineBindingWindowID = five.id
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(live, now: base).selectedWindowID, five.id)
+
+        let reset = base.addingTimeInterval(hour)
+        var preview = TEWidgetTimeline.preview(live, now: base, at: reset)
+        let projected = try DockInstrumentProjection.evaluate(preview, now: reset)
+        XCTAssertEqual(projected.selectedWindowID, week.id)
+        XCTAssertEqual(projected.readout, "40%")
+
+        preview.selectedWindowID = five.id
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(preview, now: reset).readout, "100%")
+    }
+
     func testD661_aFiveHourWindowRunningOutFirstTakesTheCentre() throws {
         let week = window("week", .week, 50, reset: 5 * day, duration: 7 * day, runOut: 2 * day + 4 * hour)
         let r = try DockInstrumentProjection.evaluate(input([week, window("5h", .fiveHour, 8, reset: 2 * hour, duration: 5 * hour, runOut: 40 * 60)]), now: base)

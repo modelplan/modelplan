@@ -226,6 +226,22 @@ func deny(id string, gen uint64) wire.ConsentGrantParams {
 	return wire.ConsentGrantParams{RequestID: id, ExpectStoreEpoch: "epoch-test", ExpectGeneration: gen, TextVersion: 2, Allow: []string{}, Deny: []string{testScope}}
 }
 
+func TestSubscribeReturnsUnchangedCurrentSnapshot(t *testing.T) {
+	c := startClient(t, Config{Backend: newMemoryBackend()})
+	c.initialize(t)
+	c.send(t, 2, "rows/subscribe", wire.Empty{})
+	first := c.response(t, 2)
+	c.send(t, 3, "rows/subscribe", wire.Empty{})
+	second := c.response(t, 3)
+	var snapshot wire.Envelope[wire.RowsSnapshot]
+	if err := json.Unmarshal(first["result"], &snapshot); err != nil || len(snapshot.Data.Projection.Rows) == 0 {
+		t.Fatalf("initial snapshot missing: %v", err)
+	}
+	if !bytes.Equal(first["result"], second["result"]) {
+		t.Fatalf("unchanged subscription did not return the current snapshot: %s", second["result"])
+	}
+}
+
 func TestHandshakeRowsGenerationAndEOF(t *testing.T) {
 	backend := newMemoryBackend()
 	c := startClient(t, Config{Backend: backend})

@@ -120,7 +120,7 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 			}
 		}
 	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
 	if !ok {
 		return ""
 	}
@@ -183,7 +183,7 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 // already holds for its own read.
 func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
 	return markOpenCodeStoreRefsWithLock(cache, refs, func() (func(), bool) {
-		return lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
+		return consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
 	})
 }
 
