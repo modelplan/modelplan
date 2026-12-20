@@ -14,7 +14,7 @@ import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SH
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { expireWake } from "../rerun-once.mjs";
-import { parseWakeNote } from "../merge-gates/budget.mjs";
+import { parseWakeNote, PR_HANDOFF_NOTICE } from "../merge-gates/budget.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -1389,7 +1389,7 @@ test("2331 item 5: the next sweep prioritizes a deferred group beyond the batch 
   }, { extraGroup: true });
 });
 
-test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive cache-save failures", async () => {
+test("interrupted sweeps resume without cache and hand off PR work without publishing PR statuses", async () => {
   await gateReplay(async ({ replay, posts, intercept, refs, evaluationFile, first: prHead }) => {
     const [first, blocked, ...unvisited] = refs.map((ref) => ref.object.sha);
     const reset = Math.floor(Date.now() / 1000) + 3600;
@@ -1411,6 +1411,7 @@ test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive
     const limited = await sweep();
     assert.equal(limited.code, 1, limited.out);
     assert.deepEqual([...posts.keys()], [first]);
+    assert.ok(!limited.out.includes(PR_HANDOFF_NOTICE));
     const [next, batch] = parseWakeNote(limited.out).targets;
     assert.equal(next.recovery, [...unvisited, first, blocked].join("."));
     assert.deepEqual(batch, { batch: true });
@@ -1420,14 +1421,19 @@ test("2331 item 5: interrupted sweeps resume from wake inputs across consecutive
     assert.equal(retry.code, 1, retry.out);
     assert.deepEqual([...posts.keys()], [...unvisited, first]);
     assert.match(retry.out, /queue recovery interrupted/);
+    assert.ok(!retry.out.includes(PR_HANDOFF_NOTICE));
 
     failure = null;
     const recovered = await sweep(parseWakeNote(retry.out).targets[0].recovery);
     assert.equal(recovered.code, 0, recovered.out);
     assert.equal(posts.get(blocked), R.SUCCESS, recovered.out);
-    const published = [...posts.keys()];
-    assert.ok(published.includes(prHead), recovered.out);
-    assert.ok(published.indexOf(blocked) < published.indexOf(prHead));
+    assert.ok([...posts.keys()].every((sha) => refs.some((ref) => ref.object.sha === sha)), recovered.out);
+    const handoff = recovered.out.split("\n").find((line) => line.includes(PR_HANDOFF_NOTICE));
+    assert.deepEqual(parseWakeNote(handoff), { after: null, targets: [{ batch: true }], hop: 1 });
+
+    const batchRun = await replay(undefined, "workflow_dispatch", { wake: "1" });
+    assert.equal(batchRun.code, 0, batchRun.out);
+    assert.ok(posts.has(prHead), batchRun.out);
   }, { extraGroup: true });
 });
 
@@ -2395,7 +2401,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   // merge_group has no paths filter: queue-scope must decide with the same list as pull_request, or a
   // group could skip a Mac check its PR run would have needed. native-headless must wait for that decision.
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
-  const prPathList = JSON.parse(/^  pull_request:\n    paths: (\[.*\])$/m.exec(desktop)[1]).filter((p) => !p.startsWith("!"));
+  const prPathList = JSON.parse(/^  push:\n    branches: \[main\]\n    paths: (\[.*\])$/m.exec(desktop)[1]).filter((p) => !p.startsWith("!"));
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
@@ -2410,7 +2416,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
     // WP3.1: the D112 five have no pull_request paths: filter any more (queue-scope decides on every event), so their list is the push one.
     const prSection = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
-    const section = D112.has(/\/([^/]+)\.yml$/.exec(path)[1]) && !/^    paths:/m.test(prSection) ? (/^  push:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "") : prSection;
+    const section = !/^    paths:/m.test(prSection) ? (/^  push:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "") : prSection;
     const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
     assert.ok(block, `${path}: pull_request paths list`);
     const list = block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));

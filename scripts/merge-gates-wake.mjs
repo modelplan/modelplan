@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { appendFileSync, readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, WAKE_MAX_HOPS, isRateLimit, parseWakeNote, resetSeconds } from "./merge-gates/budget.mjs";
+import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, WAKE_MAX_HOPS, isRateLimit, parseWakeNote, resetSeconds } from "./merge-gates/budget.mjs";
 
 export const WAKE_SLACK_MS = 15_000;
 export const GATES_PATH = ".github/workflows/merge-gates.yml";
@@ -13,7 +13,9 @@ const GATES_DISPATCH = "/actions/workflows/merge-gates.yml/dispatches";
 
 export function admitSource(wr, repo) {
   return Boolean(wr) && String(wr.path ?? "").split("@")[0] === GATES_PATH && wr.head_branch === "main"
-    && wr.conclusion === "failure" && wr.head_repository?.full_name === repo
+    && wr.head_repository?.full_name === repo
+    && (wr.conclusion === "failure" || (wr.conclusion === "success" && wr.event === "workflow_dispatch"
+      && /^merge-gates recovery .* with PR batch$/.test(wr.display_title ?? "")))
     && Number.isInteger(wr.run_attempt) && wr.run_attempt >= 1;
 }
 
@@ -71,6 +73,16 @@ export async function main(env, io = {}) {
 
   try {
     const { jobs = [] } = await gh.get(`/actions/runs/${runId}/attempts/${wr.run_attempt}/jobs?per_page=100`);
+    if (wr.conclusion === "success") {
+      const sweep = jobs.find((job) => job.name === "gates (sweep)" && job.conclusion === "success");
+      if (!sweep) return [];
+      const annotations = (await gh.get(`/check-runs/${sweep.id}/annotations?per_page=50`)) ?? [];
+      const handoff = annotations.filter((a) => a?.message?.startsWith(PR_HANDOFF_NOTICE))
+        .map((a) => parseWakeNote(a.message)).find((note) => note?.targets.some((target) => target.batch));
+      if (!handoff) return [];
+      await gh.post(GATES_DISPATCH, { ref: "main", inputs: { wake: String(handoff.hop) } });
+      return handoff.targets;
+    }
     const notes = [];
     for (const job of jobs.filter((j) => /^gates(?: \((?:event|sweep|pr)\))?$/.test(j.name) && j.conclusion === "failure")) {
       const annotations = (await gh.get(`/check-runs/${job.id}/annotations?per_page=50`)) ?? [];

@@ -600,9 +600,15 @@ test("AUD-1942: a Mac job with a top-level pull request alternative is listed", 
 });
 
 test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
-  const known = "${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}";
+  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}";
   for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {
     const cond = String(parseWorkflowYaml(wfText(file)).doc.jobs[key].if ?? "");
-    assert.equal(cond, known, key + ": a changed condition needs a new proof that a pull_request still runs it");
+    assert.equal(cond, known);
+    const expression = cond.slice(3, -2).replaceAll("cancelled()", "false").replaceAll("failure()", "false").replaceAll("needs.queue-scope", 'needs["queue-scope"]');
+    const applies = new Function("github", "needs", `return (${expression});`);
+    for (const event_name of ["pull_request", "merge_group"]) {
+      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "true" } } }), true, key);
+      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "false" } } }), false, key);
+    }
   }
 });

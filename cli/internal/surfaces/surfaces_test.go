@@ -291,7 +291,21 @@ func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
 			if heldID == "" || verdict.LimitingWindowID != heldID || verdict.Available || verdict.State != rows.QuotaStateUsedUp {
 				t.Fatalf("expected a held display window and an unavailable plan, got %+v", verdict)
 			}
-			glance := at(refreshed, refresh).Glance
+			surfaces := at(refreshed, refresh)
+			if *tc.short.RemainingPercent == 0 {
+				want := "26h"
+				if tc.weekly.ResetsAt == nil {
+					want = "—"
+				}
+				widget := surfaces.Widget.Rows[0]
+				if got := widget.Value.EN + widget.Unit.EN; got != want {
+					t.Errorf("widget recovery = %q, want %q", got, want)
+				}
+				if widget.LabelLong.EN != "wk back" {
+					t.Errorf("widget recovery label = %q, want wk back", widget.LabelLong.EN)
+				}
+			}
+			glance := surfaces.Glance
 			row := glance.Rows[0]
 			if row.Label != initialRow.Label || (*tc.short.RemainingPercent > 0 && row.Value != initialRow.Value) {
 				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)

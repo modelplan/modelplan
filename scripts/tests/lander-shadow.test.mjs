@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { admission, queueEvidence, repeatedFailure, report, runShadow, shadowRecord } from '../auto-merge/shadow.mjs';
-import { QUEUE_WORKFLOWS } from '../merge-gates/rules.mjs';
 const head = 'a'.repeat(40);
-const mainSha = 'b'.repeat(40);
-const before = 'd'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
 const gateContext = { __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' };
 const pr = { number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
-const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, higherWaiting: false, fixFirst: false, failures: [] };
+const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], releaseFreeze: false, higherPriority: false, higherWaiting: false, fixFirst: false, failures: [] };
 const withLabel = name => ({ ...pr, labels: { nodes: [{ name: "priority:P1" }, { name }] } });
-const mainPush = {
-  head_sha: mainSha, head_branch: 'main', head_repository: { full_name: repo }, event: 'push',
-  status: 'completed', conclusion: 'success',
-};
-const greenRuns = QUEUE_WORKFLOWS.map((path, i) => ({ ...mainPush, path, id: i + 1 }));
 test('admission requires the exact gate publisher and preserves legacy checks', () => {
   assert.equal(admission(pr, ctx).action, 'arm');
   for (const statuses of [[], [{ ...gate, creator: { login: 'github-actions[bot]', id: 41898282 } }], [{ ...gate, state: 'pending' }, gate]]) assert.equal(admission(pr, { ...ctx, statuses }).action, 'none');
@@ -25,9 +16,9 @@ test('admission requires the exact gate publisher and preserves legacy checks', 
   assert.equal(admission({ ...pr, autoMergeRequest: {}, commits: { nodes: [] } }, ctx).action, 'disarm');
 });
 test('freeze, overlap, priority and fix-first stop ordinary admission', () => {
-  for (const policy of [{ mainRed: true }, { releaseFreeze: true }, { higherPriority: true }, { fixFirst: true }]) assert.equal(admission(pr, { ...ctx, ...policy }).action, 'none');
+  for (const policy of [{ releaseFreeze: true }, { higherPriority: true }, { fixFirst: true }]) assert.equal(admission(pr, { ...ctx, ...policy }).action, 'none');
   assert.equal(admission(withLabel('overlap'), ctx).action, 'none');
-  assert.equal(admission(withLabel('queue-unblock'), { ...ctx, mainRed: true, fixFirst: true }).action, 'arm');
+  assert.equal(admission(withLabel('queue-unblock'), { ...ctx, fixFirst: true }).action, 'arm');
   assert.equal(admission(withLabel('queue-unblock'), { ...ctx, releaseFreeze: true }).action, 'none');
 });
 test('#1907 repeated Linux native-partition failure requires a new head', () => {
@@ -35,9 +26,10 @@ test('#1907 repeated Linux native-partition failure requires a new head', () => 
   assert.equal(repeatedFailure(failures, head).step, 'native-partition');
   assert.equal(repeatedFailure([failures[0], failures[0]], head), null);
   assert.equal(repeatedFailure(failures, 'b'.repeat(40)), null);
-  const d = admission(pr, { ...ctx, failures, force: true });
+  const d = admission(pr, { ...ctx, failures });
   assert.equal(d.action, 'none');
   assert.equal(d.failure.step, 'native-partition');
+  assert.equal(admission(pr, { ...ctx, failures, force: true }).action, 'arm');
 });
 test('report deduplicates heads and exposes differences and incomplete samples', () => {
   const rows = Array.from({ length: 52 }, (_, i) => shadowRecord(
@@ -70,23 +62,20 @@ test('report deduplicates heads and exposes differences and incomplete samples',
   assert.equal(report([legacyDraft]).unknownDraftState, 0);
 });
 
-async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate, rollupPages = {}, trainJobs = [], releaseFreeze = "" } = {}) {
+async function sweep({ nodes = [pr], fresh = candidate => candidate, rollupPages = {}, releaseFreeze = "" } = {}) {
   const rollupReads = [];
   const statusReads = [];
   const listQueries = [];
   const gh = {
     get: async path => {
-      if (path === '/rules/branches/main') return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
-      if (path === `/compare/${before}...${mainSha}`) return { status: 'ahead', total_commits: 2, files };
-      assert.equal(path, '/branches/main');
-      return { commit: { sha: mainSha } };
+      assert.equal(path, '/rules/branches/main');
+      return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
     },
     pages: async path => {
-      if (path.startsWith('/actions/runs')) return { complete: true, items: runs };
+      assert.match(path, /^\/commits\/[0-9a-f]{40}\/statuses$/);
       statusReads.push(path);
       return { complete: true, items: [gate] };
     },
-    runJobs: async () => trainJobs,
     graphql: async (query, vars) => {
       assert.match(query, /^query\b/, 'no mutation is allowed');
       if (query.includes('object(oid:')) {
@@ -102,11 +91,7 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
     },
   };
   const lines = [];
-  const readWorkflow = (sha, path) => {
-    assert.equal(sha, mainSha);
-    return readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-  };
-  const rows = await runShadow({ GITHUB_REPOSITORY: repo, RELEASE_FREEZE: releaseFreeze }, { gh, readWorkflow, out: l => lines.push(l) });
+  const rows = await runShadow({ GITHUB_REPOSITORY: repo, RELEASE_FREEZE: releaseFreeze }, { gh, out: l => lines.push(l) });
   return { rows, lines, rollupReads, statusReads, listQueries };
 }
 
@@ -184,98 +169,6 @@ test('shadow counts a P1 as waiting when its admission decision is arm', async (
     const { rows: blocked } = await sweep({ nodes: [p2, p3, higher] });
     assert.deepEqual(blocked.map(row => row.decision), ['arm', 'arm', 'none']);
   }
-});
-
-test('main needs successful exact push runs for every applicable queue workflow', async () => {
-  const path = '.github/workflows/repo-checks.yml';
-  const runs = greenRuns.filter(run => run.path !== path);
-  const [ci] = runs;
-  for (const evidence of [
-    [ci],
-    [...runs, { ...mainPush, path, head_branch: 'another-branch' }],
-    [...runs, { ...mainPush, path, event: 'workflow_dispatch' }],
-    [...greenRuns, { ...mainPush, path, id: 99, status: 'in_progress', conclusion: null }],
-    [...greenRuns, { ...mainPush, path, id: 99, conclusion: 'skipped' }],
-  ]) {
-    const { rows: [row] } = await sweep({ runs: evidence });
-    assert.equal(row.decision, 'none');
-    assert.equal(row.reason, 'main red or unknown main state');
-  }
-});
-
-test('main accepts a skipped standalone macOS push covered by the train', async () => {
-  const path = '.github/workflows/macos-distribution.yml';
-  const skip = { ...mainPush, path, id: 99, conclusion: 'skipped' };
-  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'failure' };
-  const job = { name: 'hosted-macos-distribution / neutral-build', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'failure' };
-  for (const [evidence, expected, trainJobs = [job]] of [
-    [[skip, train], 'arm'],
-    [[skip, { ...train, conclusion: 'cancelled' }], 'arm', [{ ...job, conclusion: 'cancelled' }]],
-    [[skip, train], 'none', [{ ...job, name: 'plan' }]],
-    [[skip], 'none'],
-    [[skip, { ...train, conclusion: 'skipped' }], 'none'],
-    [[{ ...skip, path: '.github/workflows/desktop.yml' }, train], 'none'],
-    [[{ ...skip, path: '.github/workflows/repo-checks.yml' }, train], 'none'],
-    [[{ ...skip, conclusion: 'failure' }, train], 'none'],
-  ]) {
-    const { rows: [row] } = await sweep({ runs: [...greenRuns, ...evidence], trainJobs });
-    assert.equal(row.decision, expected, evidence.map(run => `${run.path} ${run.conclusion}`).join(', '));
-  }
-});
-
-test('cancelled train before the covering job starts is not coverage', async () => {
-  const skip = { ...mainPush, path: '.github/workflows/macos-distribution.yml', id: 99, conclusion: 'skipped' };
-  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'cancelled' };
-  const job = { name: 'hosted-macos-distribution / neutral-build', started_at: '2026-12-19T07:00:00Z', runner_name: '', status: 'completed', conclusion: 'cancelled' };
-  for (const trainJobs of [[], [job]]) {
-    const { rows: [row] } = await sweep({ runs: [...greenRuns, skip, train], trainJobs });
-    assert.equal(row.decision, 'none');
-    assert.equal(row.reason, 'main red or unknown main state');
-  }
-});
-
-test('a skipped U14 push needs its own started step in the shared macOS train job', async () => {
-  const skip = { ...mainPush, path: '.github/workflows/u14-macos.yml', id: 99, conclusion: 'skipped' };
-  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'cancelled' };
-  const covering = { name: 'u14-macos-skeleton', started_at: '2026-12-19T07:01:00Z', status: 'completed', conclusion: 'success' };
-  const unrelated = { ...covering, name: 'u10-candidate' };
-  const shared = { name: 'hosted-mac-evidence', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'cancelled' };
-  for (const [job, expected, scenario] of [
-    [{ ...shared, steps: [unrelated, covering] }, 'arm', 'covering step ran'],
-    [{ ...shared, name: 'hosted-u14-macos / macos-skeleton' }, 'arm', 'legacy reusable job ran'],
-    [{ ...shared, steps: [unrelated] }, 'none', 'only an unrelated step ran'],
-    [{ ...shared, steps: [{ ...covering, conclusion: 'skipped' }] }, 'none', 'covering step skipped'],
-    [{ ...shared, steps: [{ ...covering, started_at: null, conclusion: 'cancelled' }] }, 'none', 'covering step never started'],
-    [{ ...shared, runner_name: '', steps: [covering] }, 'none', 'shared job never got a runner'],
-  ]) {
-    const { rows: [row] } = await sweep({ runs: [...greenRuns, skip, train], trainJobs: [job] });
-    assert.equal(row.decision, expected, scenario);
-    if (expected === 'none') assert.equal(row.reason, 'main red or unknown main state', scenario);
-  }
-});
-
-test('only an observed complete push diff can excuse a path-filtered missing run', async () => {
-  const path = '.github/workflows/u11a-aggregate.yml';
-  const runs = greenRuns.filter(run => run.path !== path);
-  const marker = { ...mainPush, path: '.github/workflows/lander-shadow.yml', id: 99, display_title: `lander shadow main push from ${before}` };
-  const outside = { filename: 'docs/unrelated.md' };
-  const inside = { filename: 'scripts/testdata/u11a/nested/data.json' };
-  const evidence = [...runs, marker];
-  for (const [observed, files, expected] of [
-    [evidence, [outside], 'arm'],
-    [evidence, [outside, inside], 'none'],
-    [evidence, [{ ...outside, previous_filename: inside.filename }], 'none'],
-    [evidence, Array.from({ length: 300 }, (_, i) => ({ filename: `docs/${i}.md` })), 'none'],
-    [runs, [outside], 'none'],
-  ]) {
-    const { rows: [row] } = await sweep({ runs: observed, files });
-    assert.equal(row.decision, expected);
-  }
-  const { rows: [row] } = await sweep({
-    runs: evidence.filter(run => run.path !== '.github/workflows/repo-checks.yml'),
-    files: [outside],
-  });
-  assert.equal(row.decision, 'none');
 });
 
 test('queue removals name combined commits, which must bind to the exact PR head', async () => {

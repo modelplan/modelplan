@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
@@ -39,9 +40,11 @@ export function refresh(c: TE, deliveredAt: number) {
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
+  const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
+  if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
@@ -70,8 +73,14 @@ export function refresh(c: TE, deliveredAt: number) {
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
-    const hint = `<h2 class="te-lock-hint" role="status" data-timer="${c.lockHintTimer}">${html(c.lockHint)}</h2>`;
-    lowerHTML = /<h2\b[^>]*>/.test(lowerHTML) ? lowerHTML.replace(/<h2\b[^>]*>[\s\S]*?<\/h2>/, () => hint) : hint + lowerHTML;
+    const hint = `class="te-lock-hint" role="status">${html(c.lockHint)}`;
+    const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
+    if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
+      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
+    } else {
+      const line = `<h2 ${hint}</h2>`;
+      lowerHTML = heading.test(lowerHTML) ? lowerHTML.replace(heading, () => line) : line + lowerHTML;
+    }
   }
   c.top.setAttribute('aria-label', heading);
   c.top.dataset.single = String(!!selected || !!focusedTool);
@@ -304,14 +313,14 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
       ...[[0, first], [from, first], [to, last], [1, last]].map(([offset, shown]) =>
         ({ clipPath: `inset(0 -30px ${100 - shown!}% -30px)`, offset }))],
     // The prototype's own time and curve (D26 refresh()).
-    fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
+    fade ? { duration: 150, easing: 'ease-out' } : { duration: teParams.tok26.wipe.local, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
   // The glass is clear during the wipe, so the old page must leave above the same line: the two pages never show at one place.
   for (const { old } of ghosts) {
     const { from, to, first, last } = crossing(old.getBoundingClientRect());
     animations.push(old.animate([[0, first], [from, first], [to, last], [1, last]].map(([offset, gone]) =>
       ({ clipPath: `inset(${gone}% -30px 0 -30px)`, offset })),
-    { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
+    { duration: teParams.tok26.wipe.local, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
   }
   c.screenMotion = { cancel: () => { animations.forEach(animation => animation.cancel()); clear(); } };
   Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(clear);

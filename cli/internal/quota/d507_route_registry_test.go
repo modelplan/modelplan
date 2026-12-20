@@ -28,7 +28,12 @@ type routeRegistry struct {
 	Note     string          `json:"note"`
 	Routes   []registryRoute `json:"routes"`
 	// Selections (D507 amendment, owner 2026-12-04, row D563): one per shipped provider; see registrySelection.
-	Selections []registrySelection `json:"selections"`
+	Selections            []registrySelection `json:"selections"`
+	SupplementaryJourneys []struct {
+		Reader string
+		Scope  string
+		registryJourneyCase
+	} `json:"supplementaryJourneys"`
 }
 
 // registrySelection pins a provider's SOURCE SELECTION: which routes are tried in what order, which failure classes move
@@ -70,7 +75,17 @@ type selectionReference struct {
 	} `json:"functions"`
 }
 
+type registryJourneyCase struct {
+	Fixture          string
+	RemainingPercent *float64
+}
+
 type registryRoute struct {
+	Journey struct {
+		Cases  []registryJourneyCase
+		Reason string
+	} `json:"journey"`
+
 	Contract struct {
 		Symbol             string
 		Inputs             []string
