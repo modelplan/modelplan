@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/klauspost/compress/zstd"
 	"github.com/modelplan/modelplan/cli/internal/confine"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
@@ -1177,7 +1178,16 @@ func ThreadOrigin(path string) string {
 	defer fh.Close()
 	idlework.Open()
 	idlework.Decode()
-	first, _ := bufio.NewReaderSize(idlework.Reader(io.LimitReader(fh, codexHead)), 64<<10).ReadBytes('\n')
+	var src io.Reader = fh
+	if strings.HasSuffix(path, ".jsonl.zst") {
+		dec, err := zstd.NewReader(fh, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(256<<20))
+		if err != nil {
+			return ""
+		}
+		defer dec.Close()
+		src = dec
+	}
+	first, _ := bufio.NewReaderSize(idlework.Reader(io.LimitReader(src, codexHead)), 64<<10).ReadBytes('\n')
 	var l rolloutLine
 	var meta struct {
 		Source json.RawMessage `json:"source"`
