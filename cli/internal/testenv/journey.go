@@ -25,3 +25,17 @@ func WriteJourneyScript(name, script string) {
 		panic("write journey fixture program")
 	}
 }
+
+// RecordJourneyRequest records each synthetic vendor request, including failed
+// requests, before the fixture responds. Only the tagged journey binary uses it.
+func RecordJourneyRequest() {
+	file, err := os.OpenFile(filepath.Join(JourneyHome(), "journey-requests.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		panic("open journey request log")
+	}
+	_, writeErr := file.WriteString("request\n")
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		panic("write journey request log")
+	}
+}
