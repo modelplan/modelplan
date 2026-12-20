@@ -423,7 +423,7 @@ function scopeRun(commits, env = {}) {
   let base = null;
   commits.forEach(([f, c], i) => { if (i === commits.length - 1) base = sh("git", "rev-parse", "HEAD"); commitFile(f, c); });
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths, ...env } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths, ...env } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
 }
@@ -485,7 +485,7 @@ function realScope(path, job, id, commits, { base = "parent", dropOutputs = [] }
   sh("git", "checkout", "-q", movedBase);
   sh("git", "merge", "-q", "--no-ff", "-m", "group", "pr");
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base === "parent" ? movedBase : base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, EVENT: "merge_group" } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base === "parent" ? movedBase : base, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, EVENT: "merge_group" } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   const outputs = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("=")).filter(([k]) => !dropOutputs.includes(k)));
   const steps = [];

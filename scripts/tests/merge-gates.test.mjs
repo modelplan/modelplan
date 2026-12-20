@@ -1117,7 +1117,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   }
 }
 
-async function replayProducerScope(firstPaths, expected, reason) {
+async function replayProducerScope(firstPaths, expected, { reason, allRun = false } = {}) {
   const fuzz = ".github/workflows/transport-fuzz.yml";
   const fuzzJobs = `/actions/runs/${100 + R.QUEUE_WORKFLOWS.indexOf(fuzz)}/jobs`;
   await gateReplay(async ({ replay, statuses, posts, intercept, requests, setRefs, group }) => {
@@ -1127,7 +1127,7 @@ async function replayProducerScope(firstPaths, expected, reason) {
       const workflow = R.QUEUE_WORKFLOWS[id - 100];
       if (!workflow) return;
       const jobs = replayQueueJobs(workflow);
-      if (workflow === fuzz) {
+      if (workflow === fuzz && !allRun) {
         jobs.find((job) => job.name === "queue-scope").steps = [
           { name: SCOPE_DECISION("run", false), conclusion: "success" },
         ];
@@ -1144,9 +1144,9 @@ async function replayProducerScope(firstPaths, expected, reason) {
     const result = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, { QUEUE_MAC_MODE: "train" });
     assert.equal(result.code, 0, result.out);
     assert.equal(posts.get(group), expected, result.out);
-    if (reason) {
+    if (reason || allRun) {
       assert.ok(requests.includes(fuzzJobs), result.out);
-      assert.match(statuses.get(group).description, reason);
+      if (reason) assert.match(statuses.get(group).description, reason);
     } else {
       assert.ok(!requests.includes(fuzzJobs), "ordinary groups leave the scoped Linux job to its native result");
     }
@@ -1157,11 +1157,15 @@ test("a modified producer reporting false scope for a watched path is rejected",
   const watchedPath = "scripts/test-transport-fuzz.sh";
   const reason = /transport-fuzz: linux must succeed when producer scope changes/;
   await t.test("a direct producer workflow change", async () => {
-    await replayProducerScope([".github/workflows/transport-fuzz.yml", watchedPath], R.FAILURE, reason);
+    await replayProducerScope([".github/workflows/transport-fuzz.yml", watchedPath], R.FAILURE, { reason });
   });
   await t.test("a reusable workflow change cannot suppress producer work", async () => {
-    await replayProducerScope([".github/workflows/mac-tail.yml", watchedPath], R.FAILURE, reason);
+    await replayProducerScope([".github/workflows/mac-tail.yml", watchedPath], R.FAILURE, { reason });
   });
+});
+
+test("queue entry touching only scripts/merge-gates/rules.mjs passes when all producers run", async () => {
+  await replayProducerScope(["scripts/merge-gates/rules.mjs"], R.SUCCESS, { allRun: true });
 });
 
 test("an ordinary PR keeps the simplified native path and allows legitimate scope skips", async () => {

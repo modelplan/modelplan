@@ -238,8 +238,7 @@ function requiredJobNames(entry) {
   return [entry.label];
 }
 
-export const touchesProducerScope = (paths) =>
-  paths.some((path) => /^(?:\.github\/workflows|scripts\/(?:ci-ok|ci-pool|merge-gates))\//.test(path));
+export { touchesProducerScope } from "../ci-ok/producer-scope.mjs";
 
 // The trusted table names the real jobs, including matrix shards and reusable
 // jobs. A producer change must prove all of them without a scope exemption.

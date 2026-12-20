@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const H = "a".repeat(40), OLD = "b".repeat(40), BASE = "c".repeat(40);
 const ME = { login: "guanbear", id: 11829005 };
@@ -245,7 +246,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
   const scope = (base) => {
     const out = join(dir, ".out");
     writeFileSync(out, "");
-    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_WORKSPACE: fileURLToPath(new URL("../..", import.meta.url)), GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
   };
   try {
@@ -255,6 +256,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
     g("add", "-A"); g("commit", "-qm", "A");
     writeFileSync(join(dir, "desktop/cockpit/web/cockpit.css"), ".grip{color:#f00}\n");
     g("commit", "-qam", "B: main changes the grip"); const B = g("rev-parse", "HEAD");
+    g("update-ref", "refs/remotes/origin/main", B);
     g("checkout", "-qb", "pr");
     writeFileSync(join(dir, "desktop/cockpit/web/cockpit.css"), ".grip{color:#fff}\n");
     g("commit", "-qam", "H: PR reverts the grip"); const H = g("rev-parse", "HEAD");

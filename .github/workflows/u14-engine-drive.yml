@@ -35,7 +35,9 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         env:
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
@@ -43,6 +45,7 @@ jobs:
           QUEUE_PATHS: ^(tools/u14/.*$|scripts/test-consent-engine\.py$|cli/.*$|\.github/workflows/u14-engine-drive\.yml$)
         run: |
           set -eu
+          full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
           queue_paths_changed() {
@@ -53,7 +56,7 @@ jobs:
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
-          if queue_paths_changed; then
+          if queue_paths_changed || [ "$full_ci" = true ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"

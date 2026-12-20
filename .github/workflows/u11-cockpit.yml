@@ -50,7 +50,9 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -61,6 +63,7 @@ jobs:
           VISUAL_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|\.github/workflows/u11-cockpit\.yml$)
         run: |
           set -eu
+          full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508 / WP3.1: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the run's result job), never read as "no watched path".
           queue_paths_changed() {
@@ -80,12 +83,12 @@ jobs:
               if queue_paths_changed HEAD^1 "the PR base" "$VISUAL_PATHS"; then echo "visual=true" >> "$GITHUB_OUTPUT"; else echo "visual=false" >> "$GITHUB_OUTPUT"; fi
               ;;
             merge_group)
-              if queue_paths_changed "$BASE" "the queue base" "$VISUAL_PATHS"; then
+              if queue_paths_changed "$BASE" "the queue base" "$VISUAL_PATHS" || [ "$full_ci" = true ]; then
                 echo "visual=true" >> "$GITHUB_OUTPUT"; echo "visual: group changes watched paths against the queue base"
               else
                 echo "visual=false" >> "$GITHUB_OUTPUT"
               fi
-              if queue_paths_changed "$BASE" "the queue base"; then
+              if queue_paths_changed "$BASE" "the queue base" || [ "$full_ci" = true ]; then
                 echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
               else
                 echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
