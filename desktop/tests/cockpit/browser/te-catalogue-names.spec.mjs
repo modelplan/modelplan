@@ -21,6 +21,7 @@ async function open(page, form, locale, name, secondBank = false, otherWindows =
   const week = { ...reading.windows[0], id: 'week', role: 'weekly', durationSeconds: 604800,
     current: true, remainingPercent: 80, resetsAt: '2026-11-04T13:00:00Z', validUntil: reading.freshUntil,
     label: { en: 'Week', zh: '周' } };
+  if (form === 'glance') Object.assign(week, { full: true, remainingPercent: 0 });
   reading.plan.name = name;
   reading.windows = otherWindows ? [week, { ...week, id: 'five', role: 'session', durationSeconds: 18000 }] : [week];
   data.projection.rows = secondBank ? [...data.projection.rows, seed] : [seed];

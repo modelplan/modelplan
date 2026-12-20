@@ -3,7 +3,7 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teGapSpan, teGlanceConclusion, teTapeWeekdayWidth, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
+import { teEdgeWords, teGapSpan, teGlanceConclusion, teGlanceReadingAge, teGlanceReserveText, teTapeWeekdayWidth, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -292,8 +292,11 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   return (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
-    const reserve = !c.glance && c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
-    const status = observe(c, row, now) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
+    const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
+    const age = c.glance && (row.stale || row.failed) && Number.isFinite(row.observed)
+      ? teGlanceReadingAge(c.appearance.locale, (now - row.observed) / 60_000, c.shortTime(row.observed)) : '';
+    const reserveText = c.glance ? teGlanceReserveText : teReserveText;
+    const status = age || observe(c, row, now) || [plan, reserve?.count ? reserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${nameHTML(name, 'span', 'te-reading-name')}
         ${nameHTML(status, 'small')}</span></strong>`;

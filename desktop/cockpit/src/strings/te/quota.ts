@@ -104,6 +104,7 @@ export const teEventMonthDay = {
 
 export const teGlanceConclusion = {
   en: {
+    healthy: 'No known change in 7 days',
     unavailable: 'Nothing available now · return time unknown',
     earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
     none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range}`,
@@ -116,6 +117,7 @@ export const teGlanceConclusion = {
     page: (page: number) => ` (page ${page})`,
   },
   'zh-CN': {
+    healthy: '7天内没有已知变化',
     unavailable: '现在都用不了 · 恢复时间未知',
     earliest: (name: string, time: string) => `现在都用不了 · 最早 ${name} ${time} 恢复`,
     none: (range: string) => `${range}内没有已知变化`,
@@ -244,3 +246,12 @@ export const teTapeLegend = {
     peak: '官方高峰，扣得快',
   },
 } as const;
+
+export function teGlanceReserveText(locale: keyof typeof teCopy, count: number) {
+  return locale === 'zh-CN' ? `储备 ${count}` : `res. ${count}`;
+}
+
+export function teGlanceReadingAge(locale: keyof typeof teCopy, minutes: number, time: string) {
+  const age = Math.max(0, Math.ceil(minutes));
+  return minutes < 60 ? (locale === 'zh-CN' ? `${age} 分钟前` : `${age} min ago`) : teCopy[locale].last + time;
+}

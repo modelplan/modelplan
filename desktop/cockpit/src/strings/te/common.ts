@@ -48,7 +48,7 @@ export const teCopy = {
     signedIn: "Sign-in found · waiting for consent",
     waiting: "Waiting for consent",
     runOut: "Estimated to run out early",
-    fiveHours: "5 hours",
+    fiveHours: "5h",
     week: "Week",
     other: "Other",
     noReadings: "No readings yet",
