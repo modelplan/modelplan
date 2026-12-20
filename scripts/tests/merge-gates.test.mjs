@@ -607,6 +607,17 @@ test("2422: a draft family result cannot supply ready-only proof", () => {
   assert.equal(decide([{ ...ready, conclusion: "skipped" }]).state, R.PENDING, "ready pushes also need a successful ready run");
 });
 
+test("#2451: only active ready-only CI keeps a merge group pending", () => {
+  const path = ".github/workflows/u4-swift-wire.yml";
+  const deferred = run(path, "success", 2, "completed", { display_title: R.DRAFT_DEFERRED_TITLE });
+  const ready = run(path, null, 3, "in_progress", { display_title: R.READY_PROOF_TITLE });
+  const judge = (...runs) => R.evaluateGroup({ steps: [groupStep(groupHead([...greenCi, ...runs]), 7)], queueRuns: greenQueue }).state;
+  assert.equal(judge(deferred, ready), R.PENDING);
+  assert.equal(judge(deferred, { ...ready, status: "queued" }), R.PENDING);
+  assert.equal(judge(deferred), R.FAILURE);
+  assert.equal(judge(deferred, { ...ready, status: "completed", conclusion: "cancelled" }), R.FAILURE);
+});
+
 test("D709-3: a queued, failed or cancelled Rocket report changes neither linux-ok nor mac-ok", () => {
   const report = ".github/workflows/rocket-widget-report.yml";
   assert.ok(R.latestRuns([{ path: report, status: "completed", conclusion: "success" }]).length === 0);
@@ -1182,6 +1193,55 @@ test("a modified producer reporting false scope for a watched path is rejected",
   });
 });
 
+test("#2451: a confirmed native smoke acquisition miss waits for one retry", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, group, refs, setRefs }) => {
+    setRefs(refs.slice(0, 1));
+    const now = new Date().toISOString();
+    const runs = Object.keys(SHARED_SCOPE_OUTPUTS).map((path, i) => qrun(path, "success", 600 + i, "completed", {
+      head_sha: group, head_branch: refs[0].ref.slice(11), created_at: now, updated_at: now, run_attempt: 1,
+    }));
+    const desktop = runs.find((run) => run.path === R.DESKTOP_WORKFLOW);
+    desktop.conclusion = "cancelled";
+    let annotations = [], linuxScope = "success";
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: runs };
+      const id = Number(/^\/actions\/runs\/(\d+)\/attempts\/\d+\/jobs$/.exec(path)?.[1]);
+      const run = runs.find((run) => run.id === id);
+      if (run) {
+        const jobs = replayQueueJobs(run.path).flatMap((job) => {
+          if (job.name === "webkit-shard") return [1, 2, 3, 4].map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
+          if (job.name === "transport (ubuntu-latest)") return [{ ...job, name: `${job.name} / transport` }];
+          if (job.name === "sequences (ubuntu-latest)") return [{ ...job, name: `${job.name} / sequences` }];
+          return [job];
+        });
+        return { jobs: jobs.map((job, i) => ({
+          ...job, id: run.id * 100 + i, run_id: run.id, run_attempt: run.run_attempt, head_sha: group,
+          ...(job.name === "native-smoke" && { id: 1000 + run.run_attempt, conclusion: desktop.conclusion, labels: ["macos-15"] }),
+          ...(run.path.endsWith("/u14-macos.yml") && job.name === "queue-scope" && { conclusion: linuxScope }),
+        })) };
+      }
+      if (path === `/check-runs/${1000 + desktop.run_attempt}/annotations`) return annotations;
+      if (path === "/issues") return [];
+    });
+    const check = async (state, reason) => {
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, { QUEUE_MAC_MODE: "train" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(group), state, result.out);
+      assert.match(statuses.get(group).description, reason);
+    };
+    await check(R.FAILURE, /desktop run cancelled/);
+    annotations = [{ message: NOT_ACQUIRED }];
+    await check(R.PENDING, /waiting for a hosted Mac/);
+    linuxScope = "failure";
+    await check(R.FAILURE, /u14-macos/);
+    linuxScope = "success";
+    desktop.run_attempt = 2;
+    await check(R.FAILURE, /attempt limit reached/);
+    desktop.conclusion = "success";
+    await check(R.SUCCESS, /gates pass/);
+  });
+});
+
 test("queue entry touching only scripts/merge-gates/rules.mjs passes when all producers run", async () => {
   for (const shared of [false, true]) {
     await replayProducerScope(["scripts/merge-gates/rules.mjs"], R.SUCCESS, { allRun: true, shared });
@@ -1367,16 +1427,18 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
   });
 });
 
-test("#2247: a cancelled hosted updater compile miss supersedes an older green run", async () => {
+test("#2293: a duplicate cancellation cannot hide a hosted updater compile miss", async () => {
   await gateReplay(async ({ replay, posts, statuses, intercept, first, setRefs }) => {
     setRefs([]);
     const now = new Date().toISOString();
     const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
     const green = run(".github/workflows/macos-updater-compile.yml", "success", 21, "completed", { head_sha: first });
     const miss = { ...green, id: 22, conclusion: "cancelled", created_at: now, updated_at: now, run_attempt: 1 };
+    const duplicate = { ...miss, id: 23 };
     let annotations = [{ message: NOT_ACQUIRED }];
     intercept((path, query) => {
-      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, green, miss] };
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, duplicate, green, miss] };
+      if (path === "/actions/runs/23/attempts/1/jobs") return { jobs: [] };
       if (path === `/actions/runs/22/attempts/${miss.run_attempt}/jobs`) return { jobs: [{
         id: 52, status: "completed", conclusion: "cancelled", labels: ["macos-latest"], steps: [], run_attempt: miss.run_attempt,
       }] };

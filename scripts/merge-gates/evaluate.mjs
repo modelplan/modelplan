@@ -24,7 +24,7 @@ import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDi
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -171,13 +171,10 @@ async function readHostedRetries(runs) {
   }));
 }
 
-// Check the newest cancellations before allowing them to yield to older runs.
-async function selectRuns(runs, scope) {
-  const cancelled = latestRuns(runs, scope, { keepCancelled: true })
-    .filter((r) => r.status === "completed" && r.conclusion === "cancelled" && supportsHostedRetry(r));
-  await readJobs(cancelled);
-  await readHostedRetries(cancelled);
-  return latestRuns(runs, scope);
+async function classifyCancellation(run) {
+  if (!supportsHostedRetry(run)) return;
+  await readJobs([run]);
+  await readHostedRetries([run]);
 }
 
 // D481: main's GUI test map (merge-gates.yml checks out desktop/native/tools/ci) plus the head's map: the same union the
@@ -407,7 +404,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   const { comments, reviews } = reviewEvidence;
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
   const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref, strictVisual: skinSplit(pr) });
-  const current = await selectRuns(policyRuns.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
+  const current = await selectRuns(policyRuns.filter((r) => !isPrGuiRun(r)), prRunScope(pr), classifyCancellation);
   await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readHostedRetries(current);
   await readPrGuiJobs(pr, runs);
@@ -489,14 +486,14 @@ async function readQueueCommit(sha, macExempt, requireProducerJobs) {
   const queueRuns = listing.items;
   const exact = nativeSmokeOnly || requireProducerJobs;
   const scope = (run) => run.head_sha === sha && queueRunScope(repo)(run);
-  const selected = exact ? latestRuns(queueRuns, scope, { keepCancelled: true }) : await selectRuns(queueRuns, scope);
+  const selected = exact ? latestRuns(queueRuns, scope, { keepCancelled: true }) : await selectRuns(queueRuns, scope, classifyCancellation);
   const desktop = selected.find((r) => String(r.path).split("@")[0] === DESKTOP_WORKFLOW);
   const evidenceRuns = nativeSmokeOnly ? selected.filter((r) => Object.hasOwn(SHARED_SCOPE_OUTPUTS, r.path)) : selected;
   await readQueueJobs(evidenceRuns, { queueMac, runJobs: (r) => gh.runJobs(r, 500, { confirmAttempt: exact }),
     rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
   const desktopJobs = desktop?.jobs ?? null;
-  if (!nativeSmokeOnly) await readHostedRetries(selected);
+  await readHostedRetries(nativeSmokeOnly ? selected.filter((run) => run === desktop) : selected);
   const layout = queueFamilyRuns(selected);
   if (nativeSmokeOnly) return { queueRuns: layout.problem ? selected : layout.runs, scopeRuns: selected, queueStatuses: combined.statuses };
   const familyRuns = !layout.problem && layout.runs.some((r) => r.sharedFamily) ? layout.runs : queueRuns;
