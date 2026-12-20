@@ -201,7 +201,8 @@ type UsageModelObservation struct {
 	LastAt               time.Time
 }
 
-// UsageOther: the rows past the cap, summed.
+// UsageOther: the rows past the cap and usage without a retained session, summed.
+// Count includes only omitted rows with known identities.
 type UsageOther struct {
 	Count  int       `json:"count"`
 	Tokens TokenSums `json:"tokens"`
@@ -286,6 +287,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	sessions := []UsageRow{}
 	models := map[string]map[UsageModelKey]UsageModelObservation{}
 	bindings := map[[3]string]int{}
+	unattributed := UsageOther{Tokens: TokenSums{Complete: true}}
 	sessionDays := map[bindingDayKey]PerfRow{}
 	sessionEndpoints := map[bindingDayKey]map[string]tokenacct.Buckets{}
 	type responseKey struct {
@@ -304,6 +306,10 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			responseEnd = s.attributedResponseEnd(v.Now)
 		}
 		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = responseEnd
+		ref := s.SubscriptionRef
+		if admitted != nil && ref != "" && !admitted(ref) {
+			ref = ""
+		}
 		projectRef, projectLabel, kind := s.Project()
 		row := UsageRow{Ref: s.Ref, Source: s.Source, Sources: []string{s.Source}, ProjectRef: refOrNil(projectRef), ProjectKind: kind,
 			SubscriptionRef: refOrNil(s.SubscriptionRef), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
@@ -347,10 +353,9 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			responseTokens, hasResponses = v.responseTokens(s, from, responseEnd)
 		}
 		if admitted != nil {
-			ref := s.SubscriptionRef
-			if ref == "" {
+			if s.SubscriptionRef == "" {
 				w.UnboundModels = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source] && hasResponses, w.UnboundModels)
-			} else if admitted(ref) {
+			} else if ref != "" {
 				models[ref] = v.observeScopeModels(s, from, through, responseEnd, accounted[s.Source] && hasResponses, models[ref])
 			}
 		}
@@ -377,19 +382,18 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			row.SubscriptionRefs = []string{s.SubscriptionRef}
 		}
 		row.Cost = v.sessionCostThrough(s, from, responseEnd, p)
-		if admitted == nil || s.SubscriptionRef == "" || admitted(s.SubscriptionRef) {
-			key := [3]string{s.Source, s.SubscriptionRef, string(s.SessionBindingReason())}
-			i, ok := bindings[key]
-			if !ok {
-				i = len(w.Bindings)
-				bindings[key] = i
-				w.Bindings = append(w.Bindings, UsageBinding{Source: s.Source, SubscriptionRef: s.SubscriptionRef, Reason: s.SessionBindingReason(), Tokens: TokenSums{Complete: true}})
-			}
-			binding := &w.Bindings[i]
-			binding.Sessions++
-			binding.Tokens.merge(row.Tokens)
-			binding.Cost.merge(row.Cost)
+		// An unavailable account's history remains visible without assigning it to a current account.
+		key := [3]string{s.Source, ref, string(s.SessionBindingReason())}
+		i, ok := bindings[key]
+		if !ok {
+			i = len(w.Bindings)
+			bindings[key] = i
+			w.Bindings = append(w.Bindings, UsageBinding{Source: s.Source, SubscriptionRef: ref, Reason: s.SessionBindingReason(), Tokens: TokenSums{Complete: true}})
 		}
+		binding := &w.Bindings[i]
+		binding.Sessions++
+		binding.Tokens.merge(row.Tokens)
+		binding.Cost.merge(row.Cost)
 		sessions = append(sessions, row)
 	}
 	// Reconcile live rows at the same granularity as the ledger. A parser change
@@ -443,8 +447,11 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 		d := SessionDay{Day: r.Day, Model: r.Model, Kinds: &r.TokenKinds, ObservedRequests: r.ObservedRequests, ObservedOutputTokens: r.ObservedOutputTokens}
 		w.Bindings[i].Tokens.addDay(d)
+		unattributed.Tokens.addDay(d)
 		if p != nil {
-			w.Bindings[i].Cost.merge(bindingRemainderCost(p, r, observed, endpoints))
+			cost := bindingRemainderCost(p, r, observed, endpoints)
+			w.Bindings[i].Cost.merge(cost)
+			unattributed.Cost.merge(cost)
 		}
 		if admitted != nil {
 			tokens, _ := d.CompleteTotal()
@@ -479,8 +486,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 	}
 	for _, b := range ordinary {
-		w.Total.merge(b.Tokens)
-		w.Cost.merge(b.Cost)
+		unattributed.Tokens.merge(b.Tokens)
+		unattributed.Cost.merge(b.Cost)
 	}
 	w.Review = v.reviewRuns(from, p)
 	if w.Review.Tokens.Total > 0 {
@@ -492,7 +499,12 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		ordinary["codex"] = b
 	}
 	for _, b := range ordinary {
-		w.Bindings = append(w.Bindings, b)
+		if i, ok := bindings[[3]string{b.Source, "", ""}]; ok {
+			w.Bindings[i].Tokens.merge(b.Tokens)
+			w.Bindings[i].Cost.merge(b.Cost)
+		} else {
+			w.Bindings = append(w.Bindings, b)
+		}
 	}
 	for i := range w.Bindings {
 		w.Bindings[i].Cost.settle()
@@ -511,6 +523,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		w.Total.merge(sessions[i].Tokens)
 		w.Cost.merge(sessions[i].Cost)
 	}
+	w.Total.merge(unattributed.Tokens)
+	w.Cost.merge(unattributed.Cost)
 	w.Total.merge(w.Review.Tokens)
 	w.Cost.merge(w.Review.Cost)
 	w.Total.Complete = w.Total.Complete && allComplete(sessions)
@@ -534,6 +548,13 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	}
 	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit, true)
 	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit, false)
+	// Usage lacking a session identity belongs in both ranking breakdowns without inventing rows.
+	for _, other := range []*UsageOther{&w.OtherSessions, &w.OtherProjects} {
+		other.Tokens.merge(unattributed.Tokens)
+		other.Cost.merge(unattributed.Cost)
+		other.Share = share(other.Tokens.Total)
+		other.Cost.settle()
+	}
 	return w
 }
 

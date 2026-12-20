@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths: ["desktop/native/**", "clients/swift/**", "cli/internal/releaseguard/**", "codex/cli-pin.json", ".github/workflows/macos-distribution.yml"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["desktop/native/**", "clients/swift/**", "cli/internal/releaseguard/**", ".github/workflows/macos-distribution.yml", "!**/*.md"]
   workflow_dispatch:
 
