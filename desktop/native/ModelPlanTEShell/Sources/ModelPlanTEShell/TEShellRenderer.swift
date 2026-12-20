@@ -125,14 +125,19 @@ public struct TEShellImage: Sendable {
     return (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])
   }
 
-  /// PNG tagged sRGB. ImageIO stores straight alpha, as a browser's canvas.toDataURL does.
-  public func pngData() throws -> Data {
+  public func cgImage() throws -> CGImage {
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
           let provider = CGDataProvider(data: Data(rgba) as CFData),
           let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                               space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     else { throw TEShellError.encode("CGImage") }
+    return image
+  }
+
+  /// PNG tagged sRGB. ImageIO stores straight alpha, as a browser's canvas.toDataURL does.
+  public func pngData() throws -> Data {
+    let image = try cgImage()
     let data = NSMutableData()
     guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { throw TEShellError.encode("PNG") }
     CGImageDestinationAddImage(dest, image, nil)

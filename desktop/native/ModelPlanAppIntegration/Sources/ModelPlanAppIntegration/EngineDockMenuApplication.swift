@@ -578,6 +578,7 @@ struct StatusNoticePresentation {
         context.about = about
         context.readerDiagnostics = readers
         settings.update(context: context)
+        composition.traceProjectionInstalled(.settings)
     }
     /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
     /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
@@ -871,15 +872,17 @@ struct StatusNoticePresentation {
         // b8-owner-27: the attach item's checkmark follows a detach or put back made anywhere else.
         renderMenu()
     }
-    /// D204 v3 (G3-94): attached to the menu bar, the ignition toggles the cockpit like a menu bar popover (D627: it
-    /// opens on the widget's display, under the icon there, else from that menu bar's right edge). Detached, it always brings the cockpit to the front like a Dock icon
-    /// (covered or on another Space: moved to the current Space; minimised: restored; closed: opened at its last
+    /// D204 v3 (G3-94): the ignition toggles the attached cockpit when it is already in front (D627: it opens on
+    /// the widget's display, under the icon there, else from that menu bar's right edge). Detached, it always brings
+    /// the cockpit to the front like a Dock icon (another Space: moved here; minimised: restored; closed: opened at its last
     /// position) and never closes it; the detached cockpit closes from its own title-strip close key.
     /// G3-94 was the attached case: the ignition's mouse-down closed the cockpit as an outside click, then its action
     /// (open-only) opened it again.
     func pressIgnition(at point: CGPoint) {
         guard cockpitEntryEnabled, !terminating, !lifecyclePaused || inLaunchPause else { return }
-        if let console, console.isShowing, !console.isDetached { console.requestClose(); refreshStatusTooltip(); return }
+        if let console, console.isShowing, !console.isDetached, console.isInFront {
+            console.requestClose(); refreshStatusTooltip(); return
+        }
         statusClickAnchor = nil
         openConsole(rackEntrance: true, openPoint: point)
     }
@@ -1330,6 +1333,7 @@ struct StatusNoticePresentation {
         let client = composition.client
         Task { @MainActor [weak self] in
             guard let self, !self.earlyStopped, !self.earlyOSPaused, self.lifecycleController == nil else { return }
+            self.composition.store.deliveryTrace.intent(.running)
             _ = try? await client.start()
         }
     }
@@ -1374,6 +1378,7 @@ struct StatusNoticePresentation {
     private func stopEarlyEngine() {
         guard earlyStartRequested, !earlyStopped, lifecycleController == nil else { return }
         earlyStopped = true
+        composition.store.deliveryTrace.intent(.withdrawn)
         DiagnosticsLog.shared.info("lifecycle", "early engine stopped by an OS pause before the lifecycle")
         let client = composition.client
         earlyStop = Task { await client.stop() }
@@ -1803,7 +1808,7 @@ struct StatusNoticePresentation {
         performers.closeDeck = { [weak self] in self?.console?.requestClose(); self?.refreshStatusTooltip() }
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers, deckFacts: { [weak self] in
             guard let self, let console = self.console, console.isShowing else { return .closed }
-            return .init(showing: true, visibleToUser: console.isVisibleToUser,
+            return .init(showing: true, visibleToUser: console.isVisibleToUser, inFront: console.isInFront,
                          display: self.teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }),
                          closing: console.isClosing)
         }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
@@ -2082,12 +2087,14 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread)
+            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
+                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
         if let status, let button = status.button {
             applyStatusContent(to: button, item: status, detail: detail)
+            composition.traceProjectionInstalled(.menu)
             // MENU-06: place the dot after the title is set, against the icon, not the text end.
             if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
             else { noticeIndicator.attach(to: button) }
@@ -2128,8 +2135,11 @@ struct StatusNoticePresentation {
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
-    /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery.
-    static func teStatusUnread(_ unread: WireUnreadState?) -> Bool { !(unread?.records.isEmpty ?? true) }
+    /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery. A hidden subscription has
+    /// no row in TE Alerts, so nothing could acknowledge its record (#2004): it does not light the dot.
+    static func teStatusUnread(_ unread: WireUnreadState?, hidden: Set<String>) -> Bool {
+        unread?.records.contains { !hidden.contains($0.subscriptionRef) } ?? false
+    }
 
     private func configureStatusImage(_ button: NSStatusBarButton, te: Bool, unread: Bool) {
         let height = NSStatusBar.system.thickness
@@ -2529,6 +2539,7 @@ struct StatusNoticePresentation {
     /// Everything quit does before the process may exit (checks call it directly and then reopen the same store).
     func prepareForTermination(surfacesRetired: Bool = false) async {
         terminating = true
+        composition.store.deliveryTrace.intent(.terminating)
         if !surfacesRetired { retireApplicationSurfaces() }
         // A hidden station already shown as hidden on its first account stays bound to that account across quit.
         await settings.editor.finishAnonymousHideTakeover()

@@ -108,9 +108,12 @@ func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]Q
 				changes = append(changes, windowHoldChange{at: at, hold: *held})
 			}
 			if held.id != "" {
-				for _, deadline := range []time.Time{held.since.Add(quotaHoldDuration), held.resetsAt} {
-					if i, exists := slices.BinarySearchFunc(instants, deadline, time.Time.Compare); deadline.After(at) && !exists {
-						instants = slices.Insert(instants, i, deadline.UTC())
+				for _, deadline := range [...]time.Time{held.since.Add(quotaHoldDuration).UTC(), held.resetsAt.UTC()} {
+					if !deadline.After(at) {
+						continue
+					}
+					if i, exists := slices.BinarySearchFunc(instants, deadline, time.Time.Compare); !exists {
+						instants = slices.Insert(instants, i, deadline)
 					}
 				}
 			}
@@ -309,7 +312,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		expiredPlan = a.expiredQuotaReading || a.Credits != nil && a.Credits.DisplayUntil != nil && !at.Before(*a.Credits.DisplayUntil)
 	}
 	expired := plan == 0 && expiredPlan ||
-		out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
+		plan > 0 && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
 	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired)
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out

@@ -21,6 +21,43 @@ import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
+test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
+  const step = workflow.doc.jobs.perf.steps.find((item) => item.name === "Build the official cockpit and its pins");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "train-perf-install-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "perf-isolated"));
+  fs.writeFileSync(path.join(dir, "npm"), String.raw`#!/bin/bash
+printf '%s\n' "$*" >> "$CALLS"
+if [ "$1" = ci ] && [ ! -f "$CALLS.first" ]; then
+  touch "$CALLS.first"
+  echo "npm error code $FIRST_ERROR" >&2
+  exit 1
+fi
+if [ "$1" = ci ] && [ -n "$SECOND_ERROR" ]; then
+  echo "npm error code $SECOND_ERROR" >&2
+  exit 17
+fi
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "python3"), '#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n', { mode: 0o755 });
+  const install = "ci --prefix desktop/cockpit --ignore-scripts";
+  const build = ["run build --prefix desktop/cockpit", "run build:official --prefix desktop/cockpit",
+    "desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py"];
+  for (const { first, second, status, expected } of [
+    { first: "ECONNRESET", second: "", status: 0, expected: [install, install, ...build] },
+    { first: "ECONNRESET", second: "ECONNRESET", status: 17, expected: [install, install] },
+    { first: "EUSAGE", second: "", status: 1, expected: [install] },
+  ]) {
+    const calls = path.join(dir, `calls-${first}-${second}`);
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: calls, FIRST_ERROR: first, SECOND_ERROR: second },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.deepEqual(fs.readFileSync(calls, "utf8").trim().split("\n"), expected);
+  }
+});
+
 test("trusted Mac route is confined to the reviewed reusable workflow path", () => {
   const text = `jobs:\n  check:\n    ${TRUSTED_MAC_ROUTE}\n`;
   assert.deepEqual(workflowProblems(text, ".github/workflows/trusted-mac.yml"), []);
@@ -155,8 +192,24 @@ test("every macOS-running workflow in this repository carries the concurrency gr
   for (const f of fs.readdirSync(dir)) {
     if (!/\.(ya?ml)$/.test(f)) continue;
     const text = fs.readFileSync(new URL(f, dir), "utf8");
-    assert.deepEqual(macConcurrencyProblems(text), [], f);
+    assert.deepEqual(macConcurrencyProblems(text, `.github/workflows/${f}`), [], f);
   }
+});
+
+test("#2204: repo checks queues follow-up PR events without cancelling the pending notices skip", () => {
+  const path = ".github/workflows/repo-checks.yml";
+  const text = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  assert.match(text, /^  queue: max$/m);
+  assert.deepEqual(macConcurrencyProblems(text, path), []);
+  for (const changed of [
+    text.replace("  queue: max\n", ""),
+    text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
+    text.replace("|| github.run_id", "|| github.sha"),
+  ]) {
+    assert.notEqual(changed, text);
+    assert.ok(macConcurrencyProblems(changed, path).length > 0);
+  }
+  assert.ok(macConcurrencyProblems(text, ".github/workflows/other.yml").length > 0);
 });
 
 test("macOS jobs on pull_request are draft-guarded (or dispatch-only) and the workflow keeps workflow_dispatch", () => {
@@ -471,6 +524,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.doesNotMatch(partition, /github\.event_name != 'schedule'/);
   assert.match(partition, /runs-on: ubuntu-latest/);
   assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
+  const macReader = fs.readFileSync(new URL("../../.github/workflows/reader-perf-macos.yml", import.meta.url), "utf8");
+  assert.match(macReader, /schedule:\n    - cron: "23 9 \* \* \*"/);
+  assert.match(macReader, /workflow_dispatch:/);
+  assert.match(macReader, /runs-on: macos-15/);
+  assert.match(macReader, /timeout-minutes: 50/);
+  assert.match(macReader, /persist-credentials: false/);
+  assert.match(macReader, /reader_perf\.py --dir/);
+  assert.doesNotMatch(macReader, /--report-only|secrets\./);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -1214,7 +1275,7 @@ test("D254 pr-scope reads NUL-separated paths: tab, quote, newline and unicode n
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   const block = text.slice(text.indexOf("\n  pr-scope:\n"));
   const sh = /run: \|\n((?:          .*\n|\n)+)/.exec(block.slice(block.indexOf("- id: scope")))[1].replace(/^          /gm, "");
-  const macPaths = /MAC_PATHS: (.*)\n/.exec(block)[1];
+  const macPaths = /MAC_PATHS: (.*)\n/.exec(text)[1];
   assert.doesNotMatch(text, /tr '\\0' '\\n'/, "no NUL-to-newline conversion of a path list");
   assert.match(text, /gui_test_selection\.py select --nul --changed/, "the GUI selector splits the NUL list itself");
   assert.doesNotMatch(sh, /name-only(?![^\n]*-z)/, "every name-only list is NUL-separated");
@@ -1345,7 +1406,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7"]);
+  assert.deepEqual([...pins], ["5c32724947418b59d4c0125e120d5f5cb0b4818f"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1702,6 +1763,7 @@ test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing mai
   const jobs = "jobs:\n  a:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@8a22050adc0cbcc85e4159e54cbd50647245b6c0\n";
   const wf = (on, conc) => `name: t\n${on}\npermissions:\n  contents: read\n${conc}\n${jobs}`;
   assert.deepEqual(macConcurrencyProblems(wf(TRAIN_ON, TRAIN_CONCURRENCY)), []);
+  assert.ok(macConcurrencyProblems(wf(TRAIN_ON, TRAIN_CONCURRENCY.replace("  queue: max\n", ""))).length, "a pending train must not be replaced by a newer push");
   assert.ok(macConcurrencyProblems(wf("on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:", TRAIN_CONCURRENCY)).length, "no pull_request with the train group");
   assert.ok(macConcurrencyProblems(wf("on:\n  push:\n  workflow_dispatch:", TRAIN_CONCURRENCY)).length, "push to every branch is refused");
   assert.ok(macConcurrencyProblems(wf(TRAIN_ON, "concurrency:\n  group: main-train\n  cancel-in-progress: true")).length, "a running train is never cancelled");
@@ -1727,6 +1789,31 @@ test("train-ok.yml may mint only the pinned gates App token (merge-gates environ
   for (const [why, b] of bad) { assert.notEqual(b, text, why); assert.ok(reviewerCredentialProblems(b, path).length > 0, why); }
   // Any other workflow still may not mint an App token at all.
   assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
+});
+
+test("release dispatch rejects a mismatched candidate before the Mac build", { skip: !HAVE_YAML }, () => {
+  const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
+  assert.deepEqual(doc.on.workflow_dispatch.inputs.expected_sha, {
+    description: "Full main commit SHA of the approved release candidate",
+    required: true,
+    type: "string",
+  });
+  const { candidate, build } = doc.jobs;
+  assert.equal(candidate["runs-on"], "ubuntu-latest");
+  assert.equal(candidate.if, build.if);
+  assert.equal(build.needs, "candidate");
+  assert.equal(candidate.steps.length, 1);
+  const step = candidate.steps[0];
+  assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
+  const sha = "a".repeat(40);
+  for (const [expected, status] of [[sha, 0], ["b".repeat(40), 1], ["", 1], [sha.slice(0, 12), 1], [sha.toUpperCase(), 1]]) {
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: { ...process.env, EXPECTED_SHA: expected, GITHUB_SHA: sha },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+  }
+  assert.equal(build.steps[0].with.ref, "${{ github.sha }}");
 });
 
 test("D594: only the sign job of macos-release.yml names the macos-release environment or a secret", () => {
@@ -1782,6 +1869,8 @@ test("D594: only the sign job of macos-release.yml names the macos-release envir
 test("D648: in train-ok.yml only red and requeue hold actions: write; requeue holds no secret, runs only requeue.mjs, behind TRAIN_REQUEUE", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   assert.deepEqual(trainOkProblems(text), []);
+  const requeueCommand = "        run: node scripts/train/requeue.mjs\n";
+  const appendRequeueStep = (step) => text.replace(requeueCommand, requeueCommand + step);
   const bad = [
     ["publish gains actions: write", text.replace("      checks: write\n      actions: read\n", "      checks: write\n      actions: write\n")],
     ["requeue names a secret", text.replace("          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/train/requeue.mjs", "          GITHUB_TOKEN: ${{ secrets.TRAIN_REVERT_TOKEN }}\n        run: node scripts/train/requeue.mjs")],
@@ -1791,10 +1880,10 @@ test("D648: in train-ok.yml only red and requeue hold actions: write; requeue ho
     ["SOL-1628-1: publish inherits workflow-level actions: write", text.replace("    permissions:\n      contents: read\n      checks: write\n      actions: read\n", "").replace("permissions:\n  contents: read\nconcurrency", "permissions:\n  contents: read\n  actions: write\nconcurrency")],
     ["SOL-1628-1: revert inherits workflow-level write-all", text.replace("permissions:\n  contents: read\nconcurrency", "permissions: write-all\nconcurrency").replace("    permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n", "")],
     ["SOL-1628-1: requeue switch only in a comment", text.replace(" && vars.TRAIN_REQUEUE != 'off'", "").replace("    runs-on: ubuntu-latest\n    timeout-minutes: 5\n", "    # vars.TRAIN_REQUEUE != 'off'\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n")],
-    ["SOL-1628-2: requeue gains a second shell step ('- run:')", text.replace("      - name: Requeue never-acquired hosted legs\n", "      - run: node scripts/train/red.mjs\n      - name: Requeue never-acquired hosted legs\n")],
-    ["SOL-1628-2: requeue gains a second shell step ('name:' then 'run:')", text.replace("      - name: Requeue never-acquired hosted legs\n", "      - name: Extra\n        run: node scripts/train/red.mjs\n      - name: Requeue never-acquired hosted legs\n")],
+    ["SOL-1628-2: requeue gains a second shell step ('- run:')", appendRequeueStep("      - run: node scripts/train/red.mjs\n")],
+    ["SOL-1628-2: requeue gains a second shell step ('name:' then 'run:')", appendRequeueStep("      - name: Extra\n        run: node scripts/train/red.mjs\n")],
     ["SOL-1628-2: red gains a second shell step", text.replace("      - name: Rerun once, attribute, keep the incident\n", "      - run: echo extra\n      - name: Rerun once, attribute, keep the incident\n")],
-    ["requeue in an environment", text.replace("  requeue:\n    needs: publish\n", "  requeue:\n    needs: publish\n    environment: merge-gates\n")],
+    ["requeue in an environment", text.replace("  requeue:\n", "  requeue:\n    environment: merge-gates\n")],
   ];
   // The SOL-1628 fixtures need the structural (parsed YAML) view: skipped when PyYAML is missing (repo-checks sets MODELPLAN_REQUIRE_YAML=1).
   const structural = parseWorkflowYaml("a: 1").doc !== undefined;
@@ -1972,6 +2061,14 @@ test("#1594 / D665: desktop.yml never uploads its packaged app during an owner t
   ]) { assert.notEqual(b, real); assert.ok(desktopOwnerTestProblems(b).some((p) => /#1594/.test(p)), b.length); }
 });
 
+test("#2346: workflow fetches into origin/main use a forced refspec", () => {
+  const dir = new URL("../../.github/workflows/", import.meta.url);
+  const unforcedFetch = /\bgit\s+fetch\b[^\n]*\s["']?(?:refs\/heads\/)?main:refs\/remotes\/origin\/main\b/;
+  const offenders = fs.readdirSync(dir).filter((file) => /\.ya?ml$/.test(file))
+    .filter((file) => unforcedFetch.test(fs.readFileSync(new URL(file, dir), "utf8")));
+  assert.deepEqual(offenders, [], "force the origin/main refspec so shallow fetches survive main advancing");
+});
+
 test("D715: pinned trusted-mac uploads dock-visual for owner-gui and fetches origin/main before the partition; every caller pins one SHA", { skip: HAVE_YAML ? false : "needs PyYAML" }, () => {
   const root = new URL("../../", import.meta.url);
   const text = fs.readFileSync(new URL(TRUSTED_MAC_PATH, root), "utf8");
@@ -2012,7 +2109,7 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const hostedResults = selector.needs.filter((job) => job !== "plan")
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
-    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (" + hostedResults + ") }}");
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {

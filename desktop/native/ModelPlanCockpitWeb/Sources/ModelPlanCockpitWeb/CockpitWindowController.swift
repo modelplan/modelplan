@@ -586,6 +586,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// Recovery contract: every accepted rendered receipt, for the coordinator (verified data on screen). Separate from
   /// `onRendered`, which verification and timing hooks own.
   public var onRenderVerified: (() -> Void)?
+  private var deliveryDisplayTrace: DeliveryTrace.DisplayReceipt?
   public var onDisplayAbandoned: (() -> Void)?
   public var onClosed: (() -> Void)?
   /// A normal close can keep the same page after its private view is cleared.
@@ -744,11 +745,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   private func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
-    switch value.skin {
-    case .teSilver: return .day
-    case .teBlack: return .night
-    default: return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .day
-    }
+    return value.skin.teTheme(systemIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
   }
   var pageURL: URL {
     let skin = usesTE ? "&skin=te" + (deck == nil ? "" : "&hardware=native") : ""
@@ -868,7 +865,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
           fadeEntranceTimingCount += 1
           let fade = fadeEntranceTimingCount
           fadeEntranceTiming = fade
-          NSAnimationContext.runAnimationGroup({ context in context.duration = Self.openFade; panel.animator().alphaValue = 1 }, completionHandler: { [weak self] in
+          NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.openFade
+            Self.animateOpacity(of: panel, to: 1)
+          }, completionHandler: { [weak self] in
             Task { @MainActor in
               guard let self else { return }
               if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
@@ -897,7 +897,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       return
     }
     // A second open during the rack-first entrance lets it finish.
-    if entering, !wasClosing { panel.makeKeyAndOrderFront(nil); return }
+    if entering, !wasClosing { bringToFront(panel); return }
     if wasClosing {
       // Re-opened during the close: stop the running close motion or fade (a zero-length group replaces it) and
       // present at the layout frame with the rack out, instead of leaving the window where the close had taken it.
@@ -905,7 +905,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       entering = false; rackHidesInHome = false; animation.cancelMotion(); releaseClampNow()
       NSAnimationContext.runAnimationGroup { context in
         context.duration = 0
-        panel.animator().alphaValue = 1
+        Self.animateOpacity(of: panel, to: 1)
         panel.animator().setFrame(panel.frame, display: false)
       }
       rackExtension = rackIcon() != nil && !shellSession.detached ? 1 : 0; rackTarget = rackExtension
@@ -1012,6 +1012,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let panel = CockpitPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
     panel.isOpaque = false; panel.backgroundColor = .clear
     panel.hasShadow = false; panel.level = Self.level(detached: shellSession.detached); panel.hidesOnDeactivate = false
+    panel.alphaValue = 0
     panel.collectionBehavior = Self.collectionBehavior(detached: shellSession.detached)
     panel.appearance = NSAppearance(named: .darkAqua)
     panel.title = "ModelPlan"
@@ -1034,7 +1035,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       deck = mount
       mount.install(view, in: root)
       mount.nextPointer = { [weak self] in self?.delivery.hardware.nextPointerGen() ?? 0 }
-      panel.routeHardwareScroll = { [weak mount] in mount?.routeScroll($0) }
       panel.routeHardwareKey = { [weak mount] in mount?.routeKey($0) ?? false }
       panel.deckInputOwned = { [weak self] in self?.deckInputOwned == true }
       panel.onOwnedClose = { [weak self] in self?.closeThroughInputOwner() }
@@ -1108,7 +1108,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     } else {
       installOwnSystemObservers(center: center)
     }
-    panel.alphaValue = 0
     pageLoadTiming = (CockpitTimingLog.now, bundle.servedStats)
     LaunchTimingLog.shared.mark("page-load-start")
     view.load(URLRequest(url: pageURL))
@@ -1159,6 +1158,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     })
   }
   public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+    display(data, ticket: ticket, trace: nil)
+  }
+  public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
     guard visibilityFence.isConfirmedVisible else {
       // Do not retain hidden snapshots; request fresh data after show is accepted.
       refreshAfterHiddenDisplay = true; return
@@ -1177,6 +1179,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let dropped = bridge.lastNonFinitePaths
       for path in dropped.prefix(8) { CockpitFailureLog.record("display-non-finite path=\(path) count=\(dropped.count)") }
       guard let id = bridge.currentDisplayRequest else { throw CockpitBridgeError.unavailable }
+      deliveryDisplayTrace = trace
+      trace?.installed()
       if bridge.awaitsDisplayReceipt(id), renderWatchdog.currentID == nil { renderWatchdog.wait(for: id) }
       // Recovery step 3: one active display plus the latest replacement. A newer display replaces a queued older one
       // at the back of the queue, so a reply stream never fills it; host sequence order is kept (the newest message
@@ -1316,6 +1320,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         default: onIntent?(intent)
         }
       case .rendered:
+        let trace = deliveryDisplayTrace
+        deliveryDisplayTrace = nil
+        trace?.rendered()
         if shown { timing(transitionTiming.openStage("page-rendered")) }
         // WP-17: a rendered receipt answers a display, so the first one is the first paint with data.
         LaunchTimingLog.shared.mark("first-rendered-with-data", detail: "shown=\(shown)")
@@ -1673,6 +1680,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // shutter moves the bottom edge the content follows the live frame, so the cockpit slides instead of stretching.
     let size = shutterMoving ? window.frame.size : layout.frame.size
     if content.bounds.size != size { content.setBoundsSize(size) }
+    updateDeckShadow()
     // The attached shutter's frame and the rack cutout advance together on every resize.
     if shutterMoving && !animation.isMoving { refreshRack() }
     // D454 (macrev2-1269-1): the flame strip moved under a pointer that may not move.
@@ -1865,6 +1873,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin, teContrast: value.teContrast, teKeySounds: value.teKeySounds, teSelfTest: value.teSelfTest, teMotionOff: value.teMotionOff, teTour: value.teTour, teCanUpdate: value.teCanUpdate)
     deck?.update(appearance)
     applyPresentationTraits()
+    updateDeckShadow()
     if value.reduceMotion {
       if closeTask != nil { discard(); return }
       // Audit A-6: only a shown cockpit goes to full opacity; a prewarmed page (warm-painting at alpha 0) stays hidden.
@@ -2007,6 +2016,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     windowLayout.placement(keepingScale: keepingScale)
   }
 
+  private func updateDeckShadow() {
+    guard let panel = window as? CockpitPanel, let hull = deck?.shadowHull else { return }
+    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, detached: shellSession.detached)
+  }
+
+  private static func animateOpacity(of window: NSWindow, to alpha: CGFloat) {
+    window.animator().alphaValue = alpha
+    (window as? CockpitPanel)?.deckShadow?.animator().alphaValue = alpha
+  }
+
   private func applyLayout(animated: Bool = false, shutter: Bool = false) {
     // D88: a closing cockpit keeps its close animation. A relayout then (a screen-parameter change, a resize from
     // Settings) set the frame back to the layout frame and cut the shrink into the icon; a re-open cancels the close
@@ -2084,6 +2103,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       },
       layoutPorthole: { porthole?.layoutChanged() },
       titleDrag: { dragRegion })
+    updateDeckShadow()
     publishAppearance()
     if !self.animation.isMoving { refreshRack() }
     syncPassThrough()
@@ -2688,7 +2708,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     } else {
       NSAnimationContext.runAnimationGroup { context in
         context.duration = duration
-        window.animator().alphaValue = 0
+        Self.animateOpacity(of: window, to: 0)
       }
     }
     closeTask = Task { @MainActor [weak self] in

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func TestHelperCookieConfigAndKeychainAreAccessScoped(t *testing.T) {
@@ -25,7 +26,7 @@ func TestHelperCookieConfigAndKeychainAreAccessScoped(t *testing.T) {
 	t.Setenv("CODEXBAR_CONFIG", ambient)
 	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:1234")
 	bin := filepath.Join(dir, "helper")
-	script := "#!/bin/sh\n" + fakeConfigMetadata(t) + `printf '%s\n' "$CODEXBAR_DISABLE_KEYCHAIN_ACCESS" "$CODEXBAR_CONFIG" "$HTTPS_PROXY"
+	script := "#!/bin/sh\n[ ! -f \"$HOME/.modelplan-test-tool-env\" ] || . \"$HOME/.modelplan-test-tool-env\"\n" + fakeConfigMetadata(t) + `printf '%s\n' "$CODEXBAR_DISABLE_KEYCHAIN_ACCESS" "$CODEXBAR_CONFIG" "$HTTPS_PROXY"
 cat "$CODEXBAR_CONFIG"
 exit "$MODELPLAN_TEST_HELPER_EXIT"
 `
@@ -35,7 +36,7 @@ exit "$MODELPLAN_TEST_HELPER_EXIT"
 	for _, inherited := range []string{"", "0", "1"} {
 		t.Setenv("CODEXBAR_DISABLE_KEYCHAIN_ACCESS", inherited)
 		for _, exit := range []string{"0", "7"} {
-			t.Setenv("MODELPLAN_TEST_HELPER_EXIT", exit)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_EXIT", exit)
 			for _, v := range []struct{ access, keychain, cookies string }{{"standard", "1", "off"}, {"browser-session", inherited, "auto"}, {"unknown", "1", "off"}, {"", "1", "off"}} {
 				out, err := runCodexBar(context.Background(), bin, "cursor", v.access)
 				if (err == nil) != (exit == "0") {
@@ -78,7 +79,7 @@ exit "$MODELPLAN_TEST_HELPER_EXIT"
 func TestHelperUsageConfigIsPrivateAndFailsClosed(t *testing.T) {
 	isolateHome(t)
 	bin := filepath.Join(t.TempDir(), "metadata-helper")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+fakeConfigMetadata(t)+"exit 99\n"), 0700); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ ! -f \"$HOME/.modelplan-test-tool-env\" ] || . \"$HOME/.modelplan-test-tool-env\"\n"+fakeConfigMetadata(t)+"exit 99\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	file, cleanup, err := codexBarUsageConfig(context.Background(), bin, "cursor", "standard")
@@ -109,8 +110,8 @@ func TestHelperRefreshCookieAutoRequiresCurrentBrowserRouteAndGrant(t *testing.T
 	cat := loadReaderCatalogue(p.Cache)
 	dir := t.TempDir()
 	bin, log := filepath.Join(dir, "helper"), filepath.Join(dir, "configs")
-	t.Setenv("MODELPLAN_TEST_HELPER_CONFIGS", log)
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+fakeConfigMetadata(t)+`cat "$CODEXBAR_CONFIG" >> "$MODELPLAN_TEST_HELPER_CONFIGS"
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_CONFIGS", log)
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ ! -f \"$HOME/.modelplan-test-tool-env\" ] || . \"$HOME/.modelplan-test-tool-env\"\n"+fakeConfigMetadata(t)+`cat "$CODEXBAR_CONFIG" >> "$MODELPLAN_TEST_HELPER_CONFIGS"
 printf '\n' >> "$MODELPLAN_TEST_HELPER_CONFIGS"
 printf '[]'
 `), 0700); err != nil {
@@ -223,10 +224,11 @@ func TestHelperRefreshRevocationFencesPublication(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin, started, release := filepath.Join(dir, "paused-helper"), filepath.Join(dir, "started"), filepath.Join(dir, "release")
-	t.Setenv("MODELPLAN_TEST_HELPER_STARTED", started)
-	t.Setenv("MODELPLAN_TEST_HELPER_RELEASE", release)
-	t.Setenv("MODELPLAN_TEST_HELPER_INNER", inner)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_STARTED", started)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_RELEASE", release)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_INNER", inner)
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 if [ "$1" != config ]; then
 : > "$MODELPLAN_TEST_HELPER_STARTED"
 while [ ! -f "$MODELPLAN_TEST_HELPER_RELEASE" ]; do sleep 0.01; done
@@ -275,10 +277,11 @@ func TestCodexRuntimeRevocationFencesPublication(t *testing.T) {
 	inner, _ := fakeCodex(t, acctResponse)
 	dir := t.TempDir()
 	bin, started, release := filepath.Join(dir, "paused-codex"), filepath.Join(dir, "started"), filepath.Join(dir, "release")
-	t.Setenv("MODELPLAN_TEST_HELPER_STARTED", started)
-	t.Setenv("MODELPLAN_TEST_HELPER_RELEASE", release)
-	t.Setenv("MODELPLAN_TEST_HELPER_INNER", inner)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_STARTED", started)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_RELEASE", release)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_HELPER_INNER", inner)
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 : > "$MODELPLAN_TEST_HELPER_STARTED"
 while [ ! -f "$MODELPLAN_TEST_HELPER_RELEASE" ]; do sleep 0.01; done
 exec "$MODELPLAN_TEST_HELPER_INNER" "$@"

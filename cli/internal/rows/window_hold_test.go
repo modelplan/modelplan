@@ -64,28 +64,28 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 	account.Windows[0].ResetsAt = expiryTestAt(3 * time.Minute)
 	account.Windows[0].DisplayUntil = expiryTestAt(3 * time.Minute)
 	var engine QuotaWindowHolds
-	display := func(at time.Duration) Account {
+	var timeline []QuotaDisplay
+	display := func(at time.Duration) string {
 		row.Accounts = []Account{account}
 		p := Projection{Rows: []Row{row}}
 		engine.Apply(&p, "test-epoch", 1, expiryTestNow.Add(at))
-		return p.Rows[0].Accounts[0]
+		timeline = p.Rows[0].Accounts[0].QuotaDisplay
+		return timeline[0].LimitingWindowID
 	}
-	if got := display(0).QuotaDisplay[0].LimitingWindowID; got != "s" {
+	if got := display(0); got != "s" {
 		t.Fatalf("initial window %q", got)
 	}
 	at := 3 * time.Minute
 	account.Windows[0].ResetsAt, account.Windows[0].DisplayUntil = expiryTestAt(5*time.Hour), expiryTestAt(5*time.Hour)
 	account.Windows[0].RemainingPercent = ptr(100.0)
-	preview := display(at - time.Millisecond)
-	if preview.QuotaDisplay[0].LimitingWindowID != "s" {
-		t.Fatalf("window switched before the reset: %+v", preview.QuotaDisplay[0])
+	if got := display(at - time.Millisecond); got != "s" {
+		t.Fatalf("window switched before the reset: %q", got)
 	}
-	if len(preview.QuotaDisplay) < 2 || !preview.QuotaDisplay[1].From.Equal(expiryTestNow.Add(at)) ||
-		preview.QuotaDisplay[1].LimitingWindowID != "w" {
-		t.Fatalf("the preview must schedule the switch at the old reset: %+v", preview.QuotaDisplay)
+	if len(timeline) < 2 || !timeline[1].From.Equal(expiryTestNow.Add(at)) || timeline[1].LimitingWindowID != "w" {
+		t.Fatalf("the pre-reset timeline must schedule the release at the original reset: %+v", timeline)
 	}
-	if got := display(at).QuotaDisplay[0].LimitingWindowID; got != "w" {
-		t.Fatalf("a reset preview must not swallow the switch: %q", got)
+	if got := display(at); got != "w" {
+		t.Fatalf("the early refill must release the hold at the original reset: %q", got)
 	}
 
 	// A reading for the same ID confirms the refill at the old reset boundary.
@@ -93,12 +93,41 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 	engine = QuotaWindowHolds{}
 	account.Windows[0].ResetsAt, account.Windows[0].DisplayUntil = expiryTestAt(at), expiryTestAt(5*time.Hour)
 	account.Windows[0].RemainingPercent = ptr(60.0)
-	if got := display(0).QuotaDisplay[0].LimitingWindowID; got != "s" {
+	if got := display(0); got != "s" {
 		t.Fatalf("initial window with later display deadline %q", got)
 	}
 	account.Windows[0].ResetsAt, account.Windows[0].DisplayUntil = expiryTestAt(5*time.Hour), expiryTestAt(5*time.Hour)
 	account.Windows[0].RemainingPercent = ptr(100.0)
-	if got := display(at).QuotaDisplay[0].LimitingWindowID; got != "w" {
+	if got := display(at); got != "w" {
 		t.Fatalf("a reset must release immediately: %q", got)
+	}
+}
+
+func TestD661OutOfOrderQuotaProjectionPreservesHeldWindow(t *testing.T) {
+	row, account := expiryTestAccount()
+	account.SubscriptionRef = ptr("0123456789abcdef")
+	var engine QuotaWindowHolds
+	project := func(at time.Duration) string {
+		row.Accounts = []Account{account}
+		projection := Projection{Rows: []Row{row}}
+		attachQuotaDisplays(projection.Rows, expiryTestNow.Add(at))
+		engine.Apply(&projection, "test-epoch", 1, expiryTestNow.Add(at))
+		return projection.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+	}
+	if id := project(0); id != "s" {
+		t.Fatalf("initial view: window=%q", id)
+	}
+	account.Windows[1].RemainingPercent = ptr(45.0)
+	if id := project(2 * time.Minute); id != "s" {
+		t.Fatalf("newer view: window=%q", id)
+	}
+	if id := project(time.Minute); id != "s" {
+		t.Fatalf("older view lost the held window: %q", id)
+	}
+	if id := project(10 * time.Minute); id != "w" {
+		t.Fatalf("hold deadline: window=%q", id)
+	}
+	if id := project(9 * time.Minute); id != "s" {
+		t.Fatalf("older view inherited a future selection: %q", id)
 	}
 }

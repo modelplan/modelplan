@@ -12,6 +12,19 @@ import WebKit
     var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
+    var shadowHull: (frame: CGRect, radius: CGFloat)? {
+        let scene = metal.scene
+        guard let content = window?.contentView, let device = scene.uniforms["uDevice"], device.count == 2,
+              let radius = scene.uniforms["uPlateR"]?.first, metal.frame.width > 0 else { return nil }
+        let scale = metal.frame.width / scene.canvasPoints.width
+        // place() offsets the padded Metal canvas so the hull begins at the mount's origin.
+        let hull = CGRect(x: 0, y: 0, width: device[0] * scale, height: device[1] * scale)
+        let visible = hull.intersection(bounds)
+        guard !visible.isEmpty else { return nil }
+        let frame = convert(visible, to: nil).intersection(content.convert(content.bounds, to: nil))
+        guard !frame.isEmpty else { return nil }
+        return (frame, convert(CGSize(width: radius * scale, height: 0), to: nil).width)
+    }
     let lcd: LCDHostView
     let controls = TEControlLayer()
     let tourOverlay: DeckTourOverlay
@@ -28,7 +41,6 @@ import WebKit
         tourOverlay.isHidden = suspended
         input.setSuspended(suspended)
     }
-    func routeScroll(_ event: NSEvent) { input.routeScroll(event) }
     func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -62,11 +74,13 @@ import WebKit
             dismissKnobHint()
             return
         }
-        let point = controls.convert(event.locationInWindow, from: nil)
+        let point = controls.layoutPoint(inParent: convert(event.locationInWindow, from: nil))
         let target: KnobHintTarget?
         if let tier = input.tier(at: point) { target = .tier(tier) }
-        else if hypot(point.x - knob.frame.midX, point.y - knob.frame.midY) <= knob.frame.width / 2 { target = .cap }
-        else { target = nil }
+        else {
+            let rect = knob.part.rect
+            target = hypot(point.x - (rect.x + rect.w / 2), point.y - (rect.y + rect.h / 2)) <= rect.w / 2 ? .cap : nil
+        }
         guard target != knobHintTarget else { return }
         dismissKnobHint()
         guard let target else { return }
@@ -169,6 +183,8 @@ import WebKit
         metal.wantsLayer = true
         lcd.wantsLayer = true
         controls.wantsLayer = true
+        // Control frames are fixed in layout points; the parent supplies the scale.
+        controls.autoresizesSubviews = false
         addSubview(metal)
         addSubview(lcd)
         addSubview(controls)
@@ -225,7 +241,6 @@ import WebKit
         tourOverlay.tour = nil
         controls.legends = []
         controls.range = nil
-        controls.paintRangePreview(nil, lever: 0, reduceMotion: true)
         controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
@@ -277,8 +292,6 @@ import WebKit
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        controls.paintRangePreview(frame.sliderPreview, lever: input.lever.position,
-                                   reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
                     reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
@@ -291,10 +304,6 @@ import WebKit
     }
 }
 
-private final class RangePreviewMark: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 @MainActor final class TEControlLayer: NSView {
     var surface: ShellLayout.Surface?
     var bundle: VerifiedCockpitBundle?
@@ -303,43 +312,32 @@ private final class RangePreviewMark: NSView {
     var disabled = Set<String>() { didSet { if disabled != oldValue { needsDisplay = true } } }
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
-    private lazy var rangePreview: NSView = {
-        let mark = RangePreviewMark()
-        mark.wantsLayer = true
-        mark.alphaValue = 0
-        addSubview(mark)
-        return mark
-    }()
-    private var previewVisible = false
+    override var isFlipped: Bool { true }
 
-    func paintRangePreview(_ preview: Int?, lever: Double, reduceMotion: Bool) {
-        let visible = preview != nil
-        guard visible || previewVisible || reduceMotion else { return }
-        let mark = rangePreview
-        if let preview, let slider = surface?.parts.first(where: { $0.kind == .slider }) {
-            let position = Double(preview) / 1000
-            let start = P.rangeFirst - P.rangePitch / 2
-            let end = start + 3 * P.rangePitch
-            let x = min(end - 1, max(start + 1, start + position * P.rangePitch - 0.5))
-            mark.frame = CGRect(x: x, y: slider.rect.y + slider.rect.h - 6, width: 1, height: 4)
-            let onThumb = position >= lever && position <= lever + 1
-            mark.layer?.backgroundColor = deckColor(onThumb ? P.white : (presentation?.theme == .night ? B.range : S.range))
-        }
-        if reduceMotion {
-            mark.layer?.removeAllAnimations()
-            mark.alphaValue = visible ? 0.55 : 0
-        } else if visible != previewVisible {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.09
-                mark.animator().alphaValue = visible ? 0.55 : 0
-            }
-        }
-        previewVisible = visible
+    // Both the mount and control layer are flipped. Map the physical frame directly
+    // to the design bounds, including the independently rounded canvas height.
+    func layoutPoint(inParent point: CGPoint) -> CGPoint {
+        guard frame.width > 0, frame.height > 0 else { return point }
+        return CGPoint(x: bounds.minX + (point.x - frame.minX) * bounds.width / frame.width,
+                       y: bounds.minY + (point.y - frame.minY) * bounds.height / frame.height)
     }
 
-    override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // The printed tiers extend beyond the knob view. Resolve them in the
+        // control layer before AppKit tests individual subviews.
+        let local = layoutPoint(inParent: point)
+        if !isHiddenOrHasHiddenAncestor, bounds.contains(local), tierAtPoint?(local) != nil,
+           let knob = subviews.first(where: { ($0 as? DeckPartView)?.id == "knob" }),
+           !knob.isHiddenOrHasHiddenAncestor {
+            return knob
+        }
         let hit = super.hitTest(point)
+        if let knob = hit as? DeckPartView, knob.part.kind == .knob {
+            let rect = knob.part.rect
+            // The enclosing responder frame also includes gaps between the printed tiers.
+            // Preserve the original knob face hit region for points outside a tier.
+            if !CGRect(x: rect.x, y: rect.y, width: rect.w, height: rect.h).contains(local) { return nil }
+        }
         return hit === self ? nil : hit
     }
 
@@ -361,7 +359,8 @@ private final class RangePreviewMark: NSView {
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseMoved(with event: NSEvent) {
-        hoveredTier = tierAtPoint?(convert(event.locationInWindow, from: nil))
+        guard let parent = superview else { return }
+        hoveredTier = tierAtPoint?(layoutPoint(inParent: parent.convert(event.locationInWindow, from: nil)))
     }
     override func mouseExited(with event: NSEvent) { hoveredTier = nil }
 

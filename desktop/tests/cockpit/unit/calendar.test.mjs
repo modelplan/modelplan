@@ -382,7 +382,7 @@ test('D466 the strip hover card: the next 24 h, else "nothing" and the next two 
  // macrev2-1291-1: tsc emits only src/, but calendar-page.ts imports the study i18n tables. A clean checkout has no
  // .tmp/compiled/study, so link it (realpath resolution keeps one i18n instance, the one setLanguage below drives).
  linkCompiledStudy();
- const {setLanguage}=await import('../../../cockpit/study/rocket-r1/i18n.js');
+ const {setLanguage}=await import('../../../cockpit/shared/runtime/i18n.js');
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
  const {nextLines}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
  setLanguage('zh-CN');

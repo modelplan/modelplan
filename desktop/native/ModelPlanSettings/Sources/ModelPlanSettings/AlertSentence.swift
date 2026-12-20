@@ -109,7 +109,7 @@ public enum AlertSentence {
         "causeUnsupported": .init("sign-in type not supported", "不支持此登录方式"),
         "causeRestart": .init("restart needed", "需要重启"),
         "causeRetired": .init("no longer supported", "已停止支持"),
-        "causeMigrate": .init("this client is no longer supported", "此客户端已停止支持"),
+        "causeMigrate": .init("use Antigravity", "请改用 Antigravity"),
         "causeIncompatible": .init("incompatible version", "版本不兼容"),
         "causeKey": .init("key missing", "缺少密钥"),
         "causeKeychain": .init("Keychain access needed", "需要钥匙串权限"),

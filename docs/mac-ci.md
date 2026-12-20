@@ -56,12 +56,10 @@ asks for `modelplan-mac-nongui` instead of the plain `modelplan-mac`, and refuse
 name contains `gui`. The GUI Mac also carries `modelplan-mac`, so the plain label used to send headless jobs
 there while GUI jobs waited. Only the non-GUI Macs carry `modelplan-mac-nongui`.
 
-D198 (2026-11-12): `native-headless` is the exception. It runs on a GitHub-hosted Mac (`macos-latest`, from
-the caller's `os` input) for pull_request, push, workflow_dispatch and merge_group alike, because the
-self-hosted non-GUI pool was too slow to carry the PR-time leg. The shared `runs-on` expression excludes
-the task from the owner-Mac branch (`inputs.task != 'native-headless'`). The D94 "Refuse the GUI Mac" step
-stays; it is harmless on a hosted runner. Only the GUI legs (`native`, `native-owner-gui`, `gui-probe`) use
-the GUI Mac.
+D198 (2026-11-12) moved `native-headless` to GitHub-hosted macOS. The PR selector can now
+request the non-GUI pool for an admitted PR once the revised `trusted-mac.yml` pin is authorized.
+The selected pool does not change the task's job name, test partition or artifact collection.
+The D94 "Refuse the GUI Mac" step still applies, including its lending exception.
 
 D246 (2026-11-13, REVERTED 2026-11-21: the merge queue is hosted again, because the single non-GUI Mac queued it ~50 min; a merge-queue-only guard step requires Xcode 26.6 (17F113)): in the merge queue only, `native-headless` went back to the non-GUI Macs
 (`modelplan-mac-nongui`, under the same owner gate and `MAC_CI_RUNNER_V2 == 'self-hosted'`), because hosted
@@ -96,11 +94,18 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
-| `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; D655: not in the main train, which runs train-native-headless itself |
+| `desktop.yml` | `native-headless` | pooled | PRs use the non-GUI pool when admitted and free after the pin rollout; hosted macos-latest otherwise. Queue coverage and train routing stay as before. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
-| `u4b-engine-client.yml` | `transport` | hosted | D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min |
-| `u6-engine-store-core.yml` | `sequences` | hosted | D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min |
+| `u4b-engine-client.yml` | `transport` | pooled | Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs. |
+| `u6-engine-store-core.yml` | `sequences` | pooled | Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs. |
+
+The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
+`modelplan-mac-nongui`. They fall back to hosted when the pool is full, discovery fails or owner
+admission is unavailable. D94 lending applies. The standalone Claude Code job stays hosted because
+the current pin supplies that task only inside the protected main train fallback. Linux PR coverage
+and the consolidated train checks keep their existing routes. The PR native-headless owner path
+becomes active after the maintainer updates the immutable caller pin and runner-group authorization.
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
@@ -118,12 +123,15 @@ coordinator holds; GitHub Actions never sees it.
 
 The guard lives in `trusted-mac.yml`, so the change needs new caller pins. Before the pin PR merges, the
 owner adds the new ref (`modelplan/modelplan/.github/workflows/trusted-mac.yml@<commit>`) under the
-organization's Settings, Actions, Runner groups, `modelplan-mac`, allowed workflows. Keep the old refs
-until the PR has merged, and merge it with a merge commit so the pinned commit stays reachable.
+organization's Settings, Actions, Runner groups, `modelplan-mac`, allowed workflows. Then apply the
+`mac-pin-allowed` label and post a PR comment whose first line is `MAC-PIN-ALLOWED: <full workflow SHA>`
+for each new ref. The gate reads the current comments, so changing a pin requires approval for the
+replacement SHA and deleting an approval withdraws it. Keep the old refs until the PR has merged,
+and merge it with a merge commit so the pinned commit stays reachable.
 
 The native suite runs as two parallel legs. `task: native` keeps the GUI
 label and runs everything that may need a window server. `task: native-headless`
-runs on a hosted Mac (D198; also in the merge queue, D246 reverted) and runs the app-integration XCTest classes listed in
+uses either runner pool for eligible PRs after the pin rollout and stays hosted in the merge queue (D246 reverted). It runs the app-integration XCTest classes listed in
 `desktop/native/tools/ci/native-test-partition.json`, plus the pure contract,
 logic and packaging-binary checks. The list is opt-in: a new class runs on the
 GUI leg until it is added. `native_test_partition.py check` (Linux and both Mac
@@ -155,7 +163,7 @@ slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBA
 later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
 `MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
 capacity and chooses a pool before the compile starts. D486/D736 overflow covers owner compiles that remain queued.
-Non-GUI test legs stay on hosted Macs.
+The non-GUI test legs described above select their own pool independently of GUI and compile capacity.
 
 "Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
 `ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
@@ -249,6 +257,11 @@ publisher-only: creation, update, deletion and non_fast_forward rules, bypass fo
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
 
+For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
+[release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
+the release workflow with `expected_sha`; once the dispatch head matches, ordinary landing resumes while evidence is
+collected. A newer `green` alone does not establish proof for the candidate.
+
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
 on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
 both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
@@ -262,8 +275,41 @@ setup, the workload and uploads, that result alone cannot authorize an automatic
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
-A newer push never cancels a running train: `main-train` only replaces the one pending run, and every called workflow's
-own group is keyed by `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
+### First unattended red
+
+Before activation, run `node --test scripts/tests/train-red.test.mjs`. With a
+read-only token, a main checkout and `TRAIN_RED_INCIDENT=on` in the local
+process environment, run `node scripts/train/red.mjs --dry-run` to inspect the
+current plan. It reports the failed job retry and retained passing jobs, or the
+incident state and conditional revert plan after the retry. It performs no
+writes, including to the workflow output. The replay fixtures cover public job
+and step outcomes from three failed trains; the repeat attempt and merge range
+are controlled test inputs.
+
+Maintainers can activate in stages:
+
+1. Leave `TRAIN_REVERT` unset. Set the repository variable `TRAIN_RED_INCIDENT`
+   to `on`. The next red completion will retry failed jobs once on the same
+   SHA when no train is waiting. A passing retry opens no incident.
+2. If the retry stays red, inspect the single `train-red` issue for the green
+   and first-red SHAs, attempt numbers, failed leg keys, classes and first
+   failing steps, merge range, attribution and explanation. Check any
+   attributed culprit against the two attempts and verified merge range.
+   Shared check failures and incomplete or setup evidence go to the fixer.
+3. After reviewing that behavior, configure the `train-revert` environment
+   for protected main and its `TRAIN_REVERT_TOKEN` secret (author token with
+   contents, pull requests and issues write access). Enable `TRAIN_REVERT`
+   only then, if automatic revert PRs are desired. The separate writer
+   rechecks the evidence and opens at most one unarmed revert PR for a proved
+   culprit, subject to ordinary review and checks.
+4. Unset `TRAIN_REVERT` to stop revert PR creation while keeping incident
+   reporting. Unset `TRAIN_RED_INCIDENT` (or set it to `off`) to stop the red
+   and revert jobs. Cancel an already running job if necessary. The normal
+   train publisher and build hold remain in effect.
+
+A newer push never cancels a running train. `main-train` uses `queue: max` to retain pending runs up to GitHub's
+queue limit (formerly one pending run could be replaced), and every called workflow's own group is keyed by
+`run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
 GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
 not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08: every cancelled leg of every started
 train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
@@ -310,8 +356,11 @@ every other job, and a PR or the merge queue never runs it. It builds the offici
 timing lines into `perf-summary.json` and `perf-summary.md` with `desktop/native/tools/perf/perf_report.py` (median, p90 and n
 per section, printed against the budgets in the step summary, uploaded as the `wp17-perf-<sha>` artifact). Since D653 it enforces
 the budgets (CKP-SHELL-19/53/54, values unchanged): an over-budget median or p90 (visible 200 ms, animation 400 ms) or idle CPU mean (10%)
-prints one `PERF OVER BUDGET` line per metric and fails the step, as does fewer than 10 samples (60 idle seconds); `--report-only` keeps
-the old report-only behaviour for a local run. The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
+prints one `PERF OVER BUDGET` line per metric and fails the step. Detached timing uses four batches of ten valid cycles, with
+a warm-up excluded from each batch. The summary shows each batch's animation samples and computes one median and nearest-rank
+p90 across all 40. Any incomplete detached batch fails the measurement, as do fewer than ten required samples elsewhere or
+fewer than 60 idle seconds. `--report-only` skips budget enforcement while still failing incomplete measurements.
+The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
 are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
@@ -348,6 +397,72 @@ and remain comparable. The budget check uses the exact count in each of the 24 h
 the exact backend view count for the day. Latency uses generous p90 ceilings to absorb runner contention.
 `--report-only` prints over-budget results without a failing exit status.
 
+### Packaged Mac reader and engine budgets
+
+The nightly `reader-perf-macos.yml` workflow (also manually dispatchable) on hosted macOS 15 runs the same scheduler fixture and offline
+app-server probe with a 30-minute idle window. Its 50-minute job timeout includes building and measuring.
+It checks the existing exact scheduler counts, 500 ms manual fixture refresh p90, 2,000 ms engine
+startup p90, 96 MiB engine peak RSS, and 45,000 ms accumulated engine CPU over 1,800 seconds
+(the Linux 1,500 ms per minute budget scaled to 30 minutes). The job publishes both reports with the
+tested commit. The engine measurement excludes native shell and WebKit usage.
+
+The following table records the outstanding packaged-app comparison for #2101. Before means the last
+commit before the common reader scheduler, and after means the beta.5-or-later packaged candidate.
+Both package source commits and package hashes are **open** until the packages used for measurement
+are identified. The ceilings in `PACKAGE_LIMITS` in the existing `reader_perf.py` reporter are prospective
+budgets, using the established scheduler cadence, cockpit CPU ceiling and latency limits with
+headroom for native refresh and the process tree.
+
+| Measurement | Before value / commit | After value / commit | Package budget | Hosted CI evidence |
+|---|---|---|---:|---|
+| Antigravity automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Claude automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Codex automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Copilot automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Kiro automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Z.AI automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Mean idle CPU (% of one core, 30 min) | Open / open | Open / open | ≤ 10 | Offline engine accumulated CPU |
+| Peak sampled idle RSS (MiB, 30 min) | Open / open | Open / open | ≤ 512 | Offline engine sampled RSS |
+| Manual Codex refresh p90 (ms) | Open / open | Open / open | ≤ 5,000 | Synthetic scheduler dispatch to response |
+| Engine start to current Codex quota p90 (ms) | Open / open | Open / open | ≤ 2,000 | Offline process launch to fixture-backed subscription |
+
+For the packaged comparison, use the same Mac, account scopes, app settings and workload on both
+packages. Record the source commit, package hash, macOS version and architecture for each. Hosted CI
+has synthetic local data and no real account or stable signing identity for Keychain access. Use
+consented accounts and record only counts, durations and resource usage, never credentials or payloads.
+
+- Count automatic account-reader requests per tool during 24 complete one-hour intervals with no
+  manual refresh; record the maximum hourly count for each tool. Use redacted dispatch counters or
+  request metadata from the reader routes, including retries, with the same counting method on each
+  revision. A tool without a working consented route stays open.
+- After startup settles, leave the app idle with the same cockpit state for 30 minutes. Sample the
+  app, engine and associated WebKit/helper processes once per second using Activity Monitor or process
+  sampling. Sum CPU time deltas across the tree (including exited helpers), divide by elapsed wall time
+  and multiply by 100, and take the maximum of summed resident memory across samples in MiB.
+  This measures native work that the offline engine process cannot capture.
+- Perform ten manual Codex refreshes via the native UI with the same supported route and account,
+  respecting the existing reader cooldown. Time each from the refresh action to its resulting current
+  quota reading in the UI; use nearest-rank p90. Keychain handoff and provider latency require the
+  installed signed app and account.
+- Restart the package ten times with the same local Codex fixture and no existing engine. Time from
+  engine process launch to the first matching current quota projection in the native client; use
+  nearest-rank p90. The hosted probe measures the corresponding engine-only endpoint.
+
+Record the resulting values as a JSON object using these keys (all values are numbers; omit unknowns):
+`requestsPerHour.antigravity`, `requestsPerHour.claude`, `requestsPerHour.codex`,
+`requestsPerHour.copilot`, `requestsPerHour.kiro`, `requestsPerHour.zai`, `idleCpuPercent`,
+`idleRssMiB`, `manualRefreshMs`, `firstCodexReadingMs`. Run the same reporter against those values:
+
+```sh
+python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
+  --packaged after.json --baseline-packaged before.json \
+  --meta "sha=AFTER_COMMIT" "baselineSha=BEFORE_COMMIT"
+```
+
+The package report has a row for every budget, including missing values. Missing current values and missing values in a supplied baseline fail
+even with `--report-only`. The hosted job reports these package rows as missing and enforces its
+fixture and engine rows. Package measurements remain open until collected and compared.
+
 ## Nightly GUI run (D169, D193)
 
 The scheduled GUI run on `main` goes to the GUI Macs (`modelplan-mac-gui`) like the merge queue, not to hosted
@@ -372,7 +487,7 @@ and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merg
 of those paths or its tree equals the PR head. Otherwise `app`, `shell`,
 `native-partition`, `app-smoke` and `native-headless` run on the group commit. The
 pinned `trusted-mac.yml` routes only the GUI tasks of a `merge_group` run to the self-hosted
-group, and `native-headless` hosted like every other event (D198; D246 reverted). D524 (2026-11-30): in the queue
+group, and `native-headless` stays hosted in the merge queue (D246 reverted). D524 (2026-11-30): in the queue
 `native-headless` runs once per group window, on the head, like the GUI leg: `needs: gui-defer`, and a non-head entry
 that `gui-defer` covered skips it; the gate then also requires the verified covering run's `native-headless` to be green
 (`coverGuiState`). Push and PR runs are unchanged. The full GUI leg runs in the
@@ -668,3 +783,32 @@ A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner eve
 evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
 group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
 (`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.
+
+### Main train outcome rates and candidate windows (#2207)
+
+The read-only `Daily main train outcomes` workflow publishes the previous UTC
+calendar day's completed main train runs in its Actions summary. Each run is
+counted once, at its latest attempt at report time. Rates use completed runs as
+the denominator, including successful and superseded runs. Pending runs are
+excluded. The report gives the counts, percentage and individual run evidence.
+A witnessed test failure takes precedence over an admission failure, which takes
+precedence over incomplete evidence and a confirmed acquisition miss. Mixed
+failures remain visible. A cancellation with no started work and a newer train
+is superseded. A cancellation without that evidence is incomplete evidence.
+The report accepts the exact hosted-acquisition annotation and records only
+bounded test identifiers emitted by the composite checks. An unknown test ID
+remains unknown. Reporting has no effect on train-ok, green or revert eligibility.
+
+To reserve a candidate window, the release coordinator temporarily withholds
+new merge submissions until the waiting train starts. Dispatch
+`train-ok.yml` on `main` as the owner with `candidate_sha=<full SHA>` while
+`TRAIN_REQUEUE` is enabled. The dispatch uses the requeue job's workflow token
+and skips publishing and incident processing. The job finds the newest original
+main train at that SHA, checks that the next pending slot is free (an active
+train may continue), and rechecks it just before requesting a full rerun at the
+original commit. Resume merge submissions once the candidate train is running. A successful existing
+run needs no reservation. An occupied or changed pending slot rejects the request without
+cancelling anything. GitHub does not offer an atomic reservation of the pending
+slot, so the coordinator must keep the window clear until the rerun starts.
+This does not change queue configuration, runner admission, or automatic
+never-acquired-only retry rules. The usual exact-SHA proof remains required.

@@ -61,8 +61,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -346,8 +346,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -1036,6 +1036,16 @@
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m, Return opens the Deck on it",
                 "zh": "Claude Code，5时额度剩 62%，2时10分后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
               }
             },
             {
@@ -1083,6 +1093,16 @@
               "spoken": {
                 "en": "Codex, weekly quota 64% left, resets in 4d 3h, running, Return opens the Deck on it",
                 "zh": "Codex，周额度剩 64%，4天3时后重置，运行中，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T05:30:00Z"
+                ]
               }
             },
             {
@@ -1129,6 +1149,24 @@
               "spoken": {
                 "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
                 "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-17T07:30:00Z"
+                  },
+                  {
+                    "usable": false,
+                    "until": "2026-12-20T07:30:00Z"
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T07:30:00Z"
+                ]
               }
             },
             {
@@ -1174,10 +1212,70 @@
               "spoken": {
                 "en": "Antigravity, weekly quota 88% left, resets in 5d 20h, Return opens the Deck on it",
                 "zh": "Antigravity，周额度剩 88%，5天20时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T22:30:00Z"
+                ]
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "ready",
@@ -1260,12 +1358,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 99h",
-                "zh": "周 99时"
+                "en": "wk 5d",
+                "zh": "周 5天"
               },
               "value": {
                 "en": "64",
@@ -1308,12 +1406,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.3d",
-                "zh": "周 5.3天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "56",
@@ -1353,12 +1451,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.9d",
-                "zh": "周 5.9天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "88",
@@ -1385,7 +1483,8 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": []
         },
         "nextChangeAt": "2026-12-15T02:31:00Z"
       }
@@ -1450,8 +1549,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -1739,8 +1838,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -2197,6 +2296,20 @@
               "spoken": {
                 "en": "Claude Code, weekly quota used up, back in 5d 20h, Return opens the Deck on it",
                 "zh": "Claude Code，周额度用完，5天20时后恢复，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false,
+                    "until": "2026-12-20T22:30:00Z"
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T22:30:00Z"
+                ]
               }
             },
             {
@@ -2243,6 +2356,20 @@
               "spoken": {
                 "en": "Codex, weekly quota used up, back in 1d 2h, Return opens the Deck on it",
                 "zh": "Codex，周额度用完，1天2时后恢复，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false,
+                    "until": "2026-12-16T04:30:00Z"
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-16T04:30:00Z"
+                ]
               }
             },
             {
@@ -2288,10 +2415,74 @@
               "spoken": {
                 "en": "Antigravity, weekly quota used up, back in 5m, Return opens the Deck on it",
                 "zh": "Antigravity，周额度用完，5分后恢复，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false,
+                    "until": "2026-12-15T02:35:00Z"
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-15T02:35:00Z"
+                ]
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "ready",
@@ -2331,7 +2522,7 @@
                 "zh": "恢复"
               },
               "labelLong": {
-                "en": "7d back",
+                "en": "wk back",
                 "zh": "周 恢复"
               },
               "value": {
@@ -2378,7 +2569,7 @@
                 "zh": "恢复"
               },
               "labelLong": {
-                "en": "7d back",
+                "en": "wk back",
                 "zh": "周 恢复"
               },
               "value": {
@@ -2424,7 +2615,7 @@
                 "zh": "恢复"
               },
               "labelLong": {
-                "en": "7d back",
+                "en": "wk back",
                 "zh": "周 恢复"
               },
               "value": {
@@ -2452,7 +2643,8 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": []
         },
         "nextChangeAt": "2026-12-15T02:31:00Z"
       }
@@ -2526,8 +2718,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -2732,8 +2924,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -2946,6 +3138,16 @@
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. can't read, last read yesterday 23:30, Return opens the Deck on it",
                 "zh": "Claude Code，5时额度剩 62%，2时10分后重置。读不到，上次成功 昨天 23:30，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
               }
             },
             {
@@ -2992,10 +3194,70 @@
               "spoken": {
                 "en": "Codex, weekly quota 64% left, resets in 4d 3h. can't read, last read 09:20, Return opens the Deck on it",
                 "zh": "Codex，周额度剩 64%，4天3时后重置。读不到，上次成功 09:20，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T05:30:00Z"
+                ]
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "unreadable",
@@ -3101,7 +3363,8 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": []
         },
         "nextChangeAt": "2026-12-15T02:31:00Z"
       }
@@ -3333,6 +3596,14 @@
               "spoken": {
                 "en": "Codex, waiting for consent, nothing read yet, Return opens the Deck on it",
                 "zh": "Codex，等你同意，还没读任何数据，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": []
               }
             },
             {
@@ -3375,6 +3646,14 @@
               "spoken": {
                 "en": "ZCode / GLM, waiting for consent, nothing read yet, Return opens the Deck on it",
                 "zh": "ZCode / GLM，等你同意，还没读任何数据，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": []
               }
             },
             {
@@ -3416,10 +3695,68 @@
               "spoken": {
                 "en": "Antigravity, waiting for consent, nothing read yet, Return opens the Deck on it",
                 "zh": "Antigravity，等你同意，还没读任何数据，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": []
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "consent",
@@ -3566,8 +3903,10 @@
               }
             }
           ],
-          "restRows": []
-        }
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T04:00:00Z"
       }
     },
     {
@@ -3850,7 +4189,57 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "loading",
@@ -3886,12 +4275,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "labelLong": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "value": {
                 "en": "",
@@ -3928,12 +4317,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "labelLong": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "value": {
                 "en": "",
@@ -3956,8 +4345,10 @@
               }
             }
           ],
-          "restRows": []
-        }
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T04:00:00Z"
       }
     },
     {
@@ -4050,7 +4441,57 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "empty",
@@ -4113,8 +4554,10 @@
               }
             }
           ],
-          "restRows": []
-        }
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T04:00:00Z"
       }
     },
     {
@@ -4177,8 +4620,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -4462,8 +4905,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -4679,8 +5122,8 @@
             "zh": "7天"
           },
           "sentence": {
-            "en": "No known change in 7 days",
-            "zh": "近 7 天没有已知变化"
+            "en": "No known changes in the next 7 days",
+            "zh": "7天内没有已知变化"
           },
           "note": {
             "en": "",
@@ -4731,6 +5174,16 @@
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m, Return opens the Deck on it",
                 "zh": "Claude Code，5时额度剩 62%，2时10分后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
               }
             },
             {
@@ -4777,10 +5230,70 @@
               "spoken": {
                 "en": "Codex, weekly quota 64% left, resets in 4d 3h. read 12 min ago, Return opens the Deck on it",
                 "zh": "Codex，周额度剩 64%，4天3时后重置。12 分钟前读到，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T05:30:00Z"
+                ]
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "ready",
@@ -4896,7 +5409,8 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": []
         },
         "nextChangeAt": "2026-12-15T02:31:00Z"
       }
@@ -4961,8 +5475,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -5246,8 +5760,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -6301,8 +6815,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -6643,6 +7157,16 @@
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m, Return opens the Deck on it",
                 "zh": "Claude Code，5时额度剩 62%，2时10分后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
               }
             },
             {
@@ -6690,6 +7214,16 @@
               "spoken": {
                 "en": "Codex, weekly quota 64% left, resets in 4d 3h, running, Return opens the Deck on it",
                 "zh": "Codex，周额度剩 64%，4天3时后重置，运行中，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T05:30:00Z"
+                ]
               }
             },
             {
@@ -6735,6 +7269,16 @@
               "spoken": {
                 "en": "Gemini CLI, weekly quota 74% left, resets in 3d 16h, Return opens the Deck on it",
                 "zh": "Gemini CLI，周额度剩 74%，3天16时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-18T18:30:00Z"
+                ]
               }
             },
             {
@@ -6748,8 +7292,8 @@
                 "zh": "Kimi Code"
               },
               "plan": {
-                "en": "Kimi Code",
-                "zh": "Kimi Code"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "7d",
@@ -6781,6 +7325,16 @@
               "spoken": {
                 "en": "Kimi Code, weekly quota 34% left, resets in 1d 16h, Return opens the Deck on it",
                 "zh": "Kimi Code，周额度剩 34%，1天16时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-16T18:30:00Z"
+                ]
               }
             },
             {
@@ -6827,6 +7381,24 @@
               "spoken": {
                 "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
                 "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-17T07:30:00Z"
+                  },
+                  {
+                    "usable": false,
+                    "until": "2026-12-20T07:30:00Z"
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T07:30:00Z"
+                ]
               }
             },
             {
@@ -6872,6 +7444,16 @@
               "spoken": {
                 "en": "Antigravity, weekly quota 88% left, resets in 5d 20h, Return opens the Deck on it",
                 "zh": "Antigravity，周额度剩 88%，5天20时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T22:30:00Z"
+                ]
               }
             },
             {
@@ -6884,8 +7466,8 @@
                 "zh": "MiniMax"
               },
               "plan": {
-                "en": "MiniMax",
-                "zh": "MiniMax"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "5h",
@@ -6917,6 +7499,14 @@
               "spoken": {
                 "en": "MiniMax, 5-hour quota 80% left, resets in 3h 24m, Return opens the Deck on it",
                 "zh": "MiniMax，5时额度剩 80%，3时24分后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": []
               }
             },
             {
@@ -6929,8 +7519,8 @@
                 "zh": "DeepSeek API"
               },
               "plan": {
-                "en": "API · Pay as you go",
-                "zh": "API · 按量付费"
+                "en": "Pay as you go",
+                "zh": "按量付费"
               },
               "label": {
                 "en": "",
@@ -6949,8 +7539,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "balance · PAYG",
-                "zh": "余额 · 按量"
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -6958,10 +7548,68 @@
               "spoken": {
                 "en": "DeepSeek API, pay as you go, balance $18.46, Return opens the Deck on it",
                 "zh": "DeepSeek API，按量付费，余额 $18.46，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": []
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ]
         },
         "widget": {
           "state": "ready",
@@ -7044,12 +7692,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 99h",
-                "zh": "周 99时"
+                "en": "wk 5d",
+                "zh": "周 5天"
               },
               "value": {
                 "en": "64",
@@ -7091,12 +7739,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 88h",
-                "zh": "周 88时"
+                "en": "wk 4d",
+                "zh": "周 4天"
               },
               "value": {
                 "en": "74",
@@ -7137,12 +7785,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 40h",
-                "zh": "周 40时"
+                "en": "wk 2d",
+                "zh": "周 2天"
               },
               "value": {
                 "en": "34",
@@ -7183,12 +7831,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.3d",
-                "zh": "周 5.3天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "56",
@@ -7228,12 +7876,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.9d",
-                "zh": "周 5.9天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "88",
@@ -7318,16 +7966,16 @@
                 "zh": ""
               },
               "label": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "labelLong": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "value": {
-                "en": "$18.4",
-                "zh": "$18.4"
+                "en": "$18.46",
+                "zh": "$18.46"
               },
               "unit": {
                 "en": "",
@@ -7346,7 +7994,8 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": []
         },
         "nextChangeAt": "2026-12-15T02:31:00Z"
       }
@@ -7411,8 +8060,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -7696,8 +8345,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -8948,8 +9597,8 @@
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Session",
-                      "zh": "会话"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
                     "limitKey": "main",
                     "poolKey": "main",
@@ -9301,6 +9950,16 @@
               "spoken": {
                 "en": "Codex, weekly quota 64% left, resets in 4d 3h, running, Return opens the Deck on it",
                 "zh": "Codex，周额度剩 64%，4天3时后重置，运行中，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T05:30:00Z"
+                ]
               }
             },
             {
@@ -9347,6 +10006,24 @@
               "spoken": {
                 "en": "ZCode / GLM, weekly quota 56% left, runs out in 2d 5h, Return opens the Deck on it",
                 "zh": "ZCode / GLM，周额度剩 56%，预计 2天5时后用完，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-17T07:30:00Z"
+                  },
+                  {
+                    "usable": false,
+                    "until": "2026-12-20T07:30:00Z"
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T07:30:00Z"
+                ]
               }
             },
             {
@@ -9392,6 +10069,16 @@
               "spoken": {
                 "en": "Antigravity, weekly quota 88% left, resets in 5d 20h, Return opens the Deck on it",
                 "zh": "Antigravity，周额度剩 88%，5天20时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T22:30:00Z"
+                ]
               }
             },
             {
@@ -9438,6 +10125,16 @@
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m, Return opens the Deck on it",
                 "zh": "Claude Code，5时额度剩 62%，2时10分后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
               }
             },
             {
@@ -9483,6 +10180,16 @@
               "spoken": {
                 "en": "Gemini CLI, weekly quota 74% left, resets in 3d 16h, Return opens the Deck on it",
                 "zh": "Gemini CLI，周额度剩 74%，3天16时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-18T18:30:00Z"
+                ]
               }
             },
             {
@@ -9496,8 +10203,8 @@
                 "zh": "Kimi Code"
               },
               "plan": {
-                "en": "Kimi Code",
-                "zh": "Kimi Code"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "7d",
@@ -9529,6 +10236,16 @@
               "spoken": {
                 "en": "Kimi Code, weekly quota 34% left, resets in 1d 16h, Return opens the Deck on it",
                 "zh": "Kimi Code，周额度剩 34%，1天16时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-16T18:30:00Z"
+                ]
               }
             },
             {
@@ -9541,8 +10258,8 @@
                 "zh": "DeepSeek API"
               },
               "plan": {
-                "en": "API · Pay as you go",
-                "zh": "API · 按量付费"
+                "en": "Pay as you go",
+                "zh": "按量付费"
               },
               "label": {
                 "en": "",
@@ -9561,8 +10278,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "balance · PAYG",
-                "zh": "余额 · 按量"
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -9570,6 +10287,14 @@
               "spoken": {
                 "en": "DeepSeek API, pay as you go, balance $18.46, Return opens the Deck on it",
                 "zh": "DeepSeek API，按量付费，余额 $18.46，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": []
               }
             },
             {
@@ -9699,6 +10424,16 @@
               "spoken": {
                 "en": "Antigravity, weekly quota 88% left, resets in 5d 20h, Return opens the Deck on it",
                 "zh": "Antigravity，周额度剩 88%，5天20时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-20T22:30:00Z"
+                ]
               }
             },
             {
@@ -9745,6 +10480,16 @@
               "spoken": {
                 "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m, Return opens the Deck on it",
                 "zh": "Claude Code，5时额度剩 62%，2时10分后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
               }
             },
             {
@@ -9790,6 +10535,16 @@
               "spoken": {
                 "en": "Gemini CLI, weekly quota 74% left, resets in 3d 16h, Return opens the Deck on it",
                 "zh": "Gemini CLI，周额度剩 74%，3天16时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-18T18:30:00Z"
+                ]
               }
             },
             {
@@ -9803,8 +10558,8 @@
                 "zh": "Kimi Code"
               },
               "plan": {
-                "en": "Kimi Code",
-                "zh": "Kimi Code"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "7d",
@@ -9836,6 +10591,16 @@
               "spoken": {
                 "en": "Kimi Code, weekly quota 34% left, resets in 1d 16h, Return opens the Deck on it",
                 "zh": "Kimi Code，周额度剩 34%，1天16时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-16T18:30:00Z"
+                ]
               }
             },
             {
@@ -9848,8 +10613,8 @@
                 "zh": "DeepSeek API"
               },
               "plan": {
-                "en": "API · Pay as you go",
-                "zh": "API · 按量付费"
+                "en": "Pay as you go",
+                "zh": "按量付费"
               },
               "label": {
                 "en": "",
@@ -9868,8 +10633,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "balance · PAYG",
-                "zh": "余额 · 按量"
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -9877,6 +10642,14 @@
               "spoken": {
                 "en": "DeepSeek API, pay as you go, balance $18.46, Return opens the Deck on it",
                 "zh": "DeepSeek API，按量付费，余额 $18.46，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": []
               }
             },
             {
@@ -9889,8 +10662,8 @@
                 "zh": "MiniMax"
               },
               "plan": {
-                "en": "MiniMax",
-                "zh": "MiniMax"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "5h",
@@ -9922,6 +10695,14 @@
               "spoken": {
                 "en": "MiniMax, 5-hour quota 80% left, resets in 3h 24m, Return opens the Deck on it",
                 "zh": "MiniMax，5时额度剩 80%，3时24分后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": []
               }
             },
             {
@@ -9968,6 +10749,68 @@
               "spoken": {
                 "en": "Cursor, 30-day quota 18% left, runs out in 3d 18h, Return opens the Deck on it",
                 "zh": "Cursor，30天额度剩 18%，预计 3天18时后用完，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-18T20:30:00Z"
+                  },
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": []
+              }
+            }
+          ],
+          "days": [
+            {
+              "label": {
+                "en": "Now",
+                "zh": "现在"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
               }
             }
           ]
@@ -10006,12 +10849,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 99h",
-                "zh": "周 99时"
+                "en": "wk 5d",
+                "zh": "周 5天"
               },
               "value": {
                 "en": "64",
@@ -10054,12 +10897,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.3d",
-                "zh": "周 5.3天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "56",
@@ -10099,12 +10942,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.9d",
-                "zh": "周 5.9天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "88",
@@ -10191,12 +11034,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 88h",
-                "zh": "周 88时"
+                "en": "wk 4d",
+                "zh": "周 4天"
               },
               "value": {
                 "en": "74",
@@ -10237,12 +11080,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 40h",
-                "zh": "周 40时"
+                "en": "wk 2d",
+                "zh": "周 2天"
               },
               "value": {
                 "en": "34",
@@ -10282,16 +11125,16 @@
                 "zh": ""
               },
               "label": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "labelLong": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "value": {
-                "en": "$18.4",
-                "zh": "$18.4"
+                "en": "$18.46",
+                "zh": "$18.46"
               },
               "unit": {
                 "en": "",
@@ -10351,7 +11194,8 @@
               }
             }
           ],
-          "restRows": []
+          "restRows": [],
+          "days": []
         },
         "nextChangeAt": "2026-12-15T02:31:00Z"
       }

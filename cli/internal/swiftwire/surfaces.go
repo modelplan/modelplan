@@ -18,12 +18,15 @@ import (
 func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	text := rows.Text{EN: "Weekly", ZH: "周"}
 	vendor, needle, second := "openai", 0.5, 7
+	band := wire.SurfaceBand{Usable: true, Until: &now}
+	lane := wire.SurfaceLane{Bands: []wire.SurfaceBand{band, {Usable: false}}, Resets: []time.Time{now}}
+	label := wire.SurfaceDay{At: &now, Label: text}
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: "0123456789abcdef", RowID: "codex", VendorKey: &vendor, Name: text, Plan: text, Label: text,
 		LabelLong: text, Value: text, Unit: text, Detail: text, Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue,
-		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}, SecondBar: &second, RunningUntil: &now, Spoken: text}
-	surface := wire.Surface{State: wire.SurfaceReady, Title: text, Range: text, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}}
+		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}, SecondBar: &second, RunningUntil: &now, Spoken: text, Lane: &lane}
+	surface := wire.Surface{State: wire.SurfaceReady, Title: text, Range: text, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{label}}
 	alias := wire.SurfaceAlias{MemberID: row.MemberID, Alias: "Work"}
-	for _, value := range []any{row, surface, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now},
+	for _, value := range []any{row, surface, band, lane, label, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now},
 		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, Aliases: []wire.SurfaceAlias{alias},
 			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8}} {
 		if reflect.TypeOf(value) == t {

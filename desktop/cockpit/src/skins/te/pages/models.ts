@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
+import { historyConsentOffer } from '../overlays/consent.js';
 import { nameHTML } from '../label.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare } from '../overlays/comparison.js';
+import { providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
@@ -13,6 +15,8 @@ export function createModelsPage(): ModelsPage {
     id: 'models',
     get wireframe() { return wireframe; },
     render(c, v) {
+      const offer = historyConsentOffer(c, v.selected?.row.id);
+      if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const words = teModelWords[v.appearance.locale];
       // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
       // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
@@ -20,7 +24,7 @@ export function createModelsPage(): ModelsPage {
         return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
           heading: pageHeading(c, v), header: marker => marker };
       }
-      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale);
+      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale));
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :

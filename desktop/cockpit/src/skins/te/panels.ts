@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
-import { firstRunPanel } from './first-run.js';
 import { escapeHTML as html } from './tape.js';
 import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
 import { tePanelWords } from '../../strings/te/panels.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { teTourWords } from '../../strings/te/tour.js';
 
-export type TEPanelKind = 'settings' | 'about' | 'subscriptions' | 'first-run';
+export type TEPanelKind = 'settings' | 'about' | 'subscriptions';
 type Appearance = 'system' | 'day' | 'night';
 type Motion = 'system' | 'on' | 'off';
 type Channel = 'stable' | 'beta';
@@ -39,7 +38,6 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   root.dataset.role = 'te-panel';
   root.dataset.panel = kind;
   let current: Snapshot | null = null;
-  const firstRun = kind === 'first-run' ? firstRunPanel(post) : null;
   const subscriptions = kind === 'subscriptions' ? subscriptionPanel(post) : null;
   let fade: Animation | undefined;
   const close = () => post(JSON.stringify({ action: 'close' }));
@@ -63,13 +61,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     root.dataset.finish = state?.theme === 'night' ? 'black' : 'silver';
     root.dataset.contrast = String(!!state?.contrast);
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
-    root.dataset.chrome = kind === 'first-run' ? 'host' : 'page';
     const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
-    if (firstRun) {
-      root.innerHTML = state ? firstRun.render(state, state.locale) : '';
-      return;
-    }
-    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind === 'settings' ? 'settings' : 'about'];
+    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
     root.innerHTML = `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button></header>` +
       (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
         ${toggle('keySounds')}${toggle('haptics')}${toggle('selfTest')}
@@ -118,11 +111,6 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (!current) return;
     if (subscriptions && button.dataset.subAction) {
       subscriptions.activate(button);
-      render(current);
-      return;
-    }
-    if (firstRun && button.dataset.firstAction) {
-      firstRun.activate(button);
       render(current);
       return;
     }

@@ -97,8 +97,6 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
       event.preventDefault(); buttons[next].focus();
-      // The tour takes Tab before the Deck's own key handler, so it marks keyboard navigation for the focus ring itself.
-      root.dataset.kbdNav = '';
       return true;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) { event.preventDefault(); return true; }

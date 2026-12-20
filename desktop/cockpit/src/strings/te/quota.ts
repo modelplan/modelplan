@@ -20,7 +20,8 @@ export const teEdgeWords = {
     busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
 } as const;
 
-export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null): string {
+export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null, label?: string): string {
+  if (seconds === 18_000 && label === (locale === 'zh-CN' ? '5 小时' : '5 hours')) return '';
   if (!seconds || seconds < 0) return '';
   const units = [['day', 86400, '天'], ['hour', 3600, '小时'], ['minute', 60, '分钟'], ['second', 1, '秒']] as const;
   const [unit, size, chinese] = units.find(([, size]) => seconds % size === 0) ?? units[3];
@@ -37,7 +38,7 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
   return locale === 'zh-CN' ? `${count} 小时` : `${count} ${count === 1 ? 'hour' : 'hours'}`;
 }
 
-/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label (5时, 周). */
+/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
   if (locale === 'zh-CN') return window.label.zh;
   if (window.durationSeconds === 18_000) return '5-hour';
@@ -57,9 +58,8 @@ export const teQuotaWords = {
     waitForReset: 'Wait for the reset',
     failedAll: "Can't read the latest quota · the greyed numbers are the last read",
     backToNow: 'Back to now',
-    dragHelp: 'Drag or press ▶ to look ahead',
-    previousEvent: 'Previous event',
-    nextEvent: 'Next event',
+    tapeEstimate: 'Estimate · only reset times are certain',
+    dragHelp: 'Drag to see ahead',
     keychainAccess: 'Keychain access needed',
     keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
     subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
@@ -78,9 +78,8 @@ export const teQuotaWords = {
     waitForReset: '等它恢复',
     failedAll: '读不到最新额度 · 下面是上次读到的数（已变灰）',
     backToNow: '回到现在',
-    dragHelp: '拖动或按 ▶ 看以后',
-    previousEvent: '上一件',
-    nextEvent: '下一件',
+    tapeEstimate: '估算 · 只有恢复时间是确定的',
+    dragHelp: '拖动看以后',
     keychainAccess: '需要钥匙串访问权限',
     keychainHint: '在订阅管理中查看该工具的钥匙串访问权限',
     subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限',
@@ -127,10 +126,6 @@ export const teGlanceConclusion = {
     page: (page: number) => `（第 ${page} 页）`,
   },
 } as const;
-
-/** What a screen reader hears when the previewed moment or the range changes (D875). */
-export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string) =>
-  locale === 'en' ? `Range ${range}, preview ${time}` : `范围 ${range}，预演 ${time}`;
 
 export const teTapeWords = {
   en: {
@@ -214,32 +209,14 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time:
 
 export const teHomeQuotaWords = {
   en: {
-    noUsageSource: 'Not reported', unusedRange: 'None in range', unusedRangeTitle: 'No use in this range',
+    noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
-    noUsageSource: '这家不给用量', unusedRange: '范围内没用', unusedRangeTitle: '范围内没用',
+    noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
-  },
-} as const;
-
-
-export const teTapeLegend = {
-  en: {
-    available: 'Available',
-    metered: 'Available, pay-as-you-go',
-    'empty-rail': 'Unavailable now',
-    forecast: 'Runs out at current pace (estimate)',
-    peak: 'Official peak, counts faster',
-  },
-  'zh-CN': {
-    available: '额度内可用',
-    metered: '按量付费可用',
-    'empty-rail': '现在用不了',
-    forecast: '按当前速度会用完（估算）',
-    peak: '官方高峰，扣得快',
   },
 } as const;

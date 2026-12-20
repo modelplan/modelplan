@@ -6,7 +6,7 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
-import { icon } from './controls.js';
+import { icon, writeKey } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
 import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent } from './quota.js';
@@ -22,9 +22,9 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark.
-  expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text('expand');
-  expand.setAttribute('aria-label', c.text('expandLabel'));
+  // The compact key uses a leading window mark and the short destination name when the Deck already exists.
+  writeKey(expand, icon(c.offersDeck ? 7 : 8) + c.text(c.offersDeck ? 'toDeck' : 'expand'));
+  expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
 }
 
 export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {
@@ -46,19 +46,7 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
-export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow };
-
-const eventPriority = ({ kind }: QuotaEvent) => kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0;
-
-export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
-  const first = ordered[0];
-  if (!first) return undefined;
-  return ordered.find(event => event.at - first.at <= HOUR / 4 && eventPriority(event) === 0) ??
-    ordered.find(event => event.at - first.at <= HOUR / 4 && eventPriority(event) === 1) ?? first;
-}
-
-export const tapeEventMark = (kind: EventKind) => kind === 'forecast' ? '····' : kind === 'announced' ? '◇' : kind === 'confirmed' ? '◆' : '│';
-export const isTapeEstimate = (event: QuotaEvent) => eventPriority(event) !== 0;
+type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow };
 
 function appliesReset(event: WireResetEvent, row: QuotaRow, now: number) {
   return event.kind !== 'reset_credit' && event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
@@ -78,8 +66,12 @@ export function glanceResetDeadline(c: TE) {
 
 const GLANCE_TAPE_RANGE = '7d';
 
-export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
-  const end = now + tapeSpan('30d');
+function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
+  const locale = c.appearance.locale, words = teGlanceConclusion[locale], end = now + tapeSpan(GLANCE_TAPE_RANGE);
+  const scope = selected ? [selected] : rows;
+  if (scope.length && scope.every(row => row.failed)) {
+    return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
+  }
   const events: QuotaEvent[] = [];
   const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow) => {
     if (at > now && at <= end) events.push({ row, at, kind, window });
@@ -87,7 +79,7 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
   const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
   let allBlocked = scope.length > 0;
   for (const row of scope) {
-    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null);
+    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
     if (!readingCurrent(row) || !row.account) { allBlocked = false; continue; }
     if (row.account.kind === 'api') {
       allBlocked &&= row.account.credits?.balance === 0;
@@ -99,17 +91,10 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');
     }
-    if (!blocked.length) {
-      const forecastWindow = windows.filter(window => window.runOut !== null).sort((a, b) => a.runOut! - b.runOut!)[0];
-      if (forecastWindow) add(row, forecastWindow.runOut!, 'forecast', forecastWindow);
-    }
     for (const window of windows) {
+      if (!blocked.length && window.runOut !== null) add(row, window.runOut, 'forecast', window);
       const overage = window.full && window.remaining === 0 && !blocked.length;
-      const long = (window.wire.durationSeconds ?? 0) >= 24 * HOUR / 1000;
-      if (c.glance || overage || long || window.runOut !== null) {
-        if (blocked.includes(window) && events.some(event => event.row === row && event.at === window.reset && event.kind === 'restore')) continue;
-        add(row, window.reset, overage ? 'overage' : 'reset', window);
-      }
+      add(row, window.reset, overage ? 'overage' : 'reset', window);
     }
     for (const event of resetEvents) {
       if (!appliesReset(event, row, now)) continue;
@@ -117,21 +102,18 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
       if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced');
     }
   }
-  return { ordered: events.sort((a, b) => a.at - b.at), allBlocked };
-}
-
-function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
-  const locale = c.appearance.locale, words = teGlanceConclusion[locale];
-  const scope = selected ? [selected] : rows;
-  if (scope.length && scope.every(row => row.failed)) return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
-  const { ordered, allBlocked } = quotaEvents(c, scope, now);
   const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
+  const ordered = events.sort((a, b) => a.at - b.at);
   if (allBlocked) {
     const restore = ordered.find(event => event.kind === 'restore');
     return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
   }
-  const event = firstQuotaEvent(ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
-  if (!event) return html(words.none(teTapeWords[locale].sevenDays, false));
+  if (!ordered.length) {
+    return html(words.none(teTapeWords[locale].sevenDays, false));
+  }
+  const priority = (event: QuotaEvent) => event.kind === 'announced' ? 2 : event.kind === 'forecast' ? 1 : 0;
+  const event = ordered.filter(candidate => candidate.at - ordered[0].at <= HOUR / 4)
+    .sort((a, b) => priority(a) - priority(b))[0];
   const time = stamp(event), window = event.window ? c.local(event.window.wire.label) : '';
   const page = Math.floor(rows.indexOf(event.row) / PAGE_SIZE);
   const pageNote = !selected && page !== c.page ? words.page(page + 1) : '';
@@ -140,8 +122,8 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
   const short = windowEvent ? ` data-compact="${html(words[kind]('', time) + pageNote)}" title="${html(detail)}"` : '';
   const name = selected ? '' : c.local(event.row.row.name);
-  const mark = tapeEventMark(event.kind);
-  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short}>${html(detail)}</span>`;
+  const mark = event.kind === 'forecast' ? '····' : event.kind === 'announced' ? '◇' : event.kind === 'confirmed' ? '◆' : '│';
+  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${priority(event) > 0}"${short}>${html(detail)}</span>`;
 }
 
 /** D757: the compact screen has one next event and a read-only strip for the open bank. */

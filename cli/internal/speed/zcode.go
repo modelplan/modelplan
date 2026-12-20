@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ZCode (Z.ai's coding agent, github.com/zai-org/ZCode) records one row per model call in
@@ -237,7 +239,7 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	key := "zcode:" + fileKey(path)
 	cursor := l.Stores[key]
-	scope := sourceScope("zcode")
+	scope := toolid.LocalHistoryScope("zcode")
 	allowed, _, _, _ := l.admission.ScopeGrant(scope)
 	if !allowed || l.admission.CleanupPending(scope) || l.admission.CleanupPending("zai") || cursor.ZCodeSessionEndpoints || cursor.RowID == 0 || cursor.Anchor == "" ||
 		cursor.More || cursor.Unread || cursor.ResetRow != 0 || l.cleared.Newer {

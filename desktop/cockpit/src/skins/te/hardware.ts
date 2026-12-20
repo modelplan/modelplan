@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareLegend, HardwareTier } from '../../../generated/hardware.js';
 import { COCKPIT_RANGES } from '../../range.js';
-import { keepTape } from './tape-input.js';
+import { armTapeReturn } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
 import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, showLockedKeyHint } from './input.js';
 import type { TE } from './state.js';
-import { leverPosition } from './tape-push.js';
 
 export type TELegend = Omit<HardwareLegend, 'partId'>;
 
@@ -133,7 +132,6 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
-      ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
     };
     const key = JSON.stringify(frame);
@@ -230,10 +228,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         hold(false);
         if (c.preview && available(dial)) c.act('dial');
         return true;
-      case 'tapeScroll': c.nativeTapeScroll?.(event); return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
-        if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
+        if (event.phase === 'committed' && range && (range !== c.range || c.tapeBaseRange !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
         return true;
       }
       case 'key': if (c.active) press(event); return true;
@@ -278,7 +275,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       let applied = false;
       try { applied = apply(input.event); } finally { applying = false; }
       if (applied) {
-        if (input.event.kind !== 'focusChanged') keepTape(c);
+        if (input.event.kind !== 'focusChanged') armTapeReturn(c);
         emit(input);
       }
       return applied;

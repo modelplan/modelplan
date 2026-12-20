@@ -10,7 +10,7 @@ const window = (reset, remaining) => ({
 });
 const row = windows => ({
   id: 'account', row: { id: 'codex', name: { en: 'Codex', zh: 'Codex' } },
-  windows, failed: false, consent: false, stale: false,
+  windows, failed: false, consent: false, stale: true,
 });
 
 test('PA-09 keeps an exhausted reading unavailable when its recorded reset is no longer in the future', () => {
@@ -19,7 +19,7 @@ test('PA-09 keeps an exhausted reading unavailable when its recorded reset is no
     const selected = row([expired]);
     for (const range of ['today', '7d']) {
       const tape = tapeHTML({}, [selected], selected, now, range, 'en', value => value.en);
-      assert.match(tape, /class="te-tape-empty-rail"/);
+      assert.match(tape, /class="te-tape-unavailable"/);
       assert.doesNotMatch(tape, /class="te-tape-(available|reset)"/);
     }
     assert.equal(nextUnblockedReset([expired, window(now + HOUR, 0)], now), undefined);
@@ -29,7 +29,7 @@ test('PA-09 keeps an exhausted reading unavailable when its recorded reset is no
 test('PA-09 a future reset still resumes availability at the measured boundary', () => {
   const reset = now + HOUR, exhausted = window(reset, 0), selected = row([exhausted]);
   const tape = tapeHTML({}, [selected], selected, now, 'today', 'en', value => value.en);
-  assert.match(tape, /class="te-tape-empty-rail"/);
+  assert.match(tape, /class="te-tape-unavailable"/);
   assert.match(tape, /class="te-tape-available"/);
   assert.equal(nextUnblockedReset([exhausted], now), reset);
 });

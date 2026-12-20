@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {alertSentence,isUnreadable,unreadableCause,unreadableCauseKey} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
+import {alertSentence,isUnreadable,unreadableCause,unreadableCauseKey} from '../../../cockpit/shared/runtime/alert-sentence.js';
 import {otherModelShort} from '../../../cockpit/study/rocket-r1/engine-model.js';
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reader-causes.json',import.meta.url),'utf8'));
@@ -30,10 +30,10 @@ for(const c of fixture.cases)test(`G8 shared reason: ${c.name}`,()=>{
  assert.equal(alertSentence({kind:'unreadable',subscription:{en:c.toolName,zh:c.toolName},cause:null,tool:c.recovery.tool}).text.en,`${c.toolName} no reading`);
 });
 
-test('TS-19 Gemini alerts describe the unsupported client without recommending another tool',()=>{
+test('G8 acceptance 2: Gemini shows the migration hint in the cockpit, not 未登录',()=>{
  const s=alertSentence({kind:'unreadable',subscription:{en:'Gemini CLI',zh:'Gemini CLI'},cause:'unsupported_client',tool:'gemini'});
- assert.equal(s.text.zh,'Gemini CLI 读不到 · 此客户端已停止支持');
- assert.equal(s.text.en,'Gemini CLI no reading · this client is no longer supported');
+ assert.equal(s.text.zh,'Gemini CLI 读不到 · 请改用 Antigravity');
+ assert.equal(s.text.en,'Gemini CLI no reading · use Antigravity');
  assert.ok(!s.text.zh.includes('未登录'));
 });
 

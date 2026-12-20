@@ -264,3 +264,21 @@ JSON snapshots, JSONL full-message records and legacy `$set.messages` checkpoint
 When the host CLI is unavailable, it prints the commands and documentation link instead. `--offline` always prints a plan without executing anything; `--json` returns a versioned result (`installed`, `instructions`, `planned` or `failed`), routing host output to stderr so stdout remains valid JSON.
 
 `modelplan plugin install claude-code|codex [--json]` 在 PATH 中存在 `claude` 或 `codex` 时，通过宿主 CLI 运行文档中的市场添加和插件安装命令。使用固定参数数组、不经过 shell，继承 App 传入的环境和代理；某一步失败就停止。App 在调用这个显式命令之前取得一次确认。不触碰额度读取器、授权记录或发布缓存。没有宿主 CLI 时打印命令和文档链接；`--offline` 只打印计划，`--json` 返回版本化结果，宿主输出转到 stderr，保持 stdout 为有效 JSON。
+
+### Local usage doctor
+
+Run `modelplan doctor usage [--json] [--show-ids]` to check every admitted
+local usage reader on the machine over the last 30 days. The command reads
+history locally through the production decoders and uses the verified cached
+publication to resolve model IDs. It leaves history and caches unchanged and
+makes no network requests.
+
+Each provider has one row with `sessions_30d`, `model_ids`,
+`unpublished_ids` and `result`. PASS means sessions were found and all IDs
+are published, WARN means some IDs are unpublished, FAIL means the reader
+could not complete or the publication was unavailable, and SKIP means no
+admitted recent history. Undated usage cannot establish a recent session.
+The exit status is 1 if any row is FAIL and 0 otherwise. JSON uses the same
+columns. By default only counts and states are printed. Explicit
+`--show-ids` adds the safe unpublished model IDs. Paths, accounts, project
+names and session names are never printed.

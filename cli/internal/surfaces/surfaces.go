@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
@@ -38,8 +39,9 @@ func Build(in Input) wire.Surfaces {
 	state := stateOf(list)
 	sentence, note := b.conclusion(list, state)
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note}
+	glance.Days = b.days()
 	glance.Rows, glance.RestRows = b.views(list, min(max(in.Params.GlanceSlots, 4), MaxSlots), b.glanceRow, b.glanceRest)
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: tucked(list)}
+	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list), Days: []wire.SurfaceDay{}}
 	widget.Rows, _ = b.views(list, MaxSlots, b.widgetRow, b.widgetRest)
 	widget.RestRows = []wire.SurfaceRow{} // the widget's "+N" opens the Glance at the rest
 	if len(list) == 0 {
@@ -125,7 +127,7 @@ func (m member) balance() bool {
 
 func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	row := b.base(m)
-	row.Plan = planLine(m)
+	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
 		row.Label, _ = windowWords(*m.window)
 	}
@@ -137,7 +139,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
-		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额 · 按量", "balance · PAYG")
+		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "Balance")
 	case m.left == nil && m.State == rows.QuotaStateFailed, m.tool == toolUnreadable:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, cause(m)
 		if m.tool != toolNone {
@@ -145,14 +147,14 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
-	case m.usedUp && b.in.Params.Basis != wire.SurfaceBasisUsed:
+	case m.displayUsedUp() && b.in.Params.Basis != wire.SurfaceBasisUsed:
 		row.Value, row.Bar = text("用完", "Used"), b.bar(m)
-		row.Detail, row.Emphasis = b.back(m.window.ResetsAt), wire.SurfaceEmphasisDetail
+		row.Detail, row.Emphasis = b.back(m.returnsAt), wire.SurfaceEmphasisDetail
 	default:
 		row.Value, row.Unit = b.number(m)
 		row.Bar, row.Detail = b.bar(m), b.after(m.window.ResetsAt)
-		if m.usedUp {
-			row.Detail = b.back(m.window.ResetsAt)
+		if m.displayUsedUp() {
+			row.Detail = b.back(m.returnsAt)
 		}
 		if m.overage() {
 			row.Detail = wordf("超额按量 · %s", "Overage · %s", b.back(m.window.ResetsAt))
@@ -170,15 +172,17 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 
 // old: the number is a kept one, from before a failure or from too long ago.
 func (m member) old() bool {
-	return m.State == rows.QuotaStateStale || m.State == rows.QuotaStateFailed
+	return m.State == rows.QuotaStateStale || m.State == rows.QuotaStateFailed || m.windowState == rows.QuotaStateStale
 }
 
 func planLine(m member) rows.Text {
 	if m.api() {
-		return text("API · 按量付费", "API · Pay as you go")
+		return text("按量付费", "Pay as you go")
 	}
 	plan := rows.Text{}
-	if name := m.account.Plan.Name; name != nil {
+	// An unknown plan, or one that only says the name again ("Kimi Code / Kimi Code"), leaves the second line empty.
+	if name := m.account.Plan.Name; name != nil && !strings.EqualFold(strings.TrimSpace(name.ZH), strings.TrimSpace(m.name.ZH)) ||
+		name != nil && !strings.EqualFold(strings.TrimSpace(name.EN), strings.TrimSpace(m.name.EN)) {
 		plan = text(name.ZH, name.EN)
 	}
 	if cards := m.account.ResetCards; cards != nil && cards.Count != nil && *cards.Count > 0 {
@@ -204,7 +208,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
 	switch {
 	case m.tool == toolReading:
-		caption(text("读取中", "reading"))
+		// No caption: the tile says nothing but the dimmed mark; VoiceOver still says "reading".
 	case m.State == rows.QuotaStateConsent:
 		caption(text("待同意", "ask"))
 		row.Value, row.Emphasis, row.MarkDimmed = same("—"), wire.SurfaceEmphasisNone, true
@@ -213,23 +217,23 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		row.Mark, row.MarkDimmed = wire.SurfaceMarkQuestion, true
 		return row
 	case m.api() && m.balance():
-		caption(text("余额", "balance"))
+		caption(text("余额", "left")) // a real Credits.Balance only; the widget never writes "balance"
 		row.Value = same(money(*m.account.Credits, true))
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
-	case m.usedUp:
-		short, _ := windowWords(*m.window)
+	case m.displayUsedUp():
+		short := widgetWords(*m.blocker)
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
-		row.Value, row.Unit = b.compact(m.window.ResetsAt)
+		row.Value, row.Unit = b.compact(m.returnsAt)
 		row.Bar, row.MarkDimmed = b.bar(m), true
 	default:
-		short, _ := windowWords(*m.window)
+		short := widgetWords(*m.window)
 		row.Label, row.LabelLong = wordf("%s余", "%s", short), short
 		if b.in.Params.Basis == wire.SurfaceBasisUsed {
 			row.Label = wordf("%s已用", "%s used", short)
 		}
 		if at := m.window.ResetsAt; at != nil && at.After(b.in.Now) {
-			value, unit := b.compact(at)
+			value, unit := b.whole(*at)
 			row.LabelLong = plus(short, same(" "), value, unit)
 		}
 		row.Value, row.Unit = b.number(m)
@@ -242,7 +246,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		n := lit(b.amount(*m.second.RemainingPercent))
 		row.SecondBar = &n
 	}
-	if m.State == rows.QuotaStateStale {
+	if m.old() {
 		caption(text("旧", "old"))
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
@@ -266,7 +270,7 @@ func lowestText(m *member) (value, unit rows.Text) {
 	switch {
 	case m == nil:
 		return same("—"), rows.Text{}
-	case m.usedUp:
+	case m.displayUsedUp():
 		return text("用完", "Used"), rows.Text{}
 	}
 	return same(strconv.Itoa(int(math.Floor(*m.left + 0.5)))), same("%")
@@ -317,7 +321,7 @@ func (b *builder) restSpoken(list []member, back bool) rows.Text {
 	}
 	if lowest != nil {
 		value, unit := lowestText(lowest)
-		if lowest.usedUp {
+		if lowest.displayUsedUp() {
 			out = plus(out, wordf("，最低 %s 已用完", ", lowest %s used up", lowest.name))
 		} else {
 			out = plus(out, wordf("，最低 %s 剩 %s", ", lowest %s %s left", lowest.name, plus(value, unit)))
@@ -356,8 +360,9 @@ func (b *builder) spoken(m member) rows.Text {
 		_, window := windowWords(*m.window)
 		until := m.window.ResetsAt
 		switch {
-		case m.usedUp:
-			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", window, b.back(until)))
+		case m.displayUsedUp():
+			_, blocker := windowWords(*m.blocker)
+			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", blocker, b.back(m.returnsAt)))
 		case m.overage():
 			out = plus(out, wordf("，%s额度用完，超额按量，%s", ", %s quota used up, pay as you go now, %s", window, b.back(until)))
 		default:
@@ -368,6 +373,9 @@ func (b *builder) spoken(m member) rows.Text {
 			}
 			out = plus(out, wordf(pattern[0], pattern[1], window, plus(value, unit)))
 			switch {
+			case m.risk() && m.forecast != m.window:
+				_, forecast := windowWords(*m.forecast)
+				out = plus(out, wordf("，%s额度预计 %s后用完", ", %s quota runs out in %s", forecast, b.span(m.runsOutAt)))
 			case m.risk():
 				out = plus(out, wordf("，预计 %s后用完", ", runs out in %s", b.span(m.runsOutAt)))
 			case until != nil && until.After(b.in.Now):
@@ -401,7 +409,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 		if m.risk() && within(m.runsOutAt) && (runOut == nil || m.runsOutAt.Before(*runOut.runsOutAt)) {
 			runOut = m
 		}
-		if !m.known() || m.returnsAt == nil {
+		if !m.ReadingUsable || m.returnsAt == nil {
 			continue
 		}
 		if within(m.returnsAt) && (back == nil || m.returnsAt.Before(*back.returnsAt)) {
@@ -411,11 +419,11 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 			farBack = m
 		}
 	}
-	long := func(m *member) rows.Text { _, words := windowWords(*m.window); return words }
+	long := func(w *rows.Window) rows.Text { _, words := windowWords(*w); return words }
 	waiting := slices.IndexFunc(list, func(m member) bool { return m.State == rows.QuotaStateConsent })
-	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.known() || !m.room() })
-	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.known() && m.room() })
-	spent := slices.ContainsFunc(list, func(m member) bool { return m.known() && m.usedUp })
+	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
+	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.Available })
+	spent := slices.ContainsFunc(list, func(m member) bool { return m.ReadingUsable && m.blocker != nil })
 	earliest := func() rows.Text {
 		if farBack == nil {
 			return rows.Text{}
@@ -424,13 +432,13 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	}
 	switch {
 	case runOut != nil:
-		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
+		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut.forecast), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
 	case back != nil:
-		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back), b.back(back.returnsAt)), rows.Text{}
+		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back.blocker), b.back(back.returnsAt)), rows.Text{}
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
 	case room || len(metered) > 0:
-		return text("近 7 天没有已知变化", "No known change in 7 days"), rows.Text{}
+		return text("7天内没有已知变化", "No known changes in the next 7 days"), rows.Text{}
 	case state == wire.SurfaceLoading:
 		return text("正在读取", "Still reading"), rows.Text{}
 	case state == wire.SurfaceEmpty:
@@ -447,7 +455,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 }
 
 // tucked is the strip the widget leaves at the edge, read as one line: only what its marks show (D26 14).
-func tucked(list []member) rows.Text {
+func (b *builder) tucked(list []member) rows.Text {
 	out := rows.Text{}
 	for _, m := range list {
 		say := rows.Text{}
@@ -456,7 +464,7 @@ func tucked(list []member) rows.Text {
 			say = text(" 读不到", " unreadable")
 		case m.risk():
 			say = text(" 会提前用完", " runs out early")
-		case m.known() && m.usedUp:
+		case m.known() && m.blocker != nil:
 			say = text(" 已用完", " used up")
 		default:
 			continue
@@ -466,7 +474,28 @@ func tucked(list []member) rows.Text {
 		}
 		out = plus(out, m.name, say)
 	}
+	if open := b.unread(); open > 0 {
+		if out != (rows.Text{}) {
+			out = plus(out, text("；", "; "))
+		}
+		n, plural := same(strconv.Itoa(open)), "s"
+		if open == 1 {
+			plural = ""
+		}
+		out = plus(out, wordf("有 %s 条未读记录", "%s unread record"+plural, n))
+	}
 	return out
+}
+
+// unread counts the ledger's records still open at Now; the sentence changes when the first one expires.
+func (b *builder) unread() (open int) {
+	for _, record := range b.in.Unread {
+		if record.ExpiresAt.After(b.in.Now) {
+			open++
+			b.wake(record.ExpiresAt)
+		}
+	}
+	return open
 }
 
 // Offline is what a client draws while the engine has not answered yet, or does not run. The generator embeds both.
@@ -480,8 +509,11 @@ func Offline(state wire.SurfaceState) wire.Surfaces {
 			Emphasis: wire.SurfaceEmphasisValue, Value: note, Spoken: plus(sentence, text("，", ", "), note)}
 	}
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note,
-		Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}}
+		Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{}}
 	row.Name, row.Value = rows.Text{}, rows.Text{}
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: rows.Text{}, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}}
+	if row.Kind == wire.SurfaceRowReading {
+		row.Label, row.LabelLong = rows.Text{}, rows.Text{} // the tile has no caption while it reads
+	}
+	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: rows.Text{}, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{}}
 	return wire.Surfaces{Glance: glance, Widget: widget}
 }

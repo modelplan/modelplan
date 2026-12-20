@@ -2,7 +2,9 @@
 package quota
 
 import (
+	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +22,7 @@ func (s synthProvider) Vendor() string           { return s.vendor }
 func (s synthProvider) Routes() []contract.Route { return s.routes }
 
 func synthRoute(id, scope string, priority int) contract.Route {
-	return contract.Route{ID: id, Permission: scope, Priority: priority, BudgetGroup: "synthetic." + strings.SplitN(id, ".", 2)[0]}
+	return contract.Route{ID: id, Owner: strings.SplitN(id, ".", 2)[0], Permission: scope, Priority: priority, BudgetGroup: "synthetic." + strings.SplitN(id, ".", 2)[0]}
 }
 
 // A fresh registry over the production declarations, so a test never touches the compiled one.
@@ -79,7 +81,7 @@ func TestD825_P1_RegistryRejectsDuplicateUnknownConsentAndSourceMismatchWithoutI
 		"unknown consent":                               {"synthfour", []contract.Route{synthRoute("synthfour.a", "synthfour.no_such_scope", 1)}},
 		"route without permission":                      {"synthfive", []contract.Route{synthRoute("synthfive.a", "", 1)}},
 		"permission differs from registry":              {"claude", []contract.Route{synthRoute("claude.saved_login", consent.ScopeCopilotRuntimeUsage, 1)}},
-		"config source differs from registry":           {"zcode", []contract.Route{{ID: "zcode.signin", Permission: consent.ScopeZaiAccountUsageSavedLogin, ConfigSource: "zcode", BudgetGroup: "zai.account", Priority: 1}}},
+		"config source differs from registry":           {"zcode", []contract.Route{{Owner: "zcode", ID: "zcode.signin", Permission: consent.ScopeZaiAccountUsageSavedLogin, ConfigSource: "zcode", BudgetGroup: "zai.account", Priority: 1}}},
 	}
 	declared := []synthProvider{one}
 	for _, p := range cases {
@@ -148,8 +150,10 @@ func TestD825_P1_CompiledProvidersAgreeWithTheRegistryBothWays(t *testing.T) {
 			t.Errorf("%s names adapter %q but no compiled provider declares it", id, d.Adapter)
 		}
 	}
-	if len(provided) != 6 {
-		t.Errorf("want the 6 routes of Claude, Copilot, Antigravity and Kiro, got %d", len(provided))
+	for id := range provided {
+		if declared[id].Adapter == "" {
+			t.Errorf("%s has no declared adapter", id)
+		}
 	}
 }
 
@@ -205,10 +209,10 @@ func TestD825_P1_HostConvertsAReadingToTheCacheEntry(t *testing.T) {
 // permission, reader and source. Neither an unlisted id nor another owner's listed route (the host-owned local history,
 // a route whose registry row names no adapter) may ride along, and a rejection leaves nothing behind.
 func TestD825_P1_RegistryAcceptsOnlyAdapterOwnedRegistryRoutes(t *testing.T) {
-	hub := contract.Route{ID: "antigravity.hub", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: 1, BudgetGroup: "antigravity.runtime"}
+	hub := contract.Route{Owner: "antigravity", ID: "antigravity.hub", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: 1, BudgetGroup: "antigravity.runtime"}
 	cases := map[string]contract.Route{
-		"unlisted id":             {ID: "antigravity.unlisted", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: 2, BudgetGroup: "antigravity.runtime"},
-		"host-owned listed route": {ID: "antigravity.local_history", Permission: consent.ScopeAntigravityLocalHistory, Priority: 2, BudgetGroup: "antigravity.local"},
+		"unlisted id":             {Owner: "antigravity", ID: "antigravity.unlisted", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: 2, BudgetGroup: "antigravity.runtime"},
+		"host-owned listed route": {Owner: "antigravity", ID: "antigravity.local_history", Permission: consent.ScopeAntigravityLocalHistory, Priority: 2, BudgetGroup: "antigravity.local"},
 	}
 	for name, extra := range cases {
 		r := newProviderRegistry(declaredRoutes)
@@ -229,7 +233,157 @@ func TestD825_P1_RegistryAcceptsOnlyAdapterOwnedRegistryRoutes(t *testing.T) {
 		t.Fatalf("the valid adapter route must register: %v", err)
 	}
 	other := newProviderRegistry(declaredRoutes)
-	if err := other.Register(synthProvider{"copilot", []contract.Route{{ID: "antigravity.hub", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: 1, BudgetGroup: "g"}}}); err == nil {
+	if err := other.Register(synthProvider{"copilot", []contract.Route{{Owner: "antigravity", ID: "antigravity.hub", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: 1, BudgetGroup: "g"}}}); err == nil {
 		t.Error("a route under another vendor's id prefix registered")
+	}
+}
+
+// The fidelity scenario table is also the source for the browser audit matrix.
+func TestProviderRegistryHasCockpitSurfaceFixtures(t *testing.T) {
+	body, err := os.ReadFile("../../../desktop/tests/cockpit/fidelity/provider-surfaces.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []struct {
+		ID, Source, VendorKey, Name, Model, ModelName string
+	}
+	if err := json.Unmarshal(body, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, f := range fixtures {
+		if f.ID == "" || f.Source == "" || f.VendorKey == "" || f.Name == "" || f.Model == "" || f.ModelName == "" {
+			t.Errorf("incomplete cockpit surface fixture: %+v", f)
+		}
+		if ids[f.ID] {
+			t.Errorf("duplicate cockpit surface fixture for %q", f.ID)
+		}
+		ids[f.ID] = true
+	}
+	reg := loadRouteRegistry(t)
+	for _, selection := range reg.Selections {
+		if !ids[selection.Provider] {
+			t.Errorf("provider %q needs a cockpit surface fixture in fidelity/provider-surfaces.json", selection.Provider)
+		}
+	}
+	for _, route := range reg.Routes {
+		if route.Adapter != "" && !ids[route.Adapter] {
+			t.Errorf("adapter %q for %s needs a cockpit surface fixture", route.Adapter, route.ID)
+		}
+	}
+}
+
+func TestContractPreservesQuotaFacts(t *testing.T) {
+	now := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	used := 42.0
+	reset := now.Add(time.Hour)
+	count := 2
+	entry := entryFromReading("codex", contract.Reading{ObservedAt: now, PoolKey: "reserve", Balance: &contract.Balance{Amount: &used, Unit: "credits"}, Cards: []contract.Card{{Kind: "full", Count: &count, ExpiresAt: &reset}}, Windows: []contract.Window{{Kind: "weekly", Limit: "reserve", UsedPercent: &used, ResetMode: "rolling", ModelIDs: []string{"gpt-5"}, ScopeKnown: true, ResetsAt: &reset}}})
+	if entry.PoolKey != "reserve" || entry.Balance == nil || *entry.Balance.Balance != used || len(entry.Cards) != 1 || entry.Windows[0].ResetMode != "rolling" || len(entry.Windows[0].ModelIDs) != 1 || entry.Windows[0].Limit != "reserve" {
+		t.Fatal("quota facts lost")
+	}
+}
+
+// Exercise the real OpenCode Go fixture collector, the contract conversion,
+// the admitted native cache and the engine-owned surface row at the same clock.
+func TestContractProductionSourceToSurface(t *testing.T) {
+	d := lcLegacyHTTP("opencodego")(t)
+	cache := t.TempDir()
+	p := lcPaths(cache)
+	if err := d.refresh(p, d.at); err != nil {
+		t.Fatal(err)
+	}
+	before := lcObserveAt(p, "opencodego", d.source, d.at)
+	if before.account == nil || before.row == nil || before.rowsErr != nil || len(before.account.Windows) != 1 {
+		t.Fatal("production fixture did not reach surface", before.rowsErr)
+	}
+	snap := loadNative(cache)
+	if snap == nil {
+		t.Fatal("no production capture")
+	}
+	for i, old := range snap.Providers {
+		if old.Provider != "opencodego" {
+			continue
+		}
+		if len(old.Windows) != 1 {
+			t.Fatal("missing source window")
+		}
+		w := old.Windows[0]
+		converted := entryFromReading(old.Provider, contract.Reading{ObservedAt: old.ObservedAt, Binding: old.SubscriptionRef, Plan: old.Plan,
+			Windows: []contract.Window{{Kind: w.Kind, Limit: w.Limit, UsedPercent: w.UsedPercent, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt, ResetMode: w.ResetMode, DurationUnreported: w.DurationUnreported, ScopeKnown: w.ScopeKnown, ObservedAt: w.ObservedAt}}})
+		// Retain the real admission, generation and identity metadata owned by the host.
+		old.Windows = converted.Windows
+		snap.Providers[i] = old
+	}
+	if err := writeAtomic(nativePath(cache), marshal(snap)); err != nil {
+		t.Fatal(err)
+	}
+	after := lcObserveAt(p, "opencodego", d.source, d.at)
+	if after.rowsErr != nil || after.row == nil || !reflect.DeepEqual(before.row, after.row) {
+		t.Fatal("contract changed the production surface", after.rowsErr)
+	}
+	productionConsent(t, "opencodego", false)
+	denied := lcObserveAt(lcPaths(cache), "opencodego", d.source, d.at)
+	if denied.account != nil {
+		t.Fatal("revoked capture reached surface")
+	}
+}
+
+func TestContractRouteGrantsRemainDistinct(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"zcode.provider_file_key", "zcode.signin"},
+		{"kimi.api_key", "kimi.saved_login"},
+		{"opencodego.api_key", "opencodego.opencode_store"},
+	} {
+		for _, id := range pair {
+			route, _ := declaredRoutes(id)
+			state := consent.Empty()
+			state.RequireConsent = true
+			state.Scopes = map[string]consent.Record{route.Scope: {Allowed: true, ConsentTextVersion: consent.TextVersion}}
+			for _, other := range pair {
+				if routePermitted(other, state, consent.Automatic) != state.AllowsScope(compiledRouteDecls()[other].Scope, consent.Automatic) {
+					t.Fatalf("%s: route changed consent", other)
+				}
+			}
+		}
+	}
+	state := consent.Empty()
+	state.RequireConsent = true
+	state.Scopes = map[string]consent.Record{consent.ScopeCodexRuntimeUsage: {Allowed: true, ConsentTextVersion: consent.TextVersion}}
+	if routePermitted("codex.oauth", state, consent.Automatic) {
+		t.Fatal("runtime alone admitted OAuth")
+	}
+	state.Scopes[consent.ScopeCodexAccountUsageSavedLogin] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+	if !routePermitted("codex.oauth", state, consent.Automatic) {
+		t.Fatal("existing OAuth grant denied")
+	}
+	if routePermitted("codex.oauth", state, consent.Passive) {
+		t.Fatal("passive OAuth admitted")
+	}
+	state.Scopes[consent.ScopeCodexAccountUsageSavedLogin] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
+	if routePermitted("codex.oauth", state, consent.Automatic) {
+		t.Fatal("recorded OAuth denial ignored")
+	}
+	legacy := consent.Empty()
+	if routePermitted("codex.oauth", legacy, consent.Automatic) != legacy.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, consent.Automatic) {
+		t.Fatal("legacy consent changed")
+	}
+}
+
+func TestContractZCodeRouteKeepsIDAndExplicitOwner(t *testing.T) {
+	route := contract.Route{ID: "zcode.signin", Owner: "zai", Permission: consent.ScopeZaiAccountUsageSavedLogin, ConfigSource: "zcode-login", BudgetGroup: "zai", Priority: 1}
+	declaration, ok := declaredRoutes(route.ID)
+	if !ok {
+		t.Fatal("missing stable route")
+	}
+	route.ConfigSource = declaration.ConfigSource
+	// A future migration must explicitly assign this existing registry row.
+	declaration.Adapter = "zai"
+	registry := newProviderRegistry(func(id string) (routeDecl, bool) { return declaration, id == declaration.ID })
+	if err := registry.Register(synthProvider{"zai", []contract.Route{route}}); err != nil {
+		t.Fatal(err)
+	}
+	if owner, ok := registry.Owner("zcode.signin"); !ok || owner != "zai" {
+		t.Fatal("route owner lost")
 	}
 }

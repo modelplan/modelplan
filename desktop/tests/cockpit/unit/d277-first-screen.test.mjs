@@ -8,11 +8,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage,checkTables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage,checkTables} from '../../../cockpit/shared/runtime/i18n.js';
 import {runOutMinutes} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
 import {accountLabel,updatedCopy} from '../../../cockpit/.tmp/compiled/src/account-line.js';
-import {tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/host.js';
+import {tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/host.js';
 import {CockpitBridge} from '../../../cockpit/.tmp/compiled/src/bridge.js';
 import {appearance,capture,commands,pageId,source,shell,withoutDeadlines} from '../fixture.mjs';
 

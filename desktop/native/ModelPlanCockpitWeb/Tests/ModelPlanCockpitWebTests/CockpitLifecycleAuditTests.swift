@@ -604,7 +604,6 @@ import ModelPlanWire
     func place(in bounds: CGRect, scale: CGFloat) {}
     func update(_ appearance: CockpitAppearance) {}
     func routeKey(_ event: NSEvent) -> Bool { false }
-    func routeScroll(_ event: NSEvent) {}
     func apply(_ frame: HardwareFrame) { shown = frame }
     func setInputSuspended(_ suspended: Bool) {
       self.suspended = suspended
