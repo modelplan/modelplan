@@ -309,8 +309,7 @@ private struct G1WaitTimedOut: Error {}
         }
     }
 
-    // SET-9-07 (automatic update checks) and SET-9-20 (manual check) are removed in v1 by D16.
-    // The normal entry must not offer any update control, in either language, on any pane.
+    // #2390: builds without an update service keep the About row with a disabled key.
     func testG1_SET_9_07_D16_NoUpdateControlsInV1() async throws {
         for locale in ["en-US", "zh-CN"] {
             let app = try await entry(locale: locale)
@@ -318,12 +317,14 @@ private struct G1WaitTimedOut: Error {}
             for pane in SettingsStructure.task65.panes {
                 await app.settingsHost.present(paneID: pane.id, origin: .userInitiated)
                 let views = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
-                for id in ["settings.automaticUpdates", "settings.updateStatus"] {
-                    XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == id }, "\(pane.id) offers \(id)")
-                }
-                let labels = views.compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title }
-                for title in ["Check for updates automatically", "App updates", "自动检查更新", "应用更新"] {
-                    XCTAssertFalse(labels.contains(title), "\(pane.id) shows \(title)")
+                XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == "settings.automaticUpdates" })
+                let button = views.first { $0.accessibilityIdentifier() == "settings.updateStatus" } as? NSButton
+                if pane.id == "about" {
+                    XCTAssertFalse(try XCTUnwrap(button).isEnabled)
+                    let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
+                    XCTAssertTrue(labels.contains(locale == "zh-CN" ? "更新服务不可用" : "Update service unavailable"))
+                } else {
+                    XCTAssertNil(button)
                 }
             }
         }

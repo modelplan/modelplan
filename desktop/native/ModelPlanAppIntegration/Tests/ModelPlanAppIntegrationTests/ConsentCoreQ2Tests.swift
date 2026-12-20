@@ -265,7 +265,7 @@ import ModelPlanCore
         let app = SettingsApplicationCoordinator(store: try chineseSettingsStore(url: root.appendingPathComponent("settings.json")), context: context, apply: { _ in })
         await app.reload()
         let snapshot = try XCTUnwrap(app.editor.snapshot)
-        let item = try XCTUnwrap(try SettingsCatalogue.rows(preferences: snapshot.preferences, context: context, paneID: "about").first { $0.key == .consentHelp })
+        let item = try XCTUnwrap(try SettingsCatalogue.rows(preferences: snapshot.preferences, context: context, paneID: "diagnostics").first { $0.key == .consentHelp })
         for language in [SettingsLanguage.english, .chinese] {
             let row = SettingsNativeRow(key: .consentHelp)
             row.apply(item, language: language, saving: false, input: nil, reduced: true, onChoice: NSSelectorFromString("unused:"),

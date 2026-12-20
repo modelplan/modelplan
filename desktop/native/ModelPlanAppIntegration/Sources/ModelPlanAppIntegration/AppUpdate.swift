@@ -78,6 +78,36 @@ public enum AppUpdateOutcome: Equatable, Sendable {
     }
 }
 
+/// One logical offer, independent of whether its unread reminder has been acknowledged.
+struct AppUpdateReminder {
+    var automaticChecks = false
+    private(set) var offeredVersion: String?
+    private var offerID: UUID?
+    private var acknowledgedID: UUID?
+
+    var unreadID: UUID? {
+        guard automaticChecks, offerID != acknowledgedID else { return nil }
+        return offerID
+    }
+
+    mutating func observe(_ state: SettingsUpdateState, version: String?) {
+        switch state {
+        case .available:
+            guard let version, !version.isEmpty else { return }
+            if offeredVersion != version { offerID = UUID(); offeredVersion = version }
+        case .checking, .failed: break
+        case .current, .notChecked, .unavailable:
+            offerID = nil; offeredVersion = nil; acknowledgedID = nil
+        }
+    }
+
+    @discardableResult mutating func acknowledge(_ id: UUID) -> Bool {
+        guard unreadID == id else { return false }
+        acknowledgedID = id
+        return true
+    }
+}
+
 /// D532 option B: the gear's blue update lamp follows the updater. It lights for a found update, goes out when the
 /// check says there is none (also after "Skip this version") or the channel changed, and a failed check leaves it as it
 /// was: a version already found is still waiting when one later check cannot reach the feed.
@@ -85,7 +115,7 @@ public enum AppUpdateLamp {
     public static func lit(after state: SettingsUpdateState, wasLit: Bool) -> Bool {
         switch state {
         case .available: return true
-        case .failed: return wasLit
+        case .failed, .checking: return wasLit
         default: return false
         }
     }
@@ -162,6 +192,13 @@ public enum AppUpdateServiceFactory {
     private var started = false
     private var channels = AppUpdateChannelGuard(selected: .stable)
     private var owedRetry: Task<Void, Never>?
+    private var lastState: (SettingsUpdateState, String?) = (.notChecked, nil)
+    private var stateBeforeCheck: (SettingsUpdateState, String?)?
+
+    private func report(_ state: SettingsUpdateState, version: String?) {
+        lastState = (state, version)
+        onStateChange?(state, version)
+    }
 
     init(feedURL: URL) { relay.owner = self; relay.configuredFeed = feedURL }
 
@@ -176,7 +213,7 @@ public enum AppUpdateServiceFactory {
         updater.updateCheckInterval = AppUpdateSchedule.interval(unit: Double.random(in: 0..<1))
         updater.automaticallyChecksForUpdates = automaticChecks
         controller.startUpdater()
-        onStateChange?(.notChecked, nil)
+        report(.notChecked, version: nil)
     }
 
     func apply(automaticChecks: Bool, channel: UpdateChannel) {
@@ -186,7 +223,7 @@ public enum AppUpdateServiceFactory {
         if relay.channel != channel {
             relay.channel = channel
             // A found beta must not stay on the row after switching back to stable: ask again quietly.
-            onStateChange?(.notChecked, nil)
+            report(.notChecked, version: nil)
             // A07/b15: the new channel's check is owed; it runs now, when the running session ends, or once the updater
             // is ready again.
             if channels.select(channel) { runOwedCheck() }
@@ -213,9 +250,18 @@ public enum AppUpdateServiceFactory {
         }
     }
 
-    fileprivate func sessionBegan() { channels.sessionBegan() }
+    fileprivate func sessionBegan() {
+        guard channels.started == nil else { return }
+        channels.sessionBegan()
+        stateBeforeCheck = lastState
+        report(.checking, version: lastState.1)
+    }
 
     fileprivate func sessionEnded() {
+        if let previous = stateBeforeCheck {
+            stateBeforeCheck = nil
+            if channels.acceptsResult { report(previous.0, version: previous.1) }
+        }
         guard channels.sessionEnded() else { return }
         // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
         Task { @MainActor [weak self] in self?.runOwedCheck() }
@@ -229,7 +275,8 @@ public enum AppUpdateServiceFactory {
     fileprivate func observe(_ outcome: AppUpdateOutcome) {
         // A07: an answer from the previous channel's feed is not this channel's.
         guard channels.acceptsResult, let (state, version) = outcome.settingsState else { return }
-        onStateChange?(state, version)
+        stateBeforeCheck = nil
+        report(state, version: version)
     }
 }
 

@@ -18,7 +18,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case visible, alias, source, projectNames, retention, clearCLI, clearAppCache, privacyStatement
     case appVersion, cliStatus, architecture, diagnostics, exportDiagnostics, readerDetails, refreshHistory, feedback, exportDiagnosticsAbout, licenses, consentHelp
     case dockEdge, dockDisplay, dockPosition, detectedReaders, optionalReaders
-    case updateStatus, updateChannel, websiteLink, methodologyLink, privacyLink, repositoryLink
+    case updateStatus, updateChannel, updateChannelSummary, diskAccessHelp, keychainHelp, websiteLink, methodologyLink, privacyLink, repositoryLink
     case loginSystemSettings, notificationSystemSettings
 }
 public enum SettingAvailability: Equatable, Sendable {
@@ -34,8 +34,9 @@ public struct SettingsReaderDiagnostic: Equatable, Sendable {
     public let source: SettingsText?
     public let lastRead: Date?
     public let nextRefresh: Date?
-    public init(name: SettingsText, source: SettingsText?, lastRead: Date?, nextRefresh: Date?) {
-        self.name = name; self.source = source; self.lastRead = lastRead; self.nextRefresh = nextRefresh
+    public let state: SettingsText?
+    public init(name: SettingsText, source: SettingsText?, lastRead: Date?, nextRefresh: Date?, state: SettingsText? = nil) {
+        self.name = name; self.source = source; self.lastRead = lastRead; self.nextRefresh = nextRefresh; self.state = state
     }
 }
 /// Sanitized producer-supplied entries; no raw logs or credentials belong here.
@@ -315,13 +316,16 @@ public enum SettingsCatalogue {
         .init(.cliStatus,"CLI status","CLI状态","Read-only CLI availability.","CLI可用性的只读状态。"),
         .init(.architecture,"Architecture","架构","Intel is untested; 3D may stutter.","Intel未测试，3D效果可能卡顿。"),
         .init(.diagnostics,"Copy diagnostics","复制诊断","Versions, macOS, reader identifiers and error codes only.","仅含版本、macOS、读取器标识和错误代码。"),
-        .init(.exportDiagnostics,"Export diagnostics…","导出诊断包…","App and engine logs, crash reports and reader status in one file you save yourself. Nothing is uploaded.","把应用与引擎日志、崩溃报告和读取状态存成一个文件，由你自己保存，不会上传。"),
+        .init(.exportDiagnostics,"Diagnostics export","诊断导出","Save a diagnostics file from About.","在关于页面保存诊断文件。"),
         .init(.readerDetails,"Reader status","读取状态","Source and reading times for admitted readers.","已授权读取器的来源与读取时间。"),
         .init(.refreshHistory,"Recent refreshes","最近刷新","Recent admitted refresh outcomes.","最近的已授权刷新结果。"),
         .init(.exportDiagnosticsAbout,"Export diagnostics…","导出诊断包…","Saves the local diagnostics file on this Mac. Nothing is uploaded or attached to feedback for you.","在本机保存诊断包；不会上传，也不会替你附到反馈里。"),
         .init(.feedback,"Send feedback","发送反馈","Shows the exact versions, reader ids and error codes first; after you confirm, your browser opens a public issue form with them filled in. GitHub receives them when the page opens; publishing is up to you.","先列出版本、读取器标识和错误代码，原样展示；你确认后，浏览器才会打开已填好这些内容的公开问题表单。页面打开时网站就会收到这些内容，是否发布由你决定。"),
         .init(.licenses,"Third-party notices","第三方声明","The app adapter supplies bundled license notices.","由应用适配器提供随包许可证声明。"),
         .init(.updateStatus,"App updates","应用更新","Check for a newer public version.","检查是否有新的公开版本。"),
+        .init(.updateChannelSummary,"Update channel","更新渠道","Change the channel in General.","在通用中更改更新渠道。"),
+        .init(.diskAccessHelp,"Full Disk Access","完全磁盘访问","Help with local history permissions.","本机历史记录权限说明。"),
+        .init(.keychainHelp,"Keychain","钥匙串","Help with saved sign-in permissions.","已保存登录信息的权限说明。"),
         .init(.updateChannel,"Update channel","更新渠道","Stable gets tested releases. Beta gets new builds first and may have problems.","正式版只收到测试过的版本；测试版会先收到新版本，可能有问题。"),
         .init(.websiteLink,"Website","网站","Open the public ModelPlan website.","打开 ModelPlan 公开网站。"),
         .init(.methodologyLink,"Methodology","方法说明","Read how the published recommendations are worked out.","了解公开推荐的方法。"),
@@ -350,16 +354,16 @@ public enum SettingsCatalogue {
                 group.keys.compactMap { key -> SettingsRow? in
                     // nil means that no history producer is connected; do not show a dead row.
                     if isTE && key == .reveal && !p.autoHide { return nil }
-                    if key == .refreshHistory && c.refreshHistory == nil { return nil }
+                    if key == .refreshHistory && c.refreshHistory == nil && !isTE { return nil }
                     if c.v1NormalEntry && [.theme, .opening, .countdown].contains(key) { return nil }
                     if c.v1NormalEntry && key == .loginSystemSettings && !c.systemSettingsFallbacks.contains(.loginItems) { return nil }
                     if c.v1NormalEntry && key == .notificationSystemSettings && !c.systemSettingsFallbacks.contains(.notifications) { return nil }
                     // ALR-52 (WP-11; supersedes SET-9-18/SET-9-29): v1 offers only the kinds it sends,
                     // "Quota reset" and "Official reset"; the forecast shows on the ALERT lamp instead.
                     if c.v1NormalEntry, let kind = NotificationKind(rawValue: key.rawValue), !NotificationKind.delivered.contains(kind) { return nil }
-                    if c.v1NormalEntry && [.automaticUpdates, .updateStatus, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
+                    if c.v1NormalEntry && [.automaticUpdates, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
                     // No dead control: the export row appears once the app can write the file.
-                    if c.v1NormalEntry && [.exportDiagnostics, .exportDiagnosticsAbout].contains(key) && !c.capabilities.diagnosticsExportAvailable { return nil }
+                    if c.v1NormalEntry && key == .exportDiagnosticsAbout && !c.capabilities.diagnosticsExportAvailable { return nil }
                     guard let d = byKey[key] else { return nil }
                     let title: SettingsText
                     switch (isTE, key) {
@@ -407,11 +411,11 @@ public enum SettingsCatalogue {
         switch k {
         case .captureHiding: return .unsupportedCaptureHiding
         case .retention, .clearCLI: return .cliOwned
-        case .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
+        case .exportDiagnostics, .updateChannelSummary, .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
         case .login: return .available // The local choice stays editable even when service actions are unavailable.
         case .clearAppCache: return c.capabilities.appCacheClearAvailable ? .available : .cacheUnavailable
         case .updateStatus, .updateChannel: return c.capabilities.updateServiceAvailable ? .available : .serviceUnavailable
-        case .exportDiagnostics, .exportDiagnosticsAbout: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
+        case .exportDiagnosticsAbout: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
         default: return .available
         }
     }
@@ -500,7 +504,7 @@ public enum SettingsCatalogue {
         case .privacyStatement: return .text(SettingsAbout.privacy.value(p.language))
         case .appVersion: return .text(c.about.version)
         case .cliStatus: return .text(c.about.cliStatus.value(p.language))
-        case .consentHelp: return .link(SettingsAbout.consentHelpURL)
+        case .consentHelp, .diskAccessHelp, .keychainHelp: return .link(SettingsAbout.consentHelpURL)
         case .architecture: return .text(c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : c.about.architecture.rawValue)
         case .diagnostics: return .text(c.about.diagnosticText)
         case .readerDetails:
@@ -509,9 +513,10 @@ public enum SettingsCatalogue {
                 let source = value.source.map { $0.value(p.language) }.flatMap { $0.isEmpty ? nil : $0 } ?? "--"
                 let read = value.lastRead.map(formatter.string(from:)) ?? "--"
                 let next = value.nextRefresh.map(formatter.string(from:)) ?? "--"
+                let state = value.state.map { $0.value(p.language) } ?? "--"
                 return p.language == .english
-                    ? "\(value.name.english) · Source: \(source) · Last read: \(read) · Next refresh: \(next)"
-                    : "\(value.name.chinese) · 来源：\(source) · 上次读取：\(read) · 下次刷新：\(next)"
+                    ? "\(value.name.english) · Source: \(source) · State: \(state) · Last read: \(read) · Next refresh: \(next)"
+                    : "\(value.name.chinese) · 来源：\(source) · 状态：\(state) · 上次读取：\(read) · 下次刷新：\(next)"
             }
             return .text(lines.isEmpty ? "--" : lines.joined(separator: "\n"))
         case .refreshHistory:
@@ -529,7 +534,9 @@ public enum SettingsCatalogue {
         case .repositoryLink: return .link(SettingsPublicLink.repository.url)
         case .updateStatus: return .text(c.updateState.rawValue)
         case .updateChannel: return choices(p.updateChannel)
-        case .exportDiagnostics, .exportDiagnosticsAbout: return .action(nil)
+        case .updateChannelSummary: return .text(p.updateChannel == .stable ? SettingsText("Stable", "正式版").value(p.language) : SettingsText("Beta", "测试版").value(p.language))
+        case .exportDiagnostics: return .text(SettingsText("About › Export diagnostics…", "关于 › 导出诊断包…").value(p.language))
+        case .exportDiagnosticsAbout: return .action(nil)
         }
     }
     private static func shortcut(_ chord: ShortcutChord) -> String {

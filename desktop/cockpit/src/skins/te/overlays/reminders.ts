@@ -7,12 +7,17 @@ import { icon, print } from '../controls.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
+/** Deck and Glance use the same report, with a single identity for each unread item. */
+export function reminderUnreadIDs(ids: readonly string[], updateID?: string): string[] {
+  return [...new Set(updateID ? [...ids, updateID] : ids)];
+}
+
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
   const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
     c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
-  const unreadIDs = [...new Set(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []))];
+  const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
@@ -104,9 +109,10 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const reminderWords = teReminderWords[c.appearance.locale];
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  return `<section data-role="te-reminder-list">${reminders.length || pending.length ?
+  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="true"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}</span></li>` : '';
+  return `<section data-role="te-reminder-list">${reminders.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>
-    <ul class="te-reminders">${reminderRows(c, reminders, now)}${pendingRows}</ul>` :
+    <ul class="te-reminders">${update}${reminderRows(c, reminders, now)}${pendingRows}</ul>` :
     `<h2><span>${reminderWords.noReminders}</span><small>${reminderWords.hide}</small></h2>`}</section>`;
 }

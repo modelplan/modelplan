@@ -392,6 +392,16 @@ struct StatusNoticePresentation {
     /// Set by the cockpit factory: the page currently made, attached or not.
     var currentCockpitPage: (() -> CockpitWindowController?)?
     /// D532 option B: the update service sets this when a newer version waits; the cockpit gear shows a small blue lamp.
+    private var updateReminder = AppUpdateReminder()
+    var teUpdateReminder: UUID? { updateReminder.unreadID }
+    var onTEReminderChange: (() -> Void)?
+
+    func acknowledgeTEUpdate(_ id: UUID) {
+        guard updateReminder.acknowledge(id) else { return }
+        onTEReminderChange?()
+        if usesTEMenuBar { renderMenu() }
+    }
+
     public private(set) var appUpdateAvailable = false
     public func setAppUpdateAvailable(_ value: Bool) {
         appUpdateAvailable = value
@@ -426,6 +436,17 @@ struct StatusNoticePresentation {
             guard let self, !self.terminating, self.liveStatusMenu != nil else { return }
             self.renderMenu()
         }
+        _ = composition.store.observeRefreshReplies { [weak self] _, scheduled in
+            guard let self, !self.terminating else { return }
+            var context = self.settings.editor.context
+            let language = self.settings.editor.snapshot?.preferences.language ?? .fallback
+            let admitted = scheduled.filter { $0.disabledReason == nil }.count
+            let deferred = scheduled.count - admitted
+            let outcome = SettingsText("\(admitted) scheduled, \(deferred) deferred", "已安排 \(admitted) 项，延后 \(deferred) 项").value(language)
+            let attempt = SettingsRefreshAttempt(relativeTime: ISO8601DateFormatter().string(from: Date()), scope: "", outcome: outcome, reason: "")
+            context.refreshHistory = Array(((context.refreshHistory ?? []) + [attempt]).suffix(20))
+            self.settings.update(context: context)
+        }
         CommunityPlacementBinding.install(on: composition.dock, application: settings)
         // MENU-52: a range chosen anywhere (menu, title bar, big-screen key, T) shows in the next menu. An open menu is
         // never rebuilt (G3-122); its selector already shows the choice and the total line follows in place.
@@ -444,6 +465,7 @@ struct StatusNoticePresentation {
         composition.settingsDidChange = { [weak self] value in
             guard let self, !self.terminating else { return }
             self.applyUpdatePreferences(value.snapshot.preferences)
+            self.updateSettingsContext()
             if self.liveStatusMenu != nil { self.renderMenu() }
             self.console?.applySettings(value)
             self.dockHelp?.refresh()
@@ -469,6 +491,11 @@ struct StatusNoticePresentation {
             guard let self else { return }
             if self.composition.provider.dockContent.status == .cleared {
                 self.unavailableMemberRefreshes.removeAll(); self.providerReadHistory.reset()
+                if self.settings.editor.context.refreshHistory?.isEmpty == false {
+                    var context = self.settings.editor.context
+                    context.refreshHistory = []
+                    self.settings.update(context: context)
+                }
             }
             let delivered = self.composition.provider.dockContent
             self.providerReadHistory.observe(delivered.menuRows + delivered.dockRows)
@@ -554,12 +581,30 @@ struct StatusNoticePresentation {
         let ready: Bool
         if case .ready = composition.store.snapshot.connection { ready = true } else { ready = false }
         let admitted = composition.presentedContent.snapshot.presentationRows
+        let hidden = settings.editor.snapshot?.preferences.subscriptions.hiddenIDs ?? []
         let readers: [SettingsReaderDiagnostic] = composition.accountMembers.members.compactMap { member in
+            let name = SettingsText(member.name(english: true), member.name(english: false))
+            if hidden.contains(member.id) {
+                return .init(name: name, source: nil, lastRead: nil, nextRefresh: nil,
+                             state: .init("Hidden · not read", "隐藏 · 不读"))
+            }
             guard let row = admitted[member.id] else { return nil }
-            return .init(name: .init(member.name(english: true), member.name(english: false)),
+            let state: SettingsText
+            switch row.cardReadingState {
+            case .ok: state = .init("OK", "正常")
+            case .loading: state = .init("Reading", "读取中")
+            case .stale: state = .init("Stale", "已过期")
+            case .errorLastGood, .error: state = .init("Can't read", "读不到")
+            }
+            return .init(name: name,
                          source: row.sourceName.isEmpty ? nil : .init(EngineDockContentProvider.sourceName(member.account, tool: member.rowID, english: true), EngineDockContentProvider.sourceName(member.account, tool: member.rowID, english: false)),
-                         lastRead: row.originalObservedAt, nextRefresh: nil)
+                         lastRead: row.originalObservedAt, nextRefresh: nil, state: state)
         }
+        let presentIDs = Set(composition.accountMembers.members.map(\.id))
+        let hiddenReaders: [SettingsReaderDiagnostic] = settings.editor.context.subscriptions
+            .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
+            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · not read", "隐藏 · 不读")) }
+        let allReaders = readers + hiddenReaders
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
         let snapshot = composition.store.snapshot
@@ -569,14 +614,14 @@ struct StatusNoticePresentation {
                                allowedTools: (snapshot.consent?.scopes ?? []).filter { $0.state == .allowed && !$0.retired }.map(\.tool),
                                reasonCodes: (snapshot.rows?.projection.rows ?? []).map(\.reason.code))
         if ready { refreshEngineServerVersion() } else { engineServerVersion = nil }
-        guard ready != lastAboutConnectionReady || readers != settings.editor.context.readerDiagnostics
+        guard ready != lastAboutConnectionReady || allReaders != settings.editor.context.readerDiagnostics
                 || about.diagnosticText != settings.editor.context.about.diagnosticText else { return }
         lastAboutConnectionReady = ready
         // Preserve Dock-owned catalogue, display and placement facts when the
         // engine connection changes; only About's CLI readiness comes from here.
         var context = settings.editor.context
         context.about = about
-        context.readerDiagnostics = readers
+        context.readerDiagnostics = allReaders
         settings.update(context: context)
         composition.traceProjectionInstalled(.settings)
     }
@@ -982,6 +1027,7 @@ struct StatusNoticePresentation {
         context.loginServiceObserved = true
         context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
+        if context.refreshHistory == nil { context.refreshHistory = [] }
         context.capabilities.updateServiceAvailable = updateService != nil
         if updateService != nil {
             for key in [SettingKey.automaticUpdates, .updateStatus, .updateChannel] { context.unavailableControls.removeValue(forKey: key) }
@@ -1057,6 +1103,7 @@ struct StatusNoticePresentation {
         if let updateService {
             updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
             if let preferences = settings.editor.snapshot?.preferences {
+                updateReminder.automaticChecks = preferences.automaticUpdates
                 updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
@@ -1273,14 +1320,21 @@ struct StatusNoticePresentation {
         let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
         if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
-        guard context.updateState != state || context.availableUpdateVersion != version else { return }
-        context.updateState = state; context.availableUpdateVersion = version
+        let previousReminder = teUpdateReminder
+        updateReminder.observe(state, version: version)
+        let offeredVersion = updateReminder.offeredVersion
+        guard context.updateState != state || context.availableUpdateVersion != offeredVersion else { return }
+        context.updateState = state; context.availableUpdateVersion = offeredVersion
         settings.update(context: context)
+        if previousReminder != teUpdateReminder { onTEReminderChange?() }
         if usesTEMenuBar { renderMenu() }
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
+        let previous = teUpdateReminder
+        updateReminder.automaticChecks = preferences.automaticUpdates
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+        if previous != teUpdateReminder { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
     }
     private func revealFirstWidget(find: Bool) {
         pendingFirstWidget = nil
@@ -2087,8 +2141,8 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
-                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
+            let unread = teUpdateReminder != nil || (!cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
+                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? []))
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
@@ -2488,7 +2542,7 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
+    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {

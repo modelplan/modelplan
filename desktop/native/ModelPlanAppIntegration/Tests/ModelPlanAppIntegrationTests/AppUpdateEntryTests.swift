@@ -70,5 +70,21 @@ private actor IdleEngineClient: EngineClient {
         updater.onStateChange?(.available, "1.2.0")
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+        XCTAssertNil(app.teUpdateReminder, "Automatic checks off: a manual offer never creates an unread reminder")
+        var enabled = SettingsPreferences(); enabled.updateChannel = .beta; enabled.automaticUpdates = true
+        app.applyUpdatePreferences(enabled)
+        let id = try XCTUnwrap(app.teUpdateReminder)
+        app.acknowledgeTEUpdate(id)
+        XCTAssertNil(app.teUpdateReminder)
+        XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+        updater.onStateChange?(.available, "1.2.0")
+        XCTAssertNil(app.teUpdateReminder, "Repeated delivery of the same offer stays read")
+        updater.onStateChange?(.available, "1.3.0")
+        let next = try XCTUnwrap(app.teUpdateReminder)
+        XCTAssertNotEqual(next, id)
+        app.acknowledgeTEUpdate(id)
+        XCTAssertEqual(app.teUpdateReminder, next)
+        app.acknowledgeTEUpdate(next)
+        XCTAssertNil(app.teUpdateReminder)
     }
 }

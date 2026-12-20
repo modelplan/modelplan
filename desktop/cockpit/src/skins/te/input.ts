@@ -149,7 +149,11 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
     if (c.alerts) {
-      if (c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
+      const ids = c.openedAlertIDs ?? [];
+      const records = ids.filter(id => id.length === 32);
+      if (records.length) c.actions.acknowledgeUnread(records);
+      const offer = c.appearance.teUpdateReminder;
+      if (offer && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
     } else if (!c.glance) {
       c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
     }

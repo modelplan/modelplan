@@ -49,13 +49,13 @@ final class Settings65DataTests: XCTestCase {
         context.readerDiagnostics = [.init(name: .init("Codex", "Codex"), source: .init("Local history", "本地历史"), lastRead: nil, nextRefresh: nil)]
         var preferences = SettingsPreferences(); preferences.language = .english
         let english = try SettingsCatalogue.rows(preferences: preferences, context: context, paneID: "diagnostics")
-        XCTAssertEqual(english.first { $0.key == .readerDetails }?.value, .text("Codex · Source: Local history · Last read: -- · Next refresh: --"))
+        XCTAssertEqual(english.first { $0.key == .readerDetails }?.value, .text("Codex · Source: Local history · State: -- · Last read: -- · Next refresh: --"))
         XCTAssertNil(english.first { $0.key == .refreshHistory }, "Absent producer must not surface a permanently empty row")
         context.refreshHistory = []
         XCTAssertEqual(try SettingsCatalogue.rows(preferences: preferences, context: context, paneID: "diagnostics").first { $0.key == .refreshHistory }?.value, .text("--"))
         preferences.language = .chinese
         let chinese = try SettingsCatalogue.rows(preferences: preferences, context: context, paneID: "diagnostics")
-        XCTAssertEqual(chinese.first { $0.key == .readerDetails }?.value, .text("Codex · 来源：本地历史 · 上次读取：-- · 下次刷新：--"))
+        XCTAssertEqual(chinese.first { $0.key == .readerDetails }?.value, .text("Codex · 来源：本地历史 · 状态：-- · 上次读取：-- · 下次刷新：--"))
         context.refreshHistory = (0..<25).map { .init(relativeTime: "t\($0)", scope: "scope", outcome: "deferred", reason: $0 == 24 ? "invalid\nreason" : "cooldown") }
         let historyRows = try SettingsCatalogue.rows(preferences: preferences, context: context, paneID: "diagnostics")
         guard case .text(let history) = try XCTUnwrap(historyRows.first { $0.key == .refreshHistory }).value else { return XCTFail("Missing refresh history") }
