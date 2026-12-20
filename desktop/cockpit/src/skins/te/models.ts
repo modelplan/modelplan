@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { shortModelName } from '../../short-model-name.js';
 import { fitName } from './label.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
@@ -74,6 +75,8 @@ function modelPoints(key: ModelKey): Point[] {
 
 export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string) {
   const words = teModelWords[locale];
+  const peers = models.map(key => key.model.name);
+  const short = (key: ModelKey) => shortModelName(key.model.name, peers);
   const ladders = models.map(key => {
     const points = modelPoints(key);
     const current = points.find(point => point.effort === key.current);
@@ -284,7 +287,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Leave room on either side of a marker for the label gap.
   const labelWidth = (409 - 32) / 2 - 12;
   const labels = new Map(seriesData.map(({ key }) => [
-    key, fitName(key.model.name, tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
+    key, fitName(short(key), tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
   ]));
   const names = new Map<ModelKey, Annotation>();
   for (const { key, tip } of seriesData) {
@@ -315,7 +318,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Ruling 1216 A4: the selected model's name is always on the flat chart. The line's tail first, then every other point from the back,
   // and when nothing is free a place that crosses a line but touches no text is taken (a grey line's name then gives way, because the place is reserved).
   let selectedName: Annotation | undefined;
-  let selectedLabel = chosen?.model.name ?? '';
+  let selectedLabel = chosen ? short(chosen) : '';
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
     for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(selectedLabel, selectedShown[index], chosen, true);

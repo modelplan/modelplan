@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { shortModelName } from '../../short-model-name.js';
 import { nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
@@ -78,6 +79,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     if (running && appearance.locale === 'en' && minutes >= 0 && minutes < 60) return minutes + ' min';
     return Number.isFinite(minutes) && minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
   };
+  const peers = sessionList.filter(session => selected || visibleRefs.has(session.subscriptionRef!)).map(session =>
+    (session.model && labels.get(session.model)?.name) || session.model || '');
   const sessions = sessionList.map(session => {
     const row = members.get(session.subscriptionRef!)!;
     const local = recent.get(session.sessionRef);
@@ -94,7 +97,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const name = (published && published.name) || session.model || '';
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = nameHTML(name) + (mark === '—' ? '' :
+    const model = nameHTML(name, 'span', '', shortModelName(name, peers)) + (mark === '—' ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
       <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>

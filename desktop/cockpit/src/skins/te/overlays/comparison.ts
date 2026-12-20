@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { shortModelName } from '../../../short-model-name.js';
 import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teModelWords } from '../../../strings/te/models.js';
@@ -59,7 +60,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const base = effortMark(key.base);
   const marker = recommended ? words.recommendedMark : words.nowMark;
   const basis = key.base ? words.vs + (recommended ? '★' : '') + base + ' · ' : '';
-  return `<h2 class="te-compare-head">${badge}${nameHTML(key.model.name, 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
+  return `<h2 class="te-compare-head">${badge}${nameHTML(key.model.name, 'span', 'te-compare-name', shortModelName(key.model.name, c.models.map(entry => entry.model.name)))}${note ? `<small>${html(note)}</small>` : ''}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
@@ -70,5 +71,5 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
 
 export function moreModelsHTML(c: TE) {
   return `<h2>${c.text('moreModels')}</h2>${c.models.slice(3).map((entry, index) =>
-      `<button type="button" data-act="extra:${index}">${nameHTML(entry.model.name)}</button>`).join('')}`;
+      `<button type="button" data-act="extra:${index}">${nameHTML(entry.model.name, 'span', '', shortModelName(entry.model.name, c.models.map(key => key.model.name)))}</button>`).join('')}`;
 }

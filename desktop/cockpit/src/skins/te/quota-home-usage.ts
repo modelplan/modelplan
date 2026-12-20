@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { shortModelName } from '../../short-model-name.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
@@ -60,7 +61,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     const share = compatible.length === values.size ?
       words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
     return '<span class="te-home-usage-detail" role="cell">' +
-      (model ? '<small class="te-home-line-one" title="' + html(model.model.name) + '">' + words.mainModel + ' ' + html(model.model.name) + ' ' + star + html(effort) + '</small>' : '') +
+      (model ? '<small class="te-home-line-one" title="' + html(model.model.name) + '" aria-label="' + html(words.mainModel + ' ' + model.model.name + ' ' + effort) + '">' + words.mainModel + ' ' + html(shortModelName(model.model.name, c.models.map(key => key.model.name))) + ' ' + star + html(effort) + '</small>' : '') +
       '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
       '</button></small></span>';
   }
