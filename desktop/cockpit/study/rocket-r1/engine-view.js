@@ -1,10 +1,10 @@
 // Round G, owner-approved task 09. Pure view; positional windows, one aligned number per cell.
-import {t,has,formatCredits} from './i18n.js';
+import {t,has,formatCredits} from '../../shared/runtime/i18n.js';
 import {esc, dhm, tok, hm, approxCost, countdown} from './mfd-pages/engine-fmt.js';
 import {fillColour, numberColour} from './colour-mode.js';
 import {emptyKey, emptyColumn} from './empty-bays.js';
 import './strings/engine.js';
-import './strings/common.js';
+import '../../shared/runtime/strings/common.js';
 import './strings/review49.js';
 const TAG = {'5h':'eng.t5h', day:'eng.tDay', week:'eng.tWeek', month:'eng.tMonth'};
 const LABEL = {'5h':'eng.row5h', day:'eng.rowDay', week:'eng.rowWeek', month:'eng.rowMonth'};

@@ -418,7 +418,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		return errors.New("no native provider is on")
 	}
-	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
+	unlock, ok := consent.TryCacheLock(filepath.Join(p.Cache, "observed", "native.lock"))
 	if !ok {
 		for _, x := range on {
 			// P2-06: the doctor's refresh lost the shared lock before any read: note the cause.

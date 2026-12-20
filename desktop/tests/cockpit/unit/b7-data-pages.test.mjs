@@ -11,8 +11,8 @@ import {overview,heatCells,alertList} from '../../../cockpit/study/rocket-r1/mfd
 import {usageBlock,creditsBlock} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
 import {overviewBuckets,assertAscending} from '../chart-order.mjs';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
 
 globalThis.document??={documentElement:{}};

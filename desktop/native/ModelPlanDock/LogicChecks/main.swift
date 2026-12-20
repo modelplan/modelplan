@@ -904,5 +904,6 @@ do {
         try expect(DockTemporalSample.at(seconds:1,count:9)==DockTemporalSample.at(seconds:0,count:9),"seam is exact")
         try expect(DockTemporalSample.at(seconds:Double.nan,count:9)==nil && DockTemporalSample.at(seconds:1,count:0)==nil && DockTemporalSample.at(seconds:1,count:9,period:0)==nil,"invalid sample is rejected")
     }
+    try runWidgetLogicChecks()
     print("PASS \(groups) groups; \(assertions) assertions")
 } catch { fputs("FAIL \(error)\n",stderr);exit(1) }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,12 +90,12 @@ func fakeCopilot(t *testing.T) (string, string) {
 	dir := t.TempDir()
 	bin, log := filepath.Join(dir, "copilot"), filepath.Join(dir, "calls")
 	// The shell wrapper runs only this test binary; it never discovers a real CLI.
-	script := "#!/bin/sh\nexec '" + strings.ReplaceAll(exe, "'", "'\\''") + "' -test.run=^TestCopilotHelperProcess$ -- \"$@\"\n"
+	script := "#!/bin/sh\n[ ! -f \"$HOME/.modelplan-test-tool-env\" ] || . \"$HOME/.modelplan-test-tool-env\"\nexec '" + strings.ReplaceAll(exe, "'", "'\\''") + "' -test.run=^TestCopilotHelperProcess$ -- \"$@\"\n"
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_HELPER", "1")
-	t.Setenv("MODELPLAN_TEST_COPILOT_LOG", log)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_HELPER", "1")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_LOG", log)
 	return bin, log
 }
 

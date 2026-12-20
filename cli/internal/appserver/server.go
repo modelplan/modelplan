@@ -27,6 +27,8 @@ type Handler struct {
 	ExtraCapabilities []string
 	Query             bool
 	Private           bool
+	// Unscoped lets a private reply carry no scope: the query also answers before anything was admitted.
+	Unscoped bool
 	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
 	// them. The reply is small and carries no data.
 	Control bool
@@ -489,13 +491,14 @@ func (s *Server) dispatch(r wire.Request) {
 		reply, err := handler.Handle(context.WithValue(ctx, boundViewKey{}, func(ctx context.Context) (View, error) {
 			v, captured, err := s.viewWithUnread(ctx)
 			unread = captured
+			v.Unread = captured
 			return v, err
 		}), r.Params, stamp)
 		if err != nil {
 			return Reply{}, err
 		}
 		reply.unread = unread
-		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0) {
+		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0 && !handler.Unscoped) {
 			return Reply{}, ProtocolError{wire.CodeConsentChanged}
 		}
 

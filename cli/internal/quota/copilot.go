@@ -98,7 +98,7 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 		return nil, nil, err
 	}
 	cmd.Stderr = io.Discard
-	cmd.Env = copilotEnvironment(os.Environ())
+	cmd.Env = copilotEnvironment(toolcli.Environment(os.Environ()))
 	cmd.WaitDelay = time.Second
 	in, err := cmd.StdinPipe()
 	if err != nil {

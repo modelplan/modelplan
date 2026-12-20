@@ -8,9 +8,9 @@
 // - The big screen's 日历 tab (the 5th page key; D499 Apple day, week and month views): the header range switch picks the view
 //   (今天 = day view + the next 24 hours, 7天 = week, 30天 = month); details open as popovers; a chip shows the subscription filter.
 // Every word comes from the string tables (strings/calendar.js); the page has no timers (the host's tick redraws it).
-import {t} from '../study/rocket-r1/i18n.js';
-import '../study/rocket-r1/strings/calendar.js';
-import '../study/rocket-r1/strings/plugins.js';
+import {t} from '../shared/runtime/i18n.js';
+import '../shared/runtime/strings/calendar.js';
+import '../shared/runtime/strings/plugins.js';
 import {dayPieces,hhmm,addDays,startOfDay,dayOffset,wallHours,monthDay,HOUR} from './calendar-time.js';
 import {within,type CalItem,type CalModel} from './calendar-model.js';
 

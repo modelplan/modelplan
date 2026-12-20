@@ -4,6 +4,7 @@ package qwenusage
 
 import (
 	"encoding/json"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,6 +99,7 @@ func Read(path string, now time.Time) Report {
 		r.Status = "too-large"
 		return r
 	}
+	published := publication.CachedModelIDs("", "qwen")
 	by := map[string]Period{}
 	failed := false
 	for _, p := range paths {
@@ -107,7 +109,7 @@ func Read(path string, now time.Time) Report {
 			failed = true
 			continue
 		}
-		v, ok := parse(data, now)
+		v, ok := parsePublished(data, now, published)
 		if !ok {
 			r.Reason = "unsupported-export"
 			failed = true
@@ -165,6 +167,10 @@ func readFile(path string) ([]byte, string) {
 var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,159}$`)
 
 func parse(b []byte, now time.Time) (Period, bool) {
+	return parsePublished(b, now, nil)
+}
+
+func parsePublished(b []byte, now time.Time, published map[string]bool) (Period, bool) {
 	// Only the exported TokenUsageSummary contract. Raw usage_record.jsonl,
 	// sessions, OAuth and cloud billing responses are deliberately unsupported.
 	var raw struct {
@@ -198,7 +204,7 @@ func parse(b []byte, now time.Time) (Period, bool) {
 		if id == "" {
 			id = m.Key
 		}
-		if !modelID.MatchString(id) || seen[id] {
+		if (!published[id] && !modelID.MatchString(id)) || seen[id] {
 			return Period{}, false
 		}
 		seen[id] = true
