@@ -2,6 +2,7 @@ name: U14 harness
 on:
   # WP3.1: no paths filter on pull_request; queue-scope below decides the scope, so the result job always reports.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     paths:
@@ -31,6 +32,7 @@ jobs:
   # head's tree (the head contains the base and its own run tested exactly this; linux-ok verifies that and requires the
   # head's result). push (path-filtered by its trigger): always. Linux only; no Mac time.
   queue-scope:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -163,6 +165,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-scope": "success",
-            "engine": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
+            "engine": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

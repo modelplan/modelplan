@@ -99,6 +99,17 @@ test("D2357: each required result has its own context and runs with explicit nee
         assert.equal(finalVerdict(noTests, expectFor(text, event)).ok, false, `${file} ${event} missing scope`);
       }
     }
+    if (!["ci.yml", "repo-checks.yml"].includes(file)) {
+      const draft = expectFor(text, "pull_request", { "github.event.pull_request.draft": true });
+      assert.deepEqual(Object.values(draft), Object.keys(draft).map(() => "skipped"), file);
+      const skipped = Object.fromEntries(Object.keys(draft).map((job) => [job, { result: "skipped" }]));
+      assert.ok(finalVerdict(skipped, draft).ok, file);
+      for (const job of Object.keys(draft)) {
+        for (const result of ["failure", "cancelled", "success"]) {
+          assert.equal(finalVerdict({ ...skipped, [job]: { result } }, draft).ok, false, file);
+        }
+      }
+    }
     assert.doesNotMatch(text, /head_result_green|scope: PR head results reused/, file);
   }
 });
