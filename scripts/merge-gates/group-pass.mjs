@@ -67,8 +67,9 @@ const view = (reads, seen) => ({ once: (key, load) => reads.once(key, load, seen
 // The postSettled contract (rules.mjs) for a stack of commits, in order. evaluate(sha, reads) -> { state, ... } or null
 // (nothing to post), where reads.once(key, load) is the pass's shared reader; write(sha, result) posts it. For each commit:
 // evaluate and write; then evaluate again on fresh reads and write again while the state changed, at most `rounds` times.
+// onStart records a group's first-pass attempt before any evidence is read.
 // Returns Map sha -> last written result; throws the first evaluation or write error after settling what was written.
-export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS, onPass = () => {}, onRecheck = () => {}) {
+export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS, onPass = () => {}, onRecheck = () => {}, onStart = () => {}) {
   // A green result that rests on any reused read is evaluated again on a private read set made now, and that result counts
   // (macrevb-1510-1). The private set is never shared.
   async function sure(sha, r, seen) {
@@ -82,6 +83,7 @@ export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS,
   for (const sha of shas) {
     if (last.has(sha)) continue;
     try {
+      onStart(sha);
       const seen = { reused: 0 };
       const r = await sure(sha, await evaluate(sha, view(first, seen)), seen);
       if (!r) continue;

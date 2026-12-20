@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -22,10 +23,7 @@ var savedLoginReaderSince = time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC)
 // A cycle that had already reset could never be carried across that boundary.
 var mixedCodexWindowsSince = time.Date(2026, 12, 10, 15, 23, 54, 0, time.UTC)
 
-const (
-	historyLockStale = 10 * time.Second // as history.lockStale
-	historyLockWait  = 3 * time.Second
-)
+const historyLockWait = 3 * time.Second
 
 // quotaHistoryLedgers: the derived quota-history ledgers, their writers' lock files and the key of
 // a row's last reading.
@@ -42,7 +40,7 @@ func lockQuotaHistoryForCleanup(cache string, includeSpeed bool) (func(), bool) 
 	for _, ledger := range quotaHistoryLedgers {
 		path := filepath.Join(observed, ledger.lock)
 		locks = append(locks, func() (func(), bool) {
-			return lockFile(path, time.Now(), historyLockStale)
+			return consent.TryCacheLock(path)
 		})
 	}
 	if includeSpeed {

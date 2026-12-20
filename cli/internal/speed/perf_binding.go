@@ -27,7 +27,9 @@ const (
 // BindingPolicyFor declares the account evidence each local reader can supply.
 func BindingPolicyFor(source string) BindingPolicy {
 	switch toolid.Canonical(source) {
-	case "codex", "claude", "zai":
+	case "codex", "claude", "zai", "opencodego":
+		// OpenCode is bound only when the reader supplies verified account evidence;
+		// its normal generic-history ingestion supplies no subscription.
 		return AccountAtRead
 	default:
 		return NoAccount

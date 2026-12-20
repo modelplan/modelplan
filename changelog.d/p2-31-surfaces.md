@@ -1,0 +1,1 @@
+The engine now writes the finished rows, marks, sentence and spoken text of the menu-bar Glance and the desktop widget, so both show the same subscriptions and the same words. When two limits of one subscription are used up, every view now names the one that comes back last.

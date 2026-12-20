@@ -883,7 +883,18 @@ jobs:
         PYCODE
     - name: Build the official cockpit and its pins
       run: |
-        npm ci --prefix desktop/cockpit --ignore-scripts
+        install_log="$RUNNER_TEMP/perf-isolated/npm-ci.log"
+        if npm ci --prefix desktop/cockpit --ignore-scripts > "$install_log" 2>&1; then
+          cat "$install_log"
+        else
+          status=$?
+          cat "$install_log"
+          if ! grep -Eq '^npm error code ECONNRESET[[:space:]]*$' "$install_log"; then
+            exit "$status"
+          fi
+          echo "::warning::Cockpit npm ci hit ECONNRESET; retrying once."
+          npm ci --prefix desktop/cockpit --ignore-scripts
+        fi
         npm run build --prefix desktop/cockpit
         npm run build:official --prefix desktop/cockpit
         python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py

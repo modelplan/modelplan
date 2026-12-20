@@ -9,6 +9,7 @@ import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
+import { usageModelRows, usageSourceBindings } from './usage-data.js';
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const tokenHTML = (total: number) => formatTokens.formatToParts(total).map(part =>
@@ -133,6 +134,17 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const reasons = [...new Set(unbound.map(binding => words.bindingReasons[binding.reason as keyof typeof words.bindingReasons]).filter(Boolean))];
     const notice = [reason, (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)), ...reasons].join(' · ');
     sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
+  } else if (!usage?.bindings && currentDay && !legacyCapped && !sessions && sessionCount === 0) {
+    const bindings = usageSourceBindings(data, rows);
+    const zcodeOwner = bindings.owner('zcode');
+    if (zcodeOwner && belongs(zcodeOwner) && (!pagedAll || visibleRefs.has(zcodeOwner)) && usageModelRows(bindings, range)
+      .some(entry => entry.source === 'zcode' && entry.pricedTokens + entry.unpricedTokens > 0)) {
+      const unbound = usage?.sessions.filter(session =>
+        session.source === 'zcode' && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
+      const countLabel = usage?.otherSessions.count ? words.unboundAtLeast :
+        unbound === 1 ? words.unboundOne : words.unboundCount;
+      sessionNotice = words.unboundZCode + (unbound ? ' · ' + countLabel.replace('{n}', String(unbound)) : '');
+    }
   }
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   const listedSubtotal = partial && projects.length > 0;

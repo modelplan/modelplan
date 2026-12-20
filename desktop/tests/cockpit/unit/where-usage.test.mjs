@@ -9,8 +9,8 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {assertChartOrder} from '../chart-order.mjs';
 import {where} from '../../../cockpit/study/rocket-r1/mfd-pages/where.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/where-usage.js';
 
 globalThis.document??={documentElement:{}};

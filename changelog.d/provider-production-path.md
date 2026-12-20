@@ -1,0 +1,1 @@
+Extend the Cockpit provider contract with engine-generated quota and history payloads, real reader and decoder replays, historical usage and model comparison regressions, and native widget card coverage.
