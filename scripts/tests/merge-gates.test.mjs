@@ -984,7 +984,7 @@ function replayQueueJobs(path, extraSteps = []) {
     steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
 }
 
-async function gateReplay(check, { decisionTestRollout = false, extraGroup = false, firstPaths = [] } = {}) {
+async function gateReplay(check, { decisionTestRollout = false, extraGroup = false, firstPaths = [], secondPaths = [] } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -1027,16 +1027,20 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     const base = commit("main");
     git("update-ref", "refs/heads/main", base);
     git("update-ref", "refs/remotes/origin/main", base);
-    for (const path of firstPaths) {
-      mkdirSync(join(dir, dirname(path)), { recursive: true });
-      writeFileSync(join(dir, path), "scope evidence fixture\n");
-      git("add", path);
-    }
-    const firstTree = git("write-tree");
+    const addPaths = (paths) => {
+      for (const path of paths) {
+        mkdirSync(join(dir, dirname(path)), { recursive: true });
+        writeFileSync(join(dir, path), "scope evidence fixture\n");
+        git("add", path);
+      }
+      return git("write-tree");
+    };
+    const firstTree = addPaths(firstPaths);
     const first = git("commit-tree", firstTree, "-m", "PR 7", "-p", base);
-    const second = commit("PR 8", base), other = commit("PR 9", base);
+    git("read-tree", tree);
+    const second = git("commit-tree", addPaths(secondPaths), "-m", "PR 8", "-p", base), other = commit("PR 9", base);
     const group = git("commit-tree", firstTree, "-m", "group 7", "-p", base, "-p", first);
-    const descendant = git("commit-tree", firstTree, "-m", "group 8", "-p", group, "-p", second);
+    const descendant = git("commit-tree", addPaths(firstPaths), "-m", "group 8", "-p", group, "-p", second);
     const unrelated = commit("group 9", base, other);
     const branch = (n, parent) => `gh-readonly-queue/main/pr-${n}-${parent}`;
     const refs = [[7, group, base], [8, descendant, group], [9, unrelated, base]]
@@ -1193,18 +1197,20 @@ test("a modified producer reporting false scope for a watched path is rejected",
   });
 });
 
-test("#2451: a confirmed native smoke acquisition miss waits for one retry", async () => {
-  await gateReplay(async ({ replay, posts, statuses, intercept, group, refs, setRefs }) => {
-    setRefs(refs.slice(0, 1));
+async function replayNativeSmokeRetry({ stacked = false } = {}) {
+  await gateReplay(async ({ replay, posts, statuses, intercept, group, descendant, refs, setRefs }) => {
+    const target = stacked ? descendant : group;
+    const ref = refs[stacked ? 1 : 0];
+    setRefs([]);
     const now = new Date().toISOString();
     const runs = Object.keys(SHARED_SCOPE_OUTPUTS).map((path, i) => qrun(path, "success", 600 + i, "completed", {
-      head_sha: group, head_branch: refs[0].ref.slice(11), created_at: now, updated_at: now, run_attempt: 1,
+      head_sha: target, head_branch: ref.ref.slice(11), created_at: now, updated_at: now, run_attempt: 1,
     }));
     const desktop = runs.find((run) => run.path === R.DESKTOP_WORKFLOW);
     desktop.conclusion = "cancelled";
     let annotations = [], linuxScope = "success";
     intercept((path, query) => {
-      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: runs };
+      if (path === "/actions/runs" && query.get("head_sha") === target) return { workflow_runs: runs };
       const id = Number(/^\/actions\/runs\/(\d+)\/attempts\/\d+\/jobs$/.exec(path)?.[1]);
       const run = runs.find((run) => run.id === id);
       if (run) {
@@ -1215,7 +1221,7 @@ test("#2451: a confirmed native smoke acquisition miss waits for one retry", asy
           return [job];
         });
         return { jobs: jobs.map((job, i) => ({
-          ...job, id: run.id * 100 + i, run_id: run.id, run_attempt: run.run_attempt, head_sha: group,
+          ...job, id: run.id * 100 + i, run_id: run.id, run_attempt: run.run_attempt, head_sha: target,
           ...(job.name === "native-smoke" && { id: 1000 + run.run_attempt, conclusion: desktop.conclusion, labels: ["macos-15"] }),
           ...(run.path.endsWith("/u14-macos.yml") && job.name === "queue-scope" && { conclusion: linuxScope }),
         })) };
@@ -1224,10 +1230,10 @@ test("#2451: a confirmed native smoke acquisition miss waits for one retry", asy
       if (path === "/issues") return [];
     });
     const check = async (state, reason) => {
-      const result = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, { QUEUE_MAC_MODE: "train" });
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: target }, undefined, { QUEUE_MAC_MODE: "train" });
       assert.equal(result.code, 0, result.out);
-      assert.equal(posts.get(group), state, result.out);
-      assert.match(statuses.get(group).description, reason);
+      assert.equal(posts.get(target), state, result.out);
+      assert.match(statuses.get(target).description, reason);
     };
     await check(R.FAILURE, /desktop run cancelled/);
     annotations = [{ message: NOT_ACQUIRED }];
@@ -1239,8 +1245,11 @@ test("#2451: a confirmed native smoke acquisition miss waits for one retry", asy
     await check(R.FAILURE, /attempt limit reached/);
     desktop.conclusion = "success";
     await check(R.SUCCESS, /gates pass/);
-  });
-});
+  }, stacked ? { firstPaths: ["scripts/merge-gates/rules.mjs"], secondPaths: ["desktop/native/Sources/PulseAppServices/Presence.swift"] } : {});
+}
+
+test("#2451: a confirmed native smoke acquisition miss waits for one retry", () => replayNativeSmokeRetry());
+test("#2451: a desktop change queued behind a gate producer waits for its native smoke retry", () => replayNativeSmokeRetry({ stacked: true }));
 
 test("queue entry touching only scripts/merge-gates/rules.mjs passes when all producers run", async () => {
   for (const shared of [false, true]) {
@@ -1454,9 +1463,24 @@ test("#2293: a duplicate cancellation cannot hide a hosted updater compile miss"
     await check(R.PENDING, /waiting for a hosted Mac/);
     miss.run_attempt = HOSTED_ATTEMPTS;
     await check(R.FAILURE, /hosted Mac infrastructure.*attempt limit reached/);
+    Object.assign(miss, { run_attempt: 2, status: "queued", conclusion: null });
+    await check(R.PENDING, /running: macos-updater-compile/);
+    Object.assign(miss, { status: "completed", conclusion: "cancelled" });
     annotations = [];
     await check(R.SUCCESS);
   });
+});
+
+test("#2293: selectRuns keeps an active retry behind a duplicate cancellation", async () => {
+  const path = ".github/workflows/macos-updater-compile.yml";
+  const green = run(path, "success", 21);
+  const duplicate = run(path, "cancelled", 23);
+  for (const status of ["queued", "in_progress", "pending", "requested", "waiting"]) {
+    const retry = run(path, null, 22, status, { run_attempt: 2 });
+    const select = (candidate) => R.selectRuns([green, candidate, duplicate], () => true, async () => {});
+    assert.deepEqual(await select(retry), [retry], status);
+    if (status !== "in_progress") assert.deepEqual(await select({ ...retry, run_attempt: 1 }), [green], status);
+  }
 });
 
 test("a hosted Mac capacity miss waits and expires on the selected run beside a cancelled sibling", async () => {

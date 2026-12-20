@@ -652,7 +652,7 @@ async function groupResultOnce(groupSha, reads) {
   if (diff === null) return { state: PENDING, why: "queue diff unavailable for producer scope validation" };
   const requireProducerJobs = touchesProducerScope(diff.split("\0"));
   const { scopeRuns, ...own } = await readQueueCommit(groupSha, macExempt, requireProducerJobs);
-  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha) : null;
+  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt }) : null;
   const visual = await readQueueVisual(groupSha, own.queueRuns);
   // Earlier entries report their own required CI and Mac results. Re-read only
   // their visual evidence: a comparison for this group cannot show their changes.

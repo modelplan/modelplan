@@ -1123,7 +1123,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueScopeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueSmokeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1132,6 +1132,7 @@ import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, shar
 // A lone cancellation or startup_failure still reaches CI.
 // statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+const ACTIVE_RUN_STATES = new Set(["queued", "in_progress", "pending", "requested", "waiting"]);
 const cancelledRun = (run) => run.status === "completed" && run.conclusion === "cancelled";
 
 function runChoices(runs, scope) {
@@ -1152,7 +1153,7 @@ function runChoices(runs, scope) {
     const [latest, ...older] = [...byId.values()].sort((a, b) => b.id - a.id);
     if (!cancelledRun(latest)) return [latest];
     return [latest, ...older.filter((r) => r.head_sha === latest.head_sha && r.event === latest.event
-      && ["completed", "in_progress"].includes(r.status))];
+      && (["completed", "in_progress"].includes(r.status) || (r.run_attempt > 1 && ACTIVE_RUN_STATES.has(r.status))))];
   });
 }
 
@@ -1465,7 +1466,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (ci.state === FAILURE) return res(FAILURE, say(ci.why), extra);
   const readyPending = readyOnlyPending(runs, pr);
   if (readyPending.length) {
-    const checksInProgress = ci.checksInProgress || readyPending.some((run) => ["queued", "in_progress", "pending", "requested", "waiting"].includes(run.status));
+    const checksInProgress = ci.checksInProgress || readyPending.some((run) => ACTIVE_RUN_STATES.has(run.status));
     return res(PENDING, say("waiting for ready-only CI: " + readyPending.map((run) => resultNames[run.path]).join(", ")), { ...extra, checksInProgress });
   }
 
@@ -1943,24 +1944,11 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = RE
   const status = ciState([], queueStatuses, { required: [] });
   if (status.state === FAILURE) return status;
   const selected = latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true });
-  const retry = selected.find((run) => run.path === DESKTOP_WORKFLOW && run.nativeSmokeCapacity);
-  // Treat the confirmed miss as unfinished while checking the rest of the
-  // exact-attempt evidence. The retry path below can only wait or fail.
-  const runs = retry ? selected.map((run) => run === retry ? {
-    ...run, conclusion: null, jobs: run.jobs.map((job) => job.name === "native-smoke"
-      ? { ...job, status: "queued", conclusion: null } : job),
-  } : run) : selected;
-  const layout = queueScopeLayout(runs, groupSha);
+  const layout = queueSmokeLayout(selected, groupSha, now);
   if (layout.state !== SUCCESS) return layout;
   const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
   if (evidence.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
-  if (retry) {
-    if (layout.decisions?.get(`${DESKTOP_WORKFLOW}:smoke_mac`) === false)
-      return { state: FAILURE, why: "native-smoke ran outside its shared scope" };
-    const stop = hostedRetryStop(retry, now);
-    return stop ? { state: FAILURE, why: `native-smoke hosted Mac infrastructure: ${stop}` }
-      : { state: PENDING, why: `${HOSTED_WAIT}: native-smoke` };
-  }
+  if (layout.smokeRetry) return layout.smokeRetry;
   const desktop = layout.runs.find((run) => run.path === DESKTOP_WORKFLOW);
   const jobs = desktop.jobs.filter((job) => job.name === "queue-scope" || job.name === "native-smoke");
   const timeout = groupTimeout([{ ...desktop, jobs }], [], repo, now);
