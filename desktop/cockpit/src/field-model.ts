@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
+import {displayEffort} from '../shared/runtime/model-display.js';
 // Maps published public model data to the launch-field scene's model shape. No personal data.
-import {displayEffort} from './display-effort.js';
 import {rocketColour,NEUTRAL} from './livery.js';
 export interface PublishedEffort {readonly effort:string;readonly label:string;readonly star?:boolean;readonly ability?:number|null;readonly cost?:number|null;readonly time?:number|null;readonly provisional?:boolean}
 export interface PublishedModel {readonly id:string;readonly name:string;readonly developerId:string;readonly recommended:string;readonly efforts:readonly PublishedEffort[]}
@@ -15,15 +15,17 @@ export const FIELD_LIMIT=10;
 const developers:Readonly<Record<string,{dev:string;colour:string}>>={openai:{dev:'openai',colour:rocketColour('openai')},anthropic:{dev:'anthropic',colour:rocketColour('anthropic')},zhipuai:{dev:'zhipu',colour:rocketColour('zhipuai')},zhipu:{dev:'zhipu',colour:rocketColour('zhipuai')}};
 /** `short` names the model on narrow surfaces (callers pass the study's shortLabel); the default keeps the full name. */
 export function fieldModel(m:PublishedModel,short:(name:string)=>string=name=>name):FieldModel|null {
- const rows:FieldRow[]=[],labels:Record<string,string>={},source=new Map<FieldRow,PublishedEffort>();const displayed=displayEffort(m);
+ const rows:FieldRow[]=[],labels:Record<string,string>={};let sel:FieldRow|null=null;
+ const display=displayEffort(m.efforts,m.recommended);
  for(const e of m.efforts){
   if(e.ability==null||e.cost==null)continue;
-  const row:FieldRow=[e.label||e.effort,e.ability,e.cost,e.time??0];rows.push(row);labels[e.effort]=row[0];source.set(row,e);
+  const row:FieldRow=[e.label||e.effort,e.ability,e.cost,e.time??0];rows.push(row);labels[e.effort]=row[0];
+  if(e===display.effort)sel=row;
  }
  // No ★: the highest published effort is shown (the website's effortFor), and no ★ is drawn (rec stays empty).
- const sel=rows.find(row=>source.get(row)===displayed.effort);if(!sel)return null;
+ if(!sel)return null;
  const developer=Object.hasOwn(developers,m.developerId)?developers[m.developerId]!:{dev:m.developerId,colour:NEUTRAL};
- return {id:m.id,name:m.name,short:short(m.name),dev:developer.dev,colour:developer.colour,rec:displayed.isStar?sel[0]:'',e:rows,sel,provisional:source.get(sel)?.provisional===true,reportedEffort:null,previewEffort:null,labels};
+ return {id:m.id,name:m.name,short:short(m.name),dev:developer.dev,colour:developer.colour,rec:display.isStar?sel[0]:'',e:rows,sel,provisional:display.effort?.provisional===true,reportedEffort:null,previewEffort:null,labels};
 }
 /** The rockets to fly: the chosen IDs in publication order, never more than the field's limit. */
 export function fieldFleet(models:readonly FieldModel[],chosen:ReadonlySet<string>):FieldModel[] {

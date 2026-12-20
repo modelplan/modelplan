@@ -4,7 +4,7 @@
 // only review record; the comment stays the gate's input either way (rules.mjs reads the App review as the same lane's
 // VERDICT, so both agree by construction).
 import { createHash } from "node:crypto";
-import { codexState, findingSeverity, isCodexBot } from "../merge-gates/codex.mjs";
+import { appCleared, codexState, findingSeverity, isCodexBot, isQualifiedResolver, resolverRule } from "../merge-gates/codex.mjs";
 import { APP_REVIEW_LANES, isShadowLane } from "../merge-gates/rules.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -56,9 +56,9 @@ export function appReviewRequest(job, runUrl = "") {
 }
 
 // Connector translation is independent of the legacy Sol lane markers during the pilot.
-// GitHub's own thread resolution is authoritative. Only a completed current-head summary
+// Thread clearance follows the merge gate's configured resolver policy. Only a completed current-head summary
 // can produce a verdict, including when a blocking finding is present.
-export function connectorDecision({ head, comments, reviewComments, threads }) {
+export function connectorDecision({ head, comments, reviewComments, threads, loopMode }) {
   if (!SHA.test(head) || !Array.isArray(comments) || !Array.isArray(threads) || !Array.isArray(reviewComments)) return null;
   const state = codexState(comments);
   if (state?.sha !== head || state.status !== "completed") return null;
@@ -68,13 +68,19 @@ export function connectorDecision({ head, comments, reviewComments, threads }) {
   // a missing connector finding could be mistaken for a clean review.
   const commentIds = new Set(reviewComments.map((c) => c.id));
   if (threads.some((t) => !commentIds.has(t.firstCommentId))) return null;
+  const qualified = resolverRule(loopMode) === "qualified";
   const evidence = [];
   for (const finding of findings) {
     const thread = threads.find((t) => t.firstCommentId === finding.id);
+    if (!thread || typeof thread.resolved !== "boolean") return null;
+    if (thread.outdated === true && SHA.test(finding.original_commit_id ?? "") && finding.original_commit_id !== head && !state.unresolved) continue;
     const severity = findingSeverity(finding.body);
-    if (!thread || typeof thread.resolved !== "boolean" || !severity) return null;
-    if (thread.outdated === true && finding.original_commit_id !== head && !state.unresolved) continue;
-    evidence.push([finding.id, severity, thread.resolved, finding.body]);
+    if (!severity) return null;
+    const blocking = severity === "P0" || severity === "P1";
+    const resolved = qualified && blocking
+      ? appCleared(finding.id, reviewComments) || (thread.resolved && isQualifiedResolver(thread.resolvedBy))
+      : thread.resolved;
+    evidence.push([finding.id, severity, resolved, finding.body]);
   }
   const open = evidence.filter((f) => !f[2]);
   if (state.any && !evidence.length) return null;
