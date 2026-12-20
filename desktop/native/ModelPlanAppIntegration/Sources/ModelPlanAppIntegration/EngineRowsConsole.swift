@@ -44,6 +44,9 @@ import ModelPlanSettings
     var deckFrame: CGRect? { get }
     /// D695: a TE entry found the Deck already visible here; its edge flashes (300 ms) and nothing moves.
     func flashEdge()
+    /// P2-50: the next open grows from Glance's frame (screen coordinates): the Deck takes Glance's place, top edge fixed, and
+    /// that place is not remembered. Nil forgets it. Consumed by the open that follows.
+    func growFromGlance(_ frame: CGRect?)
 }
 public extension EngineRowsConsoleSurface {
     func show(fromStatusItem: Bool) { show() }
@@ -57,6 +60,7 @@ public extension EngineRowsConsoleSurface {
     var isClosing: Bool { false }
     var deckFrame: CGRect? { nil }
     func flashEdge() {}
+    func growFromGlance(_ frame: CGRect?) {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
     var tourAnchorFrames: [String: CGRect] { [:] }
     func refreshTourAnchors() {}
