@@ -252,6 +252,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: cli/go.sum
+      - name: Engine Drive startup cleanup after a lock owner exits
+        working-directory: cli
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          go test -count=1 -timeout=35s -v -run '^TestStartupRetriesCleanupAfterLockOwnerExits$' ./internal/appserver 2>&1 | tee "$RUNNER_TEMP/native-smoke-cleanup.log"
+          grep -Eq '^--- PASS: TestStartupRetriesCleanupAfterLockOwnerExits \(' "$RUNNER_TEMP/native-smoke-cleanup.log"
       - name: Dock presence and activation policy tests
         timeout-minutes: 15
         shell: bash
@@ -282,6 +293,14 @@ jobs:
           swiftc -parse-as-library desktop/native/verification/Observation.swift desktop/native/verification/U11aHost.swift -D MODELPLAN_TEST_ONLY_SPI -o "$RUNNER_TEMP/u11a-host"
       - name: Dock native resource and instrument checks
         run: swift run --package-path desktop/native --jobs 2 ModelPlanDockInstrumentChecks "$RUNNER_TEMP/dock-instrument-checks"
+      - name: Compile app integration and guard cockpit prewarm bundle admission
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          test_name=testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose
+          swift test --package-path desktop/native/ModelPlanAppIntegration --jobs 2 \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "CommunityCockpitEntryTests/$test_name\$" 2>&1 | tee "$RUNNER_TEMP/native-smoke-prewarm.log"
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.CommunityCockpitEntryTests $test_name]' passed" "$RUNNER_TEMP/native-smoke-prewarm.log"
 
   # Pull requests only (D254): the macOS jobs below run on a PR only when it changes something they build or
   # test. The workflow-level paths list stays broad (it also feeds the Linux jobs), so this narrows it for
