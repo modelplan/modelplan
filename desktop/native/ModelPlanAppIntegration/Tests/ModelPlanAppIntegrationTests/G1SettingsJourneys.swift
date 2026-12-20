@@ -93,11 +93,18 @@ private struct G1WaitTimedOut: Error {}
             throw error
         }
         let bitmap = NSBitmapImageRep(cgImage: image)
-        let colours = (1...9).flatMap { y in
-            (1...9).compactMap { x in
-                bitmap.colorAt(x: image.width * x / 10, y: image.height * y / 10)?.usingColorSpace(.deviceRGB)
+        var colours: [NSColor] = []
+        for row in 1...9 {
+            let y = image.height * row / 10
+            for column in 1...9 {
+                let x = image.width * column / 10
+                if let sample = bitmap.colorAt(x: x, y: y),
+                   let colour = sample.usingColorSpace(.deviceRGB),
+                   colour.alphaComponent > 0.9 {
+                    colours.append(colour)
+                }
             }
-        }.filter { $0.alphaComponent > 0.9 }
+        }
         guard image.width == Int(frame.width * scale),
               image.height == Int(frame.height * scale),
               let first = colours.first,
