@@ -84,7 +84,7 @@ Account (one per subscription/profile shown under the row)
                     collide, the CLI appends an ordinal ordered by resetsAt; provider text never appears
     role            session | daily | weekly | monthly | other   (maps to the Dock period)
     durationSeconds integer or null
-    label           {en, zh} from the message table; an unknown Codex limit becomes the generic "Other limit"
+    label           {en, zh} from the message table (five-hour: "5 hours" / "5 小时"); an unknown Codex limit becomes the generic "Other limit"
     limitKey        allow-listed key, or "other" for any unknown limit (never provider text; nothing is persisted)
     poolKey         allow-listed key, or "other" (never provider text); resetMode as today
     remainingPercent 0–100 or null

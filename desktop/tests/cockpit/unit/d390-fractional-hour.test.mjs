@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {heatCells} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 globalThis.document??={documentElement:{}};
 // The compiled adapter imports the study's i18n by a relative path that tsc does not emit.
 const compiled=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);

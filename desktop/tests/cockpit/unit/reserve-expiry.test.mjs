@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {RESERVE_SOON_H,reserveSoon} from '../../../cockpit/study/rocket-r1/reserve-expiry.js';
+import {RESERVE_SOON_H,reserveSoon} from '../../../cockpit/shared/runtime/reserve-expiry.js';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reserve-expiry.json',import.meta.url),'utf8'));

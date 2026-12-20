@@ -227,11 +227,17 @@ func TestAppServerCodexActivityReachesTheAccountRow(t *testing.T) {
 	checkTurn := func(phase, want string) {
 		t.Helper()
 		deadline := time.Now().Add(8 * time.Second)
+		var reply map[string]json.RawMessage
+		var parseErr error
 		for time.Now().Before(deadline) {
-			reply := client.call("cockpit/query", map[string]any{})
+			reply = client.call("cockpit/query", map[string]any{})
 			var envelope wire.Envelope[wire.CockpitData]
-			if err := json.Unmarshal(reply["result"], &envelope); err != nil {
-				t.Fatal(err)
+			// A complete JSON-RPC error reply (for example busy) has no result to decode.
+			parseErr = json.Unmarshal(reply["result"], &envelope)
+			if parseErr != nil {
+				t.Logf("waiting for cockpit result: %v (RPC error: %s)", parseErr, reply["error"])
+				time.Sleep(200 * time.Millisecond)
+				continue
 			}
 			data := envelope.Data
 			for _, row := range data.Projection.Rows {
@@ -253,6 +259,9 @@ func TestAppServerCodexActivityReachesTheAccountRow(t *testing.T) {
 				}
 			}
 			time.Sleep(200 * time.Millisecond)
+		}
+		if parseErr != nil {
+			t.Fatalf("Codex cockpit did not display the account activity as %s: decode result: %v (result: %s, RPC error: %s)", want, parseErr, reply["result"], reply["error"])
 		}
 		t.Fatalf("Codex cockpit did not display the account activity as %s", want)
 	}

@@ -54,7 +54,7 @@ Add synthetic replays through the refresh entry point to the displayed card, inc
 
 ### Changelog entries
 
-Do not edit `CHANGELOG.md` in a PR: add one small file under `changelog.d/` instead, so parallel PRs do not conflict. Entries are English only; see `changelog.d/README.md`. CI runs `node scripts/changelog.mjs --check`.
+Do not edit `CHANGELOG.md` in a PR: add one small file under `changelog.d/` instead, so parallel PRs do not conflict. Entries are English only; see the [changelog fragment guide](changelog.d/README.md). CI runs `node scripts/changelog.mjs --check`.
 
 ### Releasing
 
