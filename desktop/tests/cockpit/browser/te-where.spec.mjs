@@ -683,7 +683,7 @@ test('Projects ellipsizes rows and Alerts uses a three-pixel thumb', async ({ pa
   expect(await page.locator('.te-screen > .te-lower').evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('3px');
 });
 
-test('Unpublished models retain their names and tokens on Where and Usage', async ({ page }) => {
+for (const bindingMode of ['legacy', 'bound']) test(`Unpublished models retain their names and tokens on Where and Usage (${bindingMode})`, async ({ page }) => {
   const data = usageData();
   const ref = data.subscriptions[0].subscriptionRef;
   const seed = data.history.usage.today.sessions[1];
@@ -692,6 +692,8 @@ test('Unpublished models retain their names and tokens on Where and Usage', asyn
   data.history.usage.today = { ...data.history.usage.today, sessions: [named, unreadable],
     subscriptionProjects: [{ subscriptionRef: ref, sessionCount: 2, projects: [], otherProjects: 0,
       models: [{ model: 'unknown', modelDisplay: 'Aurora', effort: null, lastObservedAt: last, tokens: 3000 }] }] };
+  if (bindingMode === 'bound') data.history.usage.today.bindings = [{ subscriptionRef: ref, source: 'codex',
+    state: 'bound', sessions: 2, tokens: tokens(5000), pricedTokens: 0, costUsd: null }];
   const sums = { inputTokens: null, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null,
     eligibleRequests: 0, observedRequests: 0, generationTps: null, cacheHitRatio: null };
   data.history.subscriptions = [{ subscriptionRef: ref, sources: [{ source: 'codex',

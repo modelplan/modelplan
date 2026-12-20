@@ -36,7 +36,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const members = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
     .map(row => [row.id, row]));
   const labels = publishedModelLookup(data?.details);
-  const belongs = (ref: string | null) => ref !== null && members.has(ref) && (!selected || selected.id === ref);
+  const belongs = (ref: string | null) => ref === null ? !selected && !!usage?.bindings : members.has(ref) && (!selected || selected.id === ref);
   const projectName = (kind: WireCockpitUsageProject['kind'], label: string | null, hidden: boolean) => {
     if (kind === 'independent') return words.independent;
     if (kind === 'home') return words.home;
@@ -80,14 +80,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     return Number.isFinite(minutes) && minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
   };
   const sessions = sessionList.map(session => {
-    const row = members.get(session.subscriptionRef!)!;
+    const row = members.get(session.subscriptionRef ?? '');
     const local = recent.get(session.sessionRef);
     const running = local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' :
       session.running && now - STALE_MS <= Date.parse(session.lastObservedAt) && Date.parse(session.lastObservedAt) <= now;
     if (running) active++;
-    if (!selected && !visibleRefs.has(row.id)) return '';
-    listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
-    const tool = appearance.locale === 'en' ? row.row.name.en : row.row.name.zh;
+    if (row && !selected && !visibleRefs.has(row.id)) return '';
+    if (row) listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
+    const tool = row ? (appearance.locale === 'en' ? row.row.name.en : row.row.name.zh) : session.source;
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
@@ -98,12 +98,12 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const model = nameHTML(name.label, 'span', name.unknown ? 'te-muted' : '') + (mark === '—' ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
-      <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>
+      <small class="te-where-tool">${selected || !row ? '' : brand(row)}${nameHTML(tool)}</small></span>
       <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' + words.running +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
-        data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row.id)}"
-        ${!row.stale && !row.failed ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
+        data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row?.id ?? 'unbound')}"
+        ${(!row || !row.stale && !row.failed) ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
   }).join('');
   const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
     name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
@@ -128,7 +128,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
-  if (currentDay && !legacyCapped && !sessions && sessionCount === 0) {
+  const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null) ?? [];
+  if (unbound.length) {
+    const n = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
+    const reason = unbound.some(binding => binding.source === 'zcode') ? words.unboundZCode : words.unboundHistory;
+    const reasons = [...new Set(unbound.map(binding => words.bindingReasons[binding.reason as keyof typeof words.bindingReasons]).filter(Boolean))];
+    const notice = [reason, (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)), ...reasons].join(' · ');
+    sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
+  } else if (!usage?.bindings && currentDay && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
     const zcodeOwner = bindings.owner('zcode');
     if (zcodeOwner && belongs(zcodeOwner) && (!pagedAll || visibleRefs.has(zcodeOwner)) && usageModelRows(bindings, range)

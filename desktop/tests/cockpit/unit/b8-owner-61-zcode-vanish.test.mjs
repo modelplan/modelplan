@@ -77,3 +77,111 @@ for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
     }
   });
 }
+
+// The engine fixture is the same one replayed by the provider browser audit.
+const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+globalThis.document.createElement ??= () => ({ getContext: () => null });
+for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbound']) {
+  test(`${provider} ${variant}: the provider fixture retains its session attribution on every page`, () => {
+    const scenario = PROVIDER_SCENARIOS[`provider-${provider}-${variant}`];
+    const wire = scenario.mut(scenes[scenario.scene]().data);
+    const instant = Date.parse('2026-11-04T12:00:00Z');
+    const rows = quotaRows(wire, instant);
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    for (const range of ['today', '7d', '30d']) {
+      const allKeys = modelKeys(wire, rows, range, instant, true);
+      const accountKeys = modelKeys(wire, rows, range, instant, false);
+      assert.ok(allKeys.some(key => key.model.id === scenario.provider.model));
+      assert.equal(accountKeys.some(key => key.model.id === scenario.provider.model), variant === 'bound');
+      assert.match(modelMap(allKeys, allKeys[0], null, false, 'en').html, /<svg/);
+      const allUsage = usageHTML(wire, rows, rows, undefined, allKeys, instant, instant, range, 'en', () => '', () => '', () => '');
+      const accountUsage = usageHTML(wire, rows, rows, row, accountKeys, instant, instant, range, 'en', () => '', () => '', () => '');
+      const allWhere = whereHTML(wire, rows, rows, undefined, range, { locale: 'en', showProjectNames: false }, instant, instant, () => '');
+      const accountWhere = whereHTML(wire, rows, rows, row, range, { locale: 'en', showProjectNames: false }, instant, instant, () => '');
+      assert.match(allUsage.top, /data-reading-value="9300"/);
+      assert.match(allWhere.top, /data-reading-value="9300"/);
+      if (variant === 'unbound') {
+        assert.match(allUsage.top, /data-role="te-usage-unbound"/);
+        assert.match(accountUsage.top, /can’t be linked to an account/);
+        assert.doesNotMatch(accountUsage.top, /data-reading-value="9300"/);
+        assert.match(allWhere.top, /data-reading-owner="unbound"/);
+        assert.match(accountWhere.top, /can’t be linked to an account/);
+        assert.doesNotMatch(accountWhere.top, /No sessions recorded|data-reading-value="9300"/);
+      } else {
+        assert.match(accountUsage.top, /data-reading-value="9300"/);
+        assert.match(accountWhere.top, /data-reading-value="9300"/);
+        assert.match(accountUsage.lower, /data-role="te-usage-bar"/);
+      }
+    }
+  });
+}
+
+test('incomplete session bindings use output tokens throughout the Usage range total', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const wire = scenario.mut(scenes[scenario.scene]().data);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(wire, instant);
+  const window = wire.history.usage.today;
+  const [unbound] = window.bindings;
+  window.bindings = [
+    { ...unbound, tokens: { ...unbound.tokens, total: 0, output: 110, complete: false } },
+    { ...unbound, subscriptionRef: rows[0].id, state: 'bound',
+      tokens: { ...unbound.tokens, total: 50, output: 20, complete: true } },
+  ];
+  const all = usageHTML(wire, rows, rows, undefined, [], instant, instant, 'today', 'en', () => '', () => '', () => '');
+  assert.match(all.top, /data-role="te-usage-unbound"/);
+  assert.match(all.top, /data-reading-value="110" data-reading-unit="output"/);
+  assert.match(all.top, /data-reading-value="20" data-reading-unit="output:/);
+  assert.match(all.lower, /130 output tokens/);
+});
+
+// Source-wide time buckets cannot describe an account when another session is unbound.
+test('mixed session attribution hides account chart bars across all ranges', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const wire = scenario.mut(scenes[scenario.scene]().data);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(wire, instant);
+  const [row] = rows;
+  for (const [range, key] of [['today', 'today'], ['7d', 'recent7d'], ['30d', 'recent30d']]) {
+    const window = wire.history.usage[key];
+    const [unbound] = window.bindings;
+    window.bindings = [
+      { ...unbound, tokens: { ...unbound.tokens, total: 9200 } },
+      { ...unbound, subscriptionRef: row.id, state: 'bound', reason: undefined,
+        tokens: { ...unbound.tokens, total: 100 } },
+    ];
+    const all = usageHTML(wire, rows, rows, undefined, [], instant, instant, range, 'en', () => '', () => '', () => '');
+    const account = usageHTML(wire, rows, rows, row, [], instant, instant, range, 'en', () => '', () => '', () => '');
+    assert.match(all.lower, /9\.3K tokens/);
+    assert.match(all.lower, /data-role="te-usage-bar"/);
+    assert.match(account.lower, /100 tokens/);
+    assert.match(account.lower, /No account-scoped time breakdown/);
+    assert.doesNotMatch(account.lower, /data-role="te-usage-bar"/);
+  }
+});
+
+test('All Usage hides charts with missing source coverage or mismatched token units', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  for (const mismatch of ['shared source', 'token unit']) {
+    const wire = structuredClone(scenario.mut(scenes[scenario.scene]().data));
+    if (mismatch === 'shared source') {
+      const other = '00000000000000a2';
+      wire.subscriptions.push({ subscriptionRef: other, accounts: [] });
+      wire.history.subscriptions.push({ ...wire.history.subscriptions[0], subscriptionRef: other });
+    } else {
+      delete wire.history.cost;
+    }
+    const rows = quotaRows(wire, instant);
+    for (const range of ['today', '7d', '30d']) {
+      const all = usageHTML(wire, rows, rows, undefined, [], instant, instant, range, 'en', () => '', () => '', () => '');
+      assert.match(all.lower, /9\.3K tokens/, mismatch);
+      assert.doesNotMatch(all.lower, /data-role="te-usage-bar"/, mismatch);
+      assert.match(all.lower, /No time breakdown/, mismatch);
+    }
+  }
+});
