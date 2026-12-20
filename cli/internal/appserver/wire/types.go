@@ -261,10 +261,21 @@ type FirstRunUsage struct {
 	AfterDone   *rows.Text           `json:"afterDone,omitempty" null:"coalesced"`
 }
 
+// ReaderRouteFact contains only reviewed route and permission metadata.
+type ReaderRouteFact struct {
+	Route    string `json:"route" schema:"pattern=^(pasted-key|saved-login|history|api-key|stored-key)$"`
+	Scope    string `json:"scope" schema:"pattern=^[a-z0-9_.]+$,maxLength=96"`
+	Consent  string `json:"consent" schema:"pattern=^(unset|granted|denied|outdated)$"`
+	Presence string `json:"presence" schema:"pattern=^(present|absent|unknown)$"`
+	Admitted bool   `json:"admitted"`
+	Reason   string `json:"reason" schema:"pattern=^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$"`
+}
+
 type ConsentFacts struct {
-	TextVersion   int            `json:"consentTextVersion"`
-	Scopes        []ConsentScope `json:"scopes"`
-	FirstRunUsage *FirstRunUsage `json:"firstRunUsage,omitempty" null:"coalesced"`
+	ReaderRoutes  []ReaderRouteFact `json:"readerRoutes,omitempty" schema:"maxItems=8" null:"coalesced"`
+	TextVersion   int               `json:"consentTextVersion"`
+	Scopes        []ConsentScope    `json:"scopes"`
+	FirstRunUsage *FirstRunUsage    `json:"firstRunUsage,omitempty" null:"coalesced"`
 }
 
 type ConsentGrantParams struct {

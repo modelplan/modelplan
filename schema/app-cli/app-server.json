@@ -3104,6 +3104,13 @@
             }
           ]
         },
+        "readerRoutes": {
+          "items": {
+            "$ref": "#/$defs/ReaderRouteFact"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
         "scopes": {
           "items": {
             "$ref": "#/$defs/ConsentScope"
@@ -3439,7 +3446,8 @@
             "not_found",
             "interaction_required",
             "timeout",
-            "error"
+            "error",
+            "login_expired"
           ],
           "type": "string"
         }
@@ -5317,6 +5325,44 @@
         "storeEpoch",
         "consentGeneration",
         "data"
+      ],
+      "type": "object"
+    },
+    "ReaderRouteFact": {
+      "additionalProperties": false,
+      "properties": {
+        "admitted": {
+          "type": "boolean"
+        },
+        "consent": {
+          "pattern": "^(unset|granted|denied|outdated)$",
+          "type": "string"
+        },
+        "presence": {
+          "pattern": "^(present|absent|unknown)$",
+          "type": "string"
+        },
+        "reason": {
+          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$",
+          "type": "string"
+        },
+        "route": {
+          "pattern": "^(pasted-key|saved-login|history|api-key|stored-key)$",
+          "type": "string"
+        },
+        "scope": {
+          "maxLength": 96,
+          "pattern": "^[a-z0-9_.]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "route",
+        "scope",
+        "consent",
+        "presence",
+        "admitted",
+        "reason"
       ],
       "type": "object"
     },

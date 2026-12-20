@@ -2523,6 +2523,14 @@
       "type": "WireConsentFacts",
       "optional": [
         {
+          "field": "readerRoutes",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
           "field": "firstRunUsage",
           "omission": true,
           "null": true,
@@ -3139,6 +3147,19 @@
         "present",
         "otherKeyFound",
         "outcome"
+      ]
+    },
+    {
+      "file": "WireReaderRouteFact.json",
+      "type": "WireReaderRouteFact",
+      "optional": [],
+      "required": [
+        "route",
+        "scope",
+        "consent",
+        "presence",
+        "admitted",
+        "reason"
       ]
     },
     {

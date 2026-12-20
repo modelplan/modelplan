@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
-import { KNOWN, classify } from '../audit/known.mjs';
+import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
 
 const clean = () => ({ dupIds: [], unresolved: [], clipped: [], images: [], backgrounds: [], lanes: [], readings: 0, modelKeys: [], usageBars: 0, gaps: 0, text: 'ok', attrText: '', legend: [], points: 0 });
@@ -86,7 +86,13 @@ test('D863: a known bug is expected while it reproduces and flips when it stops,
 test('D863: every known bug names an invariant that exists and an issue to flip it with', () => {
   const ids = new Set(INVARIANTS.map(i => i.id));
   for (const e of KNOWN) { assert.ok(ids.has(e.invariant), e.id); assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id); assert.ok(e.scenario === '*' || SCENARIOS[e.scenario], e.id); }
-  assert.equal(new Set(KNOWN.map(e => e.id)).size, KNOWN.length);
+  for (const e of ALL_KNOWN) {
+    assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id);
+    if (e.harness === 'reader') {
+      assert.ok(e.scenario && e.actual && e.expected && e.actual !== e.expected, e.id);
+    } else assert.ok(KNOWN.includes(e), e.id);
+  }
+  assert.equal(new Set(ALL_KNOWN.map(e => e.id)).size, ALL_KNOWN.length);
 });
 test('D863: every audited scenario names its scene and a label', () => {
   for (const [id, s] of Object.entries(SCENARIOS)) assert.ok(s.scene && s.label, id);
