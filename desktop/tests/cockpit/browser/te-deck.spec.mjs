@@ -1110,10 +1110,10 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
   await expect.poll(duration).toBe('0.116s');
   const before = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
-  await expect(page.getByText(/Compare only, nothing changes/)).toBeVisible();
+  await expect(page.getByText(/compare only, nothing changes/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
   await dial.press('Escape');
-  await expect(page.getByText(/Compare only, nothing changes/)).toHaveCount(0);
+  await expect(page.getByText(/compare only, nothing changes/)).toHaveCount(0);
   expect(await page.evaluate(start => window.sent.slice(start).map(message => message.action), before))
     .toEqual(['deckDetent']);
 

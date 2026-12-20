@@ -6,7 +6,7 @@ export const teModelWords = {
     speed: "Speed ↗", noSpeed: "No published speed · showing flat view",
     partialSpeed: "Some tiers lack published speed · showing flat view", empty: "No published tiers for models used in this range",
     noModels: "No models used in this range", noChart: "No chart data for these tiers",
-    compareOnly: "Compare only, nothing changes", nowMark: "Now ", vs: "vs ",
+    compareOnly: "compare only, nothing changes", nowMark: "Now ", vs: "vs ",
     captions: ["coding score", "API $/task", "by time/task"],
     chartName: (kind: string, model: string, shown: string, recommended: string) => kind + ' · ' + model + (shown ? ' · showing ' + shown : '') + (recommended ? ' · recommended ' + recommended : ''),
     current: "Now ", view3D: "3D", ladderLegend: "Ability × relative cost",

@@ -43,8 +43,15 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     return appearance.showProjectNames && label ? label : hidden || !appearance.showProjectNames ? words.hidden : words.unnamed;
   };
   const groupingKey = (session: WireCockpitUsageSession) => session.projectRef ?? 'kind:' + session.projectKind;
+  const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
+  const isRunning = (session: WireCockpitUsageSession) => {
+    const local = recent.get(session.sessionRef);
+    return local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' :
+      session.running && now - STALE_MS <= Date.parse(session.lastObservedAt) && Date.parse(session.lastObservedAt) <= now;
+  };
+  // Running sessions first, then by most recent activity; token count does not order sessions (#2050).
   const sessionList = (usage?.sessions ?? []).filter(session => belongs(session.subscriptionRef) && session.tokens.total > 0)
-    .sort((a, b) => b.tokens.total - a.tokens.total || Date.parse(b.lastObservedAt) - Date.parse(a.lastObservedAt));
+    .sort((a, b) => Number(isRunning(b)) - Number(isRunning(a)) || Date.parse(b.lastObservedAt) - Date.parse(a.lastObservedAt));
   const subscriptionProjects = usage?.subscriptionProjects;
   const scopedRanking = selected ? subscriptionProjects : undefined;
   const selection = selected && members.has(selected.id) ? scopedRanking?.find(scope => scope.subscriptionRef === selected.id) : undefined;
@@ -69,7 +76,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     entry.sessions++;
     scoped.set(key, entry);
   }
-  const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
   const listedBySubscription = new Map<string, number>();
   let active = 0;
   const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
@@ -80,9 +86,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   };
   const sessions = sessionList.map(session => {
     const row = members.get(session.subscriptionRef!)!;
-    const local = recent.get(session.sessionRef);
-    const running = local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' :
-      session.running && now - STALE_MS <= Date.parse(session.lastObservedAt) && Date.parse(session.lastObservedAt) <= now;
+    const running = isRunning(session);
     if (running) active++;
     if (!selected && !visibleRefs.has(row.id)) return '';
     listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
@@ -143,7 +147,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const listedSubtotal = partial && projects.length > 0;
   const summaryCount = pagedAll && otherSessions ? words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   const summary = teRangeNames[appearance.locale][range] + words.countSeparator + summaryCount +
-    (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
+    (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : '');
   const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
   return {
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
