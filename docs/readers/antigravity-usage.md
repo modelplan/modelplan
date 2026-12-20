@@ -34,7 +34,8 @@ Bounds: 64 databases, 256 MiB per database, 50,000 rows and 4 MiB per blob, 200,
 
 Reference: ccusage `rust/adapters/antigravity` (`loader.rs`, `parser.rs`, `parser/proto.rs`,
 `parser/model.rs`), including the step-index de-duplication of unkeyed mirror usage (ccusage
-`00fead09`) and real model names (ccusage `5e5c475c`). The Go implementation is original; no
+`00fead09`) and real model names (ccusage `5e5c475c`). The exact Hydrogen tiered IDs are
+listed in ccusage `ba98b3e`, `parser/model.rs` (`fallback_base_ids`). The Go implementation is original; no
 upstream source or data is vendored.
 
 - Generation and step blobs are protobuf; usage carries input, cache creation, cache read, total
@@ -46,7 +47,11 @@ upstream source or data is vendored.
   the primary attempt is dropped; distinct retries stay.
 - Timestamp order: the record's own, then a known one for the same identity, then the
   trajectory's. A record with none is dropped and the result is `partial`.
-- Model names (D541): the id table and display names are mapped to provider names (`gemini-3-pro`, `gemini-3.8-flash-high`, ...); a provider-name form (`gemini-...`, `claude-...`, `gpt-...`) or an unresolved placeholder name is kept. Free text, paths and the word `unknown` never become a label: they fall back to the id's name or `Antigravity`. Cached labels are re-validated on read.
+- Model names (D541): the reader matches literal model IDs, display names and Antigravity harness
+  aliases from the same verified, local publication cache used by the cockpit. The compiled table
+  retains reviewed historical spellings and the offline fallback, including the Hydrogen base and
+  two tiered IDs. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
+  name or `Antigravity`. Cached labels undergo the same allow-list validation on read.
 
 ## Privacy
 

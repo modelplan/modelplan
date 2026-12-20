@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {faderModel,scaleView,lcdView,stripAria,levelK,LADDER} from '../../../cockpit/study/rocket-r1/fader-view.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
 
 globalThis.document??={documentElement:{}};
 const e=LADDER.map((l,i)=>[l,40+i*3,.2*(i+1),60*(i+1)]);

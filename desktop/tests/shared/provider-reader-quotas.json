@@ -1,0 +1,447 @@
+{
+  "antigravity": {
+    "source": "native:antigravity",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "five_hour",
+        "usedPercent": 40,
+        "windowMinutes": 300,
+        "resetsAt": "2026-11-04T15:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 180,
+        "elapsedPercent": 40,
+        "projectedPercent": 100,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "on_track"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "normal",
+    "deciding": "five_hour"
+  },
+  "claude": {
+    "source": "native:claude",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "scopeKnown": true,
+        "kind": "five_hour",
+        "usedPercent": 40,
+        "windowMinutes": 300,
+        "resetsAt": "2026-11-04T15:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 180,
+        "elapsedPercent": 40,
+        "projectedPercent": 100,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "on_track"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "normal",
+    "deciding": "five_hour"
+  },
+  "codex": {
+    "source": "codex",
+    "plan": "plus",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "five_hour",
+        "usedPercent": 40,
+        "windowMinutes": 300,
+        "resetsAt": "2026-11-04T15:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 180,
+        "elapsedPercent": 40,
+        "projectedPercent": 100,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "on_track"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "headroom": "normal",
+    "deciding": "five_hour"
+  },
+  "copilot": {
+    "source": "native:copilot",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "unknown",
+        "limit": "premium_interactions",
+        "usedPercent": 40,
+        "resetsAt": null,
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "requests": {
+          "used": 40,
+          "limit": 100
+        },
+        "remainingPercent": 60,
+        "resetsInMinutes": null,
+        "elapsedPercent": null,
+        "projectedPercent": null,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "unknown"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "unknown"
+  },
+  "cursor": {
+    "source": "native:cursor",
+    "plan": "Cursor pro",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "monthly",
+        "limit": "Included",
+        "usedPercent": 40,
+        "windowMinutes": 43200,
+        "durationUnreported": true,
+        "resetsAt": "2026-11-07T12:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "usedUsd": 4,
+        "limitUsd": 10,
+        "remainingPercent": 60,
+        "resetsInMinutes": 4320,
+        "elapsedPercent": null,
+        "projectedPercent": null,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "unknown"
+      },
+      {
+        "kind": "spend",
+        "limit": "Usage-based spend",
+        "usedPercent": null,
+        "windowMinutes": 43200,
+        "durationUnreported": true,
+        "resetsAt": "2026-11-07T12:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "usedUsd": 0,
+        "remainingPercent": null,
+        "resetsInMinutes": null,
+        "elapsedPercent": null,
+        "projectedPercent": null,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "unknown"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "unknown"
+  },
+  "deepseek": {
+    "source": "native:deepseek",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": null,
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "credits": {
+      "balance": 60,
+      "currency": "USD",
+      "scope": "deepseek-api",
+      "unit": "money",
+      "observedAt": "2026-11-04T11:55:00Z",
+      "ageMinutes": 5,
+      "grantedBalance": 0,
+      "toppedUpBalance": 60
+    },
+    "via": "native",
+    "headroom": "unknown"
+  },
+  "gemini": {
+    "source": "native:gemini",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "modelIds": [
+          "unknown"
+        ],
+        "scopeKnown": true,
+        "kind": "unknown",
+        "limit": "unknown-ccabdab1dae85b97",
+        "usedPercent": 40,
+        "resetsAt": "2026-11-04T15:00:00Z",
+        "resetMode": "unknown",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 180,
+        "elapsedPercent": null,
+        "projectedPercent": null,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "unknown"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "unknown"
+  },
+  "grok": {
+    "source": "native:grok",
+    "plan": "Grok Build",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "weekly",
+        "limit": "Included",
+        "usedPercent": 40,
+        "windowMinutes": 10080,
+        "resetsAt": "2026-11-07T12:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 4320,
+        "elapsedPercent": 57.1,
+        "projectedPercent": 70,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "surplus"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "spend",
+    "deciding": "weekly"
+  },
+  "kimi": {
+    "source": "native:kimi",
+    "plan": "Kimi Code",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "five_hour",
+        "usedPercent": 40,
+        "windowMinutes": 300,
+        "resetsAt": null,
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": null,
+        "elapsedPercent": null,
+        "projectedPercent": null,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "unknown"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "unknown"
+  },
+  "kiro": {
+    "source": "native:kiro",
+    "plan": "KIRO PRO+",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "monthly",
+        "limit": "Credits",
+        "usedPercent": 40,
+        "windowMinutes": 43200,
+        "resetsAt": "2026-12-01T00:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 38160,
+        "elapsedPercent": 11.7,
+        "projectedPercent": 342.9,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "on_track"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "normal",
+    "deciding": "monthly"
+  },
+  "minimax": {
+    "source": "native:minimax",
+    "plan": "MiniMax",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "five_hour",
+        "limit": "Coding",
+        "usedPercent": 40,
+        "windowMinutes": 300,
+        "resetsAt": "2026-11-04T15:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 180,
+        "elapsedPercent": 40,
+        "projectedPercent": 100,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "on_track"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "normal",
+    "deciding": "five_hour"
+  },
+  "opencodego": {
+    "source": "native:opencodego",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "five_hour",
+        "usedPercent": 40,
+        "windowMinutes": 300,
+        "resetsAt": "2026-11-04T14:55:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 175,
+        "elapsedPercent": 41.7,
+        "projectedPercent": 96,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "on_track"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "normal",
+    "deciding": "five_hour"
+  },
+  "zai": {
+    "source": "native:zai",
+    "plan": "pro",
+    "observedAt": "2026-11-04T11:55:00Z",
+    "stale": false,
+    "windows": [
+      {
+        "kind": "five_hour",
+        "usedPercent": 40,
+        "windowMinutes": 300,
+        "resetsAt": "2026-11-04T15:00:00Z",
+        "resetMode": "fixed",
+        "observedAt": "2026-11-04T11:55:00Z",
+        "remainingPercent": 60,
+        "resetsInMinutes": 180,
+        "elapsedPercent": 40,
+        "projectedPercent": 100,
+        "ageMinutes": 5,
+        "recentPercentPerHour": null,
+        "runsOutInMinutes": null,
+        "pace": "on_track"
+      }
+    ],
+    "subscription": {
+      "subscriptionRef": "0123456789abcdef",
+      "status": "verified",
+      "basis": "",
+      "observedAt": "2026-11-04T11:55:00Z"
+    },
+    "via": "native",
+    "headroom": "normal",
+    "deciding": "five_hour"
+  }
+}

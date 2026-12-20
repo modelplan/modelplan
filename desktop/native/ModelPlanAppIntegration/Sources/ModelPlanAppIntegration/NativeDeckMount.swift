@@ -12,6 +12,19 @@ import WebKit
     var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
+    var shadowHull: (frame: CGRect, radius: CGFloat)? {
+        let scene = metal.scene
+        guard let content = window?.contentView, let device = scene.uniforms["uDevice"], device.count == 2,
+              let radius = scene.uniforms["uPlateR"]?.first, metal.frame.width > 0 else { return nil }
+        let scale = metal.frame.width / scene.canvasPoints.width
+        // place() offsets the padded Metal canvas so the hull begins at the mount's origin.
+        let hull = CGRect(x: 0, y: 0, width: device[0] * scale, height: device[1] * scale)
+        let visible = hull.intersection(bounds)
+        guard !visible.isEmpty else { return nil }
+        let frame = convert(visible, to: nil).intersection(content.convert(content.bounds, to: nil))
+        guard !frame.isEmpty else { return nil }
+        return (frame, convert(CGSize(width: radius * scale, height: 0), to: nil).width)
+    }
     let lcd: LCDHostView
     let controls = TEControlLayer()
     let tourOverlay: DeckTourOverlay
@@ -61,11 +74,13 @@ import WebKit
             dismissKnobHint()
             return
         }
-        let point = controls.convert(event.locationInWindow, from: nil)
+        let point = controls.layoutPoint(inParent: convert(event.locationInWindow, from: nil))
         let target: KnobHintTarget?
         if let tier = input.tier(at: point) { target = .tier(tier) }
-        else if hypot(point.x - knob.frame.midX, point.y - knob.frame.midY) <= knob.frame.width / 2 { target = .cap }
-        else { target = nil }
+        else {
+            let rect = knob.part.rect
+            target = hypot(point.x - (rect.x + rect.w / 2), point.y - (rect.y + rect.h / 2)) <= rect.w / 2 ? .cap : nil
+        }
         guard target != knobHintTarget else { return }
         dismissKnobHint()
         guard let target else { return }
@@ -168,6 +183,8 @@ import WebKit
         metal.wantsLayer = true
         lcd.wantsLayer = true
         controls.wantsLayer = true
+        // Control frames are fixed in layout points; the parent supplies the scale.
+        controls.autoresizesSubviews = false
         addSubview(metal)
         addSubview(lcd)
         addSubview(controls)
@@ -296,8 +313,31 @@ import WebKit
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
     override var isFlipped: Bool { true }
+
+    // Both the mount and control layer are flipped. Map the physical frame directly
+    // to the design bounds, including the independently rounded canvas height.
+    func layoutPoint(inParent point: CGPoint) -> CGPoint {
+        guard frame.width > 0, frame.height > 0 else { return point }
+        return CGPoint(x: bounds.minX + (point.x - frame.minX) * bounds.width / frame.width,
+                       y: bounds.minY + (point.y - frame.minY) * bounds.height / frame.height)
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // The printed tiers extend beyond the knob view. Resolve them in the
+        // control layer before AppKit tests individual subviews.
+        let local = layoutPoint(inParent: point)
+        if !isHiddenOrHasHiddenAncestor, bounds.contains(local), tierAtPoint?(local) != nil,
+           let knob = subviews.first(where: { ($0 as? DeckPartView)?.id == "knob" }),
+           !knob.isHiddenOrHasHiddenAncestor {
+            return knob
+        }
         let hit = super.hitTest(point)
+        if let knob = hit as? DeckPartView, knob.part.kind == .knob {
+            let rect = knob.part.rect
+            // The enclosing responder frame also includes gaps between the printed tiers.
+            // Preserve the original knob face hit region for points outside a tier.
+            if !CGRect(x: rect.x, y: rect.y, width: rect.w, height: rect.h).contains(local) { return nil }
+        }
         return hit === self ? nil : hit
     }
 
@@ -319,7 +359,8 @@ import WebKit
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseMoved(with event: NSEvent) {
-        hoveredTier = tierAtPoint?(convert(event.locationInWindow, from: nil))
+        guard let parent = superview else { return }
+        hoveredTier = tierAtPoint?(layoutPoint(inParent: parent.convert(event.locationInWindow, from: nil)))
     }
     override func mouseExited(with event: NSEvent) { hoveredTier = nil }
 

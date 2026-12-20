@@ -184,28 +184,98 @@ import ModelPlanWire
         }
     }
 
+    /// A forecast that the quota will not last until the reset inverts only the number band (approved prototype: a light
+    /// band across the tile's width behind the number; mark, label, segment bar and tick stay light on black; no "!").
+    /// The name is kept so the decision test stays paired; it used to invert the whole tile.
     func testD826_WidgetForecastInvertsTileWithoutABadge() throws {
-        var window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+        var risky = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 12, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
+        risky.runOutAt = base.addingTimeInterval(3600)
+        var riskyInput = DockInstrumentInput(id: "codex", name: "Codex", windows: [risky])
+        riskyInput.dataState = .fresh
+        let riskyReading = try DockInstrumentProjection.evaluate(riskyInput, now: base)
+        XCTAssertEqual(riskyReading.widgetRunOutAt, risky.runOutAt)
+        // Low quota alone is not a forecast: the control tile stays entirely black.
+        let calm = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+            remainingPercent: 12, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
+        var calmInput = DockInstrumentInput(id: "claude", name: "Claude", windows: [calm])
+        calmInput.dataState = .fresh
+        let calmReading = try DockInstrumentProjection.evaluate(calmInput, now: base)
+        XCTAssertNil(calmReading.widgetRunOutAt)
+
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        view.presentationBackingScale = 1
+        // Blank marks: without a mark the tile draws the name's first two letters wider than the mark box, into the outer columns.
+        let blank = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
+        // The prototype's band for each size: y and height inside the tile, full width.
+        let prototypeBand: [Int: (y: Int, height: Int)] = [48: (17, 18), 56: (19, 20), 64: (22, 22)]
+        for dark in [false, true] {
+            for side in [48, 56, 64] {
+                let layout = TEWidgetLayout(side: CGFloat(side), count: 2)
+                try view.applyTEWidget([riskyReading, calmReading], layout: layout, dark: dark, locale: "en",
+                    marks: ["codex": blank, "claude": blank],
+                    topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base,
+                    deckOpen: false, showsPercentages: false)
+                let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
+                func red(_ x: Int, _ y: Int) throws -> CGFloat {
+                    try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+                }
+                let expected = try XCTUnwrap(prototypeBand[side])
+                let band = TEWidgetLayout.riskBand(side: CGFloat(side))
+                XCTAssertEqual(Int(band.minY), expected.y)
+                XCTAssertEqual(Int(band.height), expected.height)
+                XCTAssertEqual(band.width, CGFloat(side))
+                let message = "\(side) \(dark ? "black" : "silver")"
+                let tile = layout.tiles[0], control = layout.tiles[1]
+                // The outer columns carry no mark, label, bar or lamp, so they show only the plate and the band.
+                for column in [Int(tile.minX) + 1, Int(tile.minX) + 2, Int(tile.maxX) - 2, Int(tile.maxX) - 1] {
+                    let top = Int(tile.minY) + expected.y, bottom = top + expected.height
+                    for y in top..<bottom {
+                        XCTAssertGreaterThan(try red(column, y), 0.8, "\(message): band row \(y - Int(tile.minY)) is light")
+                    }
+                    // The mark and label area above the band and the segment bar area below it stay black.
+                    for y in (Int(tile.minY) + 4)..<top {
+                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): row \(y - Int(tile.minY)) above the band is black")
+                    }
+                    for y in bottom..<(Int(tile.maxY) - 4) {
+                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): row \(y - Int(tile.minY)) below the band is black")
+                    }
+                    for y in (Int(control.minY) + 4)..<(Int(control.maxY) - 4) {
+                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): the control tile has no band")
+                    }
+                }
+            }
+        }
+    }
+
+    /// With the numbers shown, the digits are black on the band (not light on light).
+    func testWidgetForecastNumberIsBlackOnTheBand() throws {
+        var window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+            remainingPercent: 42, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
         window.runOutAt = base.addingTimeInterval(3600)
         var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
         input.dataState = .fresh
         let reading = try DockInstrumentProjection.evaluate(input, now: base)
-        XCTAssertEqual(reading.widgetRunOutAt, window.runOutAt)
-
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
-        let layout = TEWidgetLayout(side: 48, count: 1)
-        try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
-            topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base,
-            deckOpen: false, showsPercentages: false)
-        let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
-        let tile = try XCTUnwrap(layout.tiles.first)
-        for y in Int(tile.minY + 19)..<Int(tile.minY + 36) {
-            for x in Int(tile.maxX - 13)..<Int(tile.maxX - 3) {
-                let pixel = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-                XCTAssertGreaterThan(pixel.redComponent, 0.8, "The inverted tile has a clear readout area")
+        view.presentationBackingScale = 1
+        for side in [48, 56, 64] {
+            let layout = TEWidgetLayout(side: CGFloat(side), count: 1)
+            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
+                topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+            let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
+            let tile = layout.tiles[0]
+            let band = TEWidgetLayout.riskBand(side: CGFloat(side))
+            var dark = 0, light = 0
+            for y in Int(tile.minY + band.minY)..<Int(tile.minY + band.maxY) {
+                for x in Int(tile.minX) + 4..<Int(tile.minX) + 30 {
+                    let red = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+                    if red < 0.2 { dark += 1 } else if red > 0.8 { light += 1 }
+                }
             }
+            XCTAssertGreaterThan(dark, 25, "\(side): black digits are drawn on the band")
+            XCTAssertGreaterThan(light, dark, "\(side): the band behind the digits stays light")
         }
     }
 
@@ -226,7 +296,7 @@ import ModelPlanWire
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" })
             XCTAssertNil(node.accessibilityValue())
-            XCTAssertEqual(node.accessibilityHelp(), "Could not read")
+            XCTAssertEqual(node.accessibilityHelp(), "Can't read")
             return try XCTUnwrap(widgetImage(view).dataProvider?.data) as Data
         }
         XCTAssertEqual(try failedTile(remaining: 12), try failedTile(remaining: 80))
@@ -306,14 +376,14 @@ import ModelPlanWire
                         let overage = index == 1 && state == "overage"
                         let remaining = overage || (index == 1 && state == "used-up") ? 0 : index == 3 ? 85 : 85 - 13 * index
                         let primary: DockQuotaPeriod = index == 2 ? .fiveHour : .week
-                        let primaryLabel = index == 2 ? (english ? "Session" : "5时") : (english ? "Weekly" : "周")
+                        let primaryLabel = index == 2 ? (english ? "5h" : "5时") : (english ? "Weekly" : "周")
                         let interval = lifted && index == 0 ? 16 * 3_600.0 : lifted && index == 2 ? 2 * 86_400.0 : 5 * 86_400.0
                         let reset = (lifted ? tape : now).addingTimeInterval(overage ? 3_600 : interval)
                         var window = DockQuotaWindowInput(id: "primary", period: primary, label: primaryLabel,
                             remainingPercent: Double(remaining), resetsAt: reset,
                             durationSeconds: primary == .week ? 604_800 : 18_000)
                         let second = DockQuotaWindowInput(id: "secondary", period: primary == .week ? .fiveHour : .week,
-                            label: primary == .week ? (english ? "Session" : "5时") : (english ? "Weekly" : "周"),
+                            label: primary == .week ? (english ? "5h" : "5时") : (english ? "Weekly" : "周"),
                             remainingPercent: 94, resetsAt: reset, durationSeconds: 18_000)
                         if stale { window.validity = .retained(observedAt: now.addingTimeInterval(-3_900), until: reset) }
                         if lifted {

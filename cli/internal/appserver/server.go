@@ -27,6 +27,8 @@ type Handler struct {
 	ExtraCapabilities []string
 	Query             bool
 	Private           bool
+	// Unscoped lets a private reply carry no scope: the query also answers before anything was admitted.
+	Unscoped bool
 	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
 	// them. The reply is small and carries no data.
 	Control bool
@@ -87,6 +89,7 @@ type Server struct {
 	sequence                                        uint64
 	active                                          map[string]activeRequest
 	normal, queries, controls                       int
+	systemSignalDone                                chan struct{} // completion of the last admitted system signal
 	out                                             *outbound
 	ctx                                             context.Context
 	stop                                            context.CancelFunc
@@ -488,13 +491,14 @@ func (s *Server) dispatch(r wire.Request) {
 		reply, err := handler.Handle(context.WithValue(ctx, boundViewKey{}, func(ctx context.Context) (View, error) {
 			v, captured, err := s.viewWithUnread(ctx)
 			unread = captured
+			v.Unread = captured
 			return v, err
 		}), r.Params, stamp)
 		if err != nil {
 			return Reply{}, err
 		}
 		reply.unread = unread
-		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0) {
+		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0 && !handler.Unscoped) {
 			return Reply{}, ProtocolError{wire.CodeConsentChanged}
 		}
 
@@ -578,10 +582,24 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	if query {
 		s.queries++
 	}
+	// Reports are admitted in wire order. A return must wait for an earlier loss,
+	// including its proxy refresh, without blocking dispatch of unrelated requests.
+	var previousSignal, signalDone chan struct{}
+	if r.Method == "system/signal" {
+		previousSignal = s.systemSignalDone
+		signalDone = make(chan struct{})
+		s.systemSignalDone = signalDone
+	}
 	session := s.session
 	s.mu.Unlock()
 	go func() {
 		defer cancel()
+		if signalDone != nil {
+			defer close(signalDone)
+		}
+		if previousSignal != nil {
+			<-previousSignal
+		}
 		reply, err := run(ctx)
 		s.mu.Lock()
 		delete(s.active, key)

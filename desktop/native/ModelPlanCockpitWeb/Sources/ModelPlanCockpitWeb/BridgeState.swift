@@ -56,6 +56,14 @@ public struct CockpitAppearance: Equatable, Sendable {
   public enum Skin: String, Sendable {
     case graphite, grey, teSystem, teSilver, teBlack
     public var usesTE: Bool { self == .teSystem || self == .teSilver || self == .teBlack }
+    /// Resolve the TE finish for every surface; system follows the current macOS appearance.
+    public func teTheme(systemIsDark: @autoclosure () -> Bool) -> Theme {
+      switch self {
+      case .teSilver: return .day
+      case .teBlack: return .night
+      default: return systemIsDark() ? .night : .day
+      }
+    }
   }
   public let theme: Theme, locale: Locale, profile: Profile
   public let reduceMotion: Bool, reduceTransparency: Bool, shutterClosed: Bool, detached: Bool
@@ -79,6 +87,10 @@ public struct CockpitAppearance: Equatable, Sendable {
   fileprivate var teFields: [String: Bool] {
     guard skin.usesTE else { return [:] }
     return ["teContrast": teContrast, "teKeySounds": teKeySounds, "teSelfTest": teSelfTest, "teMotionOff": teMotionOff, "teTour": teTour, "teCanUpdate": teCanUpdate]
+  }
+  /// The same appearance with another theme. The Glance page takes its theme from its own plate's finish; the Deck keeps its own.
+  public func withTheme(_ theme: Theme) -> CockpitAppearance {
+    CockpitAppearance(theme: theme, locale: locale, profile: profile, reduceMotion: reduceMotion, reduceTransparency: reduceTransparency, shutterClosed: shutterClosed, detached: detached, redBelow: redBelow, yellowBelow: yellowBelow, showProjectNames: showProjectNames, showUsedPercent: showUsedPercent, showAllModels: showAllModels, size: size, memberOrder: memberOrder, hiddenMembers: hiddenMembers, skin: skin, teContrast: teContrast, teKeySounds: teKeySounds, teSelfTest: teSelfTest, teMotionOff: teMotionOff, teTour: teTour, teCanUpdate: teCanUpdate)
   }
   public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite, teContrast: Bool = false, teKeySounds: Bool = false, teSelfTest: Bool = false, teMotionOff: Bool = false, teTour: Bool = false, teCanUpdate: Bool = false) {
     self.skin = skin

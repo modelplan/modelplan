@@ -1,0 +1,250 @@
+[
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-close",
+    "event": "commit",
+    "visibleChange": "Deck closes",
+    "target": "key-close"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-all",
+    "event": "commit",
+    "visibleChange": "All tools selected",
+    "target": "key-all"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-sub-1",
+    "event": "commit",
+    "visibleChange": "Tool slot 1 selected",
+    "target": "key-sub-1"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-sub-2",
+    "event": "commit",
+    "visibleChange": "Tool slot 2 selected",
+    "target": "key-sub-2"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-sub-3",
+    "event": "commit",
+    "visibleChange": "Tool slot 3 selected",
+    "target": "key-sub-3"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-sub-4",
+    "event": "commit",
+    "visibleChange": "Tool slot 4 selected",
+    "target": "key-sub-4"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-next",
+    "event": "commit",
+    "visibleChange": "Next tool bank displayed",
+    "target": "key-next"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-alert",
+    "event": "commit",
+    "visibleChange": "Alerts toggled",
+    "target": "key-alert"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-page-quota",
+    "event": "commit",
+    "visibleChange": "Quota page selected",
+    "target": "key-page-quota"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-page-usage",
+    "event": "commit",
+    "visibleChange": "Usage page selected",
+    "target": "key-page-usage"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-page-where",
+    "event": "commit",
+    "visibleChange": "Where page selected",
+    "target": "key-page-where"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-page-models",
+    "event": "commit",
+    "visibleChange": "Models page selected",
+    "target": "key-page-models"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-model-1",
+    "event": "commit",
+    "visibleChange": "Model slot 1 selected",
+    "target": "key-model-1"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-model-2",
+    "event": "commit",
+    "visibleChange": "Model slot 2 selected",
+    "target": "key-model-2"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-model-3",
+    "event": "commit",
+    "visibleChange": "Model slot 3 selected",
+    "target": "key-model-3"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "key-model-more",
+    "event": "commit",
+    "visibleChange": "Models page opens or additional models toggle",
+    "target": "key-model-more"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "range-lever-0",
+    "event": "slider:0",
+    "visibleChange": "Today range selected",
+    "target": "range-lever"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "range-lever-1",
+    "event": "slider:1",
+    "visibleChange": "7 days range selected",
+    "target": "range-lever"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "range-lever-2",
+    "event": "slider:2",
+    "visibleChange": "30 days range selected",
+    "target": "range-lever"
+  },
+  {
+    "page": "all",
+    "state": "comparing",
+    "element": "knob-cap",
+    "event": "return-current",
+    "visibleChange": "Preview ends and current tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "comparing",
+    "element": "knob-rim",
+    "event": "return-current",
+    "visibleChange": "Preview ends and current tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-L-lamp",
+    "event": "knob-step:L",
+    "visibleChange": "L tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-L-label",
+    "event": "knob-step:L",
+    "visibleChange": "L tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-M-lamp",
+    "event": "knob-step:M",
+    "visibleChange": "M tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-M-label",
+    "event": "knob-step:M",
+    "visibleChange": "M tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "comparing",
+    "element": "tier-H-lamp",
+    "event": "return-current",
+    "visibleChange": "H tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "comparing",
+    "element": "tier-H-label",
+    "event": "return-current",
+    "visibleChange": "H tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-XH-lamp",
+    "event": "knob-step:XH",
+    "visibleChange": "XH tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-XH-label",
+    "event": "knob-step:XH",
+    "visibleChange": "XH tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-MAX-lamp",
+    "event": "knob-step:MAX",
+    "visibleChange": "MAX tier displayed",
+    "target": "knob"
+  },
+  {
+    "page": "all",
+    "state": "enabled",
+    "element": "tier-MAX-label",
+    "event": "knob-step:MAX",
+    "visibleChange": "MAX tier displayed",
+    "target": "knob"
+  }
+]

@@ -149,6 +149,258 @@ func TestOpenCodeLinkedRequestIsLeftOutWithoutAConsentStore(t *testing.T) {
 	}
 }
 
+func TestOpenCodeRecoversLinkedUsageFromLegacyCursor(t *testing.T) {
+	utc(t)
+	for _, tc := range []struct {
+		name                string
+		revokeBeforeUpgrade bool
+		deletedRequest      bool
+		prunedRequest       bool
+	}{
+		{name: "revoke before upgrade", revokeBeforeUpgrade: true},
+		{name: "revoke after upgrade"},
+		{name: "database lost a counted request", revokeBeforeUpgrade: true, deletedRequest: true},
+		{name: "counted linked request aged out of Seen", revokeBeforeUpgrade: true, prunedRequest: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claudeHistory(t, true, t0.Add(-time.Minute))
+			f := newLinkFixture(t)
+			setConsent := func(scope string, allowed bool, at time.Time) {
+				t.Helper()
+				if err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+					state.Scopes[scope] = consent.Record{Allowed: allowed, At: at, ConsentTextVersion: consent.TextVersion}
+					if !allowed {
+						state.RevokeScope(scope)
+					}
+					return nil
+				}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setConsent(consent.ScopeOpenCodeGoLocalHistory, true, t0.Add(-time.Minute))
+			f.msg("cleared", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0.Add(-time.Second), 50)
+			if err := MarkCleared(f.cache, "opencodego", t0.Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			linkedAt, plainAt := t0, t0.Add(time.Second)
+			wantBefore, outBefore, watermark := 1, int64(80), int64(3)
+			beforeUpgrade := time.Minute
+			if tc.prunedRequest {
+				setConsent(consent.ScopeClaudeLocalHistory, true, t0.Add(time.Second))
+				f.msg("counted", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 20)
+				linkedAt = t0.Add(2 * time.Second)
+				plainAt = t0.Add(7 * time.Hour)
+				wantBefore, outBefore, watermark = 2, 100, 4
+				beforeUpgrade += 7 * time.Hour
+			}
+			f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, linkedAt, 10)
+			if tc.deletedRequest {
+				f.msg("deleted", "openai", `[]`, t0, 10)
+				wantBefore, outBefore, watermark = 2, 90, 4
+			}
+			f.msg("plain", "openai", `[]`, plainAt, 80)
+			check := func(after time.Duration, reqs int, out int64) {
+				t.Helper()
+				f.observe(t, after)
+				l := view(t, f.cache, t0.Add(after)).Admitted(consent.Capture()).Ledger
+				var daily, hourly, sessions int
+				var dailyOut, hourlyOut, sessionOut int64
+				for _, r := range l.Rows {
+					daily += r.ObservedRequests
+					dailyOut += r.ObservedOutputTokens
+				}
+				for _, r := range l.Hourly {
+					hourly += r.ObservedRequests
+					hourlyOut += r.ObservedOutputTokens
+				}
+				for _, s := range l.Sessions {
+					for _, r := range s.Days {
+						sessions += r.ObservedRequests
+						sessionOut += r.ObservedOutputTokens
+					}
+				}
+				if daily != reqs || dailyOut != out || hourly != reqs || hourlyOut != out || sessions != reqs || sessionOut != out {
+					t.Fatalf("at %v: daily (%d, %d), hourly (%d, %d), sessions (%d, %d), want (%d, %d) in each",
+						after, daily, dailyOut, hourly, hourlyOut, sessions, sessionOut, reqs, out)
+				}
+			}
+			check(beforeUpgrade, wantBefore, outBefore)
+
+			// Retain the cursor fields written by the reader before it tracked omissions.
+			l, ok := loadPerf(f.cache)
+			if !ok {
+				t.Fatal("cannot load performance ledger")
+			}
+			key := "opencode:" + fileKey(OpenCodeDB(f.home))
+			c := l.Stores[key]
+			if c.RowID != watermark || c.More || len(c.Pending) != 0 {
+				t.Fatalf("setup: expected a settled cursor at row %d, got %+v", watermark, c)
+			}
+			if _, seen := c.Seen[hashID("opencode:counted")]; tc.prunedRequest && seen {
+				t.Fatal("setup: the counted request should have aged out of Seen")
+			}
+			l.Stores[key] = DBCursor{
+				Sig: c.Sig, RowID: c.RowID, Mark: c.Mark, Seen: c.Seen,
+				Day: c.Day, Checked: c.Checked, Anchor: c.Anchor, File: c.File,
+			}
+			b, err := json.Marshal(l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := write(PerfPath(f.cache), b); err != nil {
+				t.Fatal(err)
+			}
+
+			if !tc.revokeBeforeUpgrade {
+				check(2*time.Minute, 1, 80)
+			}
+			revokeAt := beforeUpgrade + 2*time.Minute
+			setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(revokeAt))
+			if tc.deletedRequest {
+				exec(t, f.db, `DELETE FROM session_message WHERE id = 'deleted'`)
+				check(revokeAt, wantBefore, outBefore)
+				l, _ := loadPerf(f.cache)
+				if l.Stores[key].RowID != watermark || l.Stores[key].Seen[hashID("opencode:deleted")] != ms(t0) {
+					t.Fatal("the replay replaced the existing request with the recovered one")
+				}
+				return
+			}
+			check(revokeAt, wantBefore+1, outBefore+10)
+			check(revokeAt+time.Minute, wantBefore+1, outBefore+10)
+		})
+	}
+}
+
+func TestReview2038LegacyReplayKeepsOtherDatabaseUsage(t *testing.T) {
+	f, path, _ := legacyOpenCodeFixture(t)
+	other := newLinkFixture(t)
+	other.cache = f.cache
+	otherPath := OpenCodeDB(other.home)
+	t.Setenv("MODELPLAN_OPENCODE_DB", otherPath)
+	other.msg("other", "openai", `[]`, t0.Add(2*time.Second), 1000)
+	other.observe(t, 2*time.Minute)
+	checkLegacyOpenCodeTotals(t, f, 2*time.Minute, 2, 1080)
+
+	t.Setenv("MODELPLAN_OPENCODE_DB", path)
+	revokeLegacyOpenCodeClaude(t)
+	for _, at := range []time.Duration{3 * time.Minute, 4 * time.Minute} {
+		f.observe(t, at)
+		l := checkLegacyOpenCodeTotals(t, f, at, 2, 1080)
+		for db, saved := range map[string]struct {
+			row  int64
+			seen string
+		}{path: {2, "plain"}, otherPath: {1, "other"}} {
+			c := l.Stores["opencode:"+fileKey(db)]
+			if c.RowID != saved.row || c.Seen[hashID("opencode:"+saved.seen)] == 0 {
+				t.Fatalf("cursor for %q lost watermark %d or counted request %q", db, saved.row, saved.seen)
+			}
+		}
+	}
+}
+
+func TestReview2038LegacyReplayPreservesVersionOneTotals(t *testing.T) {
+	f, _, l := legacyOpenCodeFixture(t)
+	l.Rows[0].Parser, l.Rows[0].ObservedOutputTokens = parserOpenCodeV1, 200
+	l.Hourly[0].ObservedOutputTokens = 200
+	l.Sessions[0].Days[0].ObservedOutputTokens = 200
+	writeLegacyOpenCodeFixture(t, f.cache, l)
+
+	revokeLegacyOpenCodeClaude(t)
+	for _, at := range []time.Duration{3 * time.Minute, 4 * time.Minute} {
+		f.observe(t, at)
+		l := checkLegacyOpenCodeTotals(t, f, at, 2, 210)
+		parsers := map[string]int64{}
+		for _, r := range l.Rows {
+			parsers[r.Parser] += r.ObservedOutputTokens
+		}
+		if parsers[parserOpenCodeV1] != 200 || parsers[ParserOpenCode] != 10 {
+			t.Fatalf("unexpected usage by parser: %v", parsers)
+		}
+	}
+}
+
+func legacyOpenCodeFixture(t *testing.T) (linkFixture, string, PerfLedger) {
+	t.Helper()
+	utc(t)
+	t.Setenv("MODELPLAN_OPENCODE_DB", "")
+	claudeHistory(t, true, t0.Add(-time.Minute))
+	if err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+		state.Scopes[consent.ScopeOpenCodeGoLocalHistory] = consent.Record{Allowed: true, At: t0.Add(-time.Minute), ConsentTextVersion: consent.TextVersion}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f := newLinkFixture(t)
+	path := OpenCodeDB(f.home)
+	f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(time.Second), 80)
+	f.observe(t, time.Minute)
+	l := checkLegacyOpenCodeTotals(t, f, time.Minute, 1, 80)
+	key := "opencode:" + fileKey(path)
+	c := l.Stores[key]
+	l.Stores[key] = DBCursor{
+		Sig: c.Sig, RowID: c.RowID, Mark: c.Mark, Seen: c.Seen,
+		Day: c.Day, Checked: c.Checked, Anchor: c.Anchor,
+	}
+	writeLegacyOpenCodeFixture(t, f.cache, l)
+	return f, path, l
+}
+
+func writeLegacyOpenCodeFixture(t *testing.T, cache string, l PerfLedger) {
+	t.Helper()
+	b, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write(PerfPath(cache), b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func revokeLegacyOpenCodeClaude(t *testing.T) {
+	t.Helper()
+	if err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+		state.Scopes[consent.ScopeClaudeLocalHistory] = consent.Record{At: t0.Add(3 * time.Minute), ConsentTextVersion: consent.TextVersion}
+		state.RevokeScope(consent.ScopeClaudeLocalHistory)
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkLegacyOpenCodeTotals(t *testing.T, f linkFixture, at time.Duration, wantRequests int, wantOutput int64) PerfLedger {
+	t.Helper()
+	l := view(t, f.cache, t0.Add(at)).Admitted(consent.Capture()).Ledger
+	type totals struct {
+		requests int
+		output   int64
+	}
+	var daily, hourly, sessions totals
+	for _, r := range l.Rows {
+		daily.requests += r.ObservedRequests
+		daily.output += r.ObservedOutputTokens
+	}
+	for _, r := range l.Hourly {
+		hourly.requests += r.ObservedRequests
+		hourly.output += r.ObservedOutputTokens
+	}
+	for _, s := range l.Sessions {
+		for _, r := range s.Days {
+			sessions.requests += r.ObservedRequests
+			sessions.output += r.ObservedOutputTokens
+		}
+	}
+	want := totals{wantRequests, wantOutput}
+	if daily != want || hourly != want || sessions != want {
+		t.Fatalf("at %v: daily %+v, hourly %+v, sessions %+v, want %+v in each", at, daily, hourly, sessions, want)
+	}
+	raw, ok := loadPerf(f.cache)
+	if !ok {
+		t.Fatal("cannot load performance ledger")
+	}
+	return raw
+}
+
 func TestOpenCodeReconcilesLinkedRequestsAfterClaudeConsentChanges(t *testing.T) {
 	utc(t)
 	for _, order := range []string{

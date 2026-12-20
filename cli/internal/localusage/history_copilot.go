@@ -404,14 +404,18 @@ func reconcileCopilot(entries map[string]historyStored) []historyStored {
 			byResponse[e.Model+"/"+r.Response] = append(byResponse[e.Model+"/"+r.Response], i)
 		}
 	}
-	nearest := func(matches []int, at time.Time) bool {
+	nearest := func(matches []int, receipt historyStored) bool {
 		best, distance := -1, time.Duration(math.MaxInt64)
+		receiptService := receipt.Copilot.Service
 		for _, i := range matches {
-			if !used[i] {
-				d := spans[i].At.Sub(at).Abs()
-				if best < 0 || d < distance {
-					best, distance = i, d
-				}
+			spanService := spans[i].Copilot.Service
+			// A response can cover several calls, each with its own service ID.
+			if used[i] || (receiptService != "" && spanService != "" && receiptService != spanService) {
+				continue
+			}
+			d := spans[i].At.Sub(receipt.At).Abs()
+			if best < 0 || d < distance {
+				best, distance = i, d
 			}
 		}
 		if best < 0 {
@@ -425,7 +429,7 @@ func reconcileCopilot(entries map[string]historyStored) []historyStored {
 	for _, e := range receipts {
 		r := e.Copilot
 		receiptBySession[r.Session] = append(receiptBySession[r.Session], e)
-		if r.Service == "" || !nearest(byService[e.Model+"/"+r.Service], e.At) {
+		if r.Service == "" || !nearest(byService[e.Model+"/"+r.Service], e) {
 			unmatched = append(unmatched, e)
 		}
 		out = append(out, e)
@@ -433,7 +437,7 @@ func reconcileCopilot(entries map[string]historyStored) []historyStored {
 	for _, e := range unmatched {
 		r := e.Copilot
 		if r.Response != "" {
-			nearest(byResponse[e.Model+"/"+r.Response], e.At)
+			nearest(byResponse[e.Model+"/"+r.Response], e)
 		}
 	}
 	otelBySession := map[string][]historyStored{}

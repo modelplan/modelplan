@@ -35,15 +35,18 @@ def cpu(seconds, per):
 
 
 class PerfReportTests(unittest.TestCase):
-    def directory(self, n=10, idle=60, drop=None):
+    def directory(self, n=10, idle=60, drop=None, detached=None):
         d = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
         files = {
             "cold-start.log": cold([(300 + i, 900 + 10 * i) for i in range(n)]),
             "attached.log": cycles([100 + i for i in range(n)], [300 + i for i in range(n)], [200 + i for i in range(n)]),
-            "detached.log": cycles([150 + i for i in range(n)], [450 + i for i in range(n)], [250 + i for i in range(n)]),
             "idle-cpu.txt": cpu(idle, [(1, 3.0, "app"), (2, 1.5, "webcontent"), (3, 0.5, "gpu")]),
         }
+        if detached is None:
+            detached = [list(range(450, 460)) for _ in range(4)]
+        for i, samples in enumerate(detached, 1):
+            files[f"detached-{i}.log"] = cycles([150] * len(samples), samples, [250] * len(samples))
         for name, text in files.items():
             if name != drop:
                 with open(os.path.join(d, name), "w") as handle:
@@ -54,6 +57,45 @@ class PerfReportTests(unittest.TestCase):
         self.assertEqual(perf_report.percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 90), 9)
         self.assertEqual(perf_report.percentile([5], 90), 5)
         self.assertEqual(perf_report.percentile([10, 1], 50), 1)
+
+    def test_detached_budget_uses_rank_36_across_four_batches(self):
+        for slow, expected in ((4, 400), (5, 401)):
+            with self.subTest(slow=slow):
+                batches = [[300] * 10 for _ in range(3)] + [[400] * (10 - slow) + [401] * slow]
+                d = self.directory(detached=batches)
+                run = subprocess.run([sys.executable, os.path.join(HERE, "perf_report.py"), "--dir", d],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, int(slow == 5), run.stdout + run.stderr)
+                with open(os.path.join(d, "perf-summary.json")) as handle:
+                    result = json.load(handle)
+                rows = {r["statistic"]: r for r in result["budgetCheck"] if r["name"] == "detached animation ms"}
+                self.assertEqual(set(rows), {"median", "p90"})
+                self.assertEqual((rows["median"]["value"], rows["median"]["budget"]), (300, 400))
+                self.assertEqual((rows["p90"]["value"], rows["p90"]["budget"]), (expected, 400))
+                self.assertEqual(result["sections"]["detached"]["open"]["animationComplete"]["n"], 40)
+                self.assertEqual(result["sections"]["detached"]["batchAnimationMs"], batches)
+                for i, batch in enumerate(batches, 1):
+                    timings = ", ".join(map(str, batch))
+                    self.assertIn(f"| {i} | 10 | {timings} |", run.stdout)
+
+    def test_detached_short_batch_is_incomplete_even_in_report_only_mode(self):
+        d = self.directory(detached=[[300] * 10 for _ in range(3)] + [[300] * 9])
+        run = subprocess.run([sys.executable, os.path.join(HERE, "perf_report.py"), "--dir", d, "--report-only"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("detached measurement incomplete: batch 4 has 9 animation samples; expected 10", run.stdout)
+        self.assertIn("| 4 | 9 |", run.stdout)
+        with open(os.path.join(d, "perf-summary.json")) as handle:
+            result = json.load(handle)
+        self.assertEqual(result["sections"]["detached"]["open"]["animationComplete"]["n"], 39)
+        self.assertFalse([r for r in result["budgetCheck"] if r["name"].startswith("detached ")])
+
+    def test_detached_extra_samples_do_not_make_up_for_an_incomplete_batch(self):
+        d = self.directory(detached=[[300] * n for n in (11, 10, 10, 9)])
+        result = perf_report.build(d)
+        self.assertEqual(result["sections"]["detached"]["open"]["animationComplete"]["n"], 40)
+        self.assertIn("detached measurement incomplete: batch 4 has 9 animation samples; expected 10", result["problems"])
+        self.assertFalse([r for r in result["budgetCheck"] if r["name"].startswith("detached ")])
 
     def test_summary_has_median_p90_and_n_per_section(self):
         result = perf_report.build(self.directory(), cores=10)
@@ -89,8 +131,17 @@ class PerfReportTests(unittest.TestCase):
 
     def test_short_idle_and_missing_files_are_problems(self):
         self.assertIn("idle CPU: 30 samples < 60", " ".join(perf_report.build(self.directory(idle=30), cores=10)["problems"]))
-        missing = perf_report.build(self.directory(drop="detached.log"), cores=10)
-        self.assertIn("detached.log is missing", " ".join(missing["problems"]))
+        missing = perf_report.build(self.directory(drop="detached-4.log"), cores=10)
+        self.assertIn("detached measurement incomplete: batch 4 has 0 animation samples; expected 10", missing["problems"])
+
+    def test_legacy_detached_log_is_reported_as_incomplete(self):
+        d = self.directory(detached=[])
+        with open(os.path.join(d, "detached.log"), "w") as handle:
+            handle.write(cycles([150] * 10, [300] * 10, [250] * 10))
+        result = perf_report.build(d)
+        self.assertEqual(result["sections"]["detached"]["open"]["animationComplete"]["n"], 10)
+        self.assertTrue(any("detached measurement incomplete" in p for p in result["problems"]))
+        self.assertFalse([r for r in result["budgetCheck"] if r["name"].startswith("detached ")])
 
     def test_markdown_table_prints_budgets(self):
         text = perf_report.markdown(perf_report.build(self.directory(), cores=10))

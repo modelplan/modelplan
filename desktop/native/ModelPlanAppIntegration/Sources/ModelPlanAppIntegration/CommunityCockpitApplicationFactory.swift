@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import ModelPlanCockpitWeb
 import ModelPlanEngineClient
+import ModelPlanCredentialAgent
 import ModelPlanEngineStore
 import ModelPlanSettings
 import ModelPlanWire
@@ -16,7 +17,11 @@ import ModelPlanResources
 @MainActor final class CockpitStoreFanout: EngineClientEventConsumer {
     let store: EngineStore
     let cockpit: EngineCockpitCoordinator
-    init(store: EngineStore, cockpit: EngineCockpitCoordinator) { self.store=store; self.cockpit=cockpit }
+    init(store: EngineStore, cockpit: EngineCockpitCoordinator) {
+        self.store = store
+        self.cockpit = cockpit
+        cockpit.deliveryTrace = store.deliveryTrace
+    }
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
         // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
@@ -67,6 +72,7 @@ import ModelPlanResources
                             makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)? = nil,
                             installsResourcePlugin: Bool = false,
                             resourceReader: (() -> ResourceReader)? = nil,
+                            credentialReader: (any FixedItemReading)? = nil,
                             activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
         // Preserve the existing injected-client/console seam used by its callers.
         if let makeClient {
@@ -93,7 +99,9 @@ import ModelPlanResources
                 #if MODELPLAN_TEST_ONLY_SPI
                 coordinator.verificationTrace = { CommunityCockpitApplicationFactory.verificationCockpitTrace?($0) }
                 #endif
-                let client=ProcessEngineClient(configuration:configuration,consumer:CockpitStoreFanout(store:store,cockpit:coordinator))
+                let client = ProcessEngineClient(configuration: configuration, makeCredentialAgent: { isCurrent in
+                    credentialReader.map { NativeCredentialAgent(reader: $0, isCurrent: isCurrent) }
+                }, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
                 coordinator.bind(client:client) // borrowed; hiding cockpit must not stop Dock/Settings.
                 coordinator.currentDate = deadlineNow
                 coordinator.scopeMemory = FileCockpitScopeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-scope.json"))
@@ -144,10 +152,7 @@ import ModelPlanResources
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
-            coordinator.makeGlancePage = { [weak owner] context in
-                guard let owner else { throw CockpitBridgeError.unavailable }
-                return try owner.makeGlancePage(context: context)
-            }
+            owner.bindGlance(coordinator)
             application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
@@ -399,11 +404,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
 
     func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
         guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
-        switch preferences.te.appearance {
-        case .day: return .teSilver
-        case .night: return .teBlack
-        case .system: return .teSystem
-        }
+        return TEAppearanceRule.deckSkin(preferences.te.appearance)
     }
     init(bundle: URL, settingsStore: SettingsStore) {
         self.bundle = bundle; self.settingsStore = settingsStore
@@ -518,10 +519,24 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
     }
+    /// Reads macOS light or dark; tests replace it.
+    var systemIsDark: @MainActor () -> Bool = { TEAppearanceRule.systemIsDark(NSApplication.shared.effectiveAppearance) }
+    /// The theme of the Glance page: its plate's finish, by the one rule (`TEAppearanceRule`) from the TE appearance setting.
+    func glanceTheme() -> CockpitAppearance.Theme {
+        TEAppearanceRule.glanceTheme(teFeel.appearance, systemIsDark: systemIsDark())
+    }
+    /// The coordinator builds the Glance page here and asks for its theme at every send.
+    func bindGlance(_ coordinator: EngineCockpitCoordinator) {
+        coordinator.makeGlancePage = { [weak self] context in
+            guard let self else { throw CockpitBridgeError.unavailable }
+            return try self.makeGlancePage(context: context)
+        }
+        coordinator.glanceTheme = { [weak self] in self?.glanceTheme() ?? .night }
+    }
     /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
     func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
         guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
-        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance)
+        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
         #if MODELPLAN_TEST_ONLY_SPI
         CommunityCockpitApplicationFactory.verificationGlancePage?(page)
         #endif
@@ -582,6 +597,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private weak var coordinator: EngineCockpitCoordinator?
     var route: ((TEEntry) -> Void)?
     var onViewChanged: (() -> Void)?
+    func finishDidChange() { coordinator?.refreshGlanceTheme() }
     init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
         self.owner = owner
         self.coordinator = coordinator

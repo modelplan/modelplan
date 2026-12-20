@@ -28,6 +28,7 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
 /// Native UI fanout only. Core applies accepted values; EngineClient owns
 /// protocol admission. UI sinks clear before this consumer acknowledges.
 @MainActor public final class EngineStore: EngineClientEventConsumer {
+    public let deliveryTrace = DeliveryTrace()
     private var core = EngineStoreCore()
     public var snapshot: EngineStoreSnapshot { core.snapshot }
     private var sinks: [UUID: WeakSink] = [:]
@@ -57,6 +58,7 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
         // No suspension or RPC: the UI/cache barrier is acknowledged only
         // after Core reset, synchronous sink clearing, and empty-state fanout.
         let effect = core.apply(event)
+        deliveryTrace.observe(event)
         switch event {
         case .rowsChanged, .clearPrivateViews:
             for line in readerLog.changes(core.snapshot.rows) { DiagnosticsLog.shared.info("readers", line) }

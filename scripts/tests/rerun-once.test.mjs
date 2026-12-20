@@ -89,6 +89,34 @@ test("workflow: workflow names match retry producers and the worker uses main on
   assert.doesNotMatch(text, /pull_request/);
 });
 
+test("2311: a burst of 20 batch completions occupies at most two gate slots and replaced gates never rerun", async () => {
+  const gate = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
+  const retry = readFileSync(new URL("../../.github/workflows/rerun-once.yml", import.meta.url), "utf8");
+  assert.match(gate, /^    concurrency:\n      group: merge-gates-.*\|\| github\.ref \}\}\n      cancel-in-progress: false$/m);
+  assert.match(retry, /workflow_run.name != 'merge-gates'/);
+  assert.doesNotMatch(/workflows: \[([^\]]+)\]/.exec(retry)[1], /merge-gates/);
+  // GitHub job concurrency retains the running job and only the newest pending job.
+  const cancelled = [];
+  let active, pending;
+  for (let id = 1; id <= 20; id++) {
+    if (!active) active = id;
+    else {
+      if (pending) cancelled.push(pending);
+      pending = id;
+    }
+  }
+  assert.deepEqual([active, pending], [1, 20]);
+  assert.equal(cancelled.length, 18);
+  const gh = {
+    get: async () => assert.fail("gate events must be ignored before an API read"),
+    post: async () => assert.fail("gate events must never be rerun"),
+  };
+  for (const id of [...cancelled, active]) {
+    const event = { id, path: ".github/workflows/merge-gates.yml", conclusion: id === active ? "failure" : "cancelled" };
+    await main({ RUN_ID: String(id), GITHUB_REPOSITORY: "modelplan/modelplan" }, { gh, event });
+  }
+});
+
 // macrevc-1480-2: the worker re-reads the run right before the write.
 const fakeGh = (runs, jobs) => { const posts = []; let reads = 0; return { posts, async runJobs(r) { return (await this.get(`/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs`)).jobs; }, get reads() { return reads; }, async get(p) {
   if (/\/actions\/runs\/9$/.test(p)) return runs[Math.min(reads++, runs.length - 1)];

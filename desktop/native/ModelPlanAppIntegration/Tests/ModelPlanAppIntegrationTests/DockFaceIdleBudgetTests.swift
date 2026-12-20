@@ -144,7 +144,11 @@ import ModelPlanWire
                 func red(_ x: Int, _ y: Int) -> CGFloat {
                     bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
                 }
-                XCTAssertGreaterThan(red(Int(tile.maxX) - 2, Int(tile.midY)), 0.8, "\(side): light tile")
+                XCTAssertGreaterThan(red(Int(tile.maxX) - 2, Int(tile.midY)), 0.8, "\(side): light number band")
+                // Only the number band inverts: the rows above and below it stay black.
+                let band = TEWidgetLayout.riskBand(side: tile.width)
+                XCTAssertLessThan(red(Int(tile.maxX) - 2, Int(tile.minY + band.minY) - 2), 0.2, "\(side): black above the band")
+                XCTAssertLessThan(red(Int(tile.maxX) - 2, Int(tile.minY + band.maxY) + 2), 0.2, "\(side): black below the band")
                 XCTAssertLessThan(red(Int(reference.maxX) - 2, Int(reference.midY)), 0.2, "\(side): low quota alone stays dark")
                 try checkForecastReadout(percent, tile: tile, bitmap: bitmap, viewSize: view.bounds.size)
                 let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
@@ -174,24 +178,25 @@ import ModelPlanWire
         let size: CGFloat = tile.width <= 48 ? 16 : tile.width <= 56 ? 19 : 22
         let top: CGFloat = tile.width <= 48 ? 15 : tile.width <= 56 ? 17 : 19
         let readout = CGRect(x: tile.minX + 4, y: tile.minY + top, width: tile.width - 7, height: size + 6)
-        let plate = NSColor(white: 0.025, alpha: 1)
+        let band = TEWidgetLayout.riskBand(side: tile.width).offsetBy(dx: tile.minX, dy: tile.minY)
         let expected = try self.bitmap(size: viewSize) {
+            // The light band contains a black number and a #3a3a38 percent sign.
             DockInstrumentView.teWidgetLegendInk.setFill()
-            tile.fill()
+            band.fill()
             let digits = NSMutableAttributedString(string: String(percent.dropLast()), attributes: [
-                .font: StaticDockPreviewHost.teWidgetFont(size, .bold), .foregroundColor: plate
+                .font: StaticDockPreviewHost.teWidgetFont(size, .bold), .foregroundColor: NSColor.black
             ])
             digits.append(NSAttributedString(string: " %", attributes: [
                 .font: StaticDockPreviewHost.teWidgetFont(tile.width > 56 ? 12 : 11, .medium),
-                .foregroundColor: plate.withAlphaComponent(0.72)
+                .foregroundColor: NSColor(srgbRed: 58 / 255, green: 58 / 255, blue: 56 / 255, alpha: 1)
             ]))
             digits.draw(in: readout)
         }
-        // Skip the window caption above y=19. The bars and time needle start below the readout.
-        let firstY = tile.width <= 48 ? Int(readout.minY) : Int(tile.minY) + 19
+        // The caller checks the dark glass outside the band. Compare the band itself against its opaque reference.
+        let bandReadout = readout.intersection(band)
         var darkestExpected: CGFloat = 1
         var greatestDifference: CGFloat = 0
-        for y in firstY..<Int(readout.maxY) {
+        for y in Int(bandReadout.minY)..<Int(bandReadout.maxY) {
             for x in Int(readout.minX)..<Int(tile.maxX) - 1 {
                 let actual = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
                 let target = try XCTUnwrap(expected.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -200,7 +205,7 @@ import ModelPlanWire
             }
         }
         XCTAssertLessThan(darkestExpected, 0.2, "The reference contains visible percentage digits")
-        XCTAssertLessThanOrEqual(greatestDifference, 2.0 / 255, "\(tile.width): full-width \(percent) with no forecast mark")
+        XCTAssertLessThanOrEqual(greatestDifference, 2.0 / 255, "\(tile.width): \(percent) on the number band with no forecast mark")
     }
 
     private func bitmap(of view: DockInstrumentView) throws -> NSBitmapImageRep {
