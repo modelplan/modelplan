@@ -351,6 +351,33 @@ jobs:
           path: .tmp/visual/diff/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Capture TE model names at the exact PR head
+        if: ${{ github.event_name == 'pull_request' }}
+        id: te-model-captures
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          PR_HEAD: ${{ steps.base.outputs.head }}
+        run: |
+          set -eu
+          changed=$(git diff --name-only "$BASE" HEAD -- desktop/cockpit/src/skins/te/{controls,label,usage,where}.ts \
+            desktop/tests/cockpit/browser/te-models.spec.mjs)
+          [ -n "$changed" ] || exit 0
+          git worktree add -q --detach .tmp/visual-head "$PR_HEAD"
+          test "$(git -C .tmp/visual-head rev-parse HEAD)" = "$PR_HEAD"
+          ln -s "$GITHUB_WORKSPACE/desktop/cockpit/node_modules" .tmp/visual-head/desktop/cockpit/node_modules
+          cd .tmp/visual-head/desktop/cockpit
+          node build.mjs --official
+          COCKPIT_TE_MODEL_CAPTURES=1 npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour \
+            --grep 'TE visual review: compact model names$' --output "$RUNNER_TEMP/te-model-names" te-models.spec.mjs
+          echo 'captured=true' >> "$GITHUB_OUTPUT"
+      - name: Preserve exact-head TE model name captures
+        if: ${{ steps.te-model-captures.outputs.captured == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cockpit-te-model-names-${{ steps.base.outputs.head }}
+          path: ${{ runner.temp }}/te-model-names/**/*.png
+          if-no-files-found: error
+          retention-days: 14
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:

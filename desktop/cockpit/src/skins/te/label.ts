@@ -5,7 +5,8 @@ export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"
 /** GPT family names on narrow surfaces keep the family and version together. */
 export function compactModelName(name: string): string {
   const family = /^GPT-(\d+(?:\.\d+)?) ([A-Za-z]+)$/.exec(name);
-  return family ? `${family[2]} ${family[1]}` : name;
+  const sizeWord = /^(?:mini|nano|pro|flash|lite|ultra|max|turbo|small|medium|large)$/i;
+  return family && !sizeWord.test(family[2]) ? `${family[2]} ${family[1]}` : name;
 }
 
 /** Keep the full name in the accessibility tree and let the column clip only its paint. */

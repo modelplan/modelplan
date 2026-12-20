@@ -349,6 +349,7 @@ test('compact GPT model names retain family and version', async () => {
   for (const [full, compact] of [
     ['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.2 Sol', 'Sol 6.2'], ['GPT-6.3 Astra', 'Astra 6.3'],
     ['GPT-6 Luna', 'Luna 6'], ['GPT-5.5', 'GPT-5.5'], ['GLM-5.3-Flash', 'GLM-5.3-Flash'],
+    ['GPT-5.5 Pro', 'GPT-5.5 Pro'], ['GPT-5 Mini', 'GPT-5 Mini'], ['GPT-5 nano', 'GPT-5 nano'],
   ]) assert.equal(compactModelName(full), compact);
 });
 
