@@ -670,6 +670,19 @@ test("design captures do not provide or block required PR CI", () => {
   assert.equal(R.ciState([...greenCi, captured, run(".github/workflows/desktop.yml", "failure", 6)]).state, R.FAILURE);
 });
 
+test("PR admission stays green with queued, failed or cancelled design captures", () => {
+  const report = ".github/workflows/design-captures.yml";
+  const comments = [comment(v("merge", H, "macrevb"))];
+  const decide = (runs) => evalPr({ files: [file(report)], comments, runs });
+  assert.equal(decide(greenCi).state, R.SUCCESS, "baseline PR is green");
+  for (const [status, conclusion] of [
+    ["queued", null], ["completed", "failure"], ["completed", "cancelled"],
+  ]) {
+    const result = decide([...greenCi, run(report, conclusion, 5, status)]);
+    assert.equal(result.state, R.SUCCESS, `${conclusion ?? status}: ${result.why}`);
+  }
+});
+
 test("CI scope: a fork's newer passing run for the same head sha never masks our failing run", () => {
   const CI = ".github/workflows/ci.yml";
   const ours = run(CI, "failure", 1);
