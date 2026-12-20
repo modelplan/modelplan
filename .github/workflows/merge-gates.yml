@@ -40,10 +40,13 @@ on:
       - Dock host port seam
       - Official Dock geometry
       - Official visual pack
+      - Transport fuzz
       - U10 candidate interface
+      - U11a aggregation
       - U11 cockpit web
       - U11 native cockpit
       - U14 engine Drive L1
+      - U14 harness
       - U14 macOS skeleton
       - U4b engine client
       - U4 Swift wire
@@ -53,7 +56,6 @@ on:
       - Verification pointer helper
       - mac-compile runner smoke
       - macOS updater compile
-    # Linux-only native-result producers are reconciled by the periodic sweep, including policy PRs and queue groups.
     # GUI starts are advisory; completion and reconciliation still read their latest attempt.
     types: [completed]
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in
@@ -141,7 +143,10 @@ jobs:
       || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
       || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed' && contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
-      && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped'))
+      && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped')
+      && !(github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'skipped'
+      && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)'))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/desktop.yml'
       && startsWith(github.event.workflow_run.display_title, 'desktop PR GUI #'))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed'

@@ -5,16 +5,17 @@
 #
 # Switch: repository variable AUTO_MERGE_ON_APPROVAL = off (or unset) | canary:<pr>[,<pr>] | on. Off starts no job.
 #
-# Triggers: a five-minute reconciliation for gate and native check changes and lost events,
-# and a manual dispatch for one PR (force re-arms a head the queue removed).
+# Triggers: modelplan-gates status changes, periodic reconciliation for native check changes and lost events,
+# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility.
 #
-# Trust boundary: schedule and workflow_dispatch run main's definition; the checkout is main's scripts
+# Trust boundary: the job runs only from main's definition; the checkout is main's scripts
 # only and no PR code is fetched or run. The arm must come from the owner account, because trusted-mac.yml admits
 # owner-Mac jobs in a merge group only for that actor, so the author's token (secret PR_REVIEW_COMMENT_TOKEN of the
 # pr-review environment, as mac-compile-sweep.yml uses) is named once, in the arm step. decide.mjs arms only trusted
 # same-repository PRs by that account: a stranger's or a fork's PR is never armed as the owner.
 name: auto-merge on approval
 on:
+  status:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -28,16 +29,17 @@ on:
         type: boolean
         default: false
 permissions: {}
-# One reconcile at a time; each run re-reads every PR, so a newer pending run may replace an older pending one.
-concurrency:
-  group: auto-merge-on-approval
-  cancel-in-progress: false
 jobs:
   arm:
     if: >-
       ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
       && vars.AUTO_MERGE_ON_APPROVAL != '' && vars.AUTO_MERGE_ON_APPROVAL != 'off'
+      && (github.event_name != 'status' || github.event.context == 'modelplan-gates')
       && (github.event_name != 'workflow_dispatch' || github.actor_id == '11829005') }}
+    # Filter unrelated statuses before they can take the reconciliation slot.
+    concurrency:
+      group: auto-merge-on-approval
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     environment: pr-review
     timeout-minutes: 5

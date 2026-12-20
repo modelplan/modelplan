@@ -103,7 +103,7 @@ export function mergeGatesProblems(text) {
 }
 
 // WP5 auto-merge on approval (process review 2026-12-03). It writes merge state with the owner's token, so: it starts
-// only from events that run main's definition (schedule, workflow_dispatch), on a
+// only from gate status changes, schedule or workflow_dispatch on main, on a
 // GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
 // once, only in the step that runs scripts/auto-merge/arm.mjs.
 // Text-only reader of a job's own `if:` (no YAML parser): the key line at 4-space indent plus every deeper-indented
@@ -142,11 +142,12 @@ export function jobIfText(lines) {
   return out.join("\n");
 }
 export const AUTO_MERGE_PATH = ".github/workflows/auto-merge-on-approval.yml";
-export const AUTO_MERGE_TRIGGERS = Object.freeze(["schedule", "workflow_dispatch"]);
+export const AUTO_MERGE_TRIGGERS = Object.freeze(["status", "schedule", "workflow_dispatch"]);
 export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
+const AUTO_MERGE_STATUS_GUARD = "(github.event_name != 'status' || github.event.context == 'modelplan-gates')";
 export function autoMergeProblems(text) {
   const problems = [];
-  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from schedule and workflow_dispatch");
+  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from status, schedule and workflow_dispatch");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
   if (/self-hosted|pull_request_target|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
   // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, and a manual run only by the owner account.
@@ -173,6 +174,8 @@ export function autoMergeProblems(text) {
   for (const needle of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'",
     "github.actor_id == '11829005'"])
     if (!cond.includes(needle)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${needle}`);
+  if (!topConjuncts(cond)?.includes(AUTO_MERGE_STATUS_GUARD))
+    problems.push(`auto-merge-on-approval.yml's job condition must keep ${AUTO_MERGE_STATUS_GUARD}`);
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))
     problems.push("auto-merge-on-approval.yml checks out main only, without credentials");
@@ -282,7 +285,7 @@ const SOL_SECRET_STEPS = Object.freeze({
 });
 // The pr-review environment (model keys, the owner's comment token, the reviewer App key; GitHub limits it to main) may
 // be named only by a job that runs main's own scripts: the workflow starts only from events that run the default branch's
-// definition (workflow_run, workflow_dispatch, schedule), the job (or the job it needs) is gated on refs/heads/main in this
+// definition (workflow_run, workflow_dispatch, schedule, and filtered status for the lander), the job (or the job it needs) is gated on refs/heads/main in this
 // repository, and every checkout in the file is main's, without persisted credentials. So no job holding these secrets
 // ever runs or checks out PR-branch code. The reviewer App's key, ID and mint action may appear only in pr-review-sol.yml.
 export const PR_REVIEW_ENV_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch", "schedule"]);
@@ -467,7 +470,8 @@ export function reviewerCredentialProblems(text, path = "") {
   }
   if (!names) return [...problems];
   const keys = onKeys(text);
-  if (!keys.length || keys.some((k) => !PR_REVIEW_ENV_TRIGGERS.includes(k))) problems.add("a workflow naming the pr-review environment may start only from workflow_run, workflow_dispatch or schedule");
+  if (!keys.length || keys.some((k) => !PR_REVIEW_ENV_TRIGGERS.includes(k) && !(path === AUTO_MERGE_PATH && k === "status")))
+    problems.add("a workflow naming the pr-review environment may start only from workflow_run, workflow_dispatch or schedule (status is reserved for auto-merge-on-approval.yml)");
   const envJobs = jobBlocks(text).filter((j) => j.lines.some((l) => /^ {4}environment: pr-review$/.test(l)));
   // macrevb-1478-1: EVERY job naming the environment uses the plain form (so the gate checks below see it): no object form
   // ({name: pr-review} or a name: line), no quoted spelling, in any job, beside a plain one or not.

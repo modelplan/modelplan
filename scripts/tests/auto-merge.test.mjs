@@ -458,11 +458,12 @@ test("the live workflow requires the pinned YAML parser before the token-bearing
   assert.equal(live.steps[arm].if, undefined);
 });
 
-test("the scheduled author-token workflow keeps its trust boundary", () => {
+test("the author-token workflow keeps its trust boundary", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
   assert.deepEqual(autoMergeProblems(text), []);
   assert.ok(text.includes("RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}"));
   assert.deepEqual(workflowProblems(text, AUTO_MERGE_PATH), []);
+  assert.ok(workflowProblems(text, ".github/workflows/other-review.yml").some(p => p.includes("status is reserved")));
   const bad = [
     ["  schedule:\n", "  pull_request:\n  schedule:\n"],
     ["  schedule:\n", "  workflow_run:\n    workflows: [merge-gates]\n  schedule:\n"],
@@ -472,14 +473,44 @@ test("the scheduled author-token workflow keeps its trust boundary", () => {
     ["          AUTO_MERGE_ON_APPROVAL:", "          OPENAI: ${{ secrets.OPENAI_API_KEY }}\n          AUTO_MERGE_ON_APPROVAL:"],
     ["        run: node scripts/auto-merge/arm.mjs", "        run: curl -d \"$GH_TOKEN\" example.invalid"],
     ["    runs-on: ubuntu-24.04", "    runs-on: [self-hosted, Linux]"],
+    ["&& (github.event_name != 'status' || github.event.context == 'modelplan-gates')",
+      "&& (true || (github.event_name != 'status' || github.event.context == 'modelplan-gates'))"],
   ];
   for (const [from, to] of bad) {
     assert.ok(text.includes(from), from);
     assert.ok(autoMergeProblems(text.replace(from, to)).length > 0, to);
   }
-  // the job starts only while the switch is set, on main's definition, on scheduled or owner-dispatched runs
   for (const s of ["vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.ref == 'refs/heads/main'", "github.actor_id == '11829005'"])
     assert.ok(text.includes(s), s);
+});
+
+test("gate status transitions reconcile live eligibility without any scheduled delivery", async () => {
+  const text = fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8");
+  const workflow = parseWorkflowYaml(text).doc;
+  assert.ok(Object.hasOwn(workflow.on, "status"));
+  assert.ok(Object.hasOwn(workflow.on, "schedule"));
+  assert.ok(Object.hasOwn(workflow.on, "workflow_dispatch"));
+  assert.equal(workflow.concurrency, undefined, "filtered events cannot displace the pending job");
+  assert.equal(workflow.jobs.arm.concurrency["cancel-in-progress"], false);
+  const admitted = new Function("github", "vars", `return (${workflow.jobs.arm.if.trim().slice(3, -2)});`);
+  const github = { repository: REPO, ref: "refs/heads/main", event_name: "status" };
+  const deliver = async (event, gh) => {
+    if (admitted({ ...github, event }, { AUTO_MERGE_ON_APPROVAL: "on" }))
+      await run(env("on", { GITHUB_EVENT_NAME: github.event_name }), { gh, out: quiet, now: NOW });
+    return gh.calls.map(([action]) => action);
+  };
+  // Replay the pending -> success status sequence recorded on PR #2432, with no schedule event.
+  const headRefOid = "54381bb8fc56167476fa83dfced93040b6e4c03e";
+  const success = { context: "modelplan-gates", state: "success", sha: headRefOid };
+  const pending = pr({ headRefOid, contexts: [gate("PENDING")] });
+  const green = pr({ headRefOid });
+  assert.deepEqual(await deliver({ ...success, context: "mac-compile" }, fakeGh([green])), []);
+  assert.deepEqual(await deliver({ ...success, state: "pending" }, fakeGh([pending])), ["GET", "LIST"]);
+  assert.deepEqual(await deliver(success, fakeGh([green])), ["GET", "LIST", "ONE", "ARM"]);
+  assert.deepEqual(await deliver(success, fakeGh([green], { fresh: [pending] })), ["GET", "LIST", "ONE"]);
+  const armedPending = pr({ ...armed, headRefOid, contexts: [gate("PENDING")] });
+  assert.deepEqual(await deliver(success, fakeGh([armedPending])), ["GET", "LIST", "ONE", "DISARM"]);
+  assert.deepEqual(await deliver(success, fakeGh([armedPending], { fresh: [pr({ ...armed, headRefOid })] })), ["GET", "LIST", "ONE"]);
 });
 
 // ---- review round 1 (macrev2 @59e0dd1e) ----
@@ -527,7 +558,7 @@ test("a queue removal holds only the head it removed (keyed by SHA, not by date)
 
 test("the workflow condition keeps its main-ref guard", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
-  for (const s of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.actor_id == '11829005'"]) {
+  for (const s of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.actor_id == '11829005'", "github.event.context == 'modelplan-gates'"]) {
     assert.ok(text.includes(s), s);
     const bad = autoMergeProblems(text.replace(s, "true"));
     assert.ok(bad.some((p) => /job condition/.test(p)), s);
