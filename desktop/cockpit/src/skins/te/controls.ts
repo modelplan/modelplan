@@ -5,6 +5,7 @@ import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../..
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
+import { indicatedEffort } from './quota.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
@@ -199,8 +200,8 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + (parts[2] ?? '') + '\n' + parts[3] : entry.model.name, detail: effortMark(entry.current),
-        ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
+      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + (parts[2] ?? '') + '\n' + parts[3] : entry.model.name, detail: effortMark(indicatedEffort(entry)),
+        ...(!!indicatedEffort(entry) && indicatedEffort(entry) === entry.model.recommended ? { recommended: true } : {}) });
       const [name, rest = ''] = text!.split('\n');
       writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
         <span class="te-model-bottom"><span>${html(rest)}</span><b>${recommended ? '<i class="star">★</i>' : ''}${detail}</b></span></span>`);
@@ -227,8 +228,10 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const showingPreview = !!c.preview && !c.holdingDial;
   const words = teModelWords[c.appearance.locale];
   // With no known current effort the display shows the recommended one, and says so where a known one shows the model's name.
+  const restingEffort = indicatedEffort(key);
+  displayedEffort = showingPreview ? displayedEffort : restingEffort;
   const recommended = !!key?.base && !key.current;
-  const caption = showingPreview ? words.previewDisplay : recommended ? words.recommendedDisplay : key?.model.name ?? words.emptyModelDisplay;
+  const caption = showingPreview ? words.previewDisplay : key?.model.name ?? words.emptyModelDisplay;
   const baseCaption = showingPreview && key?.base ? `${recommended ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
     recommended && !showingPreview ? words.recommended : ''}${effortMark(displayedEffort)}` : words.emptyModelDisplay;

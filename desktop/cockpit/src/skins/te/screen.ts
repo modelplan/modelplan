@@ -41,7 +41,8 @@ export function refresh(c: TE, deliveredAt: number) {
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
+  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay, c.screenPage === 3) : [];
+  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
@@ -56,7 +57,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
-    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models,
+    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
     modelKey: key, preview: showingPreview ? c.preview : null, tapeOffset: c.tapeOffset, showUsed: c.showUsed, firstRun, focusedTool: !!focusedTool,
   };
   const open = !firstRun && !focusedTool;

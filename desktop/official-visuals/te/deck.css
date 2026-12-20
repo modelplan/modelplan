@@ -116,6 +116,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck:not(.te-panel) * { -webkit-user-drag:none; cursor:default!important }
 .te-deck:not(.te-panel) :focus { outline:none }
+#cockpit.te-deck:not([data-kbd-nav]) :focus { outline:none; outline-width:0 }
 /* The outline sits on the plate or glass outside the button. */
 #cockpit.te-deck .te-screen { --te-focus-ink:var(--te-focus-light) }
 #cockpit.te-deck[data-kbd-nav] button:focus-visible { outline:1px solid var(--te-focus-ink); outline-offset:1px }
@@ -994,3 +995,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   width:calc(2 * var(--te-home-quota-width));
 }
 .te-deck .te-home-single.stale .te-value { color:var(--te-muted) }
+
+.te-deck .te-effort-map circle.used-model { fill:currentColor }
+.te-deck .te-effort-map circle.unused-model { opacity:.65 }
+.te-deck .te-effort-map [data-role=te-model-point] { cursor:pointer }
+#cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }

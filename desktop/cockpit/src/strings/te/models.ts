@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 export const teModelWords = {
   en: {
+    pointSummary: (used: number, unused: number) => used + ' used · ' + unused + ' unused shown',
+    close: 'Close', used: 'Used', unused: 'Unused', modelCount: (n: number) => n + ' models',
     noScores: 'No published scores',
     ladder: "Effort ladder", wireframe: "3D effort ladder", costAxis: "Cost →", ability: "Ability ↑",
     speed: "Speed ↗", noSpeed: "No published speed · showing flat view",
@@ -25,6 +27,8 @@ export const teModelWords = {
     },
   },
   'zh-CN': {
+    pointSummary: (used: number, unused: number) => '用过 ' + used + ' 个 · 另画了 ' + unused + ' 个没用过的',
+    close: '接近', used: '用过', unused: '没用过', modelCount: (n: number) => n + ' 个型号',
     noScores: '没有评分',
     ladder: "档位梯子图", wireframe: "立体档位梯子图", costAxis: "成本 →", ability: "能力 ↑",
     speed: "速度 ↗", noSpeed: "没有已发布的速度，先看平面",

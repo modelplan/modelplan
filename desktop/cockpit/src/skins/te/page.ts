@@ -21,6 +21,7 @@ export interface PageContext {
   readonly visible: readonly QuotaRow[];
   readonly selected?: QuotaRow;
   readonly models: readonly ModelKey[];
+  readonly chartModels?: readonly ModelKey[];
   readonly modelKey?: ModelKey;
   /** The effort being previewed, or null while nothing is previewed or the dial is held. */
   readonly preview: string | null;
