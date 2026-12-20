@@ -5,7 +5,7 @@ Inventory for [#2113](https://github.com/modelplan/modelplan/issues/2113), compa
 | Rule | Rocket source | TE status and disposition |
 | --- | --- | --- |
 | Narrow model names preserve family and version | `short-label.js`; `src/skins/rocket/prototype-deck.ts`, `prototype-tape.ts`, `prototype-hud.ts` | Gap. #2093 family/version rules shared by both skins. TE keys, LCD, model map, comparison, Usage and Where use them. |
-| Fit aliases could remove spaces or version | `short-label.js` | Replaced by #2093. Keep the version and normal spacing. |
+| Fit aliases could remove spaces or version | `short-label.js` | Replaced by #2093. Keep the version and normal spacing. The nine-character Rocket card can close the space before the version to fit both. |
 | Keep a snapshot date when two displayed names share a stem | `short-label.js` | Replaced by #2093. Shared naming takes the view's names for disambiguation. |
 | Preserve the full name for hover and assistive technology | `src/skins/rocket/prototype-deck.ts`, `prototype-hud.ts` | Follows. TE supplies full titles and accessible labels with shorter visible names. |
 | Unpublished models use the safe provider display name and an Unlisted badge | `session-line.js`, `mfd-pages/tune.js:37` | Gap. #2118. Shared naming used in Where and key classification. Usage cost buckets have no display name. |
