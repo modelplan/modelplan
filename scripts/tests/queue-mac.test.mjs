@@ -144,6 +144,23 @@ test("native smoke gates each candidate, with skips tied to its own scope", () =
   for (const verdict of both(missing)) assert.equal(verdict.state, R.PENDING, verdict.why);
 });
 
+test("missing native smoke and scope decisions hold workflow-changing candidates in every queue mode", () => {
+  const opts = {
+    drop: ["native-smoke"],
+    over: { "desktop.yml:queue-scope": (j) => ({ steps: j.steps.filter((s) => !s.name.includes("smoke_mac=")) }) },
+  };
+  const prResult = { ...okPr, hostedExempt: false };
+  for (const mode of ["train", "legacy"]) {
+    const verdict = group(commit(opts), { mode, prResult });
+    assert.equal(verdict.state, R.PENDING, `${mode}: ${verdict.why}`);
+    assert.match(verdict.why, /native-smoke not listed/);
+  }
+  assert.equal(group(commit(opts)).state, R.PENDING, "train with macOS exemption");
+  // The standalone smoke evidence check must also require the absent producer.
+  const evidence = Q.nativeSmokeEvidence(commit(opts).desktopJobs);
+  assert.ok(evidence?.missing.includes("native-smoke not listed"));
+});
+
 test("a missing required workflow, a required run that ran nothing, or unreadable jobs never pass in train mode", () => {
   const c = commit();
   const noCi = { ...c, queueRuns: c.queueRuns.filter((r) => r.path !== CI) };

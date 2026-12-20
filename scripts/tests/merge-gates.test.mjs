@@ -3336,9 +3336,11 @@ test("merge-group GUI leg: skipped is ok only when desktop.yml declared the GUI 
   assert.equal(R.guiLegState([job(gui, "skipped"), job("native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"), job("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", "skipped")]).state, R.FAILURE, "half the hosted pair skipped");
   const ok = { state: R.SUCCESS, why: "ok" };
   const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i }));
+  const smoke = replayQueueJobs(R.DESKTOP_WORKFLOW).filter((j) => ["queue-scope", "native-smoke"].includes(j.name));
   const g = (desktopJobs) => R.evaluateGroup({ steps: [{ pr: 7, prResult: ok, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs });
-  assert.equal(g([job(gui, "skipped")]).state, R.FAILURE);
-  assert.equal(g([none, job(gui, "skipped")]).state, R.SUCCESS);
+  assert.equal(g([...smoke, job(gui, "skipped")]).state, R.FAILURE);
+  const scoped = { ...smoke[0], steps: [...smoke[0].steps, ...none.steps] };
+  assert.equal(g([scoped, smoke[1], job(gui, "skipped")]).state, R.SUCCESS);
 });
 
 
@@ -4120,7 +4122,7 @@ test("D488 gate: a deferred GUI leg passes only with a verified covering run", (
   assert.equal(leg([...deferred.slice(0, 3), djob(GUI_JOB, "success")], null).state, R.SUCCESS);
   // Through evaluateGroup.
   const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i, jobs: replayQueueJobs(path) }));
-  const g = (c) => R.evaluateGroup({ steps: [{ pr: 7, prResult: { state: R.SUCCESS, why: "ok" }, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs: deferred, guiCover: c, groupSha: SHA1, desktopRunId: 901 });
+  const g = (c) => R.evaluateGroup({ steps: [{ pr: 7, prResult: { state: R.SUCCESS, why: "ok" }, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs: [...replayQueueJobs(R.DESKTOP_WORKFLOW).filter((j) => ["queue-scope", "native-smoke"].includes(j.name)), ...deferred.filter((j) => j.name !== "queue-scope")], guiCover: c, groupSha: SHA1, desktopRunId: 901 });
   assert.equal(g(cover).state, R.SUCCESS);
   assert.equal(g(null).state, R.FAILURE);
   assert.equal(R.parseCoverRecord(`run=902 sha=${SHA3}`).runId, 902);
