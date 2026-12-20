@@ -29,7 +29,7 @@ export function usageModelRows({ cost }: ReturnType<typeof usageSourceBindings>,
 }
 
 export function subscriptionUsageModelRows(bindings: ReturnType<typeof usageSourceBindings>, range: CockpitRange, ref: string) {
-  return usageModelRows(bindings, range).filter(entry => entry.model !== 'unknown' && bindings.owner(entry.source) === ref);
+  return usageModelRows(bindings, range).filter(entry => bindings.owner(entry.source) === ref);
 }
 
 /** Q16: under 1000 the plain count; above it K, M or B with one decimal and no trailing .0. A value that rounds to 1000K is written 1M. */

@@ -41,7 +41,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
+  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay, c.appearance.locale) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;

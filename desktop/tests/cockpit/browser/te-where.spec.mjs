@@ -682,3 +682,47 @@ test('Projects ellipsizes rows and Alerts uses a three-pixel thumb', async ({ pa
   await page.keyboard.press('l');
   expect(await page.locator('.te-screen > .te-lower').evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('3px');
 });
+
+test('Unpublished models retain their names and tokens on Where and Usage', async ({ page }) => {
+  const data = usageData();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const seed = data.history.usage.today.sessions[1];
+  const named = { ...seed, model: 'unknown', modelDisplay: 'Aurora', tokens: tokens(3000) };
+  const unreadable = { ...seed, sessionRef: '00000000000000a3', model: 'unknown', tokens: tokens(2000) };
+  data.history.usage.today = { ...data.history.usage.today, sessions: [named, unreadable],
+    subscriptionProjects: [{ subscriptionRef: ref, sessionCount: 2, projects: [], otherProjects: 0,
+      models: [{ model: 'unknown', modelDisplay: 'Aurora', effort: null, lastObservedAt: last, tokens: 3000 }] }] };
+  const sums = { inputTokens: null, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null,
+    eligibleRequests: 0, observedRequests: 0, generationTps: null, cacheHitRatio: null };
+  data.history.subscriptions = [{ subscriptionRef: ref, sources: [{ source: 'codex',
+    bindingBasis: 'source-wide-current-binding', recent7d: sums, recent30d: sums }] }];
+  data.history.cost = { basis: 'api-list-price', currency: 'USD', pricesAsOf: null,
+    models: { today: [{ model: 'unknown', source: 'codex', pricedTokens: 0, unpricedTokens: 5000, estimatedUsd: null }],
+      recent7d: [], recent30d: [] }, daily: [], hourly: [{ at: '2026-11-04T12:00:00Z', source: 'codex',
+      pricedTokens: 0, unpricedTokens: 5000, estimatedUsd: 0 }] };
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByRole('button', { name: 'Where', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const where = page.locator('[data-role=te-where-sessions]');
+  for (const [name, count] of [['Aurora · Unlisted', '3K'], ['Unknown model', '2K']]) {
+    const row = where.getByRole('row').filter({ hasText: name });
+    await expect(row).toContainText(count);
+    await expect(row.locator('.star')).toHaveCount(0);
+  }
+  await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const usage = page.locator('[data-role=te-usage-rows]');
+  for (const [name, count] of [['Aurora · Unlisted', '3K'], ['Unknown model', '2K']]) {
+    const row = usage.getByRole('row').filter({ hasText: name });
+    await expect(row).toContainText(count);
+    await expect(row.locator('.star')).toHaveCount(0);
+  }
+  await expect(usage.getByText('unknown', { exact: true })).toHaveCount(0);
+});

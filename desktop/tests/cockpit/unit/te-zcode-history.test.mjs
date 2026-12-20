@@ -41,11 +41,14 @@ test('#2095 a subscription without session-ranked models uses its Usage models f
   const blank = () => '';
   const usage = usageHTML(data, [row], [row], row, [], now, now, '30d', 'en', blank, blank, blank);
   const usedIDs = [...usage.top.matchAll(/data-reading="usage:30d:zai-account:([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(usedIDs, ['glm-5.4', 'glm', 'glm-5.3-flash']);
+  assert.deepEqual(usedIDs, ['unknown', 'glm-5.4', 'glm', 'glm-5.3-flash']);
   const models = keys(data);
   assert.deepEqual(models.map(key => [key.model.id, key.current]), usedIDs.map(id => [id, null]));
-  assert.deepEqual(models[0].ladder.efforts, ['max']);
-  assert.match(modelMap(models, models[0], null, false, 'en').html, /GLM-5\.4/);
+  assert.equal(models[0].model.name, 'Unknown model');
+  assert.equal(models[0].ladder, undefined);
+  assert.match(usage.top, /Unknown model/);
+  assert.deepEqual(models[1].ladder.efforts, ['max']);
+  assert.match(modelMap(models, models[1], null, false, 'en').html, /GLM-5\.4/);
   assert.deepEqual(keys(data, '7d'), []);
   assert.deepEqual(keys(data, '30d', false), []);
   assert.deepEqual(keys(data, '30d', true, { ...row, consent: true }), []);
@@ -61,8 +64,8 @@ test('#2095 session-ranked models take precedence and live-only models remain av
   const ranked = { scope: row.id, models: [], liveModels: [{ model: 'glm-5.3-flash', current: { effort: 'max' } }] };
   comparisons.ladders.push({ model: 'glm-5.3-flash', current: 'max', efforts: ['max'], targets: [] });
   comparisons.recent30d.push(ranked);
-  assert.deepEqual(keys(data).map(key => key.model.id), ['glm-5.4', 'glm', 'glm-5.3-flash']);
-  assert.deepEqual(keys(data).map(key => key.current), [null, null, 'max']);
+  assert.deepEqual(keys(data).map(key => key.model.id), ['unknown', 'glm-5.4', 'glm', 'glm-5.3-flash']);
+  assert.deepEqual(keys(data).map(key => key.current), [null, null, null, 'max']);
   ranked.models.push({ model: 'glm' });
   assert.deepEqual(keys(data).map(key => key.model.id), ['glm', 'glm-5.3-flash']);
 });

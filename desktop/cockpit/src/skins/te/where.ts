@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { modelName } from '../../model-name.js';
 import { nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
@@ -91,10 +92,10 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
     const published = session.model && labels.get(session.model);
-    const name = (published && published.name) || session.model || '';
+    const name = modelName(published ? published.name : undefined, session.modelDisplay, appearance.locale);
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = nameHTML(name) + (mark === '—' ? '' :
+    const model = nameHTML(name.label, 'span', name.unknown ? 'te-muted' : '') + (mark === '—' ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
       <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>
