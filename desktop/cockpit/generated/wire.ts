@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: d1b6aaeb1dff3daab6a69ca6216fb71644f7bcc6d5c1f1373e3c6582a2ab21bc
+// Schema SHA-256: 2c47131c2f92711bbb7a9d37631cb83aaadf953c0b396ffaccddb9f6a9572a46
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -154,6 +154,7 @@ export type WireCockpitDetails = {
   readonly "peaks"?: ReadonlyArray<WireCockpitPeak>;
   readonly "planModels"?: ReadonlyArray<WireCockpitPlanModels>;
   readonly "publication"?: WireCockpitPublication;
+  readonly "publicationState"?: "absent" | "stale" | "rejected" | "current";
   readonly "publishedModels"?: ReadonlyArray<WireCockpitPublicationModel>;
   readonly "recentSessions"?: ReadonlyArray<WireCockpitRecentSession>;
   readonly "resetEvents": ReadonlyArray<WireResetEvent>;
@@ -753,6 +754,7 @@ export type WireRow = {
 
 export type WireRowsProjection = {
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
+  readonly "publicationState"?: "absent" | "stale" | "rejected" | "current";
   readonly "resetEvents"?: ReadonlyArray<WireResetEvent>;
   readonly "rows": ReadonlyArray<WireRow>;
   readonly "rowsSummary": WireRowsSummary;
@@ -1577,6 +1579,15 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "publication": {
         "$ref": "#/$defs/CockpitPublication"
+      },
+      "publicationState": {
+        "enum": [
+          "absent",
+          "stale",
+          "rejected",
+          "current"
+        ],
+        "type": "string"
       },
       "publishedModels": {
         "items": {
@@ -4860,6 +4871,15 @@ export const definitions: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 128,
         "type": "array"
+      },
+      "publicationState": {
+        "enum": [
+          "absent",
+          "stale",
+          "rejected",
+          "current"
+        ],
+        "type": "string"
       },
       "resetEvents": {
         "items": {

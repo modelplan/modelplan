@@ -39,7 +39,7 @@ func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
 		}
 		adapter := readerAdapters[route.Reader]
 		if route.Adapter != route.Reader || !owned || owner != route.Adapter || adapter == nil ||
-			adapter.ConsentScope() != route.Scope && !providerDeclaresPermission(route.ID, route.Scope) || nativeReaders[route.Reader] == nil {
+			!providerDeclaresPermission(route.ID, route.Scope) || nativeReaders[route.Reader] == nil {
 			t.Errorf("%s: compiled adapter, provider route and consent scope differ from registry", route.ID)
 		}
 	}

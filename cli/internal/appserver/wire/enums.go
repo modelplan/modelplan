@@ -389,3 +389,13 @@ const (
 	SurfaceBasisRemaining SurfaceBasis = "remaining"
 	SurfaceBasisUsed      SurfaceBasis = "used"
 )
+
+// PublicationCacheState describes the verification and freshness of a view's cache.
+type PublicationCacheState string
+
+const (
+	PublicationCacheAbsent   PublicationCacheState = "absent"
+	PublicationCacheStale    PublicationCacheState = "stale"
+	PublicationCacheRejected PublicationCacheState = "rejected"
+	PublicationCacheCurrent  PublicationCacheState = "current"
+)
