@@ -37,6 +37,7 @@ const (
 	OutcomeInteractionRequired CredentialOutcome = "interaction_required"
 	OutcomeTimeout             CredentialOutcome = "timeout"
 	OutcomeError               CredentialOutcome = "error"
+	OutcomeLoginExpired        CredentialOutcome = "login_expired"
 )
 
 type HealthState string
@@ -324,4 +325,60 @@ const (
 	ProjectUnnamed CockpitProjectState = "unnamed"
 	ProjectHidden  CockpitProjectState = "hidden"
 	ProjectNone    CockpitProjectState = "none"
+)
+
+// SurfaceState names what a native form shows; its rows are drawn in every state.
+type SurfaceState string
+
+const (
+	SurfaceReady      SurfaceState = "ready"
+	SurfaceLoading    SurfaceState = "loading"    // the first read is still running
+	SurfaceUnreadable SurfaceState = "unreadable" // nothing can be read right now
+	SurfaceConsent    SurfaceState = "consent"    // every subscription waits for consent
+	SurfaceEmpty      SurfaceState = "empty"      // nothing connected
+)
+
+type SurfaceRowKind string
+
+const (
+	SurfaceRowSubscription SurfaceRowKind = "subscription"
+	SurfaceRowReading      SurfaceRowKind = "reading" // three grey squares in the number's place
+	SurfaceRowRest         SurfaceRowKind = "rest"    // "+N": shows the rest
+	SurfaceRowFront        SurfaceRowKind = "front"   // "+N" of the second view: back to the first
+	SurfaceRowAdd          SurfaceRowKind = "add"
+)
+
+type SurfaceMark string
+
+const (
+	SurfaceMarkNone     SurfaceMark = "none"
+	SurfaceMarkQuestion SurfaceMark = "question" // cannot be read; on the widget an inverted "?" alone
+	SurfaceMarkWarning  SurfaceMark = "warning"  // "!", the Glance's mark for a trusted early run-out
+	SurfaceMarkInverted SurfaceMark = "inverted" // the widget's mark for the same (D826), never with a "!"
+)
+
+type SurfaceEmphasis string
+
+const (
+	SurfaceEmphasisValue  SurfaceEmphasis = "value"
+	SurfaceEmphasisDetail SurfaceEmphasis = "detail"
+	SurfaceEmphasisPlan   SurfaceEmphasis = "plan"
+	SurfaceEmphasisNone   SurfaceEmphasis = "none"
+)
+
+type SurfaceBasis string
+
+const (
+	SurfaceBasisRemaining SurfaceBasis = "remaining"
+	SurfaceBasisUsed      SurfaceBasis = "used"
+)
+
+// PublicationCacheState describes the verification and freshness of a view's cache.
+type PublicationCacheState string
+
+const (
+	PublicationCacheAbsent   PublicationCacheState = "absent"
+	PublicationCacheStale    PublicationCacheState = "stale"
+	PublicationCacheRejected PublicationCacheState = "rejected"
+	PublicationCacheCurrent  PublicationCacheState = "current"
 )

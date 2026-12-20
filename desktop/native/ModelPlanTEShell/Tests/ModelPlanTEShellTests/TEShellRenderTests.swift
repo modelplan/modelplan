@@ -180,10 +180,55 @@ final class TEShellRenderTests: XCTestCase {
       let g = Double(sum) / Double(72 * 11)
       stats.append("TESHELL-STAT \(theme) \(img.width)x\(img.height) \(ms) ms device=\(r.device.name) topLeftG=\(String(format: "%.2f", g))")
       if theme == "silver" { XCTAssert((200...250).contains(g), "silver plate G \(g)") } else { XCTAssert(g < 90, "black plate G \(g)") }
-      dump(theme, img)
+      try dump(theme, img)
     }
     // After the dumps: mac-compile shows only the last 60 lines of the test log.
     stats.forEach { emit($0) }
+  }
+
+  /// These offscreen frames use the production material path with the two Glance keys and four populated widget cells.
+  /// Keep the capture late in this class so the hosted test-log tail includes every part.
+  @MainActor
+  func testWriteCompactMetalFrames() async throws {
+    let r = try renderer()
+    let glanceSize = CGSize(width: 352, height: 396)
+    let glanceKeys = [
+      CGRect(x: 180, y: 12, width: 76, height: 24),
+      CGRect(x: 264, y: 12, width: 76, height: 24),
+    ]
+    let glanceGlass = CGRect(x: 10, y: 42, width: 332, height: 344)
+    for theme in TEShellScene.themes {
+      for scale in [CGFloat(1), 2] {
+        let glance = TECompactPlate.Request(size: glanceSize, radius: 12, reflectionHeight: 352,
+                                            dark: theme == "black", scale: scale,
+                                            keys: glanceKeys, glass: glanceGlass, cells: [])
+        try capture("glance", theme, glance, using: r)
+        for (width, footer) in [(48, 6), (56, 8), (64, 10)] {
+          let side = CGFloat(width)
+          let cells = (0..<4).map { index in
+            CGRect(x: 0, y: 26 + CGFloat(index) * (side + 2), width: side, height: side)
+          }
+          let height = cells[3].maxY + CGFloat(footer)
+          let widget = TECompactPlate.Request(size: CGSize(width: side, height: height), radius: 9,
+                                             reflectionHeight: height, dark: theme == "black", scale: scale,
+                                             keys: [CGRect(x: 4, y: 4, width: side - 8, height: 18)],
+                                             glass: nil, cells: cells)
+          try capture("widget_\(width)", theme, widget, using: r)
+        }
+      }
+    }
+  }
+
+  @MainActor
+  private func capture(_ surface: String, _ theme: String, _ request: TECompactPlate.Request,
+                       using renderer: TEShellRenderer) throws {
+    let name = "\(surface)_\(theme)_\(Int(request.scale))x"
+    let img = try TECompactPlate.render(request, using: renderer)
+    XCTAssertEqual(img.width, Int(request.size.width * request.scale), name)
+    XCTAssertEqual(img.height, Int(request.size.height * request.scale), name)
+    XCTAssertEqual(img.pixel(img.width / 2, img.height / 2).a, 255, name)
+    XCTAssertEqual(img.pixel(0, 0).a, 0, name)
+    try dump(name, img)
   }
 
   /// One unbuffered write per line: print() is block-buffered when the log is a file, and XCTest's own lines then land in
@@ -193,8 +238,8 @@ final class TEShellRenderTests: XCTestCase {
   }
 
   /// Prints the raw premultiplied render for the Linux comparison.
-  private func dump(_ theme: String, _ img: TEShellImage) {
-    guard let z = try? (Data(img.rgba) as NSData).compressed(using: .zlib) as Data else { return }
+  private func dump(_ theme: String, _ img: TEShellImage) throws {
+    let z = try (Data(img.rgba) as NSData).compressed(using: .zlib) as Data
     let b64 = z.base64EncodedString()
     // Few long lines: mac-compile prints only the last 60 lines of the test log.
     let chunk = 48_000

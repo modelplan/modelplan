@@ -6,10 +6,10 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
-import { icon } from './controls.js';
+import { icon, writeKey } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
-import { glanceReadingCurrent, hasRetainedQuota, limiting, PAGE_SIZE, planWide } from './quota.js';
+import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -22,9 +22,9 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark.
-  expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text('expand');
-  expand.setAttribute('aria-label', c.text('expandLabel'));
+  // The compact key uses a leading window mark and the short destination name when the Deck already exists.
+  writeKey(expand, icon(c.offersDeck ? 7 : 8) + c.text(c.offersDeck ? 'toDeck' : 'expand'));
+  expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
 }
 
 export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {
@@ -32,7 +32,7 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number
   // so a model-scoped window never stands in for the plan. A full window is never the limiting one; then the first
   // plan-wide window with a reading is shown.
   const planWindows = row.windows.filter(planWide);
-  const shown = limiting(planWindows) ?? planWindows.find(window => window.remaining !== null) ?? planWindows[0];
+  const shown = displayedWindow(row) ?? planWindows.find(window => window.remaining !== null) ?? planWindows[0];
   const words = teUsageWords[c.appearance.locale];
   const [amount, unit] = usage ? usageNumber(usage.tokens) : ['', ''];
   const estimate = usage?.usd != null ? estCostText(usage.usd) : null;
@@ -57,7 +57,7 @@ export function glanceResetDeadline(c: TE) {
   const now = c.model?.now;
   if (now === undefined) return Infinity;
   const times = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []).flatMap(event => {
-    if (!c.rows.some(row => glanceReadingCurrent(row, now) && appliesReset(event, row, now))) return [];
+    if (!c.rows.some(row => readingCurrent(row) && appliesReset(event, row, now))) return [];
     const at = effectiveAt(event.schedule);
     return at === null ? [] : [at, Date.parse(event.expiresAt)].filter(time => time > now);
   });
@@ -79,8 +79,8 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
   let allBlocked = scope.length > 0;
   for (const row of scope) {
-    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null);
-    if (!glanceReadingCurrent(row, now) || !row.account) { allBlocked = false; continue; }
+    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
+    if (!readingCurrent(row) || !row.account) { allBlocked = false; continue; }
     if (row.account.kind === 'api') {
       allBlocked &&= row.account.credits?.balance === 0;
       continue;
@@ -91,10 +91,8 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');
     }
-    const forecastWindow = blocked.length ? undefined : limiting(windows);
-    const runOut = forecastWindow?.runOut;
-    if (runOut != null) add(row, runOut, 'forecast', forecastWindow);
     for (const window of windows) {
+      if (!blocked.length && window.runOut !== null) add(row, window.runOut, 'forecast', window);
       const overage = window.full && window.remaining === 0 && !blocked.length;
       add(row, window.reset, overage ? 'overage' : 'reset', window);
     }

@@ -56,6 +56,14 @@ public struct CockpitAppearance: Equatable, Sendable {
   public enum Skin: String, Sendable {
     case graphite, grey, teSystem, teSilver, teBlack
     public var usesTE: Bool { self == .teSystem || self == .teSilver || self == .teBlack }
+    /// Resolve the TE finish for every surface; system follows the current macOS appearance.
+    public func teTheme(systemIsDark: @autoclosure () -> Bool) -> Theme {
+      switch self {
+      case .teSilver: return .day
+      case .teBlack: return .night
+      default: return systemIsDark() ? .night : .day
+      }
+    }
   }
   public let theme: Theme, locale: Locale, profile: Profile
   public let reduceMotion: Bool, reduceTransparency: Bool, shutterClosed: Bool, detached: Bool
@@ -157,6 +165,7 @@ public struct CockpitVisibility: Equatable, Sendable {
   var active: Bool { visible && !occluded && key }
 }
 public enum CockpitIntent: Equatable, Sendable {
+  case historyConsent(String)
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
   case openHistory(String)
@@ -722,18 +731,21 @@ public final class CockpitBridgeState {
       var item: [String: Any] = ["id": tool.id, "name": tool.name, "detected": tool.detected]
       if !tool.quotaSources.isEmpty { item["quotaSources"] = tool.quotaSources }
       if !tool.quotaLocations.isEmpty { item["quotaLocations"] = tool.quotaLocations }
+      if tool.historyConsentPending { item["historyConsentPending"] = true }
       return item
     }]
     // macrevb-1463-1: no reading path is allowed, so the engine will not answer; the page shows the guide, not "Reading".
     if idle { extra["idle"] = true }
     let raw = try envelope("detected", extra: extra)
     detectedToolIDs = Set(tools.filter(\.detected).map(\.id))
+    historyConsentIDs = Set(tools.filter { $0.detected && $0.historyConsentPending }.map(\.id))
     deckQuotaSources = Dictionary(uniqueKeysWithValues: tools.filter { $0.detected && !$0.quotaSources.isEmpty }
       .map { ($0.id, Set($0.quotaSources)) })
     return raw
   }
   /// b8-owner-55: the tool ids the host last sent as detected.
   public private(set) var detectedToolIDs: Set<String> = []
+  private var historyConsentIDs: Set<String> = []
   private var deckQuotaSources: [String: Set<String>] = [:]
   func stillDisclosesDeckQuota(forTool tool: String, sources: Set<String>) -> Bool {
     ready && !blocked && !disposed && !sources.isEmpty && deckQuotaSources[tool] == sources
@@ -801,6 +813,7 @@ public final class CockpitBridgeState {
     historyTools.removeAll()
     scopeMembers.removeAll()
     deckQuotaSources.removeAll()
+    historyConsentIDs.removeAll()
     latestDisplayRequest = nil; cancelDeadlineReports()
     pending.removeAll()
     return try envelope("clear", receipt: "cleared")
@@ -979,7 +992,7 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "unreadAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "historyConsent" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "unreadAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil, glanceMember = action == "glanceOpenMember", glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
@@ -1024,6 +1037,9 @@ public final class CockpitBridgeState {
         }
       case "teTourDone": intent = .teTourDone
       case "teCheckUpdates": intent = .teCheckUpdates
+      case "historyConsent":
+        guard admitsDeckConsent, let key = m["key"] as? String, historyConsentIDs.contains(key) else { throw CockpitBridgeError.invalidMessage }
+        intent = .historyConsent(key)
       case "deckConsent":
         guard admitsDeckConsent, let key = m["key"] as? String, key != "all",
           let sources = m["sources"] as? [String], !sources.isEmpty, sources.count <= 2,
@@ -1171,9 +1187,11 @@ public struct CockpitDetectedTool: Equatable, Sendable {
   public let quotaSources: [String]
   /// Display-only route codes for the native Settings handoff.
   public let quotaLocations: [String]
-  public init(id: String, name: String, detected: Bool, quotaSources: [String] = [], quotaLocations: [String] = []) {
+  public let historyConsentPending: Bool
+  public init(id: String, name: String, detected: Bool, quotaSources: [String] = [], quotaLocations: [String] = [], historyConsentPending: Bool = false) {
     self.id = id; self.name = name; self.detected = detected; self.quotaSources = quotaSources
     self.quotaLocations = quotaLocations
+    self.historyConsentPending = historyConsentPending
   }
   /// The page's own check (src/first-run-detection.ts); the host drops a tool that would fail it.
   public var isValidForPage: Bool { isValid }
@@ -1185,7 +1203,7 @@ public struct CockpitDetectedTool: Equatable, Sendable {
     let trimmed = name.trimmingCharacters(in: .whitespaces)
     let locationsOK = quotaLocations.isEmpty || (detected && quotaLocations.count <= 3 &&
       Set(quotaLocations).count == quotaLocations.count && quotaLocations.allSatisfy { ["runtime", "status", "saved-login"].contains($0) })
-    return locationsOK && quotaSources.count <= 2 && Set(quotaSources).count == quotaSources.count &&
+    return (!historyConsentPending || (detected && id == "antigravity")) && locationsOK && quotaSources.count <= 2 && Set(quotaSources).count == quotaSources.count &&
       quotaSources.allSatisfy { $0 == "runtime" || $0 == "status" } && idOK && !trimmed.isEmpty && name.count <= 48 && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
   }
 }
