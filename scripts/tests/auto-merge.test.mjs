@@ -163,7 +163,7 @@ function restPull(p, list) {
 // prs: the PRs as the first reads see them. fresh: what every read sees from the first fresh read on (a push or a
 // label in between). afterPut: what GitHub reports once a merge request was accepted. statuses: REST statuses by head.
 function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup, rollupOid, statuses = {}, commits = {}, runs = {},
-  stacks = null, putError = null, response = { status: "enqueued" }, before = null } = {}) {
+  stacks = null, putError = null, response = { status: "enqueued" }, before = null, compare = {} } = {}) {
   const calls = [];
   let world = prs;
   const find = (list, number) => list.find(p => p.number === number) ?? null;
@@ -176,6 +176,9 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       if (commits[path]) return commits[path];
       const pull = /^\/pulls\/(\d+)$/.exec(path);
       if (pull) return restPull(find(world, Number(pull[1])), world);
+      // compare: GitHub's verdict by "parent...child"; by default the child contains the parent.
+      const cmp = /^\/compare\/([0-9a-f]{40}\.\.\.[0-9a-f]{40})\?per_page=1$/.exec(path);
+      if (cmp) return compare[cmp[1]] ?? { status: "ahead", ahead_by: 1, behind_by: 0 };
       throw new Error(`unexpected GET ${path}`);
     },
     async pages(path) {
@@ -691,27 +694,47 @@ test("#2471 a P0 parent lands alone past an independent P1 while its P2 child wa
   assert.ok(inverted.lines.includes("#20: none (waits-for-higher-priority)"));
 });
 
-test("#2471 a child gate success older than the parent's current head is not ancestry evidence", async () => {
-  const at = (state, created_at) => ({ ...TRUSTED_GATE, state, created_at });
-  // The gate first saw the parent's current head at 11:30; the child's success is from 11:00 (previous parent).
-  const parentStatuses = [at("success", "2026-12-04T11:40:00Z"), at("pending", "2026-12-04T11:30:00Z")];
-  for (const childStatuses of [[at("success", "2026-12-04T11:00:00Z")], [{ ...TRUSTED_GATE, created_at: undefined }]]) {
-    const { gh, lines } = await lander([parent(), child()], "on", stacked(), { statuses: { [P]: parentStatuses, [C]: childStatuses } });
-    assert.deepEqual(submissions(gh), [["/pulls/20/merge-async", P]]);
-    assert.ok(lines.includes("#21: none (trusted gate success predates the current head of parent #20)"));
+// ---- architecture review round 2 (answer 75) ----
+test("#2471 a manually dispatched P2 does not pass an eligible independent P0 stack", async () => {
+  const set = [parent({ labels: ["priority:P0"] }), child({ labels: ["priority:P0"] }), pr({ number: 7, id: "PR_7", labels: ["priority:P2"] })];
+  for (const more of [{ PR: "7" }, { PR: "7", FORCE: "true" }]) {
+    const { gh, lines, result } = await lander(set, "on", stacked(more));
+    assert.deepEqual(submissions(gh), [], JSON.stringify(more));
+    assert.deepEqual(result.acted, [], JSON.stringify(more));
+    assert.ok(lines.includes("#7: action dropped on fresh read (waits-for-higher-priority)"), JSON.stringify(more));
   }
-  // A success the gate posted after it saw the parent's current head lands both.
-  const fresh = await lander([parent(), child()], "on", stacked(), { statuses: { [P]: parentStatuses, [C]: [at("success", "2026-12-04T11:30:00Z")] } });
-  assert.deepEqual(submissions(fresh.gh), [["/pulls/21/merge-async", C]]);
-  // The check is repeated on the reads right before the write.
-  const late = await lander([parent(), child()], "on", stacked(), { statuses: { [P]: parentStatuses, [C]: [at("success", "2026-12-04T11:35:00Z")] } });
-  const pages = late.gh.pages;
-  let reads = 0;
-  late.gh.pages = async path => path === `/commits/${P}/statuses` && ++reads > 1
-    ? { complete: true, items: [at("success", "2026-12-04T11:50:00Z"), at("pending", "2026-12-04T11:45:00Z")] } : pages(path);
-  const lines = [];
-  await run(env("on", stacked()), { gh: late.gh, now: NOW, out: line => lines.push(line) });
-  assert.ok(lines.includes("#21: stack #1 submission dropped (#21: trusted gate success predates the current head of parent #20)"));
+  // The dispatch still restricts the mutation to its own target: the P0 stack is not submitted by it.
+  const alone = await lander([parent(), child(), pr({ number: 7, id: "PR_7", labels: ["priority:P2"] })], "on", stacked({ PR: "20" }));
+  assert.deepEqual(submissions(alone.gh), [["/pulls/20/merge-async", P]]);
+});
+
+test("#2471 a child approval counts for its parent only when GitHub's compare API verifies the exact SHA pair", async () => {
+  const diverged = { status: "diverged", ahead_by: 1, behind_by: 1 };
+  const compares = gh => gh.calls.filter(([kind, path]) => kind === "GET" && path.startsWith("/compare/")).map(([, path]) => path);
+  // The parent went P -> P2 -> P again; the child's trusted success is newer than every parent status but was approved on
+  // P2, so its head does not contain P. Timestamps would accept it; the ancestry pair does not.
+  const at = (state, created_at) => ({ ...TRUSTED_GATE, state, created_at });
+  const statuses = { [P]: [at("success", "2026-12-04T11:00:00Z")], [C]: [at("success", "2026-12-04T11:40:00Z")] };
+  const back = await lander([parent(), child()], "on", stacked(), { statuses, compare: { [`${P}...${C}`]: diverged } });
+  assert.deepEqual(submissions(back.gh), [["/pulls/20/merge-async", P]]);
+  assert.ok(back.lines.includes("#21: none (head is not verified to contain the current head of parent #20)"));
+  for (const verdict of [{ status: "identical", ahead_by: 0, behind_by: 0 }, { status: "behind", ahead_by: 0, behind_by: 1 }]) {
+    const { gh } = await lander([parent(), child()], "on", stacked(), { compare: { [`${P}...${C}`]: verdict } });
+    assert.deepEqual(submissions(gh), [["/pulls/20/merge-async", P]], verdict.status);
+  }
+  // A verified pair lands both; the immutable pair is asked once although it is checked again right before the write.
+  const verified = await lander([parent(), child()], "on", stacked(), { statuses });
+  assert.deepEqual(submissions(verified.gh), [["/pulls/21/merge-async", C]]);
+  assert.deepEqual(compares(verified.gh), [`/compare/${P}...${C}?per_page=1`]);
+  // No compare read without a trusted child success, and an unreadable compare fails closed.
+  const untrusted = await lander([parent(), child()], "on", stacked(), { statuses: { [C]: [{ ...TRUSTED_GATE, creator: { login: "x", id: 1 } }] } });
+  assert.deepEqual(compares(untrusted.gh), []);
+  const broken = fakeGh([parent(), child()]);
+  const get = broken.get;
+  broken.get = async path => path.startsWith("/compare/") ? Promise.reject(new Error("HTTP 502")) : get(path);
+  const result = await run(env("on", stacked()), { gh: broken, now: NOW, out: quiet });
+  assert.deepEqual(submissions(broken), []);
+  assert.ok(result.failed >= 1);
 });
 
 test("#2471 unarmed drafts and queued entries are skipped from the cheap listing", async () => {
@@ -747,7 +770,7 @@ test("#2471 at most twenty candidates are evaluated per run, priority-first with
   // The next reconciliation starts the cut tier elsewhere; over a few runs every P3 is evaluated.
   const seen = new Set(first.read);
   let previous = first.read;
-  for (let turn = 1; turn <= 4; turn++) {
+  for (let turn = 1; turn <= 9; turn++) {
     const next = await evaluated(NOW + turn * 5 * 60 * 1000);
     check(next);
     assert.notDeepEqual(next.read, previous);
@@ -755,6 +778,26 @@ test("#2471 at most twenty candidates are evaluated per run, priority-first with
     previous = next.read;
   }
   assert.ok(low.every(p => seen.has(p.number)));
+});
+
+test("#2471 rotation starves no candidate: a tier of 20 behind five higher evaluations is covered within bounded sweeps", async () => {
+  const high = Array.from({ length: 5 }, (_, i) => pr({ number: 200 + i, id: `PR_${200 + i}`, headRefOid: (200 + i).toString(16).padStart(40, "0"), labels: ["priority:P0"] }));
+  const tier = Array.from({ length: 20 }, (_, i) => pr({ number: 100 + i, id: `PR_${100 + i}`, headRefOid: (100 + i).toString(16).padStart(40, "0"), labels: ["priority:P3"] }));
+  const sweeps = 40;
+  const lastSeen = new Map(tier.map(p => [p.number, -1]));
+  let longestWait = 0;
+  for (let turn = 0; turn < sweeps; turn++) {
+    const gh = fakeGh([...high, ...tier]);
+    await run(env("on"), { gh, now: NOW + turn * 5 * 60 * 1000, out: quiet });
+    const read = gh.calls.filter(([kind]) => kind === "CANDIDATE").map(([, n]) => n);
+    assert.equal(read.length, 20);
+    assert.deepEqual(read.slice(0, 5), high.map(p => p.number));
+    for (const n of read.slice(5)) lastSeen.set(n, turn);
+    for (const [, seen] of lastSeen) longestWait = Math.max(longestWait, turn - seen);
+  }
+  // Fifteen of twenty fit per sweep; moving one position per sweep defers each candidate for at most five sweeps in a row.
+  assert.ok(longestWait <= 6, `longest wait ${longestWait} sweeps`);
+  assert.ok([...lastSeen.values()].every(seen => seen >= sweeps - 6));
 });
 
 test("#2471 an event wake evaluates only the PRs at its head; a malformed head does nothing", async () => {

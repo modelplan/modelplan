@@ -130,8 +130,8 @@ function asyncDecision(pr, ctx) {
 }
 
 // Expensive candidate evaluations (rollup pages, queue-removal history, commit statuses) per run. Withdrawals are never
-// deferred; everything else is taken priority-first, and a priority tier that does not fit starts at a position that moves
-// with every five-minute reconciliation.
+// deferred; everything else is taken priority-first, and a priority tier that does not fit starts one position further
+// with every five-minute reconciliation, so a candidate in a tier of n waits at most n sweeps.
 export const EVALUATION_BUDGET = 20;
 const RECONCILE_MS = 5 * 60 * 1000;
 // An entry that can never be submitted needs no evidence: a queued entry (GitHub owns it) or a draft without an earlier
@@ -142,16 +142,23 @@ function cheapNone(pr) {
   return null;
 }
 const trustedGate = s => s?.context === "modelplan-gates" && s.creator?.login === GATE_CREATOR.login && s.creator?.id === GATE_CREATOR.id;
-// A child's gate success carries the gate's ancestry verdict for the parent head it saw. The gate posts at a head only after
-// it has evaluated that head, so a success posted no earlier than the gate's first status at the parent's current head
-// describes that head; an older success (the parent moved, the child head did not) may describe the previous parent.
-// REST status history is newest first.
-export const STALE_ANCESTRY = "trusted gate success predates the current head of parent";
-export function freshAncestry(statuses, parentStatuses) {
+// A child lands with its parent only when its head has a trusted gate success and GitHub's compare API shows that the
+// child head contains the parent's exact current head. Timestamps cannot establish this: a parent may return to an
+// earlier head after the child was approved on another one. Ancestry between two commit SHAs never changes, so each
+// verified pair is cached per client (one run); a failed compare read throws and fails closed.
+export const UNVERIFIED_ANCESTRY = "head is not verified to contain the current head of parent";
+const ancestryCache = new WeakMap();
+export async function verifiedAncestry(gh, statuses, parentHead, childHead) {
   const success = statuses?.find(s => s?.context === "modelplan-gates");
-  const at = Date.parse(success?.created_at ?? "");
-  const since = Date.parse(parentStatuses?.filter(trustedGate).at(-1)?.created_at ?? "");
-  return trustedGate(success) && success.state === "success" && at >= since;
+  if (!trustedGate(success) || success.state !== "success" || !SHA.test(parentHead ?? "") || !SHA.test(childHead ?? "")) return false;
+  if (!ancestryCache.has(gh)) ancestryCache.set(gh, new Map());
+  const cache = ancestryCache.get(gh);
+  const pair = `${parentHead}...${childHead}`;
+  if (!cache.has(pair)) {
+    const c = await gh.get(`/compare/${pair}?per_page=1`);
+    cache.set(pair, c?.status === "ahead" && c?.behind_by === 0 && c?.ahead_by > 0);
+  }
+  return cache.get(pair);
 }
 
 export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null }) {
@@ -249,7 +256,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const membership = async number => readStackMembership({ gh, repo, pr: await gh.get(`/pulls/${number}`) });
   const asMember = (pr, stack) => ({ ...pr, baseRefName: stack.trunk });
   const unitOf = number => ({ key: `#${number}`, numbers: [number] });
-  const stale = parent => ({ action: "none", why: `${STALE_ANCESTRY} #${parent.number}` });
+  const stale = parent => ({ action: "none", why: `${UNVERIFIED_ANCESTRY} #${parent.number}` });
 
   // rank: the priority at which a candidate presses other units. A stack member lands only with every member below it,
   // so it presses at the lowest priority of that prefix.
@@ -274,7 +281,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       entries.push({ pr, unit, rank, ...await failures.withPr(m.number, () => assess(asMember(pr, stack), { stackMember: true })) });
     }
     for (const [i, entry] of entries.entries()) {
-      if (i && entry.decision.action === "arm" && !freshAncestry(entry.statuses, entries[i - 1].statuses)) entry.decision = stale(entries[i - 1].pr);
+      const up = entries[i - 1]?.pr;
+      if (i && entry.decision.action === "arm" && !await verifiedAncestry(gh, entry.statuses, up.headRefOid, entry.pr.headRefOid)) entry.decision = stale(up);
     }
     // Only the consecutive eligible prefix from the bottom can land; members above it hold nobody back.
     let below = true;
@@ -317,7 +325,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   for (const rank of [...tiers.keys()].sort((a, b) => a - b)) {
     const tier = tiers.get(rank);
     const start = deferred.length || evaluations + tier.reduce((n, pr) => n + costOf(pr), 0) > EVALUATION_BUDGET
-      ? (turn * EVALUATION_BUDGET) % tier.length : 0;
+      ? turn % tier.length : 0;
     for (const pr of [...tier.slice(start), ...tier.slice(0, start)]) {
       if (collected.has(pr.number)) continue;
       // Withdrawing an earlier auto-merge request is never deferred. A deferred entry counts as an unreadable rank.
@@ -367,16 +375,17 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     units.get(candidate.unit.key).push(candidate);
   }
   // The submitted prefix of each stack is chosen under priority pressure from every other unit, so a higher-priority
-  // parent lands alone while its lower-priority child waits. A manual dispatch caps the prefix at the requested member.
+  // parent lands alone while its lower-priority child waits. This eligible prefix is computed for every stack, a manual
+  // dispatch included, so an unrelated eligible stack keeps pressing the dispatched PR; the dispatch restricts only the
+  // mutation target (landStack) to the prefix ending at the requested member.
   const early = pressureFrom(eligibleNow());
   for (const entries of units.values()) {
     const { unit } = entries[0];
     if (!unit.stack) continue;
-    const last = only === null ? entries.length - 1 : entries.findIndex(({ pr }) => pr.number === only);
     unit.top = -1;
     for (const [i, entry] of entries.entries()) {
       const { pr, decision } = entry;
-      if (i > last || decision.action !== "arm" || !inScope(sw, pr.number) || !inScope(stacks, pr.number)) break;
+      if (decision.action !== "arm" || !inScope(sw, pr.number) || !inScope(stacks, pr.number)) break;
       const pressed = entry.judge(early(unit, priority(pr)));
       if (pressed.action !== "arm") { entry.held = pressed.why; break; }
       unit.top = i;
@@ -493,11 +502,11 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const withdrawals = visible.filter(({ decision }) => decision.action === "disarm");
     for (const entry of withdrawals) await withdrawMember(entry);
     if (entries.some(({ decision }) => decision.action === "disarm")) return;
-    const { top } = unit;
     // A dispatch submits exactly the prefix that ends at the requested member: never a member above it, and never a
     // shorter prefix in its place.
-    if (only !== null && entries[top]?.pr.number !== only) {
-      if (top >= 0) out(`#${only}: stack #${stack.number} submission dropped (a dispatch submits only the prefix ending at #${only})`);
+    const top = only === null ? unit.top : entries.findIndex(({ pr }) => pr.number === only);
+    if (top > unit.top) {
+      if (unit.top >= 0) out(`#${only}: stack #${stack.number} submission dropped (a dispatch submits only the prefix ending at #${only})`);
       return;
     }
     if (top < 0) return;
@@ -514,7 +523,6 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       const again = await failures.withPr(target.number, () => membership(target.number));
       if (again.state !== "success" || !sameStack(again.stack, stack)) return drop(again.why ?? "stack membership changed");
       const fresh = [];
-      let parentStatuses = null;
       for (const [i, pr] of included.entries()) {
         const current = await failures.withPr(pr.number, () => readOne(pr.number));
         if (!current || current.state !== "OPEN" || current.headRefOid !== pr.headRefOid || current.baseRefName !== pr.baseRefName || !current.stack) {
@@ -526,8 +534,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         const { decision: next, statuses } = await failures.withPr(pr.number,
           () => assess(asMember(current, stack), { stackMember: true, ...pressure(unit, rank) }));
         if (next.action !== "arm") return drop(`#${pr.number}: ${next.why}`);
-        if (i && !freshAncestry(statuses, parentStatuses)) return drop(`#${pr.number}: ${stale(included[i - 1]).why}`);
-        parentStatuses = statuses;
+        if (i && !await verifiedAncestry(gh, statuses, fresh[i - 1].headRefOid, current.headRefOid)) return drop(`#${pr.number}: ${stale(included[i - 1]).why}`);
         fresh.push(current);
       }
       // The evidence reads take time: reconfirm the exact membership and every included snapshot right before the write.
