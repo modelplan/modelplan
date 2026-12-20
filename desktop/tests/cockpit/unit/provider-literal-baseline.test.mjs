@@ -25,6 +25,12 @@ const excludedFile = /(Tests?|\.generated|\.d)\.(swift|ts|js)$|\.test\.(ts|js)$/
 const readJSON = path => JSON.parse(readFileSync(path, 'utf8'));
 const writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value, null, 1) + '\n');
 
+// Not provider ids: Go struct tags (json:"cursor") and the pagination key "cursor" used as a map or
+// query key (params["cursor"], query.Get("cursor")). A comparison such as provider == "cursor" still counts.
+const structTag = /`[^`\n]*\b[A-Za-z_]\w*:"[^"\n]*"[^`\n]*`/g;
+const paginationKey = /\[\s*["'`]cursor["'`]\s*\]|\.(?:Get|Set|Add|Del|Has)\(\s*["'`]cursor["'`]\s*[,)]/gi;
+export const stripNonProviderKeys = (source, go) => (go ? source.replace(structTag, '``') : source).replace(paginationKey, '[]');
+
 function scan(root, ids) {
   const escaped = ids.map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const quoted = new RegExp(`["'](?:${escaped})["']`, 'gi');
@@ -38,7 +44,7 @@ function scan(root, ids) {
     if (excludedDir.test(file) || excludedFile.test(file)) continue;
     const source = readFileSync(join(root, file), 'utf8');
     if (file.endsWith('.go') && (/(^|\/)(testdata|readertest)\//.test(file) || /(_test|\.generated)\.go$/.test(file) || /^\/\/ Code generated .* DO NOT EDIT\.$/m.test(source))) continue;
-    const count = (source.match(file.endsWith('.go') ? goQuoted : quoted) || []).length;
+    const count = (stripNonProviderKeys(source, file.endsWith('.go')).match(file.endsWith('.go') ? goQuoted : quoted) || []).length;
     if (count) counts[file] = count;
   }
   return counts;
@@ -104,7 +110,7 @@ function fixture(t) {
     writeFileSync(path, source);
     execFileSync('git', ['add', '--', file], {cwd: root});
   };
-  return {original, additional, write, check: (update = false) => check(root, ['zai', 'new-provider'], original, additional, update)};
+  return {original, additional, write, checkIds: ids => check(root, ids, original, additional), check: (update = false) => check(root, ['zai', 'new-provider'], original, additional, update)};
 }
 
 for (const file of ['desktop/native/Sources/Example.swift', ...readerPackages.map(name => `cli/internal/${name}/example.go`)]) {
@@ -117,6 +123,15 @@ for (const file of ['desktop/native/Sources/Example.swift', ...readerPackages.ma
     assert.deepEqual(readJSON(f.additional), {});
   });
 }
+
+test('pagination keys and struct tags are not provider debt; a real comparison is', t => {
+  const f = fixture(t);
+  const file = 'cli/internal/quota/example.go';
+  f.write(file, 'type r struct { Next string `json:"zai"` }\nx := params["cursor"]\ny := q.Get("cursor")\n');
+  f.checkIds(['zai', 'cursor']);
+  f.write(file, 'type r struct { Next string `json:"zai"` }\nif provider == "cursor" {}\n');
+  assert.throws(() => f.checkIds(['zai', 'cursor']), error => error.actual.includes(`${file}: 1 provider-id literal(s), baseline 0`));
+});
 
 test('only --update lowers counts; growth prevents all baseline changes', t => {
   const f = fixture(t);
