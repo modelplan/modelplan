@@ -10,9 +10,10 @@ function withoutDate(name) {
   return /\d/.test(stem) ? stem : name;
 }
 
-export function shortModelName(name, peers = []) {
-  const stem = withoutDate(name);
-  const peersShareStem = peers.some(other => other !== name && withoutDate(other) === stem);
+export function shortModelName(name, peers) {
+  // A surface without the surrounding names cannot tell whether the snapshot is needed.
+  const stem = peers ? withoutDate(name) : name;
+  const peersShareStem = peers?.some(other => other !== name && withoutDate(other) === stem);
   const base = peersShareStem ? name : stem;
   const reordered = /^(?:GPT-|Gemini )(\d+(?:\.\d+)?) ([A-Za-z]+)(.*)$/.exec(base);
   if (reordered && !genericFamily.test(reordered[2])) return `${reordered[2]} ${reordered[1]}${reordered[3]}`;

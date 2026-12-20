@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+/** Pass the view's names to omit unneeded snapshot dates. Omit peers when those names are unknown. */
 export function shortModelName(name: string, peers?: readonly string[]): string;
 export function observedModelName(published?: string | null, display?: string | null):
   { kind: 'published' | 'unlisted' | 'unknown'; name: string };

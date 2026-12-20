@@ -15,8 +15,8 @@ const { modelNameHTML } = await import('../../../cockpit/.tmp/compiled/src/skins
 
 test('Rocket and TE retain the version and TE exposes the full name', () => {
   const vectors = JSON.parse(readFileSync(new URL('../../../cockpit/src/model-short-name-vectors.json', import.meta.url)));
-  for (const [name, label, peers] of vectors) {
-    if (!peers) assert.equal(shortLabel(name), label);
+  for (const [name, label, peers, withoutPeers] of vectors) {
+    if (!peers) assert.equal(shortLabel(name), withoutPeers ?? label);
     assert.ok(modelNameHTML(name, peers ?? []).endsWith('>' + label + '</span>'));
     assert.ok(modelNameHTML(name, peers ?? []).includes('aria-label="' + name + '"'));
   }

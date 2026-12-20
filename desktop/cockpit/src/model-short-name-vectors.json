@@ -6,8 +6,8 @@
   ["Gemini 4 Hydrogen", "Hydrogen 4"],
   ["Kimi K3.1 Pro", "Kimi K3.1 Pro"],
   ["GLM-5.3-Flash", "GLM-5.3-Flash"],
-  ["DeepSeek V4.1 Flash 1017", "DeepSeek V4.1 Flash"],
-  ["Qwen 3 (0902)", "Qwen 3"],
+  ["DeepSeek V4.1 Flash 1017", "DeepSeek V4.1 Flash", null, "DeepSeek V4.1 Flash 1017"],
+  ["Qwen 3 (0902)", "Qwen 3", null, "Qwen 3 (0902)"],
   ["DeepSeek V4.1 Flash 1017", "DeepSeek V4.1 Flash 1017", ["DeepSeek V4.1 Flash"]],
   ["Qwen 3 (0902)", "Qwen 3 (0902)", ["Qwen 3 (1017)"]]
 ]
