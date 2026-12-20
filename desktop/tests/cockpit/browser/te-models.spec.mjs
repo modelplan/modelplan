@@ -994,8 +994,14 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await page.getByRole('button', { name: 'Where', exact: true }).click();
   const where = page.locator('[data-role=te-where-sessions]');
-  await expect(where).toContainText(astra.name);
-  await expect(where).toContainText(oldSol.name);
+  // Where renders the compact family/version while preserving the historical
+  // model's published name for hover and assistive technology.
+  const historicalAstra = where.getByTitle(astra.name, { exact: true });
+  const historicalSol = where.getByTitle(oldSol.name, { exact: true });
+  await expect(historicalAstra).toHaveText('Astra 6.2');
+  await expect(historicalAstra).toHaveAttribute('aria-label', astra.name);
+  await expect(historicalSol).toHaveText('Sol 6.1');
+  await expect(historicalSol).toHaveAttribute('aria-label', oldSol.name);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const chart = page.locator('[data-role=te-effort-map]');
   await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });

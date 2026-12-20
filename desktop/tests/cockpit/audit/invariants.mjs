@@ -305,9 +305,10 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     return;
   }
   if (variant !== 'quota-only' && !usage) return missing('Wire usage');
-  if (variant === 'bound' && !bound) return missing('Wire session');
-  if (variant !== 'bound' && bound) return missing('Wire privacy (unexpected account attribution)');
+  if ((variant === 'bound' || variant === 'mixed') && !bound) return missing('Wire session');
+  if (variant !== 'bound' && variant !== 'mixed' && bound) return missing('Wire privacy (unexpected account attribution)');
   const { kind, page, range, scope } = view;
+  if (variant === 'mixed' && usage !== 18600) missing('Mixed source-wide usage');
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
     if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
@@ -326,6 +327,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     if (!facts.usage.some(([id, tokens]) => id === key && tokens === usage)) missing('Usage');
   }
   if (page === 2 && bound) {
+    if (variant === 'mixed' && facts.sessions.length !== 1) missing('Mixed Destination session attribution');
     if (!facts.sessions.includes(ref)) missing('Destination sessions');
     if (!facts.projects) missing('Destination projects');
   }
