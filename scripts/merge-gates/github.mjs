@@ -88,12 +88,20 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   async function pages(path, key, max) {
     const out = [];
     let next = path + (path.includes("?") ? "&" : "?") + "per_page=100";
-    while (next && out.length < max) {
-      const { json, link } = await req("GET", next);
-      const items = key ? json?.[key] : json;
-      if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
-      out.push(...items);
-      next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
+    let readPage = false;
+    try {
+      while (next && out.length < max) {
+        const { json, link } = await req("GET", next);
+        const items = key ? json?.[key] : json;
+        if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
+        out.push(...items);
+        readPage = true;
+        next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
+      }
+    } catch (e) {
+      // Preserve the original error (including rate-limit metadata) and signal a partial read.
+      if (readPage && e instanceof Error) e.partialRead = true;
+      throw e;
     }
     return { items: out, complete: next === null };
   }
