@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 	_ "modernc.org/sqlite"
 )
@@ -304,7 +305,7 @@ func RefreshOpenCodeV2(ctx context.Context, path, cache string, a HistoryAccess,
 	batch.Entries = cloneOpenCodeEntries(s.Entries, now)
 	batch.Working = cloneOpenCodeEntries(s.Working, now)
 	deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
-	err = openCodeRead(deadline, path, a, &batch, now)
+	err = openCodeRead(deadline, path, a, &batch, now, publication.CachedModelIDs(cache, openCodeTool))
 	cancel()
 	if err == nil {
 		s = batch
@@ -464,7 +465,7 @@ func openCodeDatabase(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCodeState, now time.Time) error {
+func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCodeState, now time.Time, published map[string]bool) error {
 	identity, signature, err := openCodeSource(path, a.Key)
 	if err != nil {
 		return err
@@ -575,7 +576,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 					return errors.New("schema_changed")
 				}
 				model := r.Model
-				if !openCodeModel.MatchString(model) {
+				if !published[model] && !openCodeModel.MatchString(model) {
 					model = ""
 				}
 				s.Working[key] = openCodeEntry{Order: row, SessionRef: historyHash(a.Key, "opencode-v2/session/"+a.ProfileRef, session.String), At: at, Model: model, Linked: r.Linked == 1, HistoryCounts: counts}

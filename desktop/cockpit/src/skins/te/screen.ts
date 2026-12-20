@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
@@ -6,8 +7,6 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
-import { emptyState } from './overlays/empty.js';
-import { deckReadersOff } from './pages/quota.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -41,9 +40,11 @@ export function refresh(c: TE, deliveredAt: number) {
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
+  const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
+  if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
@@ -63,8 +64,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const emptyQuota = !c.rows.length && !deckReadersOff(c) && !c.engineBusy && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
-  const heading = emptyQuota ? tePageNames[c.appearance.locale][0] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
+  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
@@ -73,8 +73,14 @@ export function refresh(c: TE, deliveredAt: number) {
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
-    const hint = `<h2 class="te-lock-hint" role="status" data-timer="${c.lockHintTimer}">${html(c.lockHint)}</h2>`;
-    lowerHTML = /<h2\b[^>]*>/.test(lowerHTML) ? lowerHTML.replace(/<h2\b[^>]*>[\s\S]*?<\/h2>/, () => hint) : hint + lowerHTML;
+    const hint = `class="te-lock-hint" role="status">${html(c.lockHint)}`;
+    const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
+    if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
+      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
+    } else {
+      const line = `<h2 ${hint}</h2>`;
+      lowerHTML = heading.test(lowerHTML) ? lowerHTML.replace(heading, () => line) : line + lowerHTML;
+    }
   }
   c.top.setAttribute('aria-label', heading);
   c.top.dataset.single = String(!!selected || !!focusedTool);
@@ -85,13 +91,13 @@ export function refresh(c: TE, deliveredAt: number) {
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
   const range = teRangeNames[locale][c.range];
-  const pageMarker = emptyQuota ? '' : c.glance ? (bank ?
+  const pageMarker = c.glance ? (bank ?
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
     `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   // The same row may stay visible while the scope, range, surface activity or playback changes.
@@ -307,14 +313,14 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
       ...[[0, first], [from, first], [to, last], [1, last]].map(([offset, shown]) =>
         ({ clipPath: `inset(0 -30px ${100 - shown!}% -30px)`, offset }))],
     // The prototype's own time and curve (D26 refresh()).
-    fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
+    fade ? { duration: 150, easing: 'ease-out' } : { duration: teParams.tok26.wipe.local, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
   // The glass is clear during the wipe, so the old page must leave above the same line: the two pages never show at one place.
   for (const { old } of ghosts) {
     const { from, to, first, last } = crossing(old.getBoundingClientRect());
     animations.push(old.animate([[0, first], [from, first], [to, last], [1, last]].map(([offset, gone]) =>
       ({ clipPath: `inset(${gone}% -30px 0 -30px)`, offset })),
-    { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
+    { duration: teParams.tok26.wipe.local, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
   }
   c.screenMotion = { cancel: () => { animations.forEach(animation => animation.cancel()); clear(); } };
   Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(clear);

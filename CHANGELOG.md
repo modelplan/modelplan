@@ -6,6 +6,34 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.92 (2026-12-17)
+
+- Copilot local usage history now counts distinct service requests separately when they share a response ID, preserving their call and token totals.
+
+- The keys, knob and lever of the Deck answer a trackpad or mouse press again on a Mac that has been running for a long time.
+
+- When the first automatic quota read fails and the saved reading has nothing to show, the cause now appears at once instead of an empty row.
+
+- The quota gap panel no longer counts a window that resets before the gap ends as proof of coverage on its own, and no longer rules a subscription out for a window that resets before the gap starts.
+
+- The top key of Glance now shows its mark before the word, as in the design, and says Expand in both states: a window with a small window inside when the Full Panel is closed, a window with a title bar when the Full Panel is open elsewhere. The trailing arrow is gone.
+
+- The Glance panel now takes its silver or black finish from the TE appearance setting, the same rule as the Deck and the widget, so day on a dark-mode Mac no longer draws a black Glance beside a silver Deck; an open Glance follows a change of the setting, or of macOS with "system", at once, and its Chinese "to full panel" key keeps room at both edges.
+
+- The Glance page now takes the same silver or black finish as its plate: with the TE appearance on Day on a dark Mac, or when macOS switches between light and dark while Glance is open on System, the wordmark, logo and keys no longer stay on the other finish.
+
+- Automatic remote quota reads resume on their normal schedule after a quick network reconnect.
+
+- Recover OpenCode requests that older readers skipped in favor of Claude when Claude local history is no longer allowed and OpenCode history is still enabled.
+
+- Weekly quota notices also report when the recent pace would use up the window more than a day before reset and the last three hours were faster than the pace needed to last. The first qualifying pace warning is shared across the prompt hook and status line for each weekly cycle.
+
+- ZCode requests that name a custom provider stay separate from verified GLM subscription usage.
+
+- Windows now list short first on every surface: for ZCode / GLM the Quota page, the time strip, Glance, the widget and the menus show 5 hours, week, MCP instead of MCP, 5 hours, week, and for every tool the plan-wide windows come before the per-model ones, ordered session, day, week, month, then other limits.
+
+- The Mac app, the Claude Code and Codex plugins and the Skill now use CLI v0.5.92.
+
 ## CLI v0.5.91 (2026-12-17)
 
 - After midnight or a change of time zone, the cockpit no longer shows a kept reply's usage, model ranking and current effort under Today until the new day's numbers arrive.

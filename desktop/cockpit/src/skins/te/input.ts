@@ -185,6 +185,10 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
+  else if (action === 'history-consent') {
+    const tool = selected?.row.id;
+    if (!c.glance && tool && c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) c.actions.action('historyConsent', tool);
+  }
   else if (action === 'consent-to-deck' && c.glance) {
     const tool = consentTool(c);
     if (tool && tool.id === button?.dataset.tool) c.actions.action('glanceConsent', tool.id);
@@ -319,8 +323,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
     else {
-      // The first-run empty state sits in the upper glass and shows the same Enter hint on its primary key.
-      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]') ?? c.top.querySelector<HTMLButtonElement>('.te-empty-state [data-primary]');
+      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
       if (!primary?.dataset.act) return;
       if (!c.alerts && c.screen.dataset.consent === 'true' &&
         primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-settings:')) return;
@@ -389,7 +392,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
 export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
   if (!button.disabled) return '';
   const words = teHardwareWords[c.appearance.locale];
-  return button.dataset.role === 'te-next' ? words.onePage : button.dataset.role === 'te-subscription' ? words.emptySlot : '';
+  return button.dataset.role === 'te-next' ? words.onePage : button.dataset.role === 'te-subscription' ? words.emptySlot :
+    button.dataset.role === 'te-detent-key' ? words.noTier : '';
 }
 
 export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
@@ -397,7 +401,7 @@ export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
   if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
   c.lockHintTimer?.cancel();
   c.lockHint = reason;
-  c.lockHintTimer = after(c, c.root, 3000, () => { c.lockHint = ''; c.refresh(); });
+  c.lockHintTimer = after(c, c.root, 3000 + 90, () => { c.lockHint = ''; c.refresh(); });
   c.refresh();
 }
 
@@ -419,7 +423,7 @@ export function wireInput(c: TE) {
   // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
   const keyAt = (event: PointerEvent) => {
     if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
-    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys].find(key => {
+    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys, ...c.buttons('te-detent-key')].find(key => {
       if (!key.disabled) return false;
       const { left, right, top, bottom } = key.getBoundingClientRect();
       return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;

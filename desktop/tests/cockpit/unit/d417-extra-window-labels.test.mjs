@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage,checkTables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage,checkTables} from '../../../cockpit/shared/runtime/i18n.js';
 
 globalThis.document??={documentElement:{}};
 const NOW=Date.UTC(2026,10,24,12);

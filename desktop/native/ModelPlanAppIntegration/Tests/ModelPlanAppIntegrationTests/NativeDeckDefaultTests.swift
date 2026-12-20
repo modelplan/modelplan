@@ -82,6 +82,7 @@ import XCTest
         let root = try XCTUnwrap(page.window?.contentView, note)
         XCTAssertFalse(root.subviews.contains { $0 is NativeDeckMount }, note)
         XCTAssertTrue(root.subviews.contains { $0 is WKWebView }, "the page itself is in the window: " + note)
+        XCTAssertTrue(page.window?.childWindows?.isEmpty ?? true, note)
     }
 
     private func needsMetal() throws {
@@ -123,6 +124,39 @@ import XCTest
             XCTAssertEqual(resources.scene(.day).theme, "silver")
             XCTAssertEqual(resources.scene(.night).theme, "black")
             XCTAssertNotNil(TEWindowLayoutResource.url(main: try app(nested: nested)), "the Settings frame's layout")
+        }
+    }
+
+    func testNativeDeckUsesTheCustomShadowForBothFinishes() throws {
+        try needsMetal()
+        let package = try app()
+        let finishes: [(CockpitAppearance.Theme, CockpitAppearance.Skin)] = [(.day, .teSilver), (.night, .teBlack)]
+        for (theme, skin) in finishes {
+            let owner = try makeOwner()
+            owner.appearance = .init(theme: theme, locale: .en, profile: .full, skin: skin)
+            owner.makeDeck = { try NativeDeckMount(appearance: $0, bundle: $1, resources: package) }
+            let page = try built(owner)
+            let window = try XCTUnwrap(page.window)
+            let shadow = try XCTUnwrap(window.childWindows?.first)
+            XCTAssertTrue(page.hasNativeDeck)
+            XCTAssertEqual(window.childWindows?.count, 1)
+            XCTAssertFalse(window.hasShadow)
+            window.hasShadow = true
+            XCTAssertFalse(window.hasShadow, "the custom Deck shadow excludes the system window shadow")
+            XCTAssertFalse(shadow.hasShadow)
+            XCTAssertTrue(shadow.ignoresMouseEvents)
+
+            // Leave room in the docked parent for a rack or margins around the actual Deck.
+            XCTAssertTrue(page.isAttached)
+            let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+            deck.place(in: CGRect(x: 14, y: 12, width: 290, height: 264), scale: 0.5)
+            page.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
+            let casts = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
+            XCTAssertEqual(casts.count, 1)
+            let visibleHull = window.convertToScreen(deck.convert(deck.bounds, to: nil))
+            XCTAssertNotEqual(visibleHull, window.frame)
+            let path = try XCTUnwrap(casts.first?.shadowPath)
+            XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
         }
     }
 

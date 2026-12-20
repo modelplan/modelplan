@@ -3,9 +3,9 @@
 // "since MM-DD" instead of the range when the record is shorter); 3 one bar per day (per hour for Today), stacked in the
 // subscription colours, its height the day's ≈cost from zero. No price data means no bars: there is no token fallback.
 // The Grid key switches layer 3 to the day-by-hour heatmap (D390). Pure view (spec 2.6).
-import {t} from '../i18n.js';
+import {t} from '../../../shared/runtime/i18n.js';
 import {chartPalette} from '../chart-colours.js';
-import {esc, tok, unit, md, mon, wd, tip, fill} from './fmt.js';
+import {esc, tok, unit, md, mon, wd, tip, fill} from '../../../shared/runtime/mfd-pages/fmt.js';
 import {accountsIn, rangeKey} from './scope.js';
 import {statusItems,statusRow} from './public-helpers.js';
 import {bullet, sentenceHtml} from './alerts.js';

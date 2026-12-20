@@ -6,7 +6,7 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
-import { icon } from './controls.js';
+import { icon, writeKey } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
 import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent } from './quota.js';
@@ -22,9 +22,9 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  const outward = '<svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 7l5-5M3.5 2H7v3.5"/></svg>';
-  expand.innerHTML = c.offersDeck ? icon(7) + c.text('toDeck') : c.text('expand') + outward;
-  expand.setAttribute('aria-label', c.offersDeck ? c.text('toDeck') + ' (⌘↩)' : c.text('expandLabel'));
+  // The compact key uses a leading window mark and the short destination name when the Deck already exists.
+  writeKey(expand, icon(c.offersDeck ? 7 : 8) + c.text(c.offersDeck ? 'toDeck' : 'expand'));
+  expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
 }
 
 export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {
@@ -79,7 +79,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
   let allBlocked = scope.length > 0;
   for (const row of scope) {
-    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null);
+    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
     if (!readingCurrent(row) || !row.account) { allBlocked = false; continue; }
     if (row.account.kind === 'api') {
       allBlocked &&= row.account.credits?.balance === 0;
@@ -91,11 +91,8 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');
     }
-    if (!blocked.length) {
-      const forecastWindow = windows.filter(window => window.runOut !== null).sort((a, b) => a.runOut! - b.runOut!)[0];
-      if (forecastWindow) add(row, forecastWindow.runOut!, 'forecast', forecastWindow);
-    }
     for (const window of windows) {
+      if (!blocked.length && window.runOut !== null) add(row, window.runOut, 'forecast', window);
       const overage = window.full && window.remaining === 0 && !blocked.length;
       add(row, window.reset, overage ? 'overage' : 'reset', window);
     }

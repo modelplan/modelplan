@@ -1,7 +1,6 @@
 // macrevb-1785-1 (R11 split from #1785): with no rows and the host's shell busy flag set (engine restarting after a crash,
 // or a slow first read), the TE Deck shows a quiet busy line instead of the empty "no subscriptions" state; busy off
-// restores the normal empty state, which the screen draws with the shared quota empty state (P2-44), so the conclusion stays blank.
-// Native decides busy (D787); the skin only displays it.
+// restores the normal empty state. Native decides busy (D787); the skin only displays it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -20,8 +19,10 @@ for (const locale of ['en', 'zh-CN']) {
     assert.ok(!html.includes(words.noSubscriptions) && !html.includes(words.empty), 'no "no subscriptions" copy');
     assert.doesNotMatch(html, /data-act="subscriptions"/);
   });
-  test(`${locale}: busy off leaves the conclusion to the shared empty state`, () => {
+  test(`${locale}: busy off restores the normal empty state`, () => {
     const html = conclusions(deck(locale, false), undefined, [], Date.now(), false);
-    assert.equal(html, '');
+    assert.ok(html.includes(words.noSubscriptions) && html.includes(words.empty));
+    assert.ok(!html.includes(words.busy));
+    assert.doesNotMatch(html, /te-engine-busy/);
   });
 }

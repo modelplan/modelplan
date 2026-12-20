@@ -37,13 +37,12 @@ test("immutable reads are recognised by full sha only", () => {
   assert.equal(B.isImmutable("/pulls/7"), false);
 });
 
-test("sweep picks only queue heads with no status or a pending one, capped", () => {
+test("2323: sweep keeps distinct live queue heads eligible regardless of status", () => {
   const refs = ["s1", "s2", "s3", "s4", "s5", "s5"].map((sha) => ({ object: { sha } }));
-  const st = { s1: "success", s2: "pending", s3: undefined, s4: "failure", s5: "pending" };
-  assert.deepEqual(B.sweepTargets(refs, (s) => st[s]), ["s2", "s3", "s5"]);
-  assert.deepEqual(B.sweepTargets(refs, (s) => st[s], 2), ["s2", "s3"]);
-  assert.deepEqual(B.sweepTargets([], () => "pending"), []);
-  assert.deepEqual(B.sweepTargets([{}, { object: {} }], () => "pending"), []);
+  assert.deepEqual(B.sweepTargets(refs), ["s1", "s2", "s3"]);
+  assert.deepEqual(B.sweepTargets(refs, 2, 2), ["s5", "s1"]);
+  assert.deepEqual(B.sweepTargets([]), []);
+  assert.deepEqual(B.sweepTargets([{}, { object: {} }]), []);
 });
 
 test("reuse reads once inside the window and again after it", () => {
@@ -75,18 +74,28 @@ test("client: a rate limit with a long reset throws RateLimitError naming the re
   } finally { globalThis.fetch = real; }
 });
 
-test("workflow runs a scheduled sweep (its own run_id group, so it never cancels an event evaluation)", () => {
+test("2323: a targeted PR wake cannot replace a pending scheduled catch-up", () => {
   const y = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   assert.match(y, /schedule:\s*\n\s*- cron: "\*\/10 \* \* \* \*"/);
-  assert.match(y, /github\.event_name == 'schedule'\) \|\| |github\.event_name == 'schedule' \}\}/);
+  const group = /^    concurrency:\n      group: merge-gates-\$\{\{ (.+) \}\}\n      cancel-in-progress: false$/m.exec(y)?.[1];
+  assert.ok(group);
+  const concurrencyKey = new Function("github", "inputs", "format", "matrix", `return (${group});`);
+  const schedule = { event_name: "schedule", ref: "refs/heads/main", event: { workflow_run: {} } };
+  const targeted = { ...schedule, event_name: "workflow_run", event: { workflow_run: { event: "pull_request" } } };
+  const pending = new Map();
+  const queue = (context, id, mode) => pending.set(concurrencyKey(context, {}, () => assert.fail("not a targeted group or probe"), { mode }), id);
+  queue(schedule, "catch-up", "sweep");
+  queue(schedule, "PR catch-up", "pr");
+  for (let i = 0; i < 30; i++) queue(targeted, i, "event");
+  assert.deepEqual([...pending.values()], ["catch-up", 29]);
 });
 
 test("macrevb-1473-4: pending heads past the cap are visited within a bounded number of sweeps", () => {
-  const refs = ["a", "b", "c", "d"].map((sha) => ({ object: { sha } }));
+  const refs = ["a", "b", "c", "d", "e", "f"].map((sha) => ({ object: { sha } }));
   const seen = new Set();
-  for (let tick = 0; tick < 2; tick++) for (const s of B.sweepTargets(refs, () => "pending", 3, tick)) seen.add(s);
-  assert.deepEqual([...seen].sort(), ["a", "b", "c", "d"]);
-  assert.equal(B.sweepTargets(refs, () => "pending", 3, 7).length, 3);
+  for (let tick = 0; tick < 2; tick++) for (const s of B.sweepTargets(refs, 3, tick)) seen.add(s);
+  assert.deepEqual([...seen].sort(), ["a", "b", "c", "d", "e", "f"]);
+  assert.equal(B.sweepTargets(refs, 3, 7).length, 3);
 });
 
 test("macrevb-1473-1: event evaluations reserve more than the sweep needs", () => {
@@ -137,4 +146,16 @@ test("macrev2-1941-2: every ready head gets the first slot across cacheless budg
   const first = (window) => orderPrBatch(pulls, {}, hour * window)[0].number;
   assert.deepEqual(new Set([10, 11, 12, 13].map(first)), new Set([2, 3, 5, 9]));
   assert.equal(orderPrBatch(pulls, { 2: 50, 3: 30, 5: 10, 9: 40 }, hour * 10)[0].number, 5);
+});
+
+test("2338: only event evaluations younger than five minutes can coalesce", () => {
+  const now = 1_000_000;
+  const fiveMinutes = 300_000;
+  assert.equal(B.withinEventWindow("workflow_run", now, now), true);
+  assert.equal(B.withinEventWindow("issue_comment", now - fiveMinutes + 1, now), true);
+  assert.equal(B.withinEventWindow("workflow_run", now - fiveMinutes, now), false);
+  assert.equal(B.withinEventWindow("schedule", now, now), false);
+  assert.equal(B.withinEventWindow("workflow_dispatch", now, now), false);
+  assert.equal(B.withinEventWindow("workflow_run", undefined, now), false);
+  assert.equal(B.withinEventWindow("workflow_run", now + 1, now), false);
 });
