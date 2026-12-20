@@ -145,7 +145,7 @@ test("other queue removals retain a single delayed retry and manual removals hol
 });
 
 // ---- run(): one asynchronous submission path for "on" and "canary" (#2469) ----
-const TRUSTED_GATE = { context: "modelplan-gates", state: "success", creator: { login: "modelplan-gates[bot]", id: 364911924 } };
+const TRUSTED_GATE = { context: "modelplan-gates", state: "success", creator: { login: "modelplan-gates[bot]", id: 364911924 }, created_at: "2026-12-04T11:00:00Z" };
 const RULES = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }];
 const MAIN_SHA = "e".repeat(40);
 const branch = p => p.headRefName ?? `branch-${p.number}`;
@@ -653,6 +653,144 @@ test("#2469 stacks stay untouched while their switch is off, and unresolved memb
   }
 });
 
+// ---- architecture review round 1 (answer 74) ----
+test("#2471 a manual dispatch submits exactly the prefix that ends at the requested member", async () => {
+  // Dispatching the parent never carries its eligible child along.
+  const bottom = await lander([parent(), child()], "on", stacked({ PR: "20" }));
+  assert.deepEqual(submissions(bottom.gh), [["/pulls/20/merge-async", P]]);
+  assert.ok(bottom.lines.includes("#20: stack #1 submits #20"));
+  // Dispatching the child submits both members at the child's head.
+  const both = await lander([parent(), child()], "on", stacked({ PR: "21" }));
+  assert.deepEqual(submissions(both.gh), [["/pulls/21/merge-async", C]]);
+  // An ineligible child is never replaced by a parent-only submission.
+  for (const failed of [child({ contexts: [gate("FAILURE")] }), child({ labels: ["priority:P1", "hold"] })]) {
+    const { gh, lines, result } = await lander([parent(), failed], "on", stacked({ PR: "21" }));
+    assert.deepEqual(submissions(gh), []);
+    assert.deepEqual(result, { acted: [], failed: 0 });
+    assert.ok(lines.includes("#21: stack #1 submission dropped (a dispatch submits only the prefix ending at #21)"));
+  }
+  // The child alone outside the stack canary cannot be submitted either.
+  const outside = await lander([parent(), child()], "on", stacked({ PR: "21", AUTO_MERGE_STACKS: "canary:20" }));
+  assert.deepEqual(submissions(outside.gh), []);
+});
+
+test("#2471 a P0 parent lands alone past an independent P1 while its P2 child waits", async () => {
+  const set = [parent({ labels: ["priority:P0"] }), child({ labels: ["priority:P2"] }), pr({ number: 7, id: "PR_7", labels: ["priority:P1"] })];
+  const { gh, lines, result } = await lander(set, "on", stacked());
+  assert.deepEqual(submissions(gh), [["/pulls/20/merge-async", P]]);
+  assert.deepEqual(result.acted.map(a => [a.number, a.members]), [[20, [20]]]);
+  assert.ok(lines.includes("#20: stack #1 submits #20"));
+  assert.ok(lines.includes("#21: none (waits-for-higher-priority)"));
+  assert.ok(lines.includes("#7: action dropped on fresh read (higher priority eligible head first)"));
+  // Once the parent is queued, the P1 goes next; the child keeps waiting for it.
+  const next = await lander([set[0], set[1], set[2]].map(p => p.number === 20 ? parent({ labels: ["priority:P0"], isInMergeQueue: true }) : p), "on", stacked());
+  assert.deepEqual(submissions(next.gh), [["/pulls/7/merge-async", H]]);
+  // A P2 parent under a P0 child presses others only as P2: the independent P1 is not held by the stack.
+  const inverted = await lander([parent({ labels: ["priority:P2"] }), child({ labels: ["priority:P0"] }), set[2]], "on", stacked());
+  assert.deepEqual(submissions(inverted.gh), [["/pulls/7/merge-async", H]]);
+  assert.ok(inverted.lines.includes("#20: none (waits-for-higher-priority)"));
+});
+
+test("#2471 a child gate success older than the parent's current head is not ancestry evidence", async () => {
+  const at = (state, created_at) => ({ ...TRUSTED_GATE, state, created_at });
+  // The gate first saw the parent's current head at 11:30; the child's success is from 11:00 (previous parent).
+  const parentStatuses = [at("success", "2026-12-04T11:40:00Z"), at("pending", "2026-12-04T11:30:00Z")];
+  for (const childStatuses of [[at("success", "2026-12-04T11:00:00Z")], [{ ...TRUSTED_GATE, created_at: undefined }]]) {
+    const { gh, lines } = await lander([parent(), child()], "on", stacked(), { statuses: { [P]: parentStatuses, [C]: childStatuses } });
+    assert.deepEqual(submissions(gh), [["/pulls/20/merge-async", P]]);
+    assert.ok(lines.includes("#21: none (trusted gate success predates the current head of parent #20)"));
+  }
+  // A success the gate posted after it saw the parent's current head lands both.
+  const fresh = await lander([parent(), child()], "on", stacked(), { statuses: { [P]: parentStatuses, [C]: [at("success", "2026-12-04T11:30:00Z")] } });
+  assert.deepEqual(submissions(fresh.gh), [["/pulls/21/merge-async", C]]);
+  // The check is repeated on the reads right before the write.
+  const late = await lander([parent(), child()], "on", stacked(), { statuses: { [P]: parentStatuses, [C]: [at("success", "2026-12-04T11:35:00Z")] } });
+  const pages = late.gh.pages;
+  let reads = 0;
+  late.gh.pages = async path => path === `/commits/${P}/statuses` && ++reads > 1
+    ? { complete: true, items: [at("success", "2026-12-04T11:50:00Z"), at("pending", "2026-12-04T11:45:00Z")] } : pages(path);
+  const lines = [];
+  await run(env("on", stacked()), { gh: late.gh, now: NOW, out: line => lines.push(line) });
+  assert.ok(lines.includes("#21: stack #1 submission dropped (#21: trusted gate success predates the current head of parent #20)"));
+});
+
+test("#2471 unarmed drafts and queued entries are skipped from the cheap listing", async () => {
+  const set = [pr({ number: 11, isDraft: true }), pr({ number: 14, isInMergeQueue: true }), pr({ number: 12, id: "PR_12", isDraft: true, ...armed })];
+  const { gh, lines, result } = await lander(set, "on");
+  assert.deepEqual(gh.calls.filter(([kind]) => kind === "CANDIDATE").map(([, n]) => n), [12]);
+  assert.deepEqual(gh.calls.filter(([kind, path]) => kind === "PAGES" && /statuses$/.test(path)).length, 2);
+  assert.deepEqual(result.acted.map(a => [a.number, a.action]), [[12, "disarm"]]);
+  assert.ok(lines.includes("#11: none (draft)") && lines.includes("#14: none (in the merge queue)"));
+  assert.ok(!gh.calls.some(([kind]) => kind === "PRIORITIES"));
+});
+
+test("#2471 at most twenty candidates are evaluated per run, priority-first with rotation; withdrawals are never deferred", async () => {
+  const high = [130, 131, 132].map(number => pr({ number, id: `PR_${number}`, headRefOid: number.toString(16).padStart(40, "0"), labels: ["priority:P0"] }));
+  const low = Array.from({ length: 25 }, (_, i) => pr({ number: 100 + i, headRefOid: (100 + i).toString(16).padStart(40, "0"), labels: ["priority:P3"] }));
+  const withdrawn = pr({ number: 99, id: "PR_99", ...armed, headRefOid: "9".repeat(40), labels: ["priority:P3"], contexts: [gate("PENDING")] });
+  const evaluated = async now => {
+    const gh = fakeGh([...low, ...high, withdrawn]);
+    const lines = [];
+    const result = await run(env("on"), { gh, now, out: line => lines.push(line) });
+    return { gh, lines, result, read: gh.calls.filter(([kind]) => kind === "CANDIDATE").map(([, n]) => n) };
+  };
+  const check = ({ read, lines }) => {
+    // Twenty evaluations, plus the withdrawal when the budget was spent before it came up.
+    assert.ok(read.includes(99));
+    assert.ok(read.length === 20 || (read.length === 21 && read.at(-1) === 99), JSON.stringify(read));
+    assert.equal(lines.filter(line => / deferred to a later run \(evaluation budget 20\)$/.test(line)).length, 29 - read.length);
+  };
+  const first = await evaluated(NOW);
+  check(first);
+  assert.deepEqual(first.read.slice(0, 3), [130, 131, 132]);
+  assert.deepEqual(first.result.acted.map(a => [a.number, a.action]), [[130, "submitted"], [131, "submitted"], [132, "submitted"], [99, "disarm"]]);
+  // The next reconciliation starts the cut tier elsewhere; over a few runs every P3 is evaluated.
+  const seen = new Set(first.read);
+  let previous = first.read;
+  for (let turn = 1; turn <= 4; turn++) {
+    const next = await evaluated(NOW + turn * 5 * 60 * 1000);
+    check(next);
+    assert.notDeepEqual(next.read, previous);
+    next.read.forEach(n => seen.add(n));
+    previous = next.read;
+  }
+  assert.ok(low.every(p => seen.has(p.number)));
+});
+
+test("#2471 an event wake evaluates only the PRs at its head; a malformed head does nothing", async () => {
+  const set = [pr({ number: 7 }), pr({ number: 8, headRefOid: H2 })];
+  for (const event of ["status", "workflow_run"]) {
+    const { gh, result } = await lander(set, "on", { GITHUB_EVENT_NAME: event, WAKE_HEAD: H2 });
+    assert.deepEqual(gh.calls.filter(([kind]) => kind === "CANDIDATE").map(([, n]) => n), [8]);
+    assert.deepEqual(submissions(gh), [["/pulls/8/merge-async", H2]]);
+    assert.equal(result.failed, 0);
+  }
+  // A lower-priority wake still meets the higher priorities that could hold it.
+  const held = await lander([pr({ number: 7 }), pr({ number: 8, headRefOid: H2, labels: ["priority:P2"] })], "on", { GITHUB_EVENT_NAME: "status", WAKE_HEAD: H2 });
+  assert.deepEqual(submissions(held.gh), [["/pulls/7/merge-async", H]]);
+  assert.ok(held.lines.includes("#8: action dropped on fresh read (waits-for-higher-priority)"));
+  // The schedule ignores a stray head and reconciles everything.
+  const sweep = await lander(set, "on", { GITHUB_EVENT_NAME: "schedule", WAKE_HEAD: H2 });
+  assert.equal(submissions(sweep.gh).length, 2);
+  const bad = fakeGh(set);
+  assert.deepEqual(await run(env("on", { GITHUB_EVENT_NAME: "status", WAKE_HEAD: "abc" }), { gh: bad, out: quiet, now: NOW }), { acted: [], failed: 1 });
+  assert.deepEqual(bad.calls, []);
+});
+
+test("#2471 each run logs its REST and GraphQL request counts", async () => {
+  const gh = fakeGh([pr()]);
+  const counts = new Map();
+  const count = (family, fn) => async (...args) => { counts.set(family, (counts.get(family) ?? 0) + 1); return fn(...args); };
+  Object.assign(gh, { get: count("pulls", gh.get), pages: count("statuses", gh.pages), graphql: count("graphql", gh.graphql), put: count("pulls", gh.put) });
+  const lines = [];
+  await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh, now: NOW, out: line => lines.push(line), requestCounts: counts });
+  const rest = counts.get("pulls") + counts.get("statuses");
+  assert.deepEqual(lines.slice(-2), [`LANDER_API rest=${rest} graphql=${counts.get("graphql")}`, "LANDER_SWEEP completed"]);
+  assert.ok(rest > 0 && counts.get("graphql") > 0);
+  // The workflow hands the event's head to the run.
+  const text = fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8");
+  assert.ok(text.includes("WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}"));
+});
 
 test("the live workflow requires the pinned YAML parser before the token-bearing step", () => {
   const readWorkflow = name => parseWorkflowYaml(fs.readFileSync(

@@ -18,10 +18,12 @@ const OBSERVE = `query($owner: String!, $name: String!, $number: Int!) { reposit
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 export const fix = pr => labels(pr).includes('queue-unblock');
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
+// The only trusted publisher of the modelplan-gates status.
+export const GATE_CREATOR = Object.freeze({ login: 'modelplan-gates[bot]', id: 364911924 });
 const gateGreen = statuses => {
   // REST status history is newest first. Never fall back to an older success or to another publisher.
   const gate = statuses?.find(s => s.context === 'modelplan-gates');
-  return gate?.state === 'success' && gate.creator?.login === 'modelplan-gates[bot]' && gate.creator?.id === 364911924;
+  return gate?.state === 'success' && gate.creator?.login === GATE_CREATOR.login && gate.creator?.id === GATE_CREATOR.id;
 };
 
 export function repeatedFailure(failures, head) {

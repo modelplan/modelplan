@@ -133,6 +133,8 @@ test("hosted scoped-mode replay (50609583786, 50610973619) observes merged PRs w
     "::warning::#2369: GitHub API HTTP 504; retrying read",
     "#2369: observed merged",
     "#2370: observed merged",
+    // The real client counts every attempt, the retried read included.
+    "LANDER_API rest=0 graphql=3",
   ]);
 });
 

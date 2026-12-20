@@ -9,7 +9,8 @@
 # repository variable AUTO_MERGE_STACKS (same grammar, off when unset) covers their members.
 #
 # Triggers: modelplan-gates status changes, ci and repo checks completions for PRs, periodic reconciliation,
-# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility.
+# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility; an event
+# wake evaluates only the PRs at the head it concerns (WAKE_HEAD), and the five-minute schedule reconciles everything.
 #
 # Trust boundary: the job runs only from main's definition; the checkout is main's scripts
 # only and no PR code is fetched or run. The arm must come from the owner account, because trusted-mac.yml admits
@@ -77,5 +78,6 @@ jobs:
           AUTO_MERGE_STACKS: ${{ vars.AUTO_MERGE_STACKS }}
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           PR: ${{ inputs.pr }}
           FORCE: ${{ inputs.force }}

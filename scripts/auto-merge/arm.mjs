@@ -8,7 +8,9 @@
 //
 // Env: GH_TOKEN (author token), GITHUB_REPOSITORY, AUTO_MERGE_ON_APPROVAL (off | on | canary:<pr>[,<pr>]),
 // AUTO_MERGE_STACKS (off | on | canary:<pr>[,<pr>]; native stacks, off when unset), RELEASE_FREEZE (off | on),
-// PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head).
+// PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head),
+// WAKE_HEAD (status and workflow_run events: the head the event concerns; the run evaluates only PRs at that head, plus
+// the higher priorities that could hold them). Each run logs its REST and GraphQL request counts (LANDER_API).
 import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
@@ -115,7 +117,7 @@ function sweepFailures(out, token) {
   };
 }
 
-async function reconcile(env, { gh, now, out, failures }) {
+async function reconcile(env, { gh, now, out, failures, requestCounts }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -128,22 +130,34 @@ async function reconcile(env, { gh, now, out, failures }) {
     out("::error::a manual run or force needs a PR number; nothing done");
     return { acted: [], failed: 1 };
   }
+  // An event wake names the head it concerns. Scheduled and manual runs carry none.
+  const rawWake = ["status", "workflow_run"].includes(env.GITHUB_EVENT_NAME) ? String(env.WAKE_HEAD ?? "").trim() : "";
+  if (rawWake && !/^[0-9a-f]{40}$/.test(rawWake)) { out("::error::WAKE_HEAD is not a commit SHA; nothing done"); return { acted: [], failed: 1 }; }
   const stacks = parseSwitch(env[STACK_SWITCH]);
   if (stacks.malformed) out(`::warning::${STACK_SWITCH}="${safe(stacks.malformed)}" is not off, on or canary:<pr>; treated as off`);
-  gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
+  gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, requestCounts, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const only = rawPr ? Number(rawPr) : null;
   const force = only !== null && env.FORCE === "true";
   const releaseFreeze = typeof env.RELEASE_FREEZE !== "string" || releaseFrozen(env.RELEASE_FREEZE);
   const loadRequired = async () => releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.
   const { runAsync, submitMerge } = await import("./async.mjs");
-  return runAsync({ gh, submit: gh.put ?? submitMerge(env), now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures });
+  return runAsync({ gh, submit: gh.put ?? submitMerge(env, requestCounts), now, out, repo, sw, stacks, loadRequired, only, force, owner, name,
+    releaseFreeze, failures, wake: only === null && rawWake ? rawWake : null });
 }
 
-export async function run(env, { gh = null, now = Date.now(), out = console.log } = {}) {
+// The client counts every request attempt by endpoint family; everything but GraphQL is REST.
+export function apiUsage(requestCounts) {
+  let rest = 0, graphql = 0;
+  for (const [family, count] of requestCounts) family === "graphql" ? graphql += count : rest += count;
+  return `LANDER_API rest=${rest} graphql=${graphql}`;
+}
+
+export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map() } = {}) {
   const failures = sweepFailures(out, env.GH_TOKEN);
   try {
-    const result = await reconcile(env, { gh, now, out, failures });
+    const result = await reconcile(env, { gh, now, out, failures, requestCounts });
+    if (requestCounts && parseSwitch(env[SWITCH]).mode !== "off") out(apiUsage(requestCounts));
     if (env.GITHUB_EVENT_NAME === "schedule" && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
       out("LANDER_SWEEP completed");
     return result;
