@@ -52,6 +52,9 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 		}
 	}
 	view := perf
+	// Accounting-only responses belong to Usage. The knob ranks observed turns
+	// and uses the response ledger only to recover missing kinds on those days.
+	view.Ledger.UsageRows = nil
 	view.Ledger.Rows = nil
 	for _, r := range perf.Ledger.Rows {
 		if sources[r.Source] {

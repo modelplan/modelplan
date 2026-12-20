@@ -1646,7 +1646,7 @@
                     "model": "claude-sonnet-4.6",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:01Z"
                   }
                 ]
               }
@@ -1790,7 +1790,7 @@
                     "model": "claude-sonnet-4.6",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:01Z"
                   }
                 ]
               }
@@ -1934,7 +1934,7 @@
                     "model": "claude-sonnet-4.6",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:01Z"
                   }
                 ]
               }
@@ -3466,7 +3466,7 @@
                     "model": "gpt-6.3-astra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -3610,7 +3610,7 @@
                     "model": "gpt-6.3-astra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -3754,7 +3754,7 @@
                     "model": "gpt-6.3-astra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -4918,7 +4918,7 @@
                     "model": "gpt-6.1-terra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -5062,7 +5062,7 @@
                     "model": "gpt-6.1-terra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -5206,7 +5206,7 @@
                     "model": "gpt-6.1-terra",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -9473,7 +9473,7 @@
                     "model": "gpt-6.2-sol",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -9617,7 +9617,7 @@
                     "model": "gpt-6.2-sol",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -9761,7 +9761,7 @@
                     "model": "gpt-6.2-sol",
                     "tokens": 9300,
                     "effort": "high",
-                    "lastObservedAt": "2026-11-04T11:55:00Z"
+                    "lastObservedAt": "2026-11-04T11:55:03Z"
                   }
                 ]
               }
@@ -10861,7 +10861,7 @@
                 "model": "gpt-6.1-terra",
                 "tokens": 9300,
                 "effort": "high",
-                "lastObservedAt": "2026-11-04T11:55:00Z"
+                "lastObservedAt": "2026-11-04T11:55:03Z"
               }
             ]
           },
@@ -10990,7 +10990,7 @@
                 "model": "gpt-6.1-terra",
                 "tokens": 9300,
                 "effort": "high",
-                "lastObservedAt": "2026-11-04T11:55:00Z"
+                "lastObservedAt": "2026-11-04T11:55:03Z"
               }
             ]
           },
@@ -11119,7 +11119,7 @@
                 "model": "gpt-6.1-terra",
                 "tokens": 9300,
                 "effort": "high",
-                "lastObservedAt": "2026-11-04T11:55:00Z"
+                "lastObservedAt": "2026-11-04T11:55:03Z"
               }
             ]
           }
@@ -20602,8 +20602,8 @@
                   "cacheWrite": 0,
                   "complete": true
                 },
-                "costUsd": 0.0096,
-                "pricedTokens": 9300
+                "costUsd": null,
+                "pricedTokens": 0
               }
             ],
             "tokens": {
