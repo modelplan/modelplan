@@ -32,7 +32,7 @@ const expectOf = (block) => { const m = /EXPECT: >-\n((?: {12}.*\n)+)/.exec(bloc
 // The GitHub expression subset the EXPECT values use,
 // evaluated with the language's value semantics (&& and || return an operand).
 function ghExpr(src, ctx) {
-  const js = src.replace(/'((?:[^']|'')*)'|(needs\.[\w-]+\.outputs\.[\w-]+|github\.event_name|github\.event\.action|github\.event\.pull_request\.draft)|(==|!=)/g, (m, s, id, op) =>
+  const js = src.replace(/'((?:[^']|'')*)'|(needs\.[\w-]+\.outputs\.[\w-]+|github\.event_name|github\.event\.[\w.]+|github\.repository)|(==|!=)/g, (m, s, id, op) =>
     s !== undefined ? JSON.stringify(s.replace(/''/g, "'")) : id ? "ctx(" + JSON.stringify(id) + ")" : op + "=");
   return new Function("ctx", "return (" + js + ");")((k) => ctx[k] ?? "");
 }
@@ -74,7 +74,10 @@ test("D2357: each required result has its own context and runs with explicit nee
     assert.match(result, /^ {10}persist-credentials: false$/m, file);
     assert.match(result, /^ {10}sparse-checkout: scripts\/ci-ok$/m, file);
     assert.match(result, /^ {4}if: \$\{\{ always\(\) && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'\) \}\}$/m, file);
-    assert.doesNotMatch(result, /^ {8}if:/m, file);
+    const stepGuards = [...result.matchAll(/^ {8}if: .*$/gm)].map(([line]) => line.trim());
+    assert.deepEqual(stepGuards, file === "ci.yml"
+      ? ["if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}"]
+      : [], file);
     assert.match(result, /NEEDS: \$\{\{ toJSON\(needs\) \}\}/, file);
     assert.match(result, /run: node scripts\/ci-ok\/final\.mjs/, file);
     for (const event of ["pull_request", "merge_group"]) {
@@ -105,23 +108,28 @@ test("D2357: each required result has its own context and runs with explicit nee
 
 test("ci result accepts draft proof only on the ready transition and requires ready-only scope", () => {
   const text = wfText("ci.yml");
-  const transition = { "github.event.action": "ready_for_review" };
+  const repo = { "github.event.pull_request.head.repo.full_name": "modelplan/modelplan", "github.repository": "modelplan/modelplan" };
+  const transition = { ...repo, "github.event.action": "ready_for_review" };
   const proof = { "needs.queue-reuse.outputs.draft-reuse": "true" };
   const draft = expectFor(text, "pull_request", { "github.event.pull_request.draft": true });
   const ready = expectFor(text, "pull_request", transition);
   const reuse = expectFor(text, "pull_request", { ...transition, ...proof });
-  const sync = expectFor(text, "pull_request", { "github.event.action": "synchronize", ...proof });
+  const sync = expectFor(text, "pull_request", { ...repo, "github.event.action": "synchronize", ...proof });
+  const fork = expectFor(text, "pull_request", { ...transition, "github.event.pull_request.head.repo.full_name": "other/modelplan" });
   const group = expectFor(text, "merge_group", { "needs.queue-reuse.outputs.run": "true", ...proof });
   const unreadable = expectFor(text, "merge_group", proof);
 
   assert.equal(draft["queue-reuse"], "skipped");
   assert.equal(ready["queue-reuse"], "success");
   assert.equal(reuse["queue-reuse"], "success");
+  assert.equal(sync["queue-reuse"], "skipped");
+  assert.equal(fork["queue-reuse"], "skipped");
   for (const job of ["cli", "codex", "checks"]) {
     assert.equal(draft[job], "success");
     assert.equal(ready[job], "success");
     assert.equal(reuse[job], "skipped");
     assert.equal(sync[job], "success");
+    assert.equal(fork[job], "success");
     assert.equal(group[job], "success");
     assert.equal(unreadable[job], "unreadable");
   }

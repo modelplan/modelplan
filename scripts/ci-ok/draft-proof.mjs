@@ -16,13 +16,28 @@ const evidenceJobs = {
   "claude-code-macos": "skipped",
   "ci result": "success",
 };
+const executedSteps = {
+  cli: "CLI tests",
+  codex: "Codex plugin on Node 24",
+  checks: "skill: evals",
+};
+
+function passedStep(job, name) {
+  return Array.isArray(job.steps) && job.steps.some((step) =>
+    step?.name === name && step.status === "completed" && step.conclusion === "success");
+}
 
 export function matchingJobs({ total_count, jobs }) {
   const names = Object.keys(evidenceJobs);
   return total_count === names.length && Array.isArray(jobs) && jobs.length === names.length && names.every((name) => {
     const records = jobs.filter((job) => job?.name === name);
-    return records.length === 1 && records[0].status === "completed"
-      && records[0].conclusion === evidenceJobs[name];
+    if (records.length !== 1) return false;
+    const [job] = records;
+    if (job.status !== "completed" || job.conclusion !== evidenceJobs[name]) return false;
+    if (name === "ci result") return passedStep(job, "Draft CI evidence");
+    if (!Object.hasOwn(executedSteps, name)) return true;
+    return passedStep(job, executedSteps[name]) && job.steps.every((step) =>
+      step?.status === "completed" && step.conclusion === "success");
   });
 }
 

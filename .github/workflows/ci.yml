@@ -16,7 +16,7 @@ concurrency:
 jobs:
   # Keep the scope job ID and decision for the current default-branch gate during cutover.
   queue-reuse:
-    if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -24,7 +24,7 @@ jobs:
       actions: read
     outputs:
       run: ${{ steps.scope.outputs.run }}
-      mac: ${{ steps.macscope.outputs.mac || steps.pr-macscope.outputs.run }}
+      mac: ${{ steps.macscope.outputs.mac }}
       draft-reuse: ${{ steps.draft-proof.outputs.reuse }}
     steps:
       - uses: actions/checkout@v4
@@ -61,23 +61,9 @@ jobs:
       - name: "Queue scope decision: run=true"
         if: ${{ steps.scope.outputs.run == 'true' }}
         run: echo "scope decision run=true - the jobs behind it run on this group commit"
-      - name: "mac-scope: does a ready PR need the claude-code macOS leg"
-        id: pr-macscope
-        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-        run: |
-          set -eu
-          # A pull_request checkout is the merge commit, so its first parent is the base.
-          # -z keeps paths Git would otherwise quote, such as non-ASCII names.
-          git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/pr-mac-scope.z"
-          rc=0; grep -qzE '^(claude-code/|codex/hooks/|codex/cli-pin\.json$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/pr-mac-scope.z" || rc=$?
-          case "$rc" in
-            0) echo "run=true" >> "$GITHUB_OUTPUT" ;;
-            1) echo "run=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::path match failed (grep $rc)"; exit 2 ;;
-          esac
       # Only a ready transition can reuse directly tested draft jobs.
       - id: draft-proof
-        if: ${{ github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -157,10 +143,25 @@ jobs:
     needs: queue-reuse
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
     runs-on: ubuntu-latest
+    outputs:
+      mac: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2 # pin-cli.mjs --check compares with the base, HEAD^1
+          fetch-depth: 2 # pin-cli.mjs --check compares with the base, HEAD^1; mac-scope diffs the merge commit
+      # Ready PRs run the claude-code macOS leg only when something it tests changed; other events keep it.
+      - name: "mac-scope: does a ready PR need the claude-code macOS leg"
+        id: scope
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+        run: |
+          set -eu
+          # A pull_request checkout is the merge commit, so its first parent is the base.
+          # -z keeps paths Git would otherwise quote, such as non-ASCII names.
+          if git diff --name-only -z HEAD^1 HEAD | grep -qzE '^(claude-code/|codex/hooks/|codex/cli-pin\.json$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -207,7 +208,7 @@ jobs:
   # never start inside the queue window and a cancelled job turns the group red.
   claude-code-macos:
     needs: [checks, queue-reuse, mac-tail]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.queue-reuse.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.mac == 'true') && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -236,8 +237,11 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-reuse": "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !github.event.pull_request.draft)) && 'success' || 'skipped' }}",
-            "cli": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || 'unreadable' }}",
-            "codex": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || 'unreadable' }}",
-            "checks": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || 'unreadable' }}"}
+            {"queue-reuse": "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)) && 'success' || 'skipped' }}",
+            "cli": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "codex": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "checks": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs
+      - name: Draft CI evidence
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: echo "The draft result passed"

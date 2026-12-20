@@ -16,9 +16,14 @@ const workflow = ".github/workflows/ci.yml";
 
 function fixture() {
   const jobs = [
-    ["queue-reuse", "skipped"], ["cli", "success"], ["codex", "success"], ["checks", "success"],
-    ["mac-tail", "skipped"], ["claude-code-macos", "skipped"], ["ci result", "success"],
-  ].map(([name, conclusion]) => ({ name, status: "completed", conclusion }));
+    ["queue-reuse", "skipped"], ["cli", "success", ["Reader route contracts", "CLI tests"]],
+    ["codex", "success", ["Codex plugin on Node 22", "Codex plugin on Node 24"]],
+    ["checks", "success", ["skill: evals"]], ["mac-tail", "skipped"], ["claude-code-macos", "skipped"],
+    ["ci result", "success", ["Every expected job ended as expected", "Draft CI evidence"]],
+  ].map(([name, conclusion, steps = []]) => ({
+    name, status: "completed", conclusion,
+    steps: steps.map((name) => ({ name, status: "completed", conclusion: "success" })),
+  }));
   const run = {
     id: 99, run_number: 2, run_attempt: 1, status: "completed", conclusion: "success",
     event: "pull_request", path: workflow, head_sha: head, head_repository: { full_name: repo },
@@ -45,6 +50,7 @@ for (const [name, mismatch, unreadable] of [
   ["workflow revision", (f) => { f.file.sha = head; }, (f) => { delete f.file.sha; }],
   ["applicable job set", (f) => { f.jobs[1].name = "other"; }, (f) => { f.jobs.pop(); }],
   ["tested base", (f) => { f.commit.parents[0].sha = tree; }, (f) => { delete f.commit.parents[0].sha; }],
+  ["reported PR base", (f) => { f.run.pull_requests[0].base.sha = tree; }, (f) => { delete f.run.pull_requests[0].base.sha; }],
 ]) {
   test(`rerun when the ${name} differs or is unreadable`, () => {
     for (const alter of [mismatch, unreadable]) {
@@ -61,13 +67,25 @@ test("a green result cannot substitute for directly executed jobs or missing mer
   assert.equal(prior.prove(), null);
   prior.jobs[1].conclusion = "success";
   prior.jobs[0].conclusion = "success";
-  assert.equal(prior.prove(), null, "the proof must come from a draft run");
+  assert.equal(prior.prove(), null, "a run that already used the lookup is ineligible");
   prior.jobs[0].conclusion = "skipped";
   prior.jobs.at(-1).name = "result";
   assert.equal(prior.prove(), null, "the native required check must have passed");
   prior.jobs.at(-1).name = "ci result";
   prior.run.referenced_workflows = [];
   assert.equal(prior.prove(), null);
+});
+
+test("a successful ready push and a success without executed test work are ineligible", () => {
+  const ready = fixture();
+  ready.jobs.at(-1).steps.at(-1).conclusion = "skipped";
+  assert.equal(ready.prove(), null, "ordinary ready pushes also skip queue-reuse");
+  for (const name of ["cli", "codex", "checks"]) {
+    const prior = fixture();
+    const job = prior.jobs.find((job) => job.name === name);
+    job.steps[0].conclusion = "skipped";
+    assert.equal(prior.prove(), null, name);
+  }
 });
 
 test("the job evidence covers the workflow and the ready-only scope remains outside the reusable jobs", () => {
@@ -78,8 +96,8 @@ test("the job evidence covers the workflow and the ready-only scope remains outs
   assert.match(yaml, /^  result:\n {4}name: .*'ci result'/m);
   assert.equal(matchingJobs({ total_count: jobs.length + 1, jobs }), false);
   const [scope] = yaml.split(/^  cli:$/m);
-  assert.match(scope, /pr-macscope\n\s+if: .*pull_request.*!github\.event\.pull_request\.draft/);
-  assert.match(scope, /draft-proof\n\s+if: .*ready_for_review/);
+  assert.match(scope, /^  queue-reuse:\n +if: .*merge_group.*pull_request.*ready_for_review.*!github\.event\.pull_request\.draft/m);
+  assert.match(yaml, /name: Draft CI evidence\n\s+if: .*pull_request.*&& github\.event\.pull_request\.draft/);
   for (const name of ["cli", "codex", "checks"]) {
     assert.match(yaml, new RegExp(`^  ${name}:\\n +needs: queue-reuse\\n +if: .*&& !\\(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true'\\)`, "m"));
   }
