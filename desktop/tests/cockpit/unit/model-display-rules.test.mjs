@@ -70,7 +70,7 @@ test('Models distinguishes an empty range from models without published tiers', 
   assert.match(modelMap([unscored], unscored, null, false, 'en').html, /No published tiers/);
 });
 
-test('unbound provider fixtures keep Usage and Models without creating account sessions', async () => {
+test('provider fixtures respect explicit unbound history and retain the legacy Usage fallback', async () => {
   const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
   const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
   const now = Date.parse(NOW);
@@ -80,6 +80,18 @@ test('unbound provider fixtures keep Usage and Models without creating account s
     const data = spec.mut(scenes[spec.scene]().data);
     const rows = quotaRows(data, now);
     const [selected] = rows;
+    const keysWithBindings = modelKeys(data, rows, '30d', now, false);
+    assert.deepEqual(keysWithBindings, []);
+    assert.ok(modelKeys(data, rows, '30d', now, true).some(key => key.model.id === spec.provider.model));
+    const explicitWhere = whereHTML(data, rows, rows, selected, '30d', { locale: 'en' }, now, now, blank);
+    assert.match(explicitWhere.top, /history can’t be linked to an account/i);
+    assert.doesNotMatch(explicitWhere.top, /data-reading-owner=/);
+    const explicitUsage = usageHTML(data, rows, rows, selected, keysWithBindings, now, now, '30d', 'en', blank, blank, blank);
+    assert.match(explicitUsage.top, /can’t be linked to an account/);
+    assert.doesNotMatch(explicitUsage.top, /data-reading-value=/);
+
+    // Older engines supply verified source totals without session binding facts.
+    delete data.history.usage.recent30d.bindings;
     const keys = modelKeys(data, rows, '30d', now, false);
     assert.equal(keys[0]?.model.id, spec.provider.model);
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en' }, now, now, blank);
