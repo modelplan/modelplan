@@ -97,7 +97,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
     const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
-      nameHTML(observed.kind === 'unlisted' ? observed.name + words.unlistedModel : words.unknownModel)) + (mark === '—' || !published ? '' :
+      observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
+      nameHTML(words.unknownModel)) + (mark === '—' || !published ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
       <small class="te-where-tool">${selected || !row ? '' : brand(row)}${nameHTML(tool)}</small></span>

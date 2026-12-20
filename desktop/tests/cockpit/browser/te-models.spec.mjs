@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { assertChartOrder } from '../chart-order.mjs';
 import { decodePng } from '../png-pixel.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
@@ -665,6 +667,85 @@ function ownerModels() {
     session(models[1].id, 1, '2026-11-04T12:19:00Z', 'high', independentCost.requests.outputOnly.totalTokens),
   ];
   return { data, models, session };
+}
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      const { data, models, session } = ownerModels();
+      mutators.rich(data);
+      const [astra, sol] = models;
+      Object.assign(astra, { id: 'model-a', name: 'GPT-6.3 Astra' });
+      Object.assign(sol, { id: 'model-b', name: 'GPT-6.2 Sol' });
+      data.details.publishedModels = [astra, sol];
+      const today = data.history.usage.today;
+      const [first, unlisted, unknown, last] = today.sessions;
+      const longName = 'Aurora Frontier Research Preview Extended 2026';
+      Object.assign(unlisted, { model: null, modelDisplay: longName, effort: null });
+      Object.assign(unknown, { model: null, effort: null });
+      last.model = sol.id;
+      Object.assign(data.history.cost.models.today[1], { source: first.source, pricedTokens: 1_400_000, estimatedUsd: 1.4 });
+      data.details.recentSessions = [astra, sol].map((model, index) => ({
+        ...session(model.id, index, '2026-11-04T12:20:00Z', 'high', 40_000 - index * 10_000),
+        subscriptionRef: first.subscriptionRef,
+      }));
+      withEffortComparisons(data);
+      data.details.effortComparisons.today[0].models.push({ model: 'unknown', modelDisplay: longName, tokens: 6_000, current: null });
+      const receive = await openOwnerModels(page, data, theme, 'today');
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      const deck = page.locator('[data-role=te-deck]');
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+      await mkdir(out, { recursive: true });
+      const capture = async view => {
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        await expect(page.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+        await page.screenshot({ path: join(out, `${finish}-${locale}-${view}.png`), scale: 'css', animations: 'disabled' });
+      };
+      const marker = locale === 'en' ? 'Unlisted' : '未收录';
+      await page.locator('[data-act=page3]').click();
+      const keys = page.locator('[data-role=te-model-key]');
+      await expect(keys.first()).toContainText('Astra 6.3');
+      await expect(keys.nth(1)).toContainText('Sol 6.2');
+      await expect(keys.nth(2).locator('.te-model-bottom b')).toContainText(marker);
+      await expect(page.locator('[data-role=te-dot] text.name').first()).toHaveText('Astra 6.3');
+      const chartNames = page.locator('[data-role=te-effort-map] .model-name');
+      await expect(chartNames.filter({ hasText: 'Astra 6.3' })).toBeVisible();
+      await expect(chartNames.filter({ hasText: 'Sol 6.2' })).toBeVisible();
+      await capture('models');
+      await page.locator('[data-role=te-dial]').press('ArrowRight');
+      await expect(page.locator('.te-compare-name')).toHaveText('Astra 6.3');
+      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText('+10%');
+      await capture('comparison');
+
+      await page.locator('[data-act=page2]').click();
+      const name = page.locator('.te-where-model .te-name').filter({ hasText: longName });
+      const row = name.locator('..');
+      await expect(row).toContainText(marker);
+      await expect(page.locator('[data-role=te-where-sessions]')).toContainText(locale === 'en' ? 'Unknown model' : '未知型号');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      expect(await name.evaluate(node => {
+        const marker = node.nextElementSibling;
+        return getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth &&
+          marker.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right;
+      })).toBe(true);
+      await capture('where');
+
+      await page.locator('[data-role=te-subscription]').first().click();
+      await page.locator('[data-act=page1]').click();
+      await expect(page.locator('.te-usage-name').filter({ hasText: 'Astra 6.3' })).toBeVisible();
+      await expect(page.locator('.te-usage-name').filter({ hasText: 'Sol 6.2' })).toBeVisible();
+      await capture('usage');
+
+      data.history.usage.today = { ...today, sessions: [], sessionCount: 0, projects: [], projectCount: 0 };
+      expect(await receive('display', { data })).toBe(true);
+      await page.locator('[data-act=page2]').click();
+      await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'Sessions can’t be linked to an account' : '会话无法归到账号');
+      await capture('where-unlinked');
+    });
+  }
 }
 
 test('D766: keyboard focus shows on the effort controls and clears on pointer input', async ({ page }) => {
