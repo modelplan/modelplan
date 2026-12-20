@@ -7,11 +7,12 @@ import (
 	"os"
 
 	"github.com/modelplan/modelplan/cli/internal/testenv"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 func init() {
 	if os.Getenv("MODELPLAN_TEST_READER_JOURNEY") == "copilot-sdk" {
-		testenv.WriteJourneyScript("copilot", journeyCopilot)
+		testenv.WriteJourneyScript(toolid.Copilot, journeyCopilot)
 	}
 }
 

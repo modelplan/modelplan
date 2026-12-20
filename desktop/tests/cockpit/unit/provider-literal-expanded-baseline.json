@@ -32,7 +32,7 @@
  "cli/internal/localusage/qwen.go": 5,
  "cli/internal/quota/admission_policy.go": 2,
  "cli/internal/quota/amp.go": 1,
- "cli/internal/quota/antigravity.go": 13,
+ "cli/internal/quota/antigravity.go": 11,
  "cli/internal/quota/antigravity_agy.go": 1,
  "cli/internal/quota/antigravity_hub.go": 1,
  "cli/internal/quota/antigravity_state.go": 3,

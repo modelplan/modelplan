@@ -28,12 +28,12 @@ func init() {
 		antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
 		antigravityOffline = func() bool { return false }
 		journeyAntigravityHome()
-		testenv.WriteJourneyScript("agy", journeyAgy)
+		testenv.WriteJourneyScript("agy", fmt.Sprintf(journeyAgy, antigravityGeminiGroup))
 	}
 }
 
 func journeyAntigravityHome() string {
-	dir := filepath.Join(testenv.JourneyHome(), ".gemini", "antigravity", "daemon")
+	dir := antigravityDaemonDir(testenv.JourneyHome())
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		panic("create Antigravity fixture descriptor directory")
 	}
@@ -54,7 +54,7 @@ func journeyAntigravityServer(hub bool) {
 		reset := time.Now().UTC().Add(6 * time.Hour).Format(time.RFC3339)
 		switch {
 		case hub && strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary"):
-			fmt.Fprintf(w, `{"groups":[{"displayName":"Gemini","buckets":[{"window":"weekly","remainingFraction":0.65,"resetTime":%q}]}]}`, reset)
+			fmt.Fprintf(w, `{"groups":[{"displayName":%q,"buckets":[{"window":"weekly","remainingFraction":0.65,"resetTime":%q}]}]}`, antigravityGeminiGroup, reset)
 		case !hub && strings.HasSuffix(r.URL.Path, "/GetUserStatus"):
 			fmt.Fprintf(w, `{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[{"modelOrAlias":{"model":"MODEL_GEMINI"},"quotaInfo":{"remainingFraction":0.65,"resetTime":%q}}]}}}`, reset)
 		default:
@@ -96,4 +96,4 @@ func journeyAntigravityServer(hub bool) {
 
 const journeyAgy = `
 if [ "$1" = --version ]; then echo 1.5.22; exit; fi
-printf '%s\n' '{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"window":"weekly","remaining_fraction":0.65,"reset_time":"FIXTURE_RESET"}]}]}}}'`
+printf '%%s\n' '{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":%q,"buckets":[{"window":"weekly","remaining_fraction":0.65,"reset_time":"FIXTURE_RESET"}]}]}}}'`
