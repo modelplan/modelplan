@@ -64,7 +64,17 @@ test("D2357: each required result has its own context and runs with explicit nee
     const heavy = !["ci.yml", "repo-checks.yml"].includes(file);
     if (heavy) {
       // GitHub does not evaluate dynamic job names when the job is skipped.
-      assert.equal(/^    name: (.*)$/m.exec(result)?.[1], name, file);
+      assert.deepEqual([...result.matchAll(/^    name: (.*)$/gm)].map(([, value]) => value), [name], file);
+      const runName = /^run-name: "\$\{\{ (.*) \}\}"$/m.exec(text)?.[1];
+      assert.ok(runName, file);
+      for (const [draft, title] of [
+        [true, "Ready-only CI deferred: draft PR (no ready proof)"],
+        [false, "Ready-only CI: ready PR"],
+      ]) {
+        assert.equal(ghExpr(runName, {
+          "github.event_name": "pull_request", "github.event.pull_request.draft": draft,
+        }), title, file);
+      }
     } else {
       const nameExpression = /^    name: \$\{\{ (.*) \}\}$/m.exec(result)?.[1];
       assert.ok(nameExpression, file);
