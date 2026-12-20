@@ -80,3 +80,8 @@ export function providerHistoryNotice(data: WireCockpitData | undefined, selecte
     default: return undefined;
   }
 }
+
+// DeepSeek's current integration provides the wallet without usage history.
+export function quotaOnlyUsage(row: QuotaRow): boolean {
+  return row.row.kind === 'tool' && row.row.id === 'deepseek';
+}

@@ -64,14 +64,15 @@ export function consentPanel(c: TE) {
   if (!tool) {
     const words = teConsentWords[c.appearance.locale];
     const first = pendingTools(c)[c.page * PAGE_SIZE];
-    const primary = c.glance || !first ? '' : `<button type="button" data-primary data-act="consent-settings:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
+    const primary = c.glance || !first ? '' : `<button type="button" data-primary data-act="consent-disclosure:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
     return `<h2>${c.text('consentTitle')}</h2><p>${c.glance ? words.chooseGlance : words.chooseDeck}</p>${primary}`;
   }
-  const sources = consentSources(c, tool.id);
+  const sources = c.managedSubscriptions ? [] : consentSources(c, tool.id);
   const locations = sources.length ? sources : detectedLocations(c, tool.id);
   const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||
     teConsentWords[c.appearance.locale].unknownSource;
-  const manage = `<button type="button" ${sources.length ? 'class="te-outline"' : 'data-primary'} data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}${sources.length ? '' : '<span aria-hidden="true"> ⏎</span>'}</button>`;
+  const settingsPrimary = !sources.length && !c.managedSubscriptions;
+  const manage = `<button type="button" ${settingsPrimary ? 'data-primary' : 'class="te-outline"'} data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}${settingsPrimary ? '<span aria-hidden="true"> ⏎</span>' : ''}</button>`;
   // #1756: Glance has no consent confirmation of its own (the grant needs the Deck in front); its primary key hands
   // the disclosure to the Deck instead, so the shown button always works.
   const confirm = sources.length && c.glance ?

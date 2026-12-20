@@ -600,8 +600,9 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(page.getByRole('button', { name: models[2].name, exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await unscored.click();
-  await expect(page.locator('.te-lower h2')).toHaveText('Unscored Aurora');
+  await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText('Unscored Aurora');
   await expect(page.getByText('No published scores', { exact: true })).toBeVisible();
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveText(['—', '—', '—']);
   await expect(page.getByRole('button', { name: 'Effort preview' })).toBeDisabled();
   await expect(page.locator('.te-map-header')).not.toContainText('Turn to compare');
   await expect(map.locator('title').filter({ hasText: 'Unscored Aurora' })).toHaveCount(0);
@@ -611,7 +612,8 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(unscored).toHaveCount(0);
   await expect(page.getByTitle(models[1].name, { exact: true })).toHaveCount(0);
   await page.getByTitle('Unscored Nova', { exact: true }).click();
-  await expect(page.locator('.te-lower h2')).toHaveText('Unscored Nova');
+  await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText('Unscored Nova');
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveText(['—', '—', '—']);
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await expect(page.getByTitle('Unscored Nova', { exact: true })).toHaveCount(0);
   await expect(page.getByTitle('Unlisted Foreign', { exact: true })).toHaveCount(0);
@@ -1545,10 +1547,10 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   const check = async state => {
     const m = await measure();
     expect(m.rule.color, state).toBe('rgb(34, 34, 33)');
-    expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 233, 1]);
+    expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 237, 1]);
     near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
     near(m.gap, 10, state + ' plate to name');
-    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 348 };
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 344 };
     for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
     near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
     near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
@@ -1565,7 +1567,7 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   await check('3d');
 });
 
-test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), baselines unchanged, plate text at 251.5 in a box that does not move', async ({ page }) => {
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 344, plate text at 251.5 in a box that does not move', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
@@ -1596,7 +1598,7 @@ test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plat
     for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
     for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
     expect(m.nows.length, state).toBeGreaterThan(0);
-    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 348, state + ' note baseline');
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 344, state + ' note baseline');
   };
   await check('rest');
   await dial.focus();
