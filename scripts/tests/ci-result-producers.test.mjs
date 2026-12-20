@@ -102,3 +102,31 @@ test("D2357: each required result has its own context and runs with explicit nee
     assert.doesNotMatch(text, /head_result_green|scope: PR head results reused/, file);
   }
 });
+
+test("ci result accepts draft proof only on the ready transition and requires ready-only scope", () => {
+  const text = wfText("ci.yml");
+  const transition = { "github.event.action": "ready_for_review" };
+  const proof = { "needs.queue-reuse.outputs.draft-reuse": "true" };
+  const draft = expectFor(text, "pull_request", { "github.event.pull_request.draft": true });
+  const ready = expectFor(text, "pull_request", transition);
+  const reuse = expectFor(text, "pull_request", { ...transition, ...proof });
+  const sync = expectFor(text, "pull_request", { "github.event.action": "synchronize", ...proof });
+  const group = expectFor(text, "merge_group", { "needs.queue-reuse.outputs.run": "true", ...proof });
+  const unreadable = expectFor(text, "merge_group", proof);
+
+  assert.equal(draft["queue-reuse"], "skipped");
+  assert.equal(ready["queue-reuse"], "success");
+  assert.equal(reuse["queue-reuse"], "success");
+  for (const job of ["cli", "codex", "checks"]) {
+    assert.equal(draft[job], "success");
+    assert.equal(ready[job], "success");
+    assert.equal(reuse[job], "skipped");
+    assert.equal(sync[job], "success");
+    assert.equal(group[job], "success");
+    assert.equal(unreadable[job], "unreadable");
+  }
+  const needs = Object.fromEntries(Object.entries(reuse).map(([job, result]) => [job, { result }]));
+  assert.equal(finalVerdict(needs, reuse).ok, true);
+  needs["queue-reuse"].result = "cancelled";
+  assert.equal(finalVerdict(needs, reuse).ok, false);
+});
