@@ -1143,6 +1143,14 @@
       "type": "WireCockpitDetails",
       "optional": [
         {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "publication",
           "omission": true,
           "null": false,
@@ -3241,6 +3249,14 @@
       "file": "WireRowsProjection.json",
       "type": "WireRowsProjection",
       "optional": [
+        {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "resetEvents",
           "omission": true,
