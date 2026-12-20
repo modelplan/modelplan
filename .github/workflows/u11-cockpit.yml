@@ -351,6 +351,29 @@ jobs:
           path: .tmp/visual/diff/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Render TE pages at the exact PR head
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ steps.base.outputs.head }}
+          COCKPIT_TE_VISUAL_OUT: ${{ github.workspace }}/.tmp/visual/te
+        run: |
+          set -eu
+          git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
+          git worktree add -q --detach .tmp/visual-te-head "$HEAD_SHA"
+          test "$(git -C .tmp/visual-te-head rev-parse HEAD)" = "$HEAD_SHA"
+          ln -s "$GITHUB_WORKSPACE/desktop/cockpit/node_modules" .tmp/visual-te-head/desktop/cockpit/node_modules
+          cd .tmp/visual-te-head/desktop/cockpit
+          node build.mjs --official
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour te-models.spec.mjs --grep 'TE display visual evidence'
+          printf '%s\n' "$HEAD_SHA" > "$COCKPIT_TE_VISUAL_OUT/head-sha.txt"
+      - name: Preserve the TE captures
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cockpit-te-visual-${{ steps.base.outputs.head }}
+          path: .tmp/visual/te/
+          if-no-files-found: error
+          retention-days: 14
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:

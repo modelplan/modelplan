@@ -8,7 +8,7 @@ export function watch({waitForBellFade=false}={}){
  const fadedBells=new WeakSet();
  const state=window.__walk={current:null,results:[],rejections:[]};let eventStep=null;
  const mark=(step,event)=>{if(!step)return;const now=performance.now();step.last=now;step.lastEvent=event;if(now-step.start>150)step.late.push(event);};
- const isFadeCleanup=r=>waitForBellFade&&r.type==='childList'&&r.target.nodeType===1&&r.target.matches('.ck-base-out')&&!r.addedNodes.length&&r.removedNodes.length&&[...r.removedNodes].every(node=>fadedBells.has(node));
+ const isFadeCleanup=r=>waitForBellFade&&r.type==='childList'&&r.target.nodeType===1&&r.target.matches('.ck-base-out[aria-hidden="true"]')&&!r.addedNodes.length&&r.removedNodes.length&&[...r.removedNodes].every(node=>fadedBells.has(node));
  const mutations=(step,records)=>{for(const r of records){const el=r.target.nodeType===1?r.target:r.target.parentElement;
   // The many walk checks the outgoing bell fade by waiting for the layer to empty.
   if(isFadeCleanup(r))continue;
@@ -28,8 +28,10 @@ export function watch({waitForBellFade=false}={}){
  window.clearTimeout=id=>{timers.delete(id);clearTimer(id);};
  window.clearInterval=id=>{timers.delete(id);clearRepeater(id);};
  document.addEventListener('animationend',e=>{
-  if(waitForBellFade&&e.animationName==='bz-swap-out'&&e.target.matches('.ck-base-out > :is(.bz,.bz-empty)'))fadedBells.add(e.target);
-  const step=animationOwners.get(e.target)?.get(e.animationName);if(step){eventStep=step;setTimer(()=>{mutations(step,observer.takeRecords());if(eventStep===step)eventStep=null;},0);}},true);
+  const target=e.target;
+  if(waitForBellFade&&e.animationName==='bz-swap-out'&&target instanceof Element&&
+   target.matches('.ck-base-out[aria-hidden="true"] > :is(.bz,.bz-empty)'))fadedBells.add(target);
+  const step=animationOwners.get(target)?.get(e.animationName);if(step){eventStep=step;setTimer(()=>{mutations(step,observer.takeRecords());if(eventStep===step)eventStep=null;},0);}},true);
  const start=()=>{const now=performance.now(),step={start:now,last:now,displayAt:state.displayAt??null,late:[]};state.current=step;for(const animation of document.getAnimations()){const target=animation.effect?.target;if(!(target instanceof Element)||!animation.animationName)continue;let owners=animationOwners.get(target);if(!owners){owners=new Map();animationOwners.set(target,owners);}owners.set(animation.animationName,step);}setTimer(()=>{step.pending=pending.size;step.pendingTimers=[...timers.values()].filter(x=>x===step).length;step.elapsed=performance.now()-now;state.results.push(step);if(state.current===step)state.current=null;},150);};
  document.addEventListener('mousedown',start,true);
  document.addEventListener('keydown',e=>{if(e.key==='Escape')start();},true);
