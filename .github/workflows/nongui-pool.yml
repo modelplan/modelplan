@@ -30,6 +30,7 @@ jobs:
       - id: pick
         env:
           LABEL: modelplan-mac-nongui
+          MAC_NONGUI_POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
           OWNER_NONGUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
           OWN_RUN_ID: ${{ github.run_id }}

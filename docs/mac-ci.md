@@ -107,9 +107,10 @@ the current pin supplies that task only inside the protected main train fallback
 After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
 native-headless runs select the same non-GUI pool. A missing or stale owner
 selection uses hosted `macos-latest`; the train judge accepts headless evidence from either
-admitted pool. The merge-queue native-headless leg stays hosted. The selector uses the workflow
-token and infers free slots from active jobs. An offline pool without waiting jobs requires the
-existing `MAC_CI_RUNNER_V2` switch to disable owner admission.
+admitted pool. The merge-queue native-headless leg stays hosted. The coordinator supplies `MAC_NONGUI_POOL_STATE`
+as `<Unix seconds>:<0 or 1>` (offline or online). Missing, offline, malformed, future-dated, or
+more than 15-minute-old state selects hosted. A fresh online state still needs a free slot,
+which the selector infers from active jobs using the read-only workflow token.
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
