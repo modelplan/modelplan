@@ -36,6 +36,20 @@ import ModelPlanSettings
 import ModelPlanShellInterface
 import ScreenCaptureKit
 
+@MainActor
+func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGImage {
+    let available = try await SCShareableContent.current
+    let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber },
+                                "Window \(window.windowNumber) is missing from ScreenCaptureKit's shareable content")
+    let filter = SCContentFilter(desktopIndependentWindow: subject)
+    let config = SCStreamConfiguration()
+    config.width = Int(window.frame.width * scale)
+    config.height = Int(window.frame.height * scale)
+    config.showsCursor = false
+    config.ignoreShadowsSingleWindow = true
+    return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+}
+
 extension NativeDeckMountTests {
     #if MODELPLAN_TEST_ONLY_SPI
     func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
@@ -554,15 +568,7 @@ extension NativeDeckMountTests {
                 XCTAssertEqual(deck.metal.drawCount, settled)
             } else { XCTAssertNil(deck) }
             try await Task.sleep(for: .milliseconds(400))
-            let available = try await SCShareableContent.current
-            let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber })
-            let filter = SCContentFilter(desktopIndependentWindow: subject)
-            let config = SCStreamConfiguration()
-            config.width = Int(window.frame.width * 2)
-            config.height = Int(window.frame.height * 2)
-            config.showsCursor = false
-            config.ignoreShadowsSingleWindow = true
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let image = try await captureSingleWindow(window, scale: 2)
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: output.appendingPathComponent(name + "-native.png"))
             if let deck {
