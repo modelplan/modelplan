@@ -214,11 +214,11 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
   const urgent = affected[0];
   const overage = (selected ? [selected] : c.rows).flatMap(row => {
-    if (row.stale || row.failed || row.consent) return [];
-    const windows = row.windows.filter(window => planWide(window) && !window.stale);
-    if (windows.some(window => !window.full && window.remaining === 0)) return [];
-    return windows.filter(window => window.full && window.remaining === 0 && window.reset > now)
-      .map(window => ({ row, window }));
+    if (row.stale || row.failed || row.consent || !row.display.readingUsable || row.account?.kind === 'api') return [];
+    const exhausted = row.windows.filter(window => planWide(window) && window.remaining === 0);
+    if (!exhausted.length || exhausted.some(window => window.stale || !window.full || !Number.isFinite(window.reset) || window.reset <= now)) return [];
+    // The subscription returns within quota only after its last exhausted plan window resets.
+    return [{ row, window: exhausted.reduce((latest, window) => window.reset > latest.reset ? window : latest) }];
   }).sort((a, b) => a.window.reset - b.window.reset)[0];
   const tape = c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '';
   let forecast = '';
