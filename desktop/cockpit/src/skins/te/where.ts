@@ -19,6 +19,51 @@ const windowKey = { today: 'today', '7d': 'recent7d', '30d': 'recent30d' } as co
 // The wire bounds the pre-cap scope metadata independently of the session rows.
 const projectScopeCap = 128;
 
+// Four 48 px rows fill the upper area under the column header; the rest of the list scrolls (#2044).
+const rowsInView = 4;
+const listSelector = '[data-role=te-where-sessions]';
+
+/** A repaint replaces the list: keep its place and focus while it still shows the same scope. */
+export function keepWhereScroll(top: HTMLElement) {
+  const old = top.querySelector<HTMLElement>(listSelector);
+  const scope = old?.dataset.scope, offset = old?.scrollTop ?? 0;
+  const focused = !!old && document.activeElement === old;
+  return () => {
+    const next = top.querySelector<HTMLElement>(listSelector);
+    if (!next || next === old || next.dataset.scope !== scope) return;
+    next.scrollTop = offset;
+    if (focused && next.tabIndex === 0) next.focus({ preventScroll: true });
+  };
+}
+
+/** Page, End, Home and, once the list has the focus, the arrows move through the sessions. */
+export function scrollWhere(top: HTMLElement, key: string, target: Element) {
+  const list = top.querySelector<HTMLElement>(listSelector);
+  if (!list || list.tabIndex !== 0) return false;
+  const row = list.querySelector<HTMLElement>('.te-where-session')?.offsetHeight ?? 0;
+  const arrows = list === target;
+  const to: Record<string, number> = { pageup: list.scrollTop - list.clientHeight, pagedown: list.scrollTop + list.clientHeight,
+    home: 0, end: list.scrollHeight, ...(arrows && { arrowup: list.scrollTop - row, arrowdown: list.scrollTop + row }) };
+  if (!Object.hasOwn(to, key)) return false;
+  list.scrollTop = to[key]!;
+  return true;
+}
+
+/** Bind the rendered list to its title indicator, including after a repaint. */
+export function updateWhereIndicator(top: HTMLElement) {
+  const list = top.querySelector<HTMLElement>(listSelector);
+  const indicator = top.querySelector<HTMLElement>('[data-role=te-where-position]');
+  if (!list || !indicator) return;
+  const update = () => {
+    const total = list.querySelectorAll('.te-where-session').length;
+    const rowHeight = list.querySelector<HTMLElement>('.te-where-session')?.offsetHeight ?? 48;
+    const first = Math.min(total - rowsInView + 1, Math.round(list.scrollTop / rowHeight) + 1);
+    indicator.textContent = `${first}–${first + rowsInView - 1} / ${total}`;
+  };
+  list.addEventListener('scroll', update);
+  update();
+}
+
 export function whereHTML(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, range: CockpitRange, appearance: Appearance, now: number,
   deliveredAt: number, brand: (row: QuotaRow) => string) {
@@ -145,10 +190,17 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const summary = teRangeNames[appearance.locale][range] + words.countSeparator + summaryCount +
     (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
   const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
+  const listed = [...listedBySubscription.values()].reduce((sum, count) => sum + count, 0);
+  const overflow = listed > rowsInView;
+  const fixedNotice = listed >= rowsInView ? sessionNotice : '';
+  const listNotice = listed < rowsInView ? sessionNotice : '';
+  const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   return {
+    header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${rowsInView} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
-    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions}
-      ${sessionNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(sessionNotice || noRecords)}</p>` : ''}</div>`,
+    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}
+      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(listNotice || noRecords)}</p>` : ''}</div>
+      ${fixedNotice ? `<p class="te-muted te-where-more" data-role="te-where-more">${html(fixedNotice)}</p>` : ''}`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
