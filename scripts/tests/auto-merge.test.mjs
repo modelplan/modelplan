@@ -466,7 +466,8 @@ test("the author-token workflow keeps its trust boundary", () => {
   assert.ok(workflowProblems(text, ".github/workflows/other-review.yml").some(p => p.includes("status is reserved")));
   const bad = [
     ["  schedule:\n", "  pull_request:\n  schedule:\n"],
-    ["  schedule:\n", "  workflow_run:\n    workflows: [merge-gates]\n  schedule:\n"],
+    ["    workflows: [ci, repo checks]", "    workflows: [ci, repo checks, merge-gates]"],
+    ["    types: [completed]", "    types: [completed, requested]"],
     ["permissions: {}", "permissions:\n  contents: write"],
     ["          ref: main", "          ref: ${{ github.event.workflow_run.head_sha }}"],
     ["          persist-credentials: false", "          persist-credentials: true"],
@@ -511,6 +512,34 @@ test("gate status transitions reconcile live eligibility without any scheduled d
   const armedPending = pr({ ...armed, headRefOid, contexts: [gate("PENDING")] });
   assert.deepEqual(await deliver(success, fakeGh([armedPending])), ["GET", "LIST", "ONE", "DISARM"]);
   assert.deepEqual(await deliver(success, fakeGh([armedPending], { fresh: [pr({ ...armed, headRefOid })] })), ["GET", "LIST", "ONE"]);
+});
+
+test("the final native PR check wakes the lander after an already-green gate without a schedule", async () => {
+  const text = fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8");
+  const workflow = parseWorkflowYaml(text).doc;
+  assert.deepEqual(workflow.on.workflow_run, { workflows: ["ci", "repo checks"], types: ["completed"] });
+  const admitted = new Function("github", "vars", `return (${workflow.jobs.arm.if.trim().slice(3, -2)});`);
+  const github = { repository: REPO, ref: "refs/heads/main" };
+  const deliver = async (event_name, event, gh) => {
+    if (admitted({ ...github, event_name, event }, { AUTO_MERGE_ON_APPROVAL: "on" }))
+      await run(env("on", { GITHUB_EVENT_NAME: event_name }), { gh, out: quiet, now: NOW });
+    return gh.calls.map(([action]) => action);
+  };
+  for (const [name, checkName] of [["ci", "ci result"], ["repo checks", "repo-checks result"]]) {
+    const rules = [{ type: "required_status_checks", parameters: { required_status_checks: [
+      { context: "modelplan-gates" }, { context: checkName },
+    ] } }];
+    const check = { __typename: "CheckRun", name: checkName, startedAt: new Date(NOW).toISOString() };
+    const waiting = pr({ contexts: [gate(), { ...check, status: "IN_PROGRESS", conclusion: null }] });
+    const green = pr({ contexts: [gate(), { ...check, status: "COMPLETED", conclusion: "SUCCESS" }] });
+    const completion = { name, event: "pull_request", conclusion: "success", head_branch: "feature/7", head_repository: { full_name: REPO } };
+    assert.deepEqual(await deliver("status", { context: "modelplan-gates", state: "success" }, fakeGh([waiting], { rules })), ["GET", "LIST"]);
+    for (const other of [{ event: "push" }, { event: "workflow_dispatch" }, { event: "merge_group" }, { head_branch: "main" }]) {
+      assert.deepEqual(await deliver("workflow_run", { workflow_run: { ...completion, ...other } }, fakeGh([green], { rules })), []);
+    }
+    assert.deepEqual(await deliver("workflow_run", { workflow_run: completion }, fakeGh([green], { rules })), ["GET", "LIST", "ONE", "ARM"]);
+    assert.deepEqual(await deliver("workflow_run", { workflow_run: completion }, fakeGh([green], { rules, fresh: [waiting] })), ["GET", "LIST", "ONE"]);
+  }
 });
 
 // ---- review round 1 (macrev2 @59e0dd1e) ----

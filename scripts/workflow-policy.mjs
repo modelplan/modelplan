@@ -103,7 +103,7 @@ export function mergeGatesProblems(text) {
 }
 
 // WP5 auto-merge on approval (process review 2026-12-03). It writes merge state with the owner's token, so: it starts
-// only from gate status changes, schedule or workflow_dispatch on main, on a
+// only from gate status changes, PR CI completions, schedule or workflow_dispatch on main, on a
 // GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
 // once, only in the step that runs scripts/auto-merge/arm.mjs.
 // Text-only reader of a job's own `if:` (no YAML parser): the key line at 4-space indent plus every deeper-indented
@@ -142,12 +142,16 @@ export function jobIfText(lines) {
   return out.join("\n");
 }
 export const AUTO_MERGE_PATH = ".github/workflows/auto-merge-on-approval.yml";
-export const AUTO_MERGE_TRIGGERS = Object.freeze(["status", "schedule", "workflow_dispatch"]);
+export const AUTO_MERGE_TRIGGERS = Object.freeze(["status", "workflow_run", "schedule", "workflow_dispatch"]);
 export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
 const AUTO_MERGE_STATUS_GUARD = "(github.event_name != 'status' || github.event.context == 'modelplan-gates')";
+const AUTO_MERGE_CI_GUARD = "(github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != 'main'))";
 export function autoMergeProblems(text) {
   const problems = [];
-  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from status, schedule and workflow_dispatch");
+  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from status, workflow_run, schedule and workflow_dispatch");
+  const workflowRun = significant(topLevelBlock(text, "on")).match(/^ {2}workflow_run:[^\n]*(?:\n {3,}[^\n]*)*/m)?.[0];
+  if (workflowRun !== "  workflow_run:\n    workflows: [ci, repo checks]\n    types: [completed]")
+    problems.push("auto-merge-on-approval.yml's workflow_run follows only ci and repo checks completions");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
   if (/self-hosted|pull_request_target|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
   // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, and a manual run only by the owner account.
@@ -174,8 +178,9 @@ export function autoMergeProblems(text) {
   for (const needle of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'",
     "github.actor_id == '11829005'"])
     if (!cond.includes(needle)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${needle}`);
-  if (!topConjuncts(cond)?.includes(AUTO_MERGE_STATUS_GUARD))
-    problems.push(`auto-merge-on-approval.yml's job condition must keep ${AUTO_MERGE_STATUS_GUARD}`);
+  const conjuncts = topConjuncts(cond);
+  for (const guard of [AUTO_MERGE_STATUS_GUARD, AUTO_MERGE_CI_GUARD])
+    if (!conjuncts?.includes(guard)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${guard}`);
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))
     problems.push("auto-merge-on-approval.yml checks out main only, without credentials");

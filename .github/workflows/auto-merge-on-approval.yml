@@ -5,7 +5,7 @@
 #
 # Switch: repository variable AUTO_MERGE_ON_APPROVAL = off (or unset) | canary:<pr>[,<pr>] | on. Off starts no job.
 #
-# Triggers: modelplan-gates status changes, periodic reconciliation for native check changes and lost events,
+# Triggers: modelplan-gates status changes, ci and repo checks completions for PRs, periodic reconciliation,
 # and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility.
 #
 # Trust boundary: the job runs only from main's definition; the checkout is main's scripts
@@ -16,6 +16,9 @@
 name: auto-merge on approval
 on:
   status:
+  workflow_run:
+    workflows: [ci, repo checks]
+    types: [completed]
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -35,8 +38,11 @@ jobs:
       ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
       && vars.AUTO_MERGE_ON_APPROVAL != '' && vars.AUTO_MERGE_ON_APPROVAL != 'off'
       && (github.event_name != 'status' || github.event.context == 'modelplan-gates')
+      && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch != 'main'))
       && (github.event_name != 'workflow_dispatch' || github.actor_id == '11829005') }}
-    # Filter unrelated statuses before they can take the reconciliation slot.
+    # Filter unrelated events before they can take the reconciliation slot.
     concurrency:
       group: auto-merge-on-approval
       cancel-in-progress: false
