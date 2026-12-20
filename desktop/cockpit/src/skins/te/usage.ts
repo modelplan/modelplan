@@ -4,6 +4,7 @@ import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
+import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
@@ -84,6 +85,7 @@ export function nextUsageDeadline(instant: number, range: CockpitRange) {
 function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBindings>, range: CockpitRange,
     instant: number, rangeDay: Date, slots: readonly Slot[], counted: boolean) {
   const bars = slots.map(() => zero());
+  const chartSources = new Set<string>();
   const totals = new Map<string, UsageCount>();
   const trendSize = range === 'today' ? 24 : range === '7d' ? 7 : 30;
   const days = new Map(Array.from({ length: range === 'today' ? 1 : trendSize }, (_, age) => [dayKey(localDay(rangeDay, -age)), age]));
@@ -116,6 +118,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
     record(totals, bucket.source, value);
     if (range !== 'today') {
       recordTrend(ref, trendSize - 1 - age, value.tokens);
+      chartSources.add(bucket.source);
       add(bars[range === '7d' ? 6 - age : 4 - Math.floor(age / 7)], value);
     }
   }
@@ -128,6 +131,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
       // A 24-slot wall-clock chart folds a repeated local hour into one slot.
       const value = bucketCount(bucket);
       const hour = new Date(at).getHours();
+      chartSources.add(bucket.source);
       add(bars[hour], value);
       recordTrend(ref, hour, value.tokens);
       record(hourlyTotals, bucket.source, value);
@@ -135,7 +139,7 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
     for (const [ref, value] of hourlyTotals) if (!totals.has(ref)) totals.set(ref, value);
   }
 
-  return { bars, totals, trends, trendSize, recordTrend };
+  return { bars, chartSources, totals, trends, trendSize, recordTrend };
 }
 
 export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
@@ -174,16 +178,56 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const retained = range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
-  const { bars, totals, trends, trendSize, recordTrend } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
+  const { bars, chartSources, totals, trends, trendSize, recordTrend } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
 
+  const modelWindow = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
+  const usage = currentDay || retained ? bindings.history?.usage?.[modelWindow] : undefined;
+  const bindingRows = usage?.bindings?.filter(binding => binding.subscriptionRef === null ||
+    rows.some(row => row.id === binding.subscriptionRef));
+  const bindingOutput = bindingRows?.some(binding => !binding.tokens.complete &&
+    (binding.subscriptionRef !== null || !selected));
+  const usageUnit = bindingRows ? (bindingOutput ? 'output' : 'total') : (cost ? 'total' : 'output');
+  const unbound = zero();
+  const unboundBySource = new Map<string, UsageCount>();
+  if (bindingRows) {
+    totals.clear();
+    trends.clear();
+    for (const binding of bindingRows) {
+      const ref = binding.subscriptionRef;
+      const quantity = bindingOutput || !binding.tokens.complete ? binding.tokens.output : binding.tokens.total;
+      const value = { tokens: quantity, priced: cost ? binding.pricedTokens : 0, usd: cost ? binding.costUsd ?? 0 : 0 };
+      if (ref) {
+        const count = totals.get(ref) ?? zero();
+        add(count, value);
+        totals.set(ref, count);
+      } else {
+        if (!quantity && !binding.sessions) continue;
+        add(unbound, value);
+        const source = unboundBySource.get(binding.source) ?? zero();
+        add(source, value);
+        unboundBySource.set(binding.source, source);
+      }
+    }
+  }
   const total = zero();
   for (const value of totals.values()) add(total, value);
+  if (!selected) add(total, unbound);
   const models = new Map<string, UsageCount>();
-  if (selected && (currentDay || retained)) for (const entry of subscriptionUsageModelRows(bindings, range, selected.id)) {
+  if (selected && !usage?.bindings && (currentDay || retained)) for (const entry of subscriptionUsageModelRows(bindings, range, selected.id)) {
     const count = models.get(entry.model) ?? zero();
     add(count, { tokens: entry.pricedTokens + entry.unpricedTokens, priced: entry.pricedTokens, usd: entry.estimatedUsd ?? 0 });
     models.set(entry.model, count);
     if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
+  }
+  if (selected && usage?.bindings) for (const entry of usage.subscriptionProjects?.find(scope => scope.subscriptionRef === selected.id)?.models ?? []) {
+    if (entry.model === 'unknown') continue;
+    const owned = cost?.models[modelWindow].filter(model => model.model === entry.model &&
+      usage.bindings!.some(binding => binding.source === model.source && binding.subscriptionRef === selected.id) &&
+      usage.bindings!.every(binding => binding.source !== model.source || binding.subscriptionRef === selected.id)) ?? [];
+    const matching = owned.reduce((sum, model) => sum + model.pricedTokens + model.unpricedTokens, 0) === entry.tokens;
+    models.set(entry.model, { tokens: entry.tokens, priced: matching ? owned.reduce((sum, model) => sum + model.pricedTokens, 0) : 0,
+      usd: matching ? owned.reduce((sum, model) => sum + (model.estimatedUsd ?? 0), 0) : 0 });
+    if (matching) for (const model of owned) if (model.trend?.length === trendSize) model.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
   const names = publishedModelLookup(data?.details);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
@@ -205,7 +249,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const price = value && usagePrice(value);
     const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}"
-      ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${cost ? 'total' : 'output'}:${suffix}"` : ''}>
+      ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${bindingRows && modelID ? 'total' : usageUnit}:${suffix}"` : ''}>
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : shareBar(share)}</span>
       <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
@@ -221,9 +265,33 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
-    line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
+    line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
     visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
+  if (bindingRows && unboundBySource.size) {
+    const copy = teWhereWords[locale];
+    const reasons = [...new Set(bindingRows.filter(binding => binding.subscriptionRef === null).map(binding => copy.bindingReasons[binding.reason as keyof typeof copy.bindingReasons]).filter(Boolean))];
+    const notice = [copy.unboundHistory, ...reasons].join(' · ');
+    entries.push(`<p class="te-muted" data-role="te-usage-unbound">${html(notice)}</p>`);
+    if (!selected) for (const [source, value] of unboundBySource) {
+      entries.push(`<div role="row" class="te-usage-row"><b role="rowheader">${html(source)}</b><span></span>
+        <span role="cell" data-reading="usage:${range}:unbound:${html(source)}"
+          ${retained ? '' : `data-reading-value="${value.tokens}" data-reading-unit="${usageUnit}"`}>
+          <span data-role="reading-number">${amount(value)}</span>
+        </span><span role="cell">${html(usagePrice(value))}</span></div>`);
+    }
+  }
+  // Time buckets describe whole sources. Require the chart to cover the displayed
+  // bindings in the same unit, and require exclusive attribution for an account.
+  const chartBindings = usage?.bindings;
+  const chartCoverage = !selected || !chartBindings ? bindingRows &&
+    bindingRows.every(binding => !(binding.tokens.total || binding.tokens.output) || chartSources.has(binding.source)) &&
+    [...chartSources].every(source => bindingRows.some(binding => binding.source === source)) :
+    [...chartSources].every(source => chartBindings.some(binding => binding.source === source && binding.subscriptionRef === selected.id && binding.state === 'bound') &&
+      chartBindings.every(binding => binding.source !== source || (binding.subscriptionRef === selected.id && binding.state === 'bound'))) &&
+    chartBindings.every(binding => binding.subscriptionRef !== selected.id || chartSources.has(binding.source));
+  const chartScoped = !chartBindings || (chartSources.size > 0 && chartCoverage &&
+    usageUnit === (cost ? 'total' : 'output') && bars.reduce((sum, bar) => sum + bar.tokens, 0) === total.tokens);
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));
@@ -246,9 +314,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <span>${html(slot.label)}</span></div>`;
   }).join('');
   const price = usagePrice(total);
-  const unit = cost ? words.tokens : words.output;
+  const unit = usageUnit === 'total' ? words.tokens : words.output;
+  const hasTotals = totals.size > 0 || (!selected && unboundBySource.size > 0);
   const allTotalPrefix = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) + ' · ' : '';
-  const totalLabel = totals.size ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') :
+  const totalLabel = hasTotals ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') :
     pagedAll ? words.tokens : unit;
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
   const staleLabel = price && cost?.publicationStale ? ` · <span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
@@ -258,12 +327,12 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     scopeLabel,
     rangeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
-      <small>${totals.size ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}</small></div>`,
+      <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}</small></div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
-      ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
+      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
   };
 }
