@@ -116,6 +116,7 @@ extension G1SettingsJourneys {
             guard let owner else { throw CockpitBridgeError.unavailable }
             let page = owner.makePage(context: context, verified: bundle)
             page.verificationIgnoreDesktopOcclusion = true
+            page.verificationApplicationActive = { true }
             return page
         }
         owner.coordinator = coordinator
@@ -127,10 +128,6 @@ extension G1SettingsJourneys {
         let client = RouteClient()
         await client.suspendCockpit()
         coordinator.bind(client: client)
-        addTeardownBlock { @MainActor in
-            await coordinator.shutdown()
-            await client.finishCaptureQuery("design-capture")
-        }
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
             floor: .init(storeEpoch: "design-capture", generation: 1), revision: 1)
         let source = repo.appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
@@ -140,6 +137,21 @@ extension G1SettingsJourneys {
         let reply = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
                                      consentGeneration: delivery.floor.generation, data: data)
         await coordinator.consume(.context(delivery))
+        let reader = Task { @MainActor in
+            while !Task.isCancelled {
+                if await client.cockpitPending {
+                    await coordinator.consume(.response(requestID: .string("design-capture"),
+                                                       .cockpit(.init(envelope: reply, delivery: delivery))))
+                    await client.finishCaptureQuery("design-capture")
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        defer { reader.cancel() }
+        addTeardownBlock { @MainActor in
+            await coordinator.shutdown()
+            await client.finishCaptureQuery("design-capture")
+        }
 
         updater.onStateChange?(.available, "9.8.7")
         coordinator.open()
@@ -148,17 +160,14 @@ extension G1SettingsJourneys {
         let deckWeb = try XCTUnwrap(deck.verificationWebView)
         deckWindow.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        try await g1Wait("the Deck cockpit query", seconds: 30) { await client.cockpitPending }
-        await coordinator.consume(.response(requestID: .string("design-capture"), .cockpit(.init(envelope: reply, delivery: delivery))))
-        await client.finishCaptureQuery("design-capture")
         try await g1Wait("the official Deck to render", seconds: 30) { coordinator.presentedPageRendered }
 
         let mount = try XCTUnwrap(deckWindow.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
         let deckKey = try XCTUnwrap(mount.input.parts["key-alert"])
         let deckImages = try await captureAlertPair(capture, app: app, web: deckWeb, window: deckWindow,
                                                    surface: "deck", appearance: appearance, dark: dark) {
-            let point = deckKey.convert(CGPoint(x: deckKey.bounds.midX, y: deckKey.bounds.midY), to: nil)
-            try self.press(in: deckWindow, at: point)
+            try await g1Wait("the native Deck Alerts key to accept input") { mount.input.canUse(deckKey) && !deck.engineBusy }
+            XCTAssertTrue(deckKey.accessibilityPerformPress(), "The native Deck Alerts key accepted the press")
         }
         coordinator.close()
         try await g1Wait("the Deck to close") { !deckWindow.isVisible }
@@ -176,9 +185,6 @@ extension G1SettingsJourneys {
         defer { glance.handOffToDeck(); content.enabled = false }
         glance.show(origin: .mark, offersDeck: true, display: nil)
         try await g1Wait("the Glance panel to open", seconds: 20) { glance.phase == .open }
-        try await g1Wait("the Glance cockpit query", seconds: 30) { await client.cockpitPending }
-        await coordinator.consume(.response(requestID: .string("design-capture"), .cockpit(.init(envelope: reply, delivery: delivery))))
-        await client.finishCaptureQuery("design-capture")
         let panel = try XCTUnwrap(glance.panel)
         let glanceWeb = try XCTUnwrap(content.view as? WKWebView)
         let glanceImages = try await captureAlertPair(capture, app: app, web: glanceWeb, window: panel,
@@ -203,17 +209,17 @@ extension G1SettingsJourneys {
         let list = "document.querySelector('[data-role=te-reminder-list]')"
         let finish = dark ? "black" : "silver"
         _ = try XCTUnwrap(app.teUpdateReminder)
-        try await waitForAlertDOM(web, "\(key)?.dataset.unread === '1' && document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(finish)'")
+        try await waitForAlertDOM(web, surface: surface, "\(key)?.dataset.unread === '1' && document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(finish)'")
         try await toggle()
-        try await waitForAlertDOM(web, "\(list)?.querySelectorAll('[data-level=blue][data-unread=true]').length === 1 && \(list)?.textContent.includes('App update available')")
+        try await waitForAlertDOM(web, surface: surface, "\(list)?.querySelectorAll('[data-level=blue][data-unread=true]').length === 1 && \(list)?.textContent.includes('App update available')")
         let before = try await capture.capture(window, scenario: "te-\(surface)-alerts-before-\(appearance)", locale: "en-US")
 
         try await toggle()
         try await g1Wait("the \(surface) to acknowledge the offer") { app.teUpdateReminder == nil }
-        try await waitForAlertDOM(web, "\(key)?.dataset.unread === '0' && !\(list)")
+        try await waitForAlertDOM(web, surface: surface, "\(key)?.dataset.unread === '0' && !\(list)")
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "9.8.7")
         try await toggle()
-        try await waitForAlertDOM(web, "\(list)?.textContent.includes('No reminders') && !\(list)?.textContent.includes('App update available')")
+        try await waitForAlertDOM(web, surface: surface, "\(list)?.textContent.includes('No reminders') && !\(list)?.textContent.includes('App update available')")
         let after = try await capture.capture(window, scenario: "te-\(surface)-alerts-after-\(appearance)", locale: "en-US")
         return [before, after]
     }
@@ -226,8 +232,8 @@ extension G1SettingsJourneys {
         }
     }
 
-    private func waitForAlertDOM(_ web: WKWebView, _ expression: String) async throws {
-        try await g1Wait(expression, seconds: 20) {
+    private func waitForAlertDOM(_ web: WKWebView, surface: String, _ expression: String) async throws {
+        try await g1Wait("\(surface): \(expression)", seconds: 20) {
             (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
         }
     }

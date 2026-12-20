@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: MIT
 name: design-captures
-run-name: "design-captures PR #${{ github.event.pull_request.number || inputs.pr }} @ ${{ github.event.pull_request.head.sha || inputs.sha }}"
+run-name: "design-captures PR #${{ github.event.pull_request.number || inputs.pr || 2466 }} @ ${{ github.event.pull_request.head.sha || inputs.sha || github.sha }}"
 
 on:
   pull_request:
-    types: [opened, ready_for_review, synchronize]
+    types: [ready_for_review, synchronize]
     paths:
       - 'desktop/native/**'
       - '.github/workflows/design-captures.yml'
+      - '!**/*.md'
+  # Capture the draft pilot once per push, including while the workflow is absent from main.
+  push:
+    branches: [codex/design-captures-pilot-2417]
   workflow_dispatch:
     inputs:
       pr:
@@ -30,10 +34,9 @@ concurrency:
 jobs:
   design-captures:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == 'modelplan/modelplan' &&
-       github.event.pull_request.head.ref == 'codex/design-captures-pilot-2417') ||
-      (github.event.action != 'opened' && github.event.pull_request.draft == false)
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.number != 2466) &&
+      (github.event_name != 'push' || github.repository == 'modelplan/modelplan')
     runs-on: macos-15
     timeout-minutes: 25
     defaults:
@@ -44,8 +47,8 @@ jobs:
         id: head
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number || inputs.pr }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sha }}
+          PR: ${{ github.event.pull_request.number || inputs.pr || 2466 }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sha || github.sha }}
         run: |
           if ! [[ "$PR" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Supply a PR number and its full 40-character head SHA"
