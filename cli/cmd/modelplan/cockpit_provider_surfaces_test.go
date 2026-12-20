@@ -227,6 +227,18 @@ func TestProviderSurfaceWire(t *testing.T) {
 				if history.Usage == nil || len(history.Usage.Today.Sessions) != 1 || len(sessions) != 1 {
 					t.Fatal("session did not reach both cockpit producers")
 				}
+				for _, window := range []wire.CockpitUsageWindow{history.Usage.Today, history.Usage.Recent7d, history.Usage.Recent30d} {
+					if window.Bindings == nil || len(*window.Bindings) != 1 {
+						t.Fatalf("missing explicit binding for %s: %+v", tc.name, window.Bindings)
+					}
+					binding := (*window.Bindings)[0]
+					if binding.Source != tc.source || binding.Tokens.Total != 9300 || binding.Sessions != 1 {
+						t.Fatalf("binding sums: %+v", binding)
+					}
+					if tc.bound && (binding.State != "bound" || binding.SubscriptionRef == nil || *binding.SubscriptionRef != ref || binding.Reason != "") || !tc.bound && (binding.State != "unbound" || binding.SubscriptionRef != nil || binding.Reason != "signed_out_at_read") {
+						t.Fatalf("binding state: %+v", binding)
+					}
+				}
 				for _, got := range []*string{history.Usage.Today.Sessions[0].SubscriptionRef, sessions[0].SubscriptionRef} {
 					if tc.bound && (got == nil || *got != ref) || !tc.bound && got != nil {
 						t.Fatalf("wrong wire account binding for %s", tc.name)

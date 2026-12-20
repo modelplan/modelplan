@@ -36,16 +36,6 @@ export async function readCapacityOnly(gh, jobs) {
 
 export const canHaveCapacityMiss = (run) => run.status === "completed" && ["failure", "cancelled"].includes(run.conclusion);
 
-// A real retry is still available if all earlier attempts exhausted only hosted capacity.
-// Run attempts are immutable. The worker and the status reader use the same GitHub evidence.
-export async function firstRealAttempt(gh, run) {
-  for (let attempt = run.run_attempt - 1; attempt >= 1; attempt--) {
-    const jobs = await gh.runJobs({ ...run, run_attempt: attempt }, 500, { historical: true });
-    if (!(await readCapacityOnly(gh, jobs))) return false;
-  }
-  return true;
-}
-
 export function hostedRetryDeadline(run) {
   return Date.parse(run.created_at) + HOSTED_BUDGET_MS;
 }
@@ -80,8 +70,6 @@ export async function readHostedRetry(gh, run, now = Date.now(), issuesGh = gh) 
   if (run.hostedCapacityOnly) {
     run.hostedRetryStopped = false;
     if (!hostedRetryStop(run, now)) run.hostedRetryStopped = await hostedIncident(issuesGh, run);
-  } else if (run.conclusion === "failure" && run.run_attempt > 1) {
-    run.firstRealAttempt = await firstRealAttempt(gh, run);
   }
 }
 

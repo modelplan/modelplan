@@ -39,10 +39,9 @@ func (claudeAdapter) Detect(context.Context) adapterTarget {
 func (claudeAdapter) Vendor() string { return "claude" }
 
 func (claudeAdapter) Routes() []contract.Route {
-	return []contract.Route{{ID: "claude.saved_login", Permission: consent.ScopeClaudeAccountUsageSavedLogin, Priority: 1, BudgetGroup: "claude.account_usage"}}
+	return []contract.Route{{Owner: "claude", ID: "claude.saved_login", Permission: consent.ScopeClaudeAccountUsageSavedLogin, Priority: 1, BudgetGroup: "claude.account_usage"}}
 }
 
-func (claudeAdapter) ConsentScope() string    { return consent.ScopeClaudeAccountUsageSavedLogin }
 func (claudeAdapter) DiagnosticRoute() string { return "saved-login" }
 
 var claudeAccountReader = &nativeReader{
