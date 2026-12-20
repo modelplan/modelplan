@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT
+package appserver
+
+import (
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+func TestP2_48_WidgetRefillFollowsObservedCycle(t *testing.T) {
+	reset := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	before, after, weekly := reset.Add(-time.Minute), reset.Add(time.Minute), reset.Add(7*24*time.Hour)
+	stamp := Stamp{Epoch: "test"}
+	view := func(id, ref string, at, until time.Time, left float64, estimated bool) rows.Projection {
+		reason := rows.CodeOK
+		if estimated {
+			reason = rows.CodeEstimated
+		}
+		return rows.Projection{Rows: []rows.Row{{ID: "codex", State: rows.StateFresh, Reason: rows.Reason{Code: reason},
+			Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent,
+				QuotaDisplay: []rows.QuotaDisplay{{LimitingWindowID: id}},
+				Windows:      []rows.Window{{ID: id, Current: true, RemainingPercent: &left, ObservedAt: &at, ResetsAt: &until, ValidUntil: &until}}}},
+		}}}
+	}
+	for _, tc := range []struct {
+		name, window, account                         string
+		read, deadline                                time.Time
+		estimate, baseline, gap, changedConsent, want bool
+	}{
+		{"confirmed", "week", "one", after, weekly, false, true, false, false, true},
+		{"clock gap", "week", "one", after, weekly, false, true, true, false, true},
+		{"estimate", "week", "one", after, weekly, true, true, false, false, false},
+		{"jitter", "week", "one", after, reset.Add(90 * time.Second), false, true, false, false, false},
+		{"different window", "five-hour", "one", after, weekly, false, true, false, false, false},
+		{"different account", "week", "two", after, weekly, false, true, false, false, false},
+		{"clock only", "week", "one", before, reset, false, true, false, false, false},
+		{"first observation or restart", "week", "one", after, weekly, false, false, false, false, false},
+		{"consent change", "week", "one", after, weekly, false, true, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tracker widgetRefills
+			old := view("week", "one", before, reset, 5, false)
+			if tc.baseline {
+				tracker.apply(&old, stamp, before)
+			}
+			if tc.gap {
+				gap := view("week", "one", before, reset, 5, false)
+				gap.Rows[0].State = rows.StateStale
+				account := &gap.Rows[0].Accounts[0]
+				account.ValueState, account.Windows, account.QuotaDisplay = rows.ValueStateNone, nil, nil
+				tracker.apply(&gap, stamp, reset)
+				if account.WidgetRefill != nil {
+					t.Fatal("a clock-only gap emitted a refill")
+				}
+			}
+			currentStamp := stamp
+			if tc.changedConsent {
+				currentStamp.Generation++
+			}
+			fresh := view(tc.window, tc.account, tc.read, tc.deadline, 92, tc.estimate)
+			tracker.apply(&fresh, currentStamp, after)
+			check := func(got *rows.WidgetRefill) {
+				t.Helper()
+				if (got != nil) != tc.want || (got != nil && (got.WindowID != tc.window || !got.At.Equal(after))) {
+					t.Fatalf("refill = %+v, want cue %t", got, tc.want)
+				}
+			}
+			check(fresh.Rows[0].Accounts[0].WidgetRefill)
+			repeated := view(tc.window, tc.account, tc.read, tc.deadline, 92, tc.estimate)
+			tracker.apply(&repeated, currentStamp, after)
+			check(repeated.Rows[0].Accounts[0].WidgetRefill)
+			if wire.Project(fresh).Rows[0].Accounts[0].WidgetRefill != nil {
+				t.Fatal("unnegotiated rows carried a widget refill")
+			}
+			negotiated := wire.ProjectWithEvents(fresh, nil, false, false, false, false, false, false, false, false, false, false, true)
+			check(negotiated.Rows[0].Accounts[0].WidgetRefill)
+		})
+	}
+}
+
+// P2-48: a cue needs a current reading of the window the display object names; a
+// reading that is missing, retained, undisplayed or a different window never fires.
+func TestP2_48_WidgetRefillNeverFiresWithoutADisplayedCurrentReading(t *testing.T) {
+	reset := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	before, after, weekly := reset.Add(-time.Minute), reset.Add(time.Minute), reset.Add(7*24*time.Hour)
+	stamp, ref := Stamp{Epoch: "test"}, "one"
+	window := func(id string, at, until time.Time, left float64) rows.Window {
+		return rows.Window{ID: id, Current: true, RemainingPercent: &left, ObservedAt: &at, ResetsAt: &until, ValidUntil: &until}
+	}
+	view := func(displayed string, windows ...rows.Window) rows.Projection {
+		account := rows.Account{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: windows}
+		if displayed != "" {
+			account.QuotaDisplay = []rows.QuotaDisplay{{LimitingWindowID: displayed}}
+		}
+		return rows.Projection{Rows: []rows.Row{{ID: "codex", State: rows.StateFresh, Reason: rows.Reason{Code: rows.CodeOK}, Accounts: []rows.Account{account}}}}
+	}
+	baseline := func() (*widgetRefills, time.Time) {
+		var tracker widgetRefills
+		old := view("week", window("week", before, reset, 5), window("five-hour", before, reset.Add(time.Hour), 40))
+		tracker.apply(&old, stamp, before)
+		return &tracker, before
+	}
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		next func() rows.Projection
+		want bool
+	}{
+		{"displayed window refills", after, func() rows.Projection {
+			return view("week", window("week", after, weekly, 92), window("five-hour", before, reset.Add(time.Hour), 40))
+		}, true},
+		{"only an undisplayed window resets", after, func() rows.Projection {
+			return view("five-hour", window("week", before, reset, 5), window("five-hour", after, weekly, 92))
+		}, false},
+		{"displayed window moved to the other one at the reset", after, func() rows.Projection {
+			return view("five-hour", window("week", after, weekly, 92), window("five-hour", after, weekly, 92))
+		}, false},
+		{"reading is retained", after, func() rows.Projection {
+			p := view("week", window("week", after, weekly, 92))
+			p.Rows[0].Accounts[0].ValueState = rows.ValueStateRetained
+			return p
+		}, false},
+		{"no display object", after, func() rows.Projection {
+			return view("", window("week", after, weekly, 92))
+		}, false},
+		{"reading missing", after, func() rows.Projection {
+			p := view("week")
+			p.Rows[0].Accounts[0].ValueState = rows.ValueStateNone
+			return p
+		}, false},
+		{"reading carried from the future", after, func() rows.Projection {
+			return view("week", window("week", after.Add(time.Hour), weekly, 92))
+		}, false},
+		{"reading no fuller than before", after, func() rows.Projection {
+			return view("week", window("week", after, weekly, 5))
+		}, false},
+		{"reading older than the baseline", after, func() rows.Projection {
+			return view("week", window("week", before.Add(-time.Minute), weekly, 92))
+		}, false},
+		{"countdown reached with no new reading", reset.Add(time.Second), func() rows.Projection {
+			return view("week", window("week", before, reset, 5))
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker, _ := baseline()
+			next := tc.next()
+			tracker.apply(&next, stamp, tc.now)
+			if got := next.Rows[0].Accounts[0].WidgetRefill; (got != nil) != tc.want {
+				t.Fatalf("refill = %+v, want cue %t", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("a long gap makes the next reading a first reading", func(t *testing.T) {
+		tracker, _ := baseline()
+		gap := view("week")
+		gap.Rows[0].State = rows.StateStale
+		gap.Rows[0].Accounts[0].ValueState = rows.ValueStateNone
+		tracker.apply(&gap, stamp, reset.Add(rows.StaleHintAfter+time.Second))
+		late := reset.Add(rows.StaleHintAfter + 2*time.Second)
+		next := view("week", window("week", late, weekly, 92))
+		tracker.apply(&next, stamp, late)
+		if got := next.Rows[0].Accounts[0].WidgetRefill; got != nil {
+			t.Fatalf("a reading after a long gap fired %+v", got)
+		}
+	})
+}

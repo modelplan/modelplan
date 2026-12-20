@@ -210,6 +210,8 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 // rows.Row.QuotaDisplay for a row without an account.
 const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
+const CapabilityWidgetRefillV1 = "widgetRefillV1"
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {
