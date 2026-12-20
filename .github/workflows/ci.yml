@@ -77,26 +77,16 @@ jobs:
       - name: Reader route contracts
         env:
           ROUTE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [[ "$ROUTE_BASE" =~ ^[0-9a-f]{40}$ && ! "$ROUTE_BASE" =~ ^0+$ ]]; then
-            node scripts/merge-gates/route-contracts.mjs --base "$ROUTE_BASE"
-          else
-            node scripts/merge-gates/route-contracts.mjs cli/internal/quota/routes.registry.json
-          fi
+        run: bash scripts/ci-ok/linux-ci.sh routes
       - name: CLI tests
-        working-directory: cli
-        run: go vet ./... && go test ./...
+        run: bash scripts/ci-ok/linux-ci.sh go-tests
       - name: Reader reason codes and writer canaries (uncached)
-        working-directory: cli
-        run: >-
-          go test -count=1 ./internal/testenv ./internal/quota ./internal/connections ./cmd/modelplan
-          -run 'Test(ReaderReason|NativeConnectionReasons|CodexRuntimeErrorOutput|KiroRuntimeErrorOutput|CodexProcessErrorOutput|CodexTimeoutKeepsSafeReason|RuntimeErrorsStayOutOfCLIJSONAndLogs)'
+        run: bash scripts/ci-ok/linux-ci.sh canaries
       - name: Release source rejects private Apple SPI
-        working-directory: cli
-        run: go run ./internal/releaseguard/cmd --root ..
+        run: bash scripts/ci-ok/linux-ci.sh releaseguard
       # Child go-build inputs are outside Go's test-cache dependency tracking.
       - name: Real-binary app contract schemas and fixture drift (uncached)
-        run: make app-cli-contract-check
+        run: bash scripts/ci-ok/linux-ci.sh app-contract
   # Both supported Node versions in one job: two setups cost seconds, a second runner costs a queue slot.
   codex:
     needs: queue-reuse
@@ -110,19 +100,17 @@ jobs:
           cache: npm
           cache-dependency-path: codex/package-lock.json
       - name: Codex plugin on Node 22
-        working-directory: codex
-        run: npm ci --ignore-scripts && npm test && npm run build
+        run: bash scripts/ci-ok/linux-ci.sh codex-tests
       - name: The Node 22 bundle and its notices are committed as built
-        run: git diff --exit-code -- codex/server.bundle.mjs codex/THIRD-PARTY-NOTICES.md
+        run: bash scripts/ci-ok/linux-ci.sh codex-drift
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
       - name: Codex plugin on Node 24
-        working-directory: codex
-        run: npm ci --ignore-scripts && npm test && npm run build
+        run: bash scripts/ci-ok/linux-ci.sh codex-tests
       - name: The Node 24 bundle and its notices are committed as built
         if: ${{ !cancelled() }}
-        run: git diff --exit-code -- codex/server.bundle.mjs codex/THIRD-PARTY-NOTICES.md
+        run: bash scripts/ci-ok/linux-ci.sh codex-drift
   # The small Linux checks in one job (they were mac-scope, claude-code on Linux, data and skill). Each check
   # step runs even when an earlier one failed, so one run reports every failure.
   checks:
@@ -156,25 +144,25 @@ jobs:
           python-version: "3.12"
       - name: "claude-code: plugin tests"
         if: ${{ !cancelled() }}
-        run: node --test claude-code/tests/*.test.mjs
+        run: bash scripts/ci-ok/linux-ci.sh claude-tests
       - name: "claude-code: native and cockpit strings follow the label rules; the Swift handshake matches the server capabilities"
         if: ${{ !cancelled() }}
-        run: node --test scripts/tests/lbl-coverage.test.mjs scripts/tests/capability-handshake.test.mjs scripts/tests/preflight.test.mjs
+        run: bash scripts/ci-ok/linux-ci.sh handshake-tests
       - name: "claude-code: the plugins pin a published CLI release, checksums matching"
         if: ${{ !cancelled() }}
-        run: node scripts/pin-cli.mjs --check
+        run: bash scripts/ci-ok/linux-ci.sh pin-cli
       - name: "claude-code: the CLI pins a published CodexBar release, checksums matching"
         if: ${{ !cancelled() }}
-        run: node scripts/pin-codexbar.mjs --check
+        run: bash scripts/ci-ok/linux-ci.sh pin-codexbar
       - name: "data: data/ is an exact mirror of the open data"
         if: ${{ !cancelled() }}
-        run: node --test scripts/data-sync.test.mjs && node scripts/data-sync.mjs --check
+        run: bash scripts/ci-ok/linux-ci.sh data
       - name: "skill: package is current"
         if: ${{ !cancelled() }}
-        run: node scripts/package-skill.mjs --check
+        run: bash scripts/ci-ok/linux-ci.sh skill-package
       - name: "skill: evals"
         if: ${{ !cancelled() }}
-        run: python -m unittest discover -s skills/model-plan/evals -p 'test_*.py' -v
+        run: bash scripts/ci-ok/linux-ci.sh skill-evals
   # D547 (owner 2026-12-03): in a queue window only the last entry that needs the hosted macOS leg runs it; an earlier one waits
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:
