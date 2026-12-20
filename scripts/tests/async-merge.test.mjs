@@ -172,11 +172,11 @@ test("stacked and unconfirmed PRs fail closed, including a stack attached before
   const stacked = pr({ stack: { id: "S_1" }, stackEntry: { id: "SE_1" } });
   const excluded = await land(stacked);
   assert.deepEqual(excluded.writes, []);
-  assert.match(excluded.lines.join("\n"), /stacked PR waits for #2304/);
+  assert.match(excluded.lines.join("\n"), /stacked PR outside AUTO_MERGE_STACKS/);
   assert.deepEqual((await land(pr({ stack: undefined }))).writes, []);
   const moved = await land(initial, { reads: [initial, stacked] });
   assert.deepEqual(moved.writes, []);
-  assert.match(moved.lines.join("\n"), /stacked PR waits for #2304/);
+  assert.match(moved.lines.join("\n"), /PR joined a stack/);
 });
 
 test("a rejected REST submission is logged, then the next PR is submitted before exit 1", async () => {

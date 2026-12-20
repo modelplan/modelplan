@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MIT
-# WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is armed for GitHub's native auto-merge as the
-# author account, so the merge queue takes it without the coordinator; a push (or a hold label, or a return to draft)
-# withdraws the arm. Decisions: scripts/auto-merge/decide.mjs (read GitHub's own verdict, never re-decide it).
+# WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is submitted to GitHub's merge queue through
+# the asynchronous merge endpoint as the author account, so the queue takes it without the coordinator; a push (or a
+# hold label, or a return to draft) withdraws an earlier auto-merge request. Decisions: scripts/auto-merge/decide.mjs
+# (read GitHub's own verdict, never re-decide it); submissions: scripts/auto-merge/async.mjs.
 #
 # Switch: repository variable AUTO_MERGE_ON_APPROVAL = off (or unset) | canary:<pr>[,<pr>] | on. Off starts no job.
+# "on" is the canary path with every open PR in scope. Native stacks are submitted as one unit only while the
+# repository variable AUTO_MERGE_STACKS (same grammar, off when unset) covers their members.
 #
 # Triggers: modelplan-gates status changes, ci and repo checks completions for PRs, periodic reconciliation,
 # and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility.
@@ -65,12 +68,13 @@ jobs:
       - run: python3 -m pip install --disable-pip-version-check pyyaml==6.0.2
       - name: Verify the YAML parser
         run: python3 -I -c 'import yaml'
-      - name: Arm or withdraw auto-merge (author token only here)
+      - name: Submit to the merge queue or withdraw auto-merge (author token only here)
         run: node scripts/auto-merge/arm.mjs
         env:
           GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           AUTO_MERGE_ON_APPROVAL: ${{ vars.AUTO_MERGE_ON_APPROVAL }}
+          AUTO_MERGE_STACKS: ${{ vars.AUTO_MERGE_STACKS }}
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PR: ${{ inputs.pr }}
