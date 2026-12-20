@@ -1304,6 +1304,22 @@ export const highRiskLabel = (labels = []) =>
 // the data-sync dispatch contract, and default-branch judging on changes to workflows
 // (which also contain scope decisions) or the executable that judges their results.
 const touchesCiPolicy = (paths) => touchesWorkflows(paths) || paths.includes("scripts/ci-ok/final.mjs");
+// #2422: a draft result verifies only declared skips. Require a subsequent
+// successful ready run on the same head before accepting a deferred family.
+// This uses the existing workflow run listing and does not read extra job lists.
+export const DRAFT_DEFERRED_TITLE = "Ready-only CI deferred: draft PR (no ready proof)";
+export const READY_PROOF_TITLE = "Ready-only CI: ready PR";
+export function readyOnlyPending(runs, pr) {
+  const scope = prRunScope(pr);
+  const candidates = runs.filter((run) => run.event === "pull_request" && scope(run)
+    && Object.hasOwn(resultNames, run.path) && ![ANCHOR_WORKFLOW, DATA_SYNC.repoChecks].includes(run.path));
+  const routed = new Set(candidates.filter((run) => [DRAFT_DEFERRED_TITLE, READY_PROOF_TITLE].includes(run.display_title)).map((run) => run.path));
+  const latest = latestRuns(candidates, () => true, { keepCancelled: true });
+  return latest.filter((run) => routed.has(run.path)
+    && (run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success"))
+    .map((run) => resultNames[run.path]);
+}
+
 export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
   if (dataSync || base !== "main" || touchesCiPolicy(paths) || paths.length >= FILE_LIST_LIMIT) return runs;
   return runs.filter((run) => run.event !== "pull_request" || run.path === DESKTOP_WORKFLOW
@@ -1436,6 +1452,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const ci = ciState(policyRuns.filter((r) => !isPrGuiRun(r)), statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, required });
   if (ci.info) notes.push(ci.info);
   if (ci.state === FAILURE) return res(FAILURE, say(ci.why), extra);
+  const readyPending = readyOnlyPending(runs, pr);
+  if (readyPending.length) return res(PENDING, say("waiting for ready-only CI: " + readyPending.join(", ")), extra);
+
   // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
   // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
   const declared = parseVisualChange(pr.body);
