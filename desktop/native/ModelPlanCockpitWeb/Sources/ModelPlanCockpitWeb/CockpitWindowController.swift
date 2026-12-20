@@ -1650,8 +1650,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     cancelDrag()
   }
+  #if DEBUG && !MODELPLAN_E2E_JOURNEY
+  public static let debugFeelTuningIdentifier = NSUserInterfaceItemIdentifier("modelplan.te-feel-tuning")
+  #endif
+
   static func isOwnedChild(_ window: NSWindow?) -> Bool {
     guard let id = window?.identifier else { return false }
+    #if DEBUG && !MODELPLAN_E2E_JOURNEY
+    if id == debugFeelTuningIdentifier, window?.parent is CockpitPanel { return true }
+    #endif
     return id == helpOverlayIdentifier || id == fieldWindowIdentifier
   }
   /// macrev2-845-1: a detached cockpit that lands on another display without a drag (the system moved it) is fitted
@@ -2582,7 +2589,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// or on the enlarged field it opened, does not close it.
   func localPress(in target: NSWindow?, at point: CGPoint, eventType: NSEvent.EventType, contextClick: Bool = false) {
     deck?.pointerPressed()
-    if let id = target?.identifier, id == Self.helpOverlayIdentifier || id == Self.fieldWindowIdentifier { return }
+    if Self.isOwnedChild(target) { return }
     outsidePress(point, eventType: eventType, contextClick: contextClick)
   }
   /// macrevd-1114-1: `external` is a press delivered to another app (the global monitor). The widget is this app's own
