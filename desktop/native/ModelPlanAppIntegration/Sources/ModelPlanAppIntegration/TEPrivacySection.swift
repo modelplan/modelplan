@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanSettings
+import ModelPlanTEShell
+
+/// P2-40 Data and Privacy (settings table, "数据与隐私"): project names, the CLI-owned retention text, the app cache
+/// (size measured when the page opens; clearing asks first in the host) and the privacy statement.
+@MainActor final class TEPrivacySection: NSObject, TESettingsSection {
+    let page: TESettingsPage
+    private let editor: SettingsEditor
+    private let finish: TEWindowFrame.Finish
+    private let measureCache: @Sendable () -> Int64?
+    private var observer: UUID?
+    private var structure = ""
+    private var names: TEWindowRocker?
+    private let sizeText: TEWindowValueText
+    private var clearKey: NSButton?
+    private var measured = false
+
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil }) {
+        self.editor = editor
+        self.finish = finish
+        self.measureCache = measureCache
+        sizeText = TEWindowValueText("", finish: finish)
+        page = TESettingsPage(finish: finish)
+        super.init()
+        observer = editor.observeChanges { [weak self] in self?.refresh() }
+        refresh()
+        measure()
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let observer { editor.removeChangeObserver(observer) }
+        }
+    }
+
+    /// Measures the cache folder once, off the main thread. Until it answers (or when it cannot be read) the text is empty.
+    func measure() {
+        guard !measured else { return }
+        measured = true
+        let measure = measureCache
+        Task { @MainActor [weak self] in
+            let bytes = await Task.detached(priority: .utility) { measure() }.value
+            guard let self, let bytes else { return }
+            self.sizeText.setText(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+            self.page.needsLayout = true
+        }
+    }
+
+    func refresh() {
+        guard let p = editor.snapshot?.preferences else { return }
+        let available = editor.context.capabilities.appCacheClearAvailable
+        let key = p.language.rawValue + "|" + String(available)
+        if key != structure {
+            structure = key
+            build(p, clearAvailable: available)
+        }
+        names?.selectDetent(p.showProjectNames ? 1 : 0)
+    }
+
+    private func build(_ p: SettingsPreferences, clearAvailable: Bool) {
+        let t = TESettingsText(english: p.language == .english)
+        let rocker = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.showProjectNames ? 1 : 0, finish: finish)
+        rocker.focusView.setAccessibilityLabel(t("显示项目名", "Show project names"))
+        rocker.onSelection = { [weak self] index in
+            guard let self else { return }
+            Task { @MainActor in
+                _ = try? await self.editor.commit(SettingsB22Edit.projectNames(index == 1))
+                self.refresh()
+            }
+        }
+        names = rocker
+        let retention = TEWindowValueText(t("会话 35 天 · 每日汇总 371 天", "Sessions 35 days · Daily totals 371 days"), finish: finish)
+        let clear = TEWindowFrame.makeKey(t("清除…", "Clear…"), style: .grey, finish: finish)
+        clear.target = self
+        clear.action = #selector(clearCache)
+        clear.setAccessibilityLabel(t("清除应用缓存", "Clear the app cache"))
+        clearKey = clear
+        let link = TEWindowLink(t("打开 ↗", "Open ↗"), finish: finish)
+        link.target = self
+        link.action = #selector(openPrivacy)
+        link.setAccessibilityLabel(t("打开隐私说明", "Open the privacy statement"))
+        page.setGroups([
+            .init(id: "display", title: t("显示", "DISPLAY"), rows: [
+                .init(id: "projectNames", title: t("显示项目名", "Show project names"),
+                      note: t("去向页和通知里写项目文件夹名；关掉后写“项目 1”“项目 2”",
+                              "The destination page and notifications use project folder names; off shows “Project 1”, “Project 2”"),
+                      controls: [rocker]),
+            ]),
+            .init(id: "data", title: t("本机数据", "DATA ON THIS MAC"), rows: [
+                .init(id: "retention", title: t("保留多久", "Retention"), note: t("由 CLI 管理", "Managed by the CLI"), controls: [retention]),
+                .init(id: "clearAppCache", title: t("应用缓存", "App cache"),
+                      note: t("读数缓存和图标；清掉后下次读取时重建。不动订阅、同意、设置和 CLI 的数据",
+                              "Reading cache and icons; rebuilt on the next read. Subscriptions, consent, settings and CLI data stay untouched"),
+                      controls: [sizeText, clear], enabled: clearAvailable),
+            ]),
+            .init(id: "statement", title: t("说明", "NOTES"), rows: [
+                .init(id: "privacyStatement", title: t("隐私说明", "Privacy statement"),
+                      note: t("读什么、存在哪、不做什么", "What is read, where it is kept, what is never done"), controls: [link]),
+            ]),
+        ])
+    }
+
+    /// The host asks for confirmation before it clears anything (the system alert in the app's clear-cache handler).
+    @objc private func clearCache() {
+        try? editor.request(.clearAppCache)
+        sizeText.setText("")
+        measured = false
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.measure()
+        }
+    }
+
+    @objc private func openPrivacy() { try? editor.request(.openLink(.privacy)) }
+}
