@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import fixtures from "./fixtures/hosted-not-acquired.json" with { type: "json" };
 import { client } from "../merge-gates/github.mjs";
@@ -8,6 +11,44 @@ import { NOT_ACQUIRED, capacityNotes, readCapacityOnly, isCapacityMiss, readHost
 import { ciState, queueCommitState, QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 import { main } from "../rerun-once.mjs";
 import { judgeTrain, POLICY } from "../train/train.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
+
+for (const [workflow, job, entry] of [
+  ["merge-gates", "gates", "evaluate"],
+  ["desktop", "gui-defer", "gui-defer"],
+]) {
+  test(`${workflow}: ${entry} loads from the production sparse checkout`, (t) => {
+    const root = new URL("../../", import.meta.url);
+    const source = readFileSync(new URL(`.github/workflows/${workflow}.yml`, root), "utf8");
+    const { doc, error } = parseWorkflowYaml(source);
+    assert.ok(doc, error ?? "workflow YAML parser unavailable");
+    const paths = doc.jobs[job].steps.find((step) => step.with?.["sparse-checkout"])
+      .with["sparse-checkout"].trim().split(/\s+/);
+    const dir = mkdtempSync(join(tmpdir(), "hosted-retry-sparse-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    // Cone mode includes descendants of selected directories and files in their ancestors.
+    const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+    for (const file of files) {
+      const parent = dirname(file);
+      if (parent !== "." && !paths.some((path) => file.startsWith(path + "/") || path.startsWith(parent + "/"))) continue;
+      mkdirSync(join(dir, parent), { recursive: true });
+      cpSync(new URL(file, root), join(dir, file));
+    }
+    assert.equal(existsSync(join(dir, "scripts/train")), false);
+
+    // The evaluator's invalid-group path ends before any API calls.
+    const event = join(dir, "event.json");
+    writeFileSync(event, JSON.stringify({ inputs: { group_sha: "invalid" } }));
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval",
+      `await import("./scripts/merge-gates/${entry}.mjs")`], {
+      cwd: dir, env: { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_PATH: event },
+      encoding: "utf8", timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    if (entry === "evaluate") assert.match(result.stdout, /invalid group SHA/);
+  });
+}
 
 const REPO = "modelplan/modelplan";
 const prHead = { event: "pull_request", head_branch: "fixture/branch", pull_requests: [],
