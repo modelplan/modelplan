@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { admission, queueEvidence, repeatedFailure, report, runShadow, shadowRecord } from '../auto-merge/shadow.mjs';
-import { QUEUE_WORKFLOWS } from '../merge-gates/rules.mjs';
 const head = 'a'.repeat(40);
-const mainSha = 'b'.repeat(40);
-const before = 'd'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
 const gateContext = { __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' };
-const pr = { number: 1907, state: 'OPEN', isDraft: false, baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
-const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, fixFirst: false, failures: [] };
-const withLabel = name => ({ ...pr, labels: { nodes: [{ name }] } });
-const mainPush = {
-  head_sha: mainSha, head_branch: 'main', head_repository: { full_name: repo }, event: 'push',
-  status: 'completed', conclusion: 'success',
-};
-const greenRuns = QUEUE_WORKFLOWS.map((path, i) => ({ ...mainPush, path, id: i + 1 }));
+const pr = { number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
+const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], releaseFreeze: false, higherPriority: false, higherWaiting: false, fixFirst: false, failures: [] };
+const withLabel = name => ({ ...pr, labels: { nodes: [{ name: "priority:P1" }, { name }] } });
 test('admission requires the exact gate publisher and preserves legacy checks', () => {
   assert.equal(admission(pr, ctx).action, 'arm');
   for (const statuses of [[], [{ ...gate, creator: { login: 'github-actions[bot]', id: 41898282 } }], [{ ...gate, state: 'pending' }, gate]]) assert.equal(admission(pr, { ...ctx, statuses }).action, 'none');
@@ -25,9 +16,9 @@ test('admission requires the exact gate publisher and preserves legacy checks', 
   assert.equal(admission({ ...pr, autoMergeRequest: {}, commits: { nodes: [] } }, ctx).action, 'disarm');
 });
 test('freeze, overlap, priority and fix-first stop ordinary admission', () => {
-  for (const policy of [{ mainRed: true }, { releaseFreeze: true }, { higherPriority: true }, { fixFirst: true }]) assert.equal(admission(pr, { ...ctx, ...policy }).action, 'none');
+  for (const policy of [{ releaseFreeze: true }, { higherPriority: true }, { fixFirst: true }]) assert.equal(admission(pr, { ...ctx, ...policy }).action, 'none');
   assert.equal(admission(withLabel('overlap'), ctx).action, 'none');
-  assert.equal(admission(withLabel('queue-unblock'), { ...ctx, mainRed: true, fixFirst: true }).action, 'arm');
+  assert.equal(admission(withLabel('queue-unblock'), { ...ctx, fixFirst: true }).action, 'arm');
   assert.equal(admission(withLabel('queue-unblock'), { ...ctx, releaseFreeze: true }).action, 'none');
 });
 test('#1907 repeated Linux native-partition failure requires a new head', () => {
@@ -35,9 +26,10 @@ test('#1907 repeated Linux native-partition failure requires a new head', () => 
   assert.equal(repeatedFailure(failures, head).step, 'native-partition');
   assert.equal(repeatedFailure([failures[0], failures[0]], head), null);
   assert.equal(repeatedFailure(failures, 'b'.repeat(40)), null);
-  const d = admission(pr, { ...ctx, failures, force: true });
+  const d = admission(pr, { ...ctx, failures });
   assert.equal(d.action, 'none');
   assert.equal(d.failure.step, 'native-partition');
+  assert.equal(admission(pr, { ...ctx, failures, force: true }).action, 'arm');
 });
 test('report deduplicates heads and exposes differences and incomplete samples', () => {
   const rows = Array.from({ length: 52 }, (_, i) => shadowRecord(
@@ -70,18 +62,17 @@ test('report deduplicates heads and exposes differences and incomplete samples',
   assert.equal(report([legacyDraft]).unknownDraftState, 0);
 });
 
-async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate, rollupPages = {} } = {}) {
+async function sweep({ nodes = [pr], fresh = candidate => candidate, rollupPages = {}, releaseFreeze = "" } = {}) {
   const rollupReads = [];
   const statusReads = [];
+  const listQueries = [];
   const gh = {
     get: async path => {
-      if (path === '/rules/branches/main') return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
-      if (path === `/compare/${before}...${mainSha}`) return { status: 'ahead', total_commits: 2, files };
-      assert.equal(path, '/branches/main');
-      return { commit: { sha: mainSha } };
+      assert.equal(path, '/rules/branches/main');
+      return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
     },
     pages: async path => {
-      if (path.startsWith('/actions/runs')) return { complete: true, items: runs };
+      assert.match(path, /^\/commits\/[0-9a-f]{40}\/statuses$/);
       statusReads.push(path);
       return { complete: true, items: [gate] };
     },
@@ -90,21 +81,18 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
       if (query.includes('object(oid:')) {
         rollupReads.push([vars.head, vars.after]);
         assert.ok(rollupPages[vars.after], 'requested an unexpected rollup cursor');
-        return { repository: { object: { statusCheckRollup: { contexts: rollupPages[vars.after] } } } };
+        return { repository: { object: { oid: vars.head, statusCheckRollup: { contexts: rollupPages[vars.after] } } } };
       }
       if (query.includes('pullRequests(')) {
+        listQueries.push(query);
         return { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } };
       }
       return { repository: { pullRequest: fresh(nodes.find(p => p.number === vars.number)) } };
     },
   };
   const lines = [];
-  const readWorkflow = (sha, path) => {
-    assert.equal(sha, mainSha);
-    return readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-  };
-  const rows = await runShadow({ GITHUB_REPOSITORY: repo }, { gh, readWorkflow, out: l => lines.push(l) });
-  return { rows, lines, rollupReads, statusReads };
+  const rows = await runShadow({ GITHUB_REPOSITORY: repo, RELEASE_FREEZE: releaseFreeze }, { gh, out: l => lines.push(l) });
+  return { rows, lines, rollupReads, statusReads, listQueries };
 }
 
 test('shadow sweep reads the full rollup once for a head shared by two PRs', async () => {
@@ -134,62 +122,53 @@ test('shadow sweep uses reads only and skips a head changed during collection', 
   assert.equal(JSON.parse(lines[0].slice('LANDER_SHADOW '.length)).head, head);
 });
 
-test('main needs successful exact push runs for every applicable queue workflow', async () => {
-  const path = '.github/workflows/repo-checks.yml';
-  const runs = greenRuns.filter(run => run.path !== path);
-  const [ci] = runs;
-  for (const evidence of [
-    [ci],
-    [...runs, { ...mainPush, path, head_branch: 'another-branch' }],
-    [...runs, { ...mainPush, path, event: 'workflow_dispatch' }],
-    [...greenRuns, { ...mainPush, path, id: 99, status: 'in_progress', conclusion: null }],
-    [...greenRuns, { ...mainPush, path, id: 99, conclusion: 'skipped' }],
-  ]) {
-    const { rows: [row] } = await sweep({ runs: evidence });
-    assert.equal(row.decision, 'none');
-    assert.equal(row.reason, 'main red or unknown main state');
-  }
-});
-
-test('main accepts a skipped standalone macOS push covered by the train', async () => {
-  const path = '.github/workflows/macos-distribution.yml';
-  const skip = { ...mainPush, path, id: 99, conclusion: 'skipped' };
-  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'failure' };
-  for (const [evidence, expected] of [
-    [[skip, train], 'arm'],
-    [[skip], 'none'],
-    [[skip, { ...train, conclusion: 'skipped' }], 'none'],
-    [[{ ...skip, path: '.github/workflows/desktop.yml' }, train], 'none'],
-    [[{ ...skip, path: '.github/workflows/repo-checks.yml' }, train], 'none'],
-    [[{ ...skip, conclusion: 'failure' }, train], 'none'],
-  ]) {
-    const { rows: [row] } = await sweep({ runs: [...greenRuns, ...evidence] });
-    assert.equal(row.decision, expected, evidence.map(run => `${run.path} ${run.conclusion}`).join(', '));
-  }
-});
-
-test('only an observed complete push diff can excuse a path-filtered missing run', async () => {
-  const path = '.github/workflows/u11a-aggregate.yml';
-  const runs = greenRuns.filter(run => run.path !== path);
-  const marker = { ...mainPush, path: '.github/workflows/lander-shadow.yml', id: 99, display_title: `lander shadow main push from ${before}` };
-  const outside = { filename: 'docs/unrelated.md' };
-  const inside = { filename: 'scripts/testdata/u11a/nested/data.json' };
-  const evidence = [...runs, marker];
-  for (const [observed, files, expected] of [
-    [evidence, [outside], 'arm'],
-    [evidence, [outside, inside], 'none'],
-    [evidence, [{ ...outside, previous_filename: inside.filename }], 'none'],
-    [evidence, Array.from({ length: 300 }, (_, i) => ({ filename: `docs/${i}.md` })), 'none'],
-    [runs, [outside], 'none'],
-  ]) {
-    const { rows: [row] } = await sweep({ runs: observed, files });
-    assert.equal(row.decision, expected);
-  }
-  const { rows: [row] } = await sweep({
-    runs: evidence.filter(run => run.path !== '.github/workflows/repo-checks.yml'),
-    files: [outside],
+test('shadow compares every open non-draft PR and reports waits-for-higher-priority in both directions', async () => {
+  const held = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] }, autoMergeRequest: {} };
+  const p3 = { ...held, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] }, autoMergeRequest: null };
+  const otherBase = { ...pr, number: 1910, baseRefName: 'release' };
+  const { rows, listQueries } = await sweep({ nodes: [pr, held, p3, otherBase] });
+  assert.doesNotMatch(listQueries[0], /pullRequests\([^)]*baseRefName:/);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[1].reason, 'armed but waits-for-higher-priority');
+  assert.equal(rows[2].reason, 'waits-for-higher-priority');
+  assert.equal(rows[3].reason, 'base is release');
+  assert.deepEqual(report(rows).mismatchDirections, {
+    'shadow-allows/current-blocks': 1,
+    'shadow-blocks/current-allows': 1,
   });
-  assert.equal(row.decision, 'none');
+});
+
+test('shadow arms both CLEAN P2 and P3 when no higher PR waits and reports freeze', async () => {
+  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
+  const { rows } = await sweep({ nodes: [p2, p3, { ...pr, isInMergeQueue: true }] });
+  assert.deepEqual(rows.map(row => row.decision), ['arm', 'arm', 'arm']);
+  const { rows: waiting } = await sweep({ nodes: [p2, p3, { ...pr, autoMergeRequest: {} }] });
+  assert.deepEqual(waiting.slice(0, 2).map(row => row.reason), ['waits-for-higher-priority', 'waits-for-higher-priority']);
+  const { rows: frozen } = await sweep({ nodes: [p2, p3], releaseFreeze: 'on' });
+  assert.deepEqual(frozen.map(row => [row.decision, row.reason]), [['none', 'freeze'], ['none', 'freeze']]);
+});
+
+test('shadow counts a P1 as waiting when its admission decision is arm', async () => {
+  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
+  const failedHead = 'c'.repeat(40);
+  const failedCommit = { ...pr.commits.nodes[0].commit, oid: failedHead, statusCheckRollup: {
+    contexts: { nodes: [{ ...gateContext, state: 'FAILURE' }], pageInfo: { hasNextPage: false } },
+  } };
+  const { rows } = await sweep({ nodes: [p2, p3, { ...pr, mergeStateStatus: 'BEHIND' }] });
+  assert.deepEqual(rows.map(row => row.decision), ['none', 'none', 'arm']);
+  assert.deepEqual(rows.slice(0, 2).map(row => row.reason), ['waits-for-higher-priority', 'waits-for-higher-priority']);
+  const { rows: clean } = await sweep({ nodes: [pr] });
+  assert.equal(clean[0].decision, 'arm');
+  for (const higher of [
+    { ...pr, headRefOid: failedHead, commits: { nodes: [{ commit: failedCommit }] } },
+    { ...pr, isDraft: true },
+    withLabel('hold'),
+  ]) {
+    const { rows: blocked } = await sweep({ nodes: [p2, p3, higher] });
+    assert.deepEqual(blocked.map(row => row.decision), ['arm', 'arm', 'none']);
+  }
 });
 
 test('queue removals name combined commits, which must bind to the exact PR head', async () => {

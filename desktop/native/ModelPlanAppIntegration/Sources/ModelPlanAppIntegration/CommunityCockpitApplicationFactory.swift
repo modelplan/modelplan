@@ -404,11 +404,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
 
     func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
         guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
-        switch preferences.te.appearance {
-        case .day: return .teSilver
-        case .night: return .teBlack
-        case .system: return .teSystem
-        }
+        return TEAppearanceRule.deckSkin(preferences.te.appearance)
     }
     init(bundle: URL, settingsStore: SettingsStore) {
         self.bundle = bundle; self.settingsStore = settingsStore

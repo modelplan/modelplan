@@ -73,6 +73,50 @@ test('Q2: the overview keeps two cells, the short one first',()=>{
  assert.equal(tightest.wire.role,'session');
 });
 
+test('Q2: the legacy overview keeps its cells without inferring a quota verdict',()=>{
+ const c=table.cases.find(x=>x.name==='the cells hold the short and the long window');
+ const row=rowOf({...c,display:undefined});
+ const {fields,tightest}=quotaCells(row);
+ assert.deepEqual(fields.map(w=>w?.wire.role),['session','weekly']);
+ assert.deepEqual(fields.map(w=>w?.remaining),[60,70]);
+ assert.equal(tightest,undefined);
+ assert.equal(displayedWindow(row),undefined);
+ assert.equal(row.display.readingUsable,false);
+ assert.equal(row.display.available,false);
+});
+
+test('Q2: a legacy row without an account still offers consent review',()=>{
+ const c=table.cases.find(x=>x.name==='the cells hold the short and the long window');
+ const row={...c.row,state:'needs_consent',consent:'unset',surfaces:[],accounts:[]};
+ const [entry]=quotaRows({projection:{rows:[row]},subscriptions:[]},now);
+ assert.equal(entry?.id,'consent:'+row.id);
+ assert.equal(entry.consent,true);
+ assert.deepEqual(entry.windows,[]);
+});
+
+const surface = rows => ({
+ appearance: {locale: 'en'}, local: text => text.en, text: key => key,
+ since: String, tapeOffset: 0, glance: true, page: 0, rows,
+});
+
+test('Q2: a stale window in a fresh account is kept visibly without current-reading attributes or pace', () => {
+ const base = table.cases.find(c => c.name === 'the cells hold the short and the long window');
+ const weekly = base.account.windows.find(window => window.role === 'weekly');
+ const account = {...base.account, windows: base.account.windows.map(window => window === weekly
+  ? {...window, current: false, validUntil: new Date(now - 1).toISOString(), remainingPercent: 90}
+  : window)};
+ const verdict = {...base.display[0], windows: base.display[0].windows.map(window => window.id === weekly.id
+  ? {...window, state: 'stale'} : window)};
+ const row = rowOf({...base, account, display: [verdict]});
+ const window = row.windows.find(candidate => candidate.wire.id === weekly.id);
+ const c = surface([row]);
+ assert.equal(row.stale, false);
+ assert.match(value(c, window, row, now, false, true), /te-muted/);
+ assert.doesNotMatch(value(c, window, row, now, false, true), /data-reading-value/);
+ assert.equal(quotaPace(c, window, row, now), '');
+ assert.match(value(c, displayedWindow(row), row, now, false, true), /data-reading-value/);
+});
+
 test('Q2: Glance names the weekly forecast even when the session window is held', () => {
  const base = table.cases.find(c => c.name === 'the cells hold the short and the long window');
  const short = base.account.windows.find(window => window.role === 'session');
@@ -84,8 +128,7 @@ test('Q2: Glance names the weekly forecast even when the session window is held'
   windows: base.display[0].windows.map(window => window.id === weekly.id
    ? {...window, state: 'runs_out', runsOutAt: runOut} : window)};
  const row = rowOf({...base, account, display: [verdict]});
- const c = {appearance: {locale: 'en'}, local: text => text.en, page: 0, rows: [row]};
- const html = glanceConclusion(c, row, [row], now);
+ const html = glanceConclusion(surface([row]), row, [row], now);
  assert.equal(displayedWindow(row)?.wire.id, short.id);
  assert.match(html, /data-estimate="true"/);
  assert.ok(html.includes('Weekly'), html);
@@ -98,7 +141,7 @@ test('Q2: mixed window verdicts keep stale quota out of the current reading and 
   ? {...window, state: 'stale'} : window)};
  const row = rowOf({...base, display: [verdict]});
  const window = row.windows.find(candidate => candidate.wire.id === weekly.id);
- const c = {appearance: {locale: 'en'}, local: text => text.en, since: String, tapeOffset: 0, glance: true};
+ const c = surface([row]);
  assert.equal(row.stale, false);
  assert.match(value(c, window, row, now, false, true), /te-secondary/);
  assert.doesNotMatch(value(c, window, row, now, false, true), /data-reading-value/);

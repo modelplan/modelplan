@@ -3,13 +3,13 @@
 // On 2026-12-08 every cancelled leg of every started main train was a GitHub-hosted macOS job that never got a machine:
 // GitHub's job record has no runner and no step, and its check run carries the annotation "The job was not acquired by
 // Runner of type hosted even after multiple attempts" (hosted macOS arm64 capacity). No newer train cancelled a running
-// one: train.yml's concurrency (main-train, cancel-in-progress false) only replaces the one PENDING run, which has no jobs
-// (train.mjs judges it void). Such a train fails although nothing in it ran and failed, so no train-green commit appears
+// one: train.yml's former single-pending concurrency group only replaced a PENDING run, which has no jobs
+// (train.mjs judges it void). #2199 retains pending trains up to GitHub's maximum queue size. Such a train fails although nothing in it ran and failed, so no train-green commit appears
 // while GitHub's macOS capacity is short.
 //
 // The original D648 planner asked GitHub to rerun the failed jobs of the newest main train run only when:
 //   - it is the newest train run on main and no train run is queued, waiting or running (a newer commit's train would be
-//     better evidence, and a rerun queued in the one concurrency group could replace a waiting train);
+//     better evidence, and a rerun would consume another slot in the serialized queue);
 //   - it completed without success, below MAX_ATTEMPTS;
 //   - every job of its current attempt that did not succeed (or skip) is a never-acquired job: cancelled, no runner,
 //     no step, and its check run carries GitHub's not-acquired annotation. A product failure, a timeout, a job that ran,

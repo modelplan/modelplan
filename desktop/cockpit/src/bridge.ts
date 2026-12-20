@@ -30,7 +30,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到完整面板 instead of 展开. No receipt. */
+  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到面板 instead of 展开. No receipt. */
   {readonly type:'glance'; readonly offersDeck:boolean} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (Glance's "Allow in the Deck" handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
@@ -73,7 +73,7 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
-  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到完整面板). */
+  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到面板). */
   glance?(offersDeck:boolean):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;

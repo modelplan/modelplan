@@ -150,7 +150,8 @@ type UsageWindow struct {
 	Cost     Cost      `json:"cost"`
 	Sessions int       `json:"sessions"`
 	Projects int       `json:"projects"`
-	// SessionRows and ProjectRows: at most RankCap rows each, by total tokens, largest first. Other: the rest.
+	// SessionRows and ProjectRows: at most RankCap rows each, by total tokens, largest first.
+	// Running sessions have priority when selecting SessionRows. Other: the rest.
 	SessionRows   []UsageRow                              `json:"sessionRows"`
 	ProjectRows   []UsageRow                              `json:"projectRows"`
 	OtherSessions UsageOther                              `json:"otherSessions"`
@@ -340,9 +341,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	if admitted != nil {
 		w.ProjectScopes = projectScopes(sessions, share, admitted, models)
 	}
-	sortRows(sessions)
-	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit)
-	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit)
+	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit, true)
+	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit, false)
 	return w
 }
 
@@ -508,12 +508,16 @@ func sortRows(rows []UsageRow) {
 	})
 }
 
-func capRows(rows []UsageRow, share func(int64) float64, limit int) ([]UsageRow, UsageOther) {
+func capRows(rows []UsageRow, share func(int64) float64, limit int, preferRunning bool) ([]UsageRow, UsageOther) {
 	sortRows(rows)
 	o := UsageOther{}
 	o.Tokens.Complete = true
 	if len(rows) <= limit {
 		return rows, o
+	}
+	if preferRunning {
+		// Reserve slots for running sessions, keeping token rank within each group.
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Running && !rows[j].Running })
 	}
 	for _, r := range rows[limit:] {
 		o.Count++
@@ -522,6 +526,9 @@ func capRows(rows []UsageRow, share func(int64) float64, limit int) ([]UsageRow,
 	}
 	o.Share = share(o.Tokens.Total)
 	o.Cost.settle()
+	if preferRunning {
+		sortRows(rows[:limit])
+	}
 	return rows[:limit], o
 }
 

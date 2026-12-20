@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // D587 WP2 (merge-pipeline-v3.md "Main train and build proof"). train.yml runs every Mac leg of policy.json on one main
-// commit at a time (pushes coalesce: the running train finishes, the newest pending push replaces older pending ones):
+// commit at a time (pending pushes are retained up to GitHub's maximum queue size):
 // owner legs use the pinned trusted-mac.yml. Hosted legs run in called workflows or as named steps on shared Macs.
 // train-ok.yml runs this file from main after every train, and:
 //   - judges each recent train run from GitHub's own job records (never from a status anyone could post);
@@ -13,7 +13,7 @@
 //     verifies with admin credentials that the App is their only bypass actor).
 // Every success (check, green move, build authorization) is decided by a last read: the train runs at that exact commit
 // are listed again and the newest one must still be the judged run, completed, at the judged attempt.
-// A coalesced-away commit (its pending run was replaced before any leg started) has no leg jobs and gets nothing.
+// A cancelled train with no leg jobs (including historical coalesced runs) has no evidence and gets nothing.
 //
 //   node scripts/train/train.mjs publish [--dry-run]     GITHUB_TOKEN; GREEN_TOKEN (gates App) for green
 //   node scripts/train/train.mjs verify --sha <sha>                    exit 0 only for a passing train at exactly <sha>
