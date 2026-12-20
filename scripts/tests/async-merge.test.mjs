@@ -23,7 +23,7 @@ function pr(overrides = {}) {
     ...overrides,
   };
 }
-async function land(initial, { reads = [], closed = [], closedError, candidates = [initial], submitError, asyncResults, statuses = [gate], env = {} } = {}) {
+async function land(initial, { reads = [], closed = [], closedError, candidates = [initial], unreadableCandidate, submitError, asyncResults, statuses = [gate], env = {} } = {}) {
   const writes = [], lines = [], reconciled = [];
   const gh = {
     async get(path) {
@@ -56,7 +56,9 @@ async function land(initial, { reads = [], closed = [], closedError, candidates 
         return { repository: { pullRequests: { nodes: candidates, pageInfo: { hasNextPage: false } } } };
       }
       assert.match(query, /stack \{ id \} stackEntry \{ id \}/);
-      const read = !query.includes("query Candidate") && reads.length ? reads.shift() : candidates.find(p => p.number === args.number);
+      const candidateRead = query.includes("query Candidate");
+      if (candidateRead && args.number === unreadableCandidate) throw new Error("HTTP 504");
+      const read = !candidateRead && reads.length ? reads.shift() : candidates.find(p => p.number === args.number);
       return { repository: { pullRequest: read } };
     },
     async put(path, body, options) {
@@ -151,6 +153,18 @@ test("a higher-priority PR outside the mutation scope still blocks a scoped admi
   const result = await land(scoped, { candidates: [scoped, higher], env: { AUTO_MERGE_ON_APPROVAL: "canary:7" } });
   assert.deepEqual(result.writes, []);
   assert.match(result.lines.join("\n"), /#7: action dropped on fresh read \(higher priority eligible head first\)/);
+});
+
+test("a P0 candidate read returning HTTP 504 blocks a scoped P1 admission", async () => {
+  const scoped = pr();
+  const higher = pr({ number: 11, labels: { nodes: [{ name: "priority:P0" }] } });
+  const { result, writes, lines } = await land(scoped, {
+    candidates: [scoped, higher], unreadableCandidate: higher.number, env: { AUTO_MERGE_ON_APPROVAL: "canary:7" },
+  });
+  assert.equal(result.failed, 1);
+  assert.match(lines.join("\n"), /#11: readiness read failed \(http_504\).*\[HTTP 504\]/);
+  assert.deepEqual(writes, []);
+  assert.ok(lines.includes("#7: action dropped on fresh read (higher priority eligible head first)"));
 });
 
 test("stacked and unconfirmed PRs fail closed, including a stack attached before submit", async () => {

@@ -169,8 +169,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, loadRequired, o
   }
 
   const candidates = [];
-  let unreadableHigher = false;
-  async function collect(number) {
+  let unreadableRank = Infinity;
+  async function collect(number, listedRank = -Infinity) {
     let pr;
     try {
       await failures.withPr(number, async () => {
@@ -180,7 +180,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, loadRequired, o
         candidates.push({ pr, decision: await evaluate(pr) });
       });
     } catch (e) {
-      if (!pr || priority(pr) <= 1) unreadableHigher = true;
+      // A failed scoped read may have no labels. It could hide any higher rank.
+      unreadableRank = Math.min(unreadableRank, pr?.number === number ? priority(pr) : listedRank);
       failures.record(number, "readiness read", e, pr?.headRefOid);
     }
   }
@@ -191,7 +192,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, loadRequired, o
     try {
       for await (const page of pages(OPEN_PRIORITIES)) {
         for (const pr of page) {
-          if (!selected.includes(pr.number) && priority(pr) <= priorityLimit) await collect(pr.number);
+          const rank = priority(pr);
+          if (!selected.includes(pr.number) && rank <= priorityLimit) await collect(pr.number, rank);
         }
       }
     } catch (e) {
@@ -226,8 +228,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, loadRequired, o
         out(`#${pr.number}: action dropped on changed priority`);
         continue;
       }
-      const higherPriority = eligible.some(c => priority(c.pr) < priority(fresh));
-      const higherWaiting = unreadableHigher || eligible.some(c => c.pr.number !== fresh.number && priority(c.pr) <= 1);
+      const rank = priority(fresh);
+      const higherPriority = unreadableRank < rank || eligible.some(c => priority(c.pr) < rank);
+      const higherWaiting = unreadableRank <= 1 || eligible.some(c => c.pr.number !== fresh.number && priority(c.pr) <= 1);
       const next = await failures.withPr(pr.number, () => evaluate(fresh, { higherPriority, higherWaiting, fixFirst }));
       action = next.action;
       if (next.action === "none") {
