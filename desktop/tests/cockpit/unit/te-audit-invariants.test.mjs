@@ -180,20 +180,29 @@ for (const [scenario, fixture, variant, model] of [
     const keys = modelKeys(data, rows, '30d', now, false);
     const renderedUsage = usage('30d', keys);
     if (variant === 'older-session' && engineProviders()[fixture].readerModel !== model) finding(1, 'Antigravity reader model attribution');
-    if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
+    const explicitImport = variant === 'imported' && !!data.history.usage.recent30d.bindings;
+    if (explicitImport) {
+      assert.doesNotMatch(renderedUsage, /data-reading-value="9300"/);
+      assert.match(renderedUsage, /can’t be linked to an account/);
+      const allKeys = modelKeys(data, rows, '30d', now, true);
+      const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, '30d', 'en', blank, blank, blank).top;
+      assert.match(allUsage, /usage:30d:unbound:zcode/);
+      assert.match(allUsage, /data-reading-value="9300"/);
+      assert.ok(allKeys.some(key => key.model.id === model));
+    } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
     if (variant === 'imported') {
       assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
       if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     }
-    if (!keys.some(key => key.model.id === model)) finding(3, 'Historic Model keys');
+    if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
     try {
       const chart = modelMap(keys, keys[0], null, false, 'en').html;
       const name = data.details.publication.models[0].name;
-      if (!chart.includes(name + ' · ')) finding(3, 'Historic Models chart');
+      if (chart.includes(name + ' · ') === explicitImport) finding(3, 'Historic Models chart');
     } finally { globalThis.document = originalDocument; }
     const known = KNOWN.filter(entry => !entry.scopes || entry.scopes.includes(scope));
     const result = classify(violations, new Set([scenario]), { full: true, known });

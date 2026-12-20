@@ -326,6 +326,24 @@ const (
 	ProjectNone    CockpitProjectState = "none"
 )
 
+// CockpitBindingState identifies whether a session can be attributed to one account.
+type CockpitBindingState string
+
+const (
+	BindingStateBound     CockpitBindingState = "bound"
+	BindingStateUnbound   CockpitBindingState = "unbound"
+	BindingStateAmbiguous CockpitBindingState = "ambiguous"
+)
+
+type CockpitBindingReason string
+
+const (
+	BindingSignedOutAtRead        CockpitBindingReason = "signed_out_at_read"
+	BindingTwoAccounts            CockpitBindingReason = "two_accounts"
+	BindingBeforeCutoff           CockpitBindingReason = "before_cutoff"
+	BindingImportedWithoutSession CockpitBindingReason = "imported_without_session"
+)
+
 // SurfaceState names what a native form shows; its rows are drawn in every state.
 type SurfaceState string
 
