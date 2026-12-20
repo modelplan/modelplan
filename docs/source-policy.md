@@ -36,6 +36,8 @@ The public data directory remains an output mirror, not a competing editing sour
 
 Run `node scripts/check-source-policy.mjs`. It checks the public-reader integrity/license manifest, the private-path exclusions, frozen legacy visual assets, the reserved official visuals (one prefix, `LICENSE.md`, SPDX headers or listed hashes, no reads from the community build), agent instruction entry points and the public runner policy (`scripts/workflow-policy.mjs`). Update a manifest only after auditing the actual change; do not turn off the gate to ship. A broken rule is a review item, not permission to move private content (scoring, calibration, operations) into a convenient public folder.
 
+Ordinary PRs add their changelog entries in `changelog.d/` and may not edit `CHANGELOG.md` or change the coordinated plugin versions (including the root package version in the Codex lockfile). Dependency-only changes to the plugin manifests remain allowed. The source-policy check allows release metadata changes in CLI pin updates and in release PRs (`release/`, `release-candidate/` or `candidate/` branches, or the `release-candidate` label). A change to the plugins’ CLI pin version always requires all plugin versions to increase.
+
 Public workflows use hosted runners by default. The sole dedicated-Mac entry is
 `trusted-mac.yml` pinned to an immutable reviewed commit, with matching
 server-side runner-group restrictions and an owner-only pre-job gate. Callers

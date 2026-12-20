@@ -138,7 +138,7 @@ jobs:
         run: node --test scripts/tests/changelog.test.mjs && node scripts/changelog.mjs --check
       - name: "source-policy: plugin version tests"
         if: ${{ !cancelled() }}
-        run: node --test scripts/tests/plugin-versions.test.mjs
+        run: node --test scripts/tests/plugin-versions.test.mjs scripts/tests/release-policy.test.mjs
       - name: "source-policy: mac-scope tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-scope.test.mjs

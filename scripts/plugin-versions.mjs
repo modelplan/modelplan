@@ -7,7 +7,13 @@ import path from "node:path";
 const files = [["claude-code/.claude-plugin/plugin.json", 1], ["codex/.codex-plugin/plugin.json", 1], ["codex/package.json", 1], ["codex/package-lock.json", 2]];
 const line = /"version": "(\d+)\.(\d+)\.(\d+)"/g;
 
-export const pluginVersions = text => Object.fromEntries(files.map(([f]) => [f, JSON.parse(text(f)).version]));
+export const pluginVersions = text => Object.fromEntries(files.map(([f, count]) => {
+  const manifest = JSON.parse(text(f));
+  if (count === 2 && manifest.packages?.[""]?.version !== manifest.version) {
+    throw Error(`${f}: root package version must match the lockfile version`);
+  }
+  return [f, manifest.version];
+}));
 
 // Moves every plugin version up one patch release.
 export async function bumpPlugins(root) {
@@ -19,8 +25,18 @@ export async function bumpPlugins(root) {
   }
 }
 
-// The files whose version did not move although the pin did.
+// Plugin updates compare numeric version components; a downgrade cannot deliver a new pin.
+function increased(before, after) {
+  const version = /^(\d+)\.(\d+)\.(\d+)$/;
+  if (!version.test(before) || !version.test(after)) return false;
+  const old = before.split(".").map(BigInt);
+  const next = after.split(".").map(BigInt);
+  const changed = next.findIndex((part, i) => part !== old[i]);
+  return changed !== -1 && next[changed] > old[changed];
+}
+
+// The files whose version did not increase although the pin changed.
 export function missedBumps(basePin, pin, baseVersions, versions) {
   if (basePin === pin) return [];
-  return Object.keys(versions).filter(f => versions[f] === baseVersions[f]);
+  return Object.keys(baseVersions).filter(f => !increased(baseVersions[f], versions[f]));
 }

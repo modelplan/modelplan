@@ -33,3 +33,9 @@ test("the real files parse and agree", async () => {
   const v = pluginVersions(f => texts[f]);
   assert.equal(new Set([v["codex/.codex-plugin/plugin.json"], v["codex/package.json"], v["codex/package-lock.json"]]).size, 1);
 });
+
+test("a pin update rejects plugin downgrades and accepts numeric increases", () => {
+  const before = { a: "0.9.99", b: "1.10.0" };
+  assert.deepEqual(missedBumps("0.5.46", "0.5.52", before, { a: "0.10.0", b: "1.9.99" }), ["b"]);
+  assert.deepEqual(missedBumps("0.5.46", "0.5.52", before, { a: "1.0.0", b: "1.10.1" }), []);
+});
