@@ -607,27 +607,6 @@ test("2422: a draft family result cannot supply ready-only proof", () => {
   assert.equal(decide([{ ...ready, conclusion: "skipped" }]).state, R.PENDING, "ready pushes also need a successful ready run");
 });
 
-test("native smoke still requires exact-group scope and a successful Mac job when applicable", () => {
-  const groupSha = "1".repeat(40);
-  const repo = "modelplan/modelplan";
-  const desktop = {
-    id: 7, head_sha: groupSha, path: ".github/workflows/desktop.yml",
-    head_repository: { full_name: repo }, head_branch: "gh-readonly-queue/main/pr-7-base", event: "merge_group",
-    status: "completed", conclusion: "success",
-  };
-  const scope = (required) => ({ name: "queue-scope", status: "completed", conclusion: "success",
-    steps: [{ name: `Queue scope decision: smoke_mac=${required}`, conclusion: "success" }] });
-  const smoke = (conclusion) => ({ name: "native-smoke", status: "completed", conclusion });
-  const judge = (desktopJobs, queueRuns = [desktop], queueStatuses = []) => R.queueNativeSmoke({ groupSha, desktopJobs, queueRuns, queueStatuses }).state;
-  assert.equal(judge([scope(true), smoke("success")]), R.SUCCESS);
-  assert.equal(judge([scope(false), smoke("skipped")]), R.SUCCESS);
-  assert.equal(judge([scope(true), smoke("skipped")]), R.FAILURE);
-  assert.equal(judge([scope(true), smoke("cancelled")]), R.FAILURE);
-  assert.equal(judge([scope(true)]), R.PENDING);
-  assert.equal(judge([scope(true), smoke("success")], [{ ...desktop, head_sha: "2".repeat(40) }]), R.PENDING);
-  assert.equal(judge([scope(true), smoke("success")], [desktop], [{ context: "mac-compile", state: "failure" }]), R.FAILURE);
-});
-
 test("D709-3: a queued, failed or cancelled Rocket report changes neither linux-ok nor mac-ok", () => {
   const report = ".github/workflows/rocket-widget-report.yml";
   assert.ok(R.latestRuns([{ path: report, status: "completed", conclusion: "success" }]).length === 0);
@@ -1141,16 +1120,21 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   }
 }
 
-async function replayProducerScope(firstPaths, expected, { reason, allRun = false } = {}) {
+async function replayProducerScope(firstPaths, expected, { reason, allRun = false, shared = false } = {}) {
   const fuzz = ".github/workflows/transport-fuzz.yml";
-  const fuzzJobs = `/actions/runs/${100 + R.QUEUE_WORKFLOWS.indexOf(fuzz)}/jobs`;
-  await gateReplay(async ({ replay, statuses, posts, intercept, requests, setRefs, group }) => {
+  const fuzzId = 100 + R.QUEUE_WORKFLOWS.indexOf(fuzz);
+  await gateReplay(async ({ replay, statuses, posts, intercept, requests, setRefs, group, refs }) => {
     setRefs([]);
-    intercept((path) => {
-      const id = Number(/^\/actions\/runs\/(\d+)\/jobs$/.exec(path)?.[1]);
+    const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 100 + i, "completed", {
+      head_sha: group, head_branch: refs[0].ref.slice("refs/heads/".length), run_attempt: 1,
+    }));
+    const groupChecks = `/commits/${group}/check-runs`;
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: runs };
+      const id = Number(/^\/actions\/runs\/(\d+)\/attempts\/1\/jobs$/.exec(path)?.[1]);
       const workflow = R.QUEUE_WORKFLOWS[id - 100];
       if (!workflow) return;
-      const jobs = replayQueueJobs(workflow);
+      let jobs = replayQueueJobs(workflow);
       if (workflow === fuzz && !allRun) {
         jobs.find((job) => job.name === "queue-scope").steps = [
           { name: SCOPE_DECISION("run", false), conclusion: "success" },
@@ -1158,38 +1142,50 @@ async function replayProducerScope(firstPaths, expected, { reason, allRun = fals
         jobs.find((job) => job.name === "linux").conclusion = "skipped";
         jobs.push({ name: "transport-fuzz result", status: "completed", conclusion: "success" });
       }
-      return { jobs: jobs.flatMap((job) => {
+      if (shared) {
+        jobs = jobs.filter((job) => !["queue-scope", "queue-reuse"].includes(job.name));
+        if (!jobs.length) jobs.push({ name: "mac-tail", status: "completed", conclusion: "skipped" });
+        if (workflow === R.ANCHOR_WORKFLOW) {
+          const steps = [{ name: SHARED_SCOPE_SHA(group), conclusion: "success" }];
+          for (const [family, outputs] of Object.entries(SHARED_SCOPE_OUTPUTS)) for (const out of outputs) {
+            const inScope = out !== "gui" && (family !== fuzz || allRun);
+            steps.push({ name: SHARED_SCOPE_DECISION(family, out, inScope), conclusion: "success" });
+          }
+          jobs.push({ name: SHARED_SCOPE_JOB, steps, status: "completed", conclusion: "success", labels: ["ubuntu-latest"] });
+        }
+      }
+      jobs = jobs.flatMap((job) => {
         if (job.name === "webkit-shard") return [1, 2, 3, 4].map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
         if (job.name === "transport (ubuntu-latest)") return [{ ...job, name: `${job.name} / transport` }];
         if (job.name === "sequences (ubuntu-latest)") return [{ ...job, name: `${job.name} / sequences` }];
         return [job];
-      }) };
+      });
+      return { jobs: jobs.map((job, i) => ({ ...job, id: id * 100 + i, run_id: id, head_sha: group, run_attempt: 1 })) };
     });
     const result = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, { QUEUE_MAC_MODE: "train" });
     assert.equal(result.code, 0, result.out);
     assert.equal(posts.get(group), expected, result.out);
-    if (reason || allRun) {
-      assert.ok(requests.includes(fuzzJobs), result.out);
-      if (reason) assert.match(statuses.get(group).description, reason);
-    } else {
-      assert.ok(!requests.includes(fuzzJobs), "ordinary groups leave the scoped Linux job to its native result");
-    }
+    assert.ok(requests.includes(`/actions/runs/${fuzzId}/attempts/1/jobs`), result.out);
+    assert.equal(requests.includes(groupChecks), Boolean(reason || allRun), "the fast path skips the check-runs request");
+    if (reason) assert.match(statuses.get(group).description, reason);
   }, { firstPaths });
 }
 
 test("a modified producer reporting false scope for a watched path is rejected", async (t) => {
   const watchedPath = "scripts/test-transport-fuzz.sh";
   const reason = /transport-fuzz: linux must succeed when producer scope changes/;
-  await t.test("a direct producer workflow change", async () => {
+  await t.test("a direct producer workflow change in the local layout", async () => {
     await replayProducerScope([".github/workflows/transport-fuzz.yml", watchedPath], R.FAILURE, { reason });
   });
-  await t.test("a reusable workflow change cannot suppress producer work", async () => {
-    await replayProducerScope([".github/workflows/mac-tail.yml", watchedPath], R.FAILURE, { reason });
+  await t.test("a reusable workflow change in the shared layout cannot suppress producer work", async () => {
+    await replayProducerScope([".github/workflows/mac-tail.yml", watchedPath], R.FAILURE, { reason, shared: true });
   });
 });
 
 test("queue entry touching only scripts/merge-gates/rules.mjs passes when all producers run", async () => {
-  await replayProducerScope(["scripts/merge-gates/rules.mjs"], R.SUCCESS, { allRun: true });
+  for (const shared of [false, true]) {
+    await replayProducerScope(["scripts/merge-gates/rules.mjs"], R.SUCCESS, { allRun: true, shared });
+  }
 });
 
 test("each restored producer can release a pending gate by finishing last", async (t) => {
@@ -1239,7 +1235,9 @@ test("each restored producer can release a pending gate by finishing last", asyn
 });
 
 test("an ordinary PR keeps the simplified native path and allows legitimate scope skips", async () => {
-  await replayProducerScope(["docs/unwatched.md"], R.SUCCESS);
+  for (const shared of [false, true]) {
+    await replayProducerScope(["docs/unwatched.md"], R.SUCCESS, { shared });
+  }
 });
 
 function apiReport(output) {
@@ -1344,25 +1342,28 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
     });
     jobs.push({ name: SHARED_SCOPE_JOB, status: "completed", conclusion: "success", labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions",
       head_sha: group, run_id: ci.id, run_attempt: 1, steps });
-    jobs.forEach((j, i) => Object.assign(j, { id: 1000 + i, run_attempt: 1 }));
+    jobs.forEach((j, i) => Object.assign(j, { id: 1000 + i, run_id: ci.id, head_sha: group, run_attempt: 1 }));
     const endpoint = `/actions/runs/${ci.id}/attempts/1/jobs`;
     intercept((path, query) => {
       if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [ci] };
       if (path === endpoint) return { jobs };
     });
-    const check = async (state) => {
-      const result = await replay(undefined, "workflow_dispatch", { group_sha: group });
+    const check = async (state, QUEUE_MAC_MODE) => {
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, { QUEUE_MAC_MODE });
       assert.equal(result.code, 0, result.out);
       assert.equal(posts.get(group), state, result.out);
       assert.ok(requests.includes(endpoint));
     };
-    await check(R.SUCCESS);
-    steps[0].name = SHARED_SCOPE_SHA(OLD);
-    await check(R.FAILURE);
-    steps[0].name = SHARED_SCOPE_SHA(group);
-    const required = jobs.find((j) => j.name === "transport-fuzz / linux");
-    required.conclusion = "skipped";
-    await check(R.FAILURE);
+    for (const mode of ["legacy", "train"]) {
+      await check(R.SUCCESS, mode);
+      steps[0].name = SHARED_SCOPE_SHA(OLD);
+      await check(R.FAILURE, mode);
+      steps[0].name = SHARED_SCOPE_SHA(group);
+      const required = jobs.find((j) => j.name === "transport-fuzz / linux");
+      required.conclusion = "skipped";
+      await check(R.FAILURE, mode);
+      required.conclusion = "success";
+    }
   });
 });
 

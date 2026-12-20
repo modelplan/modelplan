@@ -114,7 +114,8 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   // run attempt never change, so that list is read by its attempt number (/attempts/<n>/jobs, the same answer as
   // filter=latest for the newest attempt) once per process, keyed by repo, run id and attempt, and kept only when every
   // page was read and every job is a completed job of that attempt. A run that is not completed (its current attempt) is
-  // read fresh through filter=latest every time. Incomplete lists are rejected and filter=latest answers are never kept. A rerun
+  // read fresh through filter=latest by default. Queue scope also binds live reads to an attempt for confirmation.
+  // Incomplete lists are rejected and live answers are never cached. A rerun
   // makes a new attempt number, which is never served from the old one's entry. Each caller gets its own copy.
   // macrev2-1535-1: readers that overlap (a group's members are read in parallel) join the one traversal already under way
   // for the same attempt and max, instead of fetching its pages again. That shared read is dropped once it settles, so
@@ -124,18 +125,20 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     if (!complete) throw new Error(`GET ${path}: incomplete jobs list (limit ${max})`);
     return items;
   }
-  async function runJobs(run, max = 500, { historical = false } = {}) {
+  async function runJobs(run, max = 500, { historical = false, confirmAttempt = false } = {}) {
     const n = run?.run_attempt;
-    if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return readJobPages(`/actions/runs/${run.id}/jobs?filter=latest`, max);
+    const completed = run?.status === "completed";
+    if (!Number.isSafeInteger(n) || n < 1 || (!completed && !confirmAttempt)) return readJobPages(`/actions/runs/${run.id}/jobs?filter=latest`, max);
     const k = `${repo}#${run.id}#${n}`;
-    if (!historical) jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null });
+    if (!historical) jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null,
+      completed: completed || jobUses.get(k)?.completed });
     if (jobMemo.has(k)) { stats.cached++; stats.jobsCached++; return structuredClone(jobMemo.get(k)); }
     const f = `${k}#${max}`;
     let read = jobFlight.get(f);
     if (read) { stats.cached++; stats.jobsCached++; }
     else {
       read = readJobPages(`/actions/runs/${run.id}/attempts/${n}/jobs`, max).then((items) => {
-        if (items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
+        if (completed && items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
         return items;
       });
       jobFlight.set(f, read);
@@ -163,7 +166,8 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     for (const [k, u] of uses) {
       jobUses.delete(k);
       const r = now.get(u.id);
-      if (r?.status === "completed" && r?.run_attempt === u.n) continue;
+      if (r?.run_attempt === u.n && (u.completed ? r.status === "completed"
+        : r.status === "in_progress" || (r.status === "completed" && !["cancelled", "skipped", "startup_failure"].includes(r.conclusion)))) continue;
       jobMemo.delete(k);
       moved.push({ run: u.id, attempt: u.n, now: r?.run_attempt ?? null, status: r?.status ?? null });
     }
