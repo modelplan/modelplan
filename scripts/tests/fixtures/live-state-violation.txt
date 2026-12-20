@@ -1,0 +1,5 @@
+execFileSync("gh", ["pr", "list"]);
+spawnSync("git", ["ls-remote", "origin"]);
+execFileSync("git", ["merge-base", "HEAD", "origin/main"]);
+await fetch("https://api.github.com/repos/o/r/pulls");
+execSync("gh api graphql");

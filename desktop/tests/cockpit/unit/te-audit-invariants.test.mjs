@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
-import { KNOWN, classify } from '../audit/known.mjs';
+import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
 
 const clean = () => ({ dupIds: [], unresolved: [], clipped: [], images: [], backgrounds: [], lanes: [], readings: 0, modelKeys: [], usageBars: 0, gaps: 0, text: 'ok', attrText: '', legend: [], points: 0 });
@@ -86,7 +86,13 @@ test('D863: a known bug is expected while it reproduces and flips when it stops,
 test('D863: every known bug names an invariant that exists and an issue to flip it with', () => {
   const ids = new Set(INVARIANTS.map(i => i.id));
   for (const e of KNOWN) { assert.ok(ids.has(e.invariant), e.id); assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id); assert.ok(e.scenario === '*' || SCENARIOS[e.scenario], e.id); }
-  assert.equal(new Set(KNOWN.map(e => e.id)).size, KNOWN.length);
+  for (const e of ALL_KNOWN) {
+    assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id);
+    if (e.harness === 'reader') {
+      assert.ok(e.scenario && e.actual && e.expected && e.actual !== e.expected, e.id);
+    } else assert.ok(KNOWN.includes(e), e.id);
+  }
+  assert.equal(new Set(ALL_KNOWN.map(e => e.id)).size, ALL_KNOWN.length);
 });
 test('D863: every audited scenario names its scene and a label', () => {
   for (const [id, s] of Object.entries(SCENARIOS)) assert.ok(s.scene && s.label, id);
@@ -180,20 +186,29 @@ for (const [scenario, fixture, variant, model] of [
     const keys = modelKeys(data, rows, '30d', now, false);
     const renderedUsage = usage('30d', keys);
     if (variant === 'older-session' && engineProviders()[fixture].readerModel !== model) finding(1, 'Antigravity reader model attribution');
-    if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
+    const explicitImport = variant === 'imported' && !!data.history.usage.recent30d.bindings;
+    if (explicitImport) {
+      assert.doesNotMatch(renderedUsage, /data-reading-value="9300"/);
+      assert.match(renderedUsage, /can’t be linked to an account/);
+      const allKeys = modelKeys(data, rows, '30d', now, true);
+      const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, '30d', 'en', blank, blank, blank).top;
+      assert.match(allUsage, /usage:30d:unbound:zcode/);
+      assert.match(allUsage, /data-reading-value="9300"/);
+      assert.ok(allKeys.some(key => key.model.id === model));
+    } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
     if (variant === 'imported') {
       assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
       if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     }
-    if (!keys.some(key => key.model.id === model)) finding(3, 'Historic Model keys');
+    if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
     try {
       const chart = modelMap(keys, keys[0], null, false, 'en').html;
       const name = data.details.publication.models[0].name;
-      if (!chart.includes(name + ' · ')) finding(3, 'Historic Models chart');
+      if (chart.includes(name + ' · ') === explicitImport) finding(3, 'Historic Models chart');
     } finally { globalThis.document = originalDocument; }
     const known = KNOWN.filter(entry => !entry.scopes || entry.scopes.includes(scope));
     const result = classify(violations, new Set([scenario]), { full: true, known });

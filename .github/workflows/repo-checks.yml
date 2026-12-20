@@ -173,7 +173,7 @@ jobs:
         run: node --test scripts/tests/ci-ok.test.mjs
       - name: "source-policy: native CI result producers"
         if: ${{ !cancelled() }}
-        run: node --test scripts/tests/ci-result-producers.test.mjs
+        run: node --test scripts/tests/ci-result-producers.test.mjs scripts/tests/draft-proof.test.mjs
       - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-mac.test.mjs
