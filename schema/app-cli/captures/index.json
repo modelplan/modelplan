@@ -1442,6 +1442,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "localCounts",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1531,6 +1539,54 @@
       "required": [
         "effort",
         "basis"
+      ]
+    },
+    {
+      "file": "WireCockpitLocalCountModel.json",
+      "type": "WireCockpitLocalCountModel",
+      "optional": [],
+      "required": [
+        "model",
+        "tokens"
+      ]
+    },
+    {
+      "file": "WireCockpitLocalCountSource.json",
+      "type": "WireCockpitLocalCountSource",
+      "optional": [
+        {
+          "field": "subscriptionRef",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "source",
+        "availability",
+        "today",
+        "recent7d",
+        "recent30d"
+      ]
+    },
+    {
+      "file": "WireCockpitLocalCountWindow.json",
+      "type": "WireCockpitLocalCountWindow",
+      "optional": [
+        {
+          "field": "tokens",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "measure",
+        "models"
       ]
     },
     {

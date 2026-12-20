@@ -5,7 +5,7 @@ import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember }
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
-import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
+import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
 /** How long an activity record counts as running. The age of a quota reading is Go's (quotaDisplay), never compared here. */
@@ -196,6 +196,20 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       .map(([id]) => liveByID.get(id) ?? fallbackKey(byID.get(id) ?? { id, name: id, efforts: [], recommended: '' }, true));
     return [...rankedKeys, ...liveKeys.filter(key => (totals.get(key.model.id) ?? 0) <= 0)];
   };
+  // Count-only observations have their own measures and no effort evidence.
+  // Keep the performance ranking order, and include any additional published
+  // models without combining unlike token measures into the ranking.
+  const withLocalKeys = (keys: ModelKey[]) => {
+    if (!currentDay || (!all && !rows[0])) return keys;
+    const ids = new Set(keys.map(key => key.model.id));
+    for (const {window} of localCountWindows(data, rows, all ? undefined : rows[0], range)) {
+      for (const observation of window.models) {
+        const model = byID.get(observation.model);
+        if (model && !ids.has(model.id)) { keys.push(fallbackKey(model)); ids.add(model.id); }
+      }
+    }
+    return keys;
+  };
   if (comparisons && currentDay && !visibleAll) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
@@ -213,7 +227,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
           undefined;
         return ladder && current ? [{ model, current, base: current, ladder }] : [fallbackKey(model)];
       });
-      return ranked.models.length ? rankedKeys : withUsageModels(rankedKeys);
+      return withLocalKeys(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys));
     }
   }
 
@@ -296,5 +310,5 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
   const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
-  return rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys);
+  return withLocalKeys(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys));
 }

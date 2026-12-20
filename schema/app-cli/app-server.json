@@ -1258,6 +1258,13 @@
           "maxItems": 2884,
           "type": "array"
         },
+        "localCounts": {
+          "items": {
+            "$ref": "#/$defs/CockpitLocalCountSource"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "models": {
           "$ref": "#/$defs/CockpitEntityRanking"
         },
@@ -1421,6 +1428,98 @@
       "required": [
         "effort",
         "basis"
+      ],
+      "type": "object"
+    },
+    "CockpitLocalCountModel": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "CockpitLocalCountSource": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "type": "string"
+        },
+        "recent30d": {
+          "$ref": "#/$defs/CockpitLocalCountWindow"
+        },
+        "recent7d": {
+          "$ref": "#/$defs/CockpitLocalCountWindow"
+        },
+        "source": {
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "today": {
+          "$ref": "#/$defs/CockpitLocalCountWindow"
+        }
+      },
+      "required": [
+        "source",
+        "subscriptionRef",
+        "availability",
+        "today",
+        "recent7d",
+        "recent30d"
+      ],
+      "type": "object"
+    },
+    "CockpitLocalCountWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "measure": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/CockpitLocalCountModel"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "measure",
+        "tokens",
+        "models"
       ],
       "type": "object"
     },

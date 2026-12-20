@@ -13,7 +13,7 @@ import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent 
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
-import { usageNumber, type QuotaUsage } from './usage-data.js';
+import { localCountUnit, usageNumber, type QuotaUsage } from './usage-data.js';
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
 export function shortWindow(c: TE, window: QuotaWindow): string {
@@ -36,7 +36,7 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number
   const words = teUsageWords[c.appearance.locale];
   const [amount, unit] = usage ? usageNumber(usage.tokens) : ['', ''];
   const estimate = usage?.usd != null ? estCostText(usage.usd) : null;
-  const volume = usage ? `<b>${amount}</b><small> ${unit}</small>` : `<small>${words.noRecord}</small>`;
+  const volume = usage ? `<b>${amount}</b><small> ${unit}</small>${usage.localObserved ? `<small title="${html(words.localObserved)}">${html(localCountUnit(usage.unit === 'total' ? 'reader-total' : usage.unit, c.appearance.locale))}</small>` : ''}` : `<small>${words.noRecord}</small>`;
   return `<div class="te-glance-row${row.stale ? ' stale' : ''}" role="row"><div role="cell">
     <button type="button" class="te-glance-row-target" data-role="glance-row-open" data-act="glance-open" data-member="${html(row.id)}">
       ${row.workingUntil ? '<i class="te-glance-run-dot" aria-hidden="true"></i>' : ''}${summary}
