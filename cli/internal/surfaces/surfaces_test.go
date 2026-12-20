@@ -1,0 +1,719 @@
+// SPDX-License-Identifier: MIT
+package surfaces
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+var update = flag.Bool("update-surfaces", false, "rewrite schema/app-cli/surfaces/scenes.json")
+
+const golden = "../../../schema/app-cli/surfaces/scenes.json"
+
+// A Tuesday, 10:30 in Shanghai.
+var now = time.Date(2026, 12, 15, 2, 30, 0, 0, time.UTC)
+
+func ptr[T any](v T) *T             { return &v }
+func in(d time.Duration) *time.Time { return ptr(now.Add(d)) }
+
+const (
+	hour = time.Hour
+	day  = 24 * time.Hour
+)
+
+// sub is one tool as the engine would report it. The scenes go through rows.Build, so they hold the whole Go path.
+type sub struct {
+	tool, plan string
+	windows    []rows.WindowInput
+	age        time.Duration
+	failed     string
+	balance    *float64
+	reserve    int
+	running    bool
+	consent    rows.Consent // default allowed
+	unread     bool         // allowed, never read
+	ref        string
+}
+
+func window(kind string, length time.Duration, left float64, reset time.Duration) rows.WindowInput {
+	return rows.WindowInput{Kind: kind, DurationSeconds: ptr(int64(length / time.Second)), Limit: "main", Pool: "main", ResetMode: "fixed", RemainingPercent: &left, ResetsAt: in(reset)}
+}
+func week(left float64, reset time.Duration) rows.WindowInput {
+	return window("weekly", 7*day, left, reset)
+}
+func five(left float64, reset time.Duration) rows.WindowInput {
+	return window("session", 5*hour, left, reset)
+}
+func month(left float64, reset time.Duration) rows.WindowInput {
+	return window("monthly", 30*day, left, reset)
+}
+func runsOut(w rows.WindowInput, after time.Duration) rows.WindowInput {
+	w.Forecast = &rows.WindowForecast{Pace: "tight", Basis: "recent-rate", RunsOutAt: in(after)}
+	return w
+}
+
+func project(subs ...sub) rows.Projection {
+	input := rows.Input{Now: now}
+	for i, s := range subs {
+		consent := s.consent
+		if consent == "" {
+			consent = rows.ConsentAllowed
+		}
+		input.Catalogue = append(input.Catalogue, rows.CatalogueEntry{ToolID: s.tool, Detected: true, ReaderExists: true})
+		input.Consents = append(input.Consents, rows.ConsentRecord{ToolID: s.tool, State: consent})
+		if consent != rows.ConsentAllowed {
+			continue
+		}
+		if s.unread {
+			input.Profiles = append(input.Profiles, rows.ProfileState{ToolID: s.tool, LatestAttempt: rows.AttemptResultNever})
+			continue
+		}
+		if s.age == 0 {
+			s.age = time.Minute
+		}
+		ref := s.ref
+		if ref == "" {
+			ref = fmt.Sprintf("%016x", i+1)
+		}
+		observed := in(-s.age)
+		profile := rows.ProfileState{ToolID: s.tool, ProfileKey: ref, LatestAttempt: rows.AttemptResultSucceeded, AttemptedAt: observed, ObservedAt: observed,
+			WithinFreshness: s.age < 30*time.Minute, FreshUntil: ptr(observed.Add(30 * time.Minute))}
+		if s.failed != "" {
+			profile.LatestAttempt, profile.WithinFreshness = rows.AttemptResultFailed, false
+			profile.LastFailure = &rows.FailureInput{Code: s.failed, At: in(-time.Minute)}
+		}
+		account := rows.AccountInput{ToolID: s.tool, ProfileKey: ref, Route: rows.RouteSavedLoginAPI, SubscriptionRef: &ref, PlanID: s.plan}
+		for _, w := range s.windows {
+			w.ObservedAt = observed
+			account.Windows = append(account.Windows, w)
+		}
+		if s.balance != nil {
+			account.Route = rows.RouteAPIKeyAPI
+			account.Credits = &rows.CreditsInput{Balance: s.balance, Unit: "money", Currency: "USD", ObservedAt: observed}
+		}
+		if s.reserve > 0 {
+			account.ResetCards = &rows.ResetCards{State: rows.ResetCardPartial, Count: &s.reserve, Truncated: true,
+				Sources: []rows.ResetCardSource{{Source: rows.ResetCardCodexAccount, ObservedAt: *observed}}}
+		}
+		if s.running {
+			input.Activities = append(input.Activities, rows.ActivityInput{ToolID: s.tool, SubscriptionRef: ref, SessionRef: "aaaaaaaaaaaaaaaa", BindingVerified: true,
+				Phase: rows.ActivityPhaseTool, RecordAt: now.Add(-30 * time.Second), ExpiresAt: now.Add(270 * time.Second)})
+		}
+		input.Profiles = append(input.Profiles, profile)
+		input.Accounts = append(input.Accounts, account)
+	}
+	return rows.Build(input)
+}
+
+func params() wire.SurfacesQueryParams {
+	return wire.SurfacesQueryParams{Order: []string{}, Hidden: []string{}, Aliases: []wire.SurfaceAlias{}, Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8}
+}
+
+func at(p rows.Projection, when time.Time, change ...func(*Input)) wire.Surfaces {
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		panic(err)
+	}
+	input := Input{Projection: p, Params: params(), Zone: zone, Now: when}
+	for _, f := range change {
+		f(&input)
+	}
+	return Build(input)
+}
+
+var (
+	codexOK   = sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(82, 3*hour), week(64, 4*day+3*hour)}, reserve: 1, running: true}
+	codexOut  = sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(100, 5*hour), week(0, 26*hour)}, reserve: 1}
+	claudeOK  = sub{tool: "claude", plan: "max", windows: []rows.WindowInput{five(62, 130*time.Minute), week(71, 98*hour)}}
+	zcodeRisk = sub{tool: "zai", plan: "pro", windows: []rows.WindowInput{runsOut(week(56, 125*hour), 53*hour)}}
+	gravity   = sub{tool: "antigravity", plan: "pro", windows: []rows.WindowInput{week(88, 140*hour)}}
+	wallet    = sub{tool: "deepseek", balance: ptr(18.46)}
+	kimi      = sub{tool: "kimi", plan: "kimi code", windows: []rows.WindowInput{week(34, 40*hour)}}
+	gemini    = sub{tool: "gemini", plan: "pro", windows: []rows.WindowInput{week(74, 88*hour)}}
+	minimax   = sub{tool: "minimax", plan: "minimax", windows: []rows.WindowInput{five(80, 204*time.Minute)}}
+	cursorLow = sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{runsOut(month(18, 310*hour), 90*hour)}}
+)
+
+type scene struct {
+	Name string `json:"name"`
+	// Projection is the snapshot the scene was drawn from, for the web page's own check.
+	Projection rows.Projection `json:"projection"`
+	// Order is the saved order the scene was asked with, when it has one.
+	Order    []string      `json:"order,omitempty"`
+	Surfaces wire.Surfaces `json:"surfaces"`
+	input    []sub
+}
+
+// scenes are the prototype's Glance and widget states (D26 7.6, 8, 14; D880).
+func scenes() []scene {
+	failed := func(s sub, code string, age time.Duration) sub { s.failed, s.age = code, age; return s }
+	out := []scene{
+		{Name: "normal", input: []sub{codexOK, zcodeRisk, gravity, claudeOK}},
+		{Name: "used_up", input: []sub{codexOut, {tool: "claude", plan: "max", windows: []rows.WindowInput{five(0, 131*time.Minute), week(0, 140*hour)}}, {tool: "antigravity", plan: "pro", windows: []rows.WindowInput{week(0, 5*time.Minute)}}}},
+		{Name: "unreadable", input: []sub{failed(codexOK, "login_expired", 70*time.Minute), failed(claudeOK, "network", 11*hour)}},
+		{Name: "waiting", input: []sub{{tool: "codex", consent: rows.ConsentUnset}, {tool: "zai", consent: rows.ConsentUnset}, {tool: "antigravity", consent: rows.ConsentUnset}}},
+		{Name: "loading", input: []sub{{tool: "codex", unread: true}, {tool: "claude", unread: true}}},
+		{Name: "empty"},
+		{Name: "old", input: []sub{func() sub { s := codexOK; s.age = 12 * time.Minute; return s }(), claudeOK}},
+		{Name: "eight", input: []sub{codexOK, zcodeRisk, gravity, claudeOK, gemini, kimi, wallet, minimax}},
+		{Name: "nine", input: []sub{codexOK, zcodeRisk, gravity, claudeOK, gemini, kimi, wallet, minimax, cursorLow}, Order: []string{}},
+	}
+	// The one that runs out early stands behind "+N", so the mark of "+N" is in the golden file too.
+	for i := range 8 {
+		out[len(out)-1].Order = append(out[len(out)-1].Order, fmt.Sprintf("%016x", i+1))
+	}
+	for i := range out {
+		out[i].Projection = project(out[i].input...)
+		out[i].Surfaces = at(out[i].Projection, now, func(in *Input) { in.Params.Order = append([]string{}, out[i].Order...) })
+	}
+	return out
+}
+
+// The golden file is what the native drawing and the web page are held to, in both languages.
+func TestScenesMatchTheGoldenFile(t *testing.T) {
+	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai", "scenes": scenes()}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	if *update {
+		if err := os.MkdirAll("../../../schema/app-cli/surfaces", 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(golden, got, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("scenes changed; run: go test ./internal/surfaces -args -update-surfaces")
+	}
+}
+
+func everyRow(s wire.Surfaces) []wire.SurfaceRow {
+	return slices.Concat(s.Glance.Rows, s.Glance.RestRows, s.Widget.Rows)
+}
+
+// D26 8: "?" and "!" never meet; the widget inverts and never writes "!" (D826); every row can be spoken in both languages.
+func TestD826EveryRowHasOneMarkOfItsForm(t *testing.T) {
+	for _, s := range scenes() {
+		for _, row := range slices.Concat(s.Surfaces.Glance.Rows, s.Surfaces.Glance.RestRows) {
+			if row.Mark == wire.SurfaceMarkInverted {
+				t.Errorf("%s: the Glance inverted %s", s.Name, row.Name.EN)
+			}
+		}
+		for _, row := range s.Surfaces.Widget.Rows {
+			if row.Mark == wire.SurfaceMarkWarning {
+				t.Errorf("%s: the widget wrote \"!\" on %s", s.Name, row.Name.EN)
+			}
+			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} || row.Bar != nil || row.RunningUntil != nil) {
+				t.Errorf("%s: a failed tile shows more than \"?\": %+v", s.Name, row)
+			}
+		}
+		for _, row := range everyRow(s.Surfaces) {
+			if row.Spoken.EN == "" || row.Spoken.ZH == "" {
+				t.Errorf("%s: %s is silent", s.Name, row.Name.EN)
+			}
+		}
+	}
+}
+
+// D26 8, the frozen order: projected run-out, return of something used up, no known change, nothing usable.
+func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
+	spent := func(tool string, w rows.WindowInput) sub {
+		return sub{tool: tool, plan: "pro", windows: []rows.WindowInput{w}}
+	}
+	for _, c := range []struct {
+		name, zh, note string
+		subs           []sub
+	}{
+		{"a run-out comes before an earlier return", "ZCode / GLM 周额约 2天5时后用完", "按当前速度估算", []sub{codexOut, zcodeRisk}},
+		{"the earliest run-out", "Codex 5时额约 1时后用完", "按当前速度估算", []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour)}}, zcodeRisk}},
+		{"a run-out after the range is none", "7天内没有已知变化", "", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}}},
+		{"the earliest return", "Codex 周额 1天2时后恢复", "", []sub{codexOut, spent("antigravity", week(0, 140*hour)), claudeOK}},
+		{"the window that comes back last decides", "Claude Code 周额 5天20时后恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
+		{"an unknown reset is no return", "7天内没有已知变化", "", []sub{{tool: "codex", windows: []rows.WindowInput{{Kind: "weekly", DurationSeconds: ptr(int64(604800)), Limit: "main", Pool: "main", RemainingPercent: ptr(0.0)}}}, gravity}},
+		{"nothing changes", "7天内没有已知变化", "", []sub{claudeOK, gravity}},
+		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
+		{"nothing usable, back after the range", "现在都用不了 · 最早 Cursor 12天22时后恢复", "", []sub{spent("cursor", month(0, 310*hour))}},
+		{"waiting", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
+		{"one granted, its first read running", "正在读取", "", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
+	} {
+		got := at(project(c.subs...), now).Glance
+		if got.Sentence.ZH != c.zh || got.Note.ZH != c.note {
+			t.Errorf("%s: %q / %q, want %q / %q", c.name, got.Sentence.ZH, got.Note.ZH, c.zh, c.note)
+		}
+	}
+}
+
+func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
+	refresh := now.Add(2 * time.Minute)
+	unknown := week(0, 26*hour)
+	unknown.ResetsAt = nil
+	for _, tc := range []struct {
+		name     string
+		short    rows.WindowInput
+		weekly   rows.WindowInput
+		sentence string
+		lane     string
+	}{
+		{"only the weekly window is exhausted", five(60, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
+		{"both windows are exhausted", five(0, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
+		{"one reset is unknown", five(0, hour), unknown, "现在都用不了", "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeProjection := func(windows ...rows.WindowInput) rows.Projection {
+				return project(sub{tool: "codex", plan: "prolite", windows: windows})
+			}
+			var holds rows.QuotaWindowHolds
+			initial := makeProjection(five(60, hour), week(80, 26*hour))
+			holds.Apply(&initial, "consent", 1, now)
+			heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+			initialRow := at(initial, now).Glance.Rows[0]
+
+			refreshed := makeProjection(tc.short, tc.weekly)
+			holds.Apply(&refreshed, "consent", 1, refresh)
+			verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+			if heldID == "" || verdict.LimitingWindowID != heldID || verdict.Available || verdict.State != rows.QuotaStateUsedUp {
+				t.Fatalf("expected a held display window and an unavailable plan, got %+v", verdict)
+			}
+			surfaces := at(refreshed, refresh)
+			if *tc.short.RemainingPercent == 0 {
+				want := "26h"
+				if tc.weekly.ResetsAt == nil {
+					want = "—"
+				}
+				widget := surfaces.Widget.Rows[0]
+				if got := widget.Value.EN + widget.Unit.EN; got != want {
+					t.Errorf("widget recovery = %q, want %q", got, want)
+				}
+				if widget.LabelLong.EN != "wk back" {
+					t.Errorf("widget recovery label = %q, want wk back", widget.LabelLong.EN)
+				}
+			}
+			glance := surfaces.Glance
+			row := glance.Rows[0]
+			if row.Label != initialRow.Label || (*tc.short.RemainingPercent > 0 && row.Value != initialRow.Value) {
+				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)
+			}
+			if glance.Sentence.ZH != tc.sentence {
+				t.Errorf("sentence = %q, want %q", glance.Sentence.ZH, tc.sentence)
+			}
+			if got := drawn(row.Lane); got != tc.lane {
+				t.Errorf("lane = %q, want %q", got, tc.lane)
+			}
+		})
+	}
+}
+
+func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
+	refresh := now.Add(2 * time.Minute)
+	for _, tc := range []struct {
+		name  string
+		short rows.WindowInput
+	}{
+		{"weekly forecast only", five(60, hour)},
+		{"weekly forecast is earlier", runsOut(five(60, hour), 45*time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeProjection := func(windows ...rows.WindowInput) rows.Projection {
+				return project(sub{tool: "codex", plan: "prolite", windows: windows})
+			}
+			var holds rows.QuotaWindowHolds
+			initial := makeProjection(five(60, hour), week(80, 26*hour))
+			holds.Apply(&initial, "consent", 1, now)
+			heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+			initialRow := at(initial, now).Glance.Rows[0]
+
+			refreshed := makeProjection(tc.short, runsOut(week(80, 26*hour), 30*time.Minute))
+			holds.Apply(&refreshed, "consent", 1, refresh)
+			verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+			if heldID == "" || verdict.LimitingWindowID != heldID || !verdict.Available || verdict.State != rows.QuotaStateRunsOut {
+				t.Fatalf("expected a held display window and an available plan with risk, got %+v", verdict)
+			}
+			surfaces := at(refreshed, refresh)
+			row := surfaces.Glance.Rows[0]
+			if row.Label != initialRow.Label || row.Value != initialRow.Value {
+				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)
+			}
+			if got := surfaces.Glance.Sentence.ZH; got != "Codex 周额约 28分后用完" {
+				t.Errorf("sentence = %q, want the weekly forecast", got)
+			}
+			if row.Mark != wire.SurfaceMarkWarning || surfaces.Widget.Rows[0].Mark != wire.SurfaceMarkInverted {
+				t.Errorf("warnings = %q and %q", row.Mark, surfaces.Widget.Rows[0].Mark)
+			}
+			if got := drawn(row.Lane); got != "+0.5 -26 + | 26" {
+				t.Errorf("lane = %q, want the weekly forecast outage", got)
+			}
+		})
+	}
+}
+
+func TestHeldWindowRetainsItsOwnFreshness(t *testing.T) {
+	build := func(weekly float64) rows.Projection {
+		return project(sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(60, hour), week(weekly, 26*hour)}})
+	}
+	var holds rows.QuotaWindowHolds
+	initial := build(80)
+	holds.Apply(&initial, "consent", 1, now)
+	heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+	refreshed := build(45)
+	for i := range refreshed.Rows[0].Accounts[0].Windows {
+		w := &refreshed.Rows[0].Accounts[0].Windows[i]
+		if w.ID == heldID {
+			w.ObservedAt = in(-11 * time.Minute)
+		}
+	}
+	refresh := now.Add(2 * time.Minute)
+	holds.Apply(&refreshed, "consent", 1, refresh)
+	verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+	if verdict.LimitingWindowID != heldID || verdict.State != rows.QuotaStateNormal || !verdict.Available {
+		t.Fatalf("expected a held display window and a usable plan, got %+v", verdict)
+	}
+	surfaces := at(refreshed, refresh)
+	glance, widget := surfaces.Glance.Rows[0], surfaces.Widget.Rows[0]
+	if glance.Value.EN != "60" || glance.Emphasis != wire.SurfaceEmphasisNone || glance.Plan.EN != "13m ago" ||
+		!strings.Contains(glance.Spoken.EN, "read 13 min ago") {
+		t.Errorf("Glance must show the held value with its own age: %+v", glance)
+	}
+	if widget.Value.EN != "60" || widget.Label.EN != "old" || widget.Emphasis != wire.SurfaceEmphasisNone {
+		t.Errorf("widget must caption the held value as old: %+v", widget)
+	}
+}
+
+func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
+	for _, tc := range []struct {
+		age       time.Duration
+		available bool
+		sentence  string
+		lane      string
+	}{
+		{45 * time.Minute, true, "No known changes in the next 7 days", "+ | 26"},
+		{70 * time.Minute, false, "Nothing usable right now", "- | 26"},
+	} {
+		t.Run(tc.age.String(), func(t *testing.T) {
+			p := project(sub{tool: "codex", plan: "prolite", age: tc.age, windows: []rows.WindowInput{week(70, 26*hour)}})
+			verdict := p.Rows[0].Accounts[0].QuotaDisplay[0]
+			if verdict.State != rows.QuotaStateStale || verdict.ReadingUsable != tc.available || verdict.Available != tc.available {
+				t.Fatalf("unexpected engine verdict: %+v", verdict)
+			}
+			glance := at(p, now).Glance
+			if glance.Rows[0].Value.EN != "70" {
+				t.Errorf("kept percentage = %q, want 70", glance.Rows[0].Value.EN)
+			}
+			if got := glance.Sentence.EN; got != tc.sentence {
+				t.Errorf("sentence = %q, want %q", got, tc.sentence)
+			}
+			if got := drawn(glance.Rows[0].Lane); got != tc.lane {
+				t.Errorf("lane = %q, want %q", got, tc.lane)
+			}
+		})
+	}
+}
+
+// D26 7.4: an unknown reset is written as unknown, never as "0".
+func TestAnUnknownResetIsNeverZero(t *testing.T) {
+	for _, left := range []float64{0, 40} {
+		s := at(project(sub{tool: "codex", windows: []rows.WindowInput{{Kind: "weekly", DurationSeconds: ptr(int64(604800)), Limit: "main", Pool: "main", RemainingPercent: &left}}}), now)
+		if row := s.Glance.Rows[0]; row.Detail.ZH != "时间未知" || row.Bar.Needle != nil {
+			t.Errorf("%v%%: %+v", left, row)
+		}
+		if row := s.Widget.Rows[0]; left == 0 && (row.Value.ZH != "—" || row.Unit.ZH != "") {
+			t.Errorf("widget: %+v", row)
+		}
+	}
+}
+
+// D26 8: the widget's return time is rounded up, never earlier than true.
+func TestWidgetReturnTimeIsNeverEarlierThanTrue(t *testing.T) {
+	units := map[string]time.Duration{"分": time.Minute, "时": time.Hour, "天": day}
+	b := &builder{in: Input{Now: now}}
+	for left := time.Second; left < 12*day; left += 97 * time.Second {
+		value, unit := b.compact(in(left))
+		var n float64
+		if _, err := fmt.Sscanf(value.ZH, "%g", &n); err != nil {
+			t.Fatal(value, err)
+		}
+		if shown := time.Duration(n * float64(units[unit.ZH])); shown < left-time.Second {
+			t.Fatalf("%v is shown as %s%s", left, value.ZH, unit.ZH)
+		}
+	}
+	for left, want := range map[time.Duration]string{30 * time.Second: "1分", 59 * time.Minute: "59分", hour: "1时", 26 * hour: "26时", 100 * hour: "100时", 100*hour + time.Minute: "4.2天", 140 * hour: "5.9天", 10 * day: "10天"} {
+		if value, unit := b.compact(in(left)); value.ZH+unit.ZH != want {
+			t.Errorf("%v is %s%s, want %s", left, value.ZH, unit.ZH, want)
+		}
+	}
+}
+
+// nextChangeAt: nothing drawn changes before it, whatever the instant it is asked at.
+func TestNothingChangesBeforeNextChangeAt(t *testing.T) {
+	for _, s := range scenes() {
+		projection, when := project(s.input...), now.Add(17*time.Second)
+		for range 60 {
+			got := at(projection, when)
+			if got.NextChangeAt == nil {
+				break
+			}
+			next := *got.NextChangeAt
+			if !next.After(when) {
+				t.Fatalf("%s: asked at %v, next change %v", s.Name, when, next)
+			}
+			got.NextChangeAt = nil
+			for _, probe := range []time.Time{when.Add(next.Sub(when) / 2), next.Add(-time.Millisecond)} {
+				later := at(projection, probe)
+				later.NextChangeAt = nil
+				if !probe.Before(when) && !reflect.DeepEqual(got, later) {
+					a, _ := json.Marshal(got)
+					b, _ := json.Marshal(later)
+					t.Fatalf("%s: drawn at %v, different at %v before %v\n%s\n%s", s.Name, when, probe, next, a, b)
+				}
+			}
+			when = next
+		}
+	}
+}
+
+// D880, D886: every subscription is in a view, whatever the number of slots; both views are full.
+func TestD880D886ViewsHoldEverySubscription(t *testing.T) {
+	names := func(list []wire.SurfaceRow) (out []string) {
+		for _, row := range list {
+			if row.Kind == wire.SurfaceRowSubscription {
+				out = append(out, row.MemberID)
+			}
+		}
+		return out
+	}
+	all := []sub{codexOK, zcodeRisk, gravity, claudeOK, gemini, kimi, wallet, minimax, cursorLow}
+	for count := 1; count <= len(all); count++ {
+		for slots := 4; slots <= 8; slots++ {
+			s := at(project(all[:count]...), now, func(in *Input) { in.Params.GlanceSlots = slots })
+			front, rest := s.Glance.Rows, s.Glance.RestRows
+			if count <= slots {
+				if len(front) != count || len(rest) != 0 {
+					t.Errorf("%d in %d slots: %d rows, %d behind", count, slots, len(front), len(rest))
+				}
+				continue
+			}
+			hidden := count - slots + 1
+			if len(front) != slots || len(rest) != slots || front[slots-1].Name.ZH != fmt.Sprintf("+%d", hidden) || rest[0].Name.ZH != fmt.Sprintf("+%d", hidden) {
+				t.Errorf("%d in %d slots: %d and %d rows", count, slots, len(front), len(rest))
+			}
+			if count <= 2*(slots-1) {
+				seen := map[string]bool{}
+				for _, id := range append(names(front), names(rest)...) {
+					seen[id] = true
+				}
+				if len(seen) != count {
+					t.Errorf("%d in %d slots: only %d can be reached", count, slots, len(seen))
+				}
+			}
+		}
+	}
+	list := scenes()
+	nine := list[len(list)-1].Surfaces
+	if rest := nine.Glance.Rows[7]; rest.Value.ZH != "18" || rest.Detail.ZH != "Cursor" || rest.Mark != wire.SurfaceMarkWarning {
+		t.Errorf("+N of the Glance: %+v", rest)
+	}
+	if rest := nine.Widget.Rows[7]; rest.Value.ZH != "+2" || rest.Detail.ZH != "最低 18%" || rest.Mark != wire.SurfaceMarkInverted {
+		t.Errorf("+N of the widget: %+v", rest)
+	}
+}
+
+// The preferences of the three forms: one order, hidden members left out, aliases, shared names, the memory of good reads.
+func TestPreferencesChooseAndNameTheRows(t *testing.T) {
+	second := claudeOK
+	second.ref = "00000000000000ff"
+	p := project(codexOK, claudeOK, gravity)
+	twice := project(claudeOK, second)
+	list := func(s wire.Surfaces) string {
+		var glance, widget []string
+		for _, row := range s.Glance.Rows {
+			glance = append(glance, row.Name.EN)
+		}
+		for _, row := range s.Widget.Rows {
+			widget = append(widget, row.Name.EN)
+		}
+		if !slices.Equal(glance, widget) {
+			t.Errorf("the forms differ: %v, %v", glance, widget)
+		}
+		return strings.Join(glance, ",")
+	}
+	codex, claude, gravityID := "0000000000000001", "0000000000000002", "0000000000000003"
+	for _, c := range []struct {
+		name, want string
+		in         rows.Projection
+		change     func(*wire.SurfacesQueryParams)
+	}{
+		{"saved order first, the rest as reported", "Antigravity,Claude Code,Codex", project(codexOK, claudeOK, gravity), func(p *wire.SurfacesQueryParams) { p.Order = []string{gravityID} }},
+		{"hidden", "Claude Code", p, func(p *wire.SurfacesQueryParams) { p.Hidden = []string{codex, gravityID} }},
+		{"alias", "Work,Codex,Antigravity", p, func(p *wire.SurfacesQueryParams) {
+			p.Aliases = []wire.SurfaceAlias{{MemberID: claude, Alias: " Work "}}
+		}},
+		{"shared name", "Claude Code,Claude Code · 2", twice, func(*wire.SurfacesQueryParams) {}},
+		{"the number stays with the subscription", "Claude Code · 2", twice, func(p *wire.SurfacesQueryParams) { p.Hidden = []string{"0000000000000001"} }},
+		{"a good reading now counts as seen", "Claude Code,Codex,Antigravity", p, func(p *wire.SurfacesQueryParams) { p.Seen = &[]string{} }},
+		{"a first read beside a subscription has no slot (D76)", "Codex", project(codexOK, sub{tool: "claude", unread: true}), func(*wire.SurfacesQueryParams) {}},
+		{"a refused tool is not listed", "Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentDenied}), func(*wire.SurfacesQueryParams) {}},
+		{"a found sign-in waits beside the others", "Claude Code,Codex", project(codexOK, sub{tool: "claude", consent: rows.ConsentUnset}), func(*wire.SurfacesQueryParams) {}},
+	} {
+		if got := list(at(c.in, now, func(in *Input) { c.change(&in.Params) })); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestUsedBasisCountsUp(t *testing.T) {
+	s := at(project(codexOut, claudeOK), now, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed })
+	if row := s.Glance.Rows[0]; row.Value.ZH != "38" || row.Bar.Lit != 5 {
+		t.Errorf("claude: %+v %+v", row.Value, row.Bar)
+	}
+	if row := s.Glance.Rows[1]; row.Value.ZH != "100" || row.Unit.ZH != "%" || row.Detail.ZH != "1天2时后恢复" {
+		t.Errorf("codex: %+v", row)
+	}
+}
+
+// The running lamp follows the account's own fresh activity and goes out with it.
+func TestRunningLampEnds(t *testing.T) {
+	p := project(codexOK)
+	s := at(p, now)
+	if until := s.Glance.Rows[0].RunningUntil; until == nil || !until.Equal(now.Add(270*time.Second)) || !strings.Contains(s.Glance.Rows[0].Spoken.ZH, "运行中") {
+		t.Fatalf("not running: %+v", s.Glance.Rows[0])
+	}
+	if s := at(p, now.Add(270*time.Second)); s.Widget.Rows[0].RunningUntil != nil {
+		t.Error("the lamp stayed on")
+	}
+}
+
+func TestPeakMarksTheHoursOfTheProvider(t *testing.T) {
+	peak := func(in *Input) {
+		in.Peaks = []wire.CockpitPeak{{RowID: "zai", StartsAt: now.Add(time.Hour), EndsAt: ptr(now.Add(2 * time.Hour))}}
+	}
+	for after, want := range map[time.Duration]bool{0: false, time.Hour: true, 2 * time.Hour: false} {
+		if got := at(project(zcodeRisk), now.Add(after), peak).Widget.Rows[0].Peak; got != want {
+			t.Errorf("after %v: %v", after, got)
+		}
+	}
+}
+
+// P2-34: the words the native Glance and widget write are Go's (D887, D791).
+func TestP234WidgetAndGlanceWords(t *testing.T) {
+	widget := func(s sub) wire.SurfaceRow { return at(project(s), now).Widget.Rows[0] }
+	one := func(w rows.WindowInput) sub {
+		return sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{w}}
+	}
+	m := func(d time.Duration) time.Duration { return d * time.Minute }
+	for _, c := range []struct {
+		name   string
+		sub    sub
+		zh, en [2]string // label, labelLong
+	}{
+		{"week, whole days round up", one(week(60, 4*day+3*hour)), [2]string{"周余", "周 5天"}, [2]string{"wk", "wk 5d"}},
+		{"five hours, whole hours round up", one(five(50, 2*hour+10*time.Minute)), [2]string{"5时余", "5时 3时"}, [2]string{"5h", "5h 3h"}},
+		{"exact hours stay", one(five(50, 3*hour)), [2]string{"5时余", "5时 3时"}, [2]string{"5h", "5h 3h"}},
+		{"below one hour, minutes", one(five(10, m(44)+30*time.Second)), [2]string{"5时余", "5时 45分"}, [2]string{"5h", "5h 45m"}},
+		{"59 minutes", one(five(10, m(59))), [2]string{"5时余", "5时 59分"}, [2]string{"5h", "5h 59m"}},
+		{"60 minutes carry into one hour", one(five(10, m(59)+30*time.Second)), [2]string{"5时余", "5时 1时"}, [2]string{"5h", "5h 1h"}},
+		{"one hour exactly", one(five(10, hour)), [2]string{"5时余", "5时 1时"}, [2]string{"5h", "5h 1h"}},
+		{"23 hours", one(week(10, 23*hour)), [2]string{"周余", "周 23时"}, [2]string{"wk", "wk 23h"}},
+		{"24 hours carry into one day", one(week(10, 23*hour+30*time.Minute)), [2]string{"周余", "周 1天"}, [2]string{"wk", "wk 1d"}},
+		{"24 hours exactly", one(week(10, 24*hour)), [2]string{"周余", "周 1天"}, [2]string{"wk", "wk 1d"}},
+		{"25 hours is two days", one(week(10, 25*hour)), [2]string{"周余", "周 2天"}, [2]string{"wk", "wk 2d"}},
+		{"month", one(month(40, 12*day)), [2]string{"30天余", "30天 12天"}, [2]string{"mo", "mo 12d"}},
+		{"used up", one(week(0, 26*hour)), [2]string{"恢复", "周 恢复"}, [2]string{"back", "wk back"}},
+	} {
+		row := widget(c.sub)
+		if row.Label.ZH != c.zh[0] || row.LabelLong.ZH != c.zh[1] || row.Label.EN != c.en[0] || row.LabelLong.EN != c.en[1] {
+			t.Errorf("%s: %q|%q / %q|%q, want %v / %v", c.name, row.Label.ZH, row.LabelLong.ZH, row.Label.EN, row.LabelLong.EN, c.zh, c.en)
+		}
+	}
+
+	// Pay as you go: two decimals on the tile; "left" only for a real balance; the widget never says "balance".
+	for balance, want := range map[float64]string{18.46: "$18.46", 18.4: "$18.40", 5: "$5.00", 99.999: "$99.99", 123.9: "$123", 2500: "$2k"} {
+		b := balance
+		row := widget(sub{tool: "deepseek", balance: &b})
+		if row.Value.ZH != want || row.Label.ZH != "余额" || row.Label.EN != "left" || row.LabelLong.EN != "left" || strings.Contains(row.Label.EN+row.LabelLong.EN, "balance") {
+			t.Errorf("%v: %q %+v", balance, want, row)
+		}
+	}
+	// An API account without a balance has no number to name: no "left" and no "balance".
+	if row := widget(sub{tool: "deepseek"}); strings.Contains(row.Label.ZH+row.Label.EN, "余额") || strings.Contains(row.Label.EN, "left") {
+		t.Errorf("no balance: %+v", row)
+	}
+	// The Glance: the plan side says pay as you go, the value side says balance, never both twice.
+	if row := at(project(wallet), now).Glance.Rows[0]; row.Plan.ZH != "按量付费" || row.Plan.EN != "Pay as you go" || row.Detail.ZH != "余额" || row.Detail.EN != "Balance" || row.Value.ZH != "$18.46" {
+		t.Errorf("glance payg: %+v", row)
+	}
+
+	// Reading: no caption on the tile, the spoken text stays.
+	reading := at(project(sub{tool: "codex", unread: true}), now).Widget.Rows[0]
+	if reading.Kind != wire.SurfaceRowReading || reading.Label != (rows.Text{}) || reading.LabelLong != (rows.Text{}) || reading.Spoken.ZH != "Codex，读取中" || reading.Spoken.EN != "Codex, reading" {
+		t.Errorf("reading tile: %+v", reading)
+	}
+	if offline := Offline(wire.SurfaceLoading).Widget.Rows[0]; offline.Label != (rows.Text{}) || offline.LabelLong != (rows.Text{}) {
+		t.Errorf("offline reading tile: %+v", offline)
+	}
+	// The Glance keeps its own window names.
+	if row := at(project(sub{tool: "codex", windows: []rows.WindowInput{week(60, 4*day)}}), now).Glance.Rows[0]; row.Label.EN != "7d" || row.Label.ZH != "周" {
+		t.Errorf("glance window: %+v", row.Label)
+	}
+
+	// The second line: empty when the plan is unknown or says the name again.
+	for _, c := range []struct {
+		name string
+		sub  sub
+		want string
+	}{
+		{"same as the name", kimi, ""},
+		{"unknown", sub{tool: "codex", windows: []rows.WindowInput{week(60, 4*day)}}, ""},
+		{"a plan of its own", codexOut, "Pro Lite · 储备 1"},
+	} {
+		if got := at(project(c.sub), now).Glance.Rows[0].Plan.ZH; got != c.want && !(c.name == "a plan of its own" && got != "") {
+			t.Errorf("%s: plan line %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := at(project(kimi), now).Glance.Rows[0]; got.Name.EN != "Kimi Code" || got.Plan != (rows.Text{}) {
+		t.Errorf("kimi: %q / %+v", got.Name.EN, got.Plan)
+	}
+}
+
+// P2-34: the spoken text of the tucked-away strip also says that records are unread (the unread ledger).
+func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
+	record := func(expires time.Duration) wire.UnreadRecord {
+		return wire.UnreadRecord{ID: strings.Repeat("a", 32), Source: "codex", SubscriptionRef: "0123456789abcdef", WindowID: "w", Severity: wire.UnreadWarning, ExpiresAt: now.Add(expires)}
+	}
+	for _, c := range []struct {
+		name, zh, en string
+		subs         []sub
+		unread       []wire.UnreadRecord
+	}{
+		{"nothing", "", "", []sub{claudeOK}, nil},
+		{"one record", "有 1 条未读记录", "1 unread record", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour)}},
+		{"two records", "有 2 条未读记录", "2 unread records", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
+		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
+		{"after the marks", "ZCode / GLM 会提前用完；有 1 条未读记录", "ZCode / GLM runs out early; 1 unread record", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
+	} {
+		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence
+		if got.ZH != c.zh || got.EN != c.en {
+			t.Errorf("%s: %q / %q, want %q / %q", c.name, got.ZH, got.EN, c.zh, c.en)
+		}
+	}
+	// The sentence changes when a record expires, so the client asks again then.
+	s := at(project(claudeOK), now, func(in *Input) { in.Unread = []wire.UnreadRecord{record(time.Hour)} })
+	if s.NextChangeAt == nil || s.NextChangeAt.After(now.Add(time.Hour)) {
+		t.Errorf("next change %v", s.NextChangeAt)
+	}
+}

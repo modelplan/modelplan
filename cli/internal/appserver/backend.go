@@ -30,7 +30,8 @@ type View struct {
 	PublicSpeedTiers          []digest.SpeedTier        // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
 	Projection                rows.Projection
-	ActivityObserved          bool // this view uses the engine activity observer for adapted tools
+	Unread                    *wire.UnreadState // captured with the projection by BoundView
+	ActivityObserved          bool              // this view uses the engine activity observer for adapted tools
 	ResetEvents               *[]rows.ResetEvent
 	DroppedResetConfirmations int
 	Scopes                    []string
@@ -38,6 +39,7 @@ type View struct {
 	Diagnostics               []wire.ScopeDiag
 	Health                    wire.Health
 	accountTodayDeadline      time.Time // server scheduling only, outside the wire snapshot
+	quotaProjectedAt          time.Time
 }
 
 type GrantResult struct {

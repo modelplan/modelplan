@@ -55,12 +55,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install --disable-pip-version-check pyyaml==6.0.2
+      - name: Verify the YAML parser
+        run: python3 -I -c 'import yaml'
       - name: Arm or withdraw auto-merge (author token only here)
         run: node scripts/auto-merge/arm.mjs
         env:
           GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           AUTO_MERGE_ON_APPROVAL: ${{ vars.AUTO_MERGE_ON_APPROVAL }}
+          RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PR: ${{ inputs.pr }}
           FORCE: ${{ inputs.force }}

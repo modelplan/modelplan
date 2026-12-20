@@ -47,7 +47,7 @@ const SUMMARY_MARK = "<!-- codex-pull-request-review-summary -->";
 const STATE_RE = /<!-- codex-review-state:v1 (\{[\s\S]*?\}) -->/;
 const when = (c) => String(c?.updated_at ?? c?.created_at ?? "");
 
-// The newest Codex summary comment's code-review state: null (none), { unreadable } or { sha, status, unresolved }.
+// The newest Codex summary comment's code-review state: null (none), { unreadable } or { sha, status, any, unresolved }.
 export function codexState(comments = []) {
   const mine = comments.filter((c) => isCodexBot(c.user) && String(c.body ?? "").includes(SUMMARY_MARK));
   if (!mine.length) return null;
@@ -57,7 +57,7 @@ export function codexState(comments = []) {
   try { s = m ? JSON.parse(m[1]) : null; } catch { s = null; }
   const cr = s?.code_review;
   if (!cr || typeof cr !== "object") return { unreadable: true, at: when(c) };
-  return { sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, unresolved: cr.has_unresolved_findings, at: when(c) };
+  return { sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, any: cr.has_any_findings, unresolved: cr.has_unresolved_findings, at: when(c) };
 }
 
 const cleanState = (state, head) => SHA.test(head) && state?.sha === head &&
@@ -136,14 +136,15 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
+export const REVIEW_THREADS_QUERY = "query($o:String!,$r:String!,$n:Int!,$cursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{id isOutdated isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
+
 // The same thread read feeds the gate and the outdated-thread cleanup. Reject partial results.
-async function readThreads(gh, repo, number) {
+export async function readThreads(gh, repo, number) {
   const [owner, name] = String(repo).split("/");
-  const q = "query($o:String!,$r:String!,$n:Int!,$cursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{id isOutdated isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
   const threads = [];
   let cursor;
   do {
-    const t = (await gh.graphql(q, { o: owner, r: name, n: number, ...(cursor ? { cursor } : {}) }))?.repository?.pullRequest?.reviewThreads;
+    const t = (await gh.graphql(REVIEW_THREADS_QUERY, { o: owner, r: name, n: number, ...(cursor ? { cursor } : {}) }))?.repository?.pullRequest?.reviewThreads;
     if (!Array.isArray(t?.nodes) || !Number.isInteger(t.totalCount)) throw new Error("Codex review threads missing");
     threads.push(...t.nodes.map((x) => ({ id: x.id, outdated: x.isOutdated, resolved: x.isResolved, resolvedBy: x.resolvedBy ?? null, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null })));
     const next = t.pageInfo?.hasNextPage ? t.pageInfo.endCursor : undefined;
@@ -186,20 +187,24 @@ export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admitt
 }
 
 // A failed read leaves the ordinary gate result publishable and never supplies a connector pass.
-export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, log = () => {} }) {
+export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, requireReadable = false, log = () => {} }) {
   let reviewComments;
   try {
     const { items, complete } = await gh.pages(`/pulls/${number}/comments`, null, 3000);
     if (!Array.isArray(items)) throw new Error("invalid review comments list");
-    if (!complete) return { state: "incomplete", why: "Codex comment read incomplete. Maintainer: raise the review comment read limit and rerun the gate." };
+    if (!complete) {
+      if (requireReadable) throw new Error("Codex comment read incomplete");
+      return { state: "incomplete", why: "Codex comment read incomplete. Maintainer: raise the review comment read limit and rerun the gate." };
+    }
     reviewComments = items;
   } catch (e) {
+    if (requireReadable) throw e;
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
     return { state: "pending", why: "Codex findings unreadable" };
   }
   let threads = null;
   try { threads = await readThreads(gh, repo, number); }
-  catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
+  catch (e) { if (requireReadable) throw e; log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
   try {
     const result = codexReview({ comments, reviewComments, threads, head, rule, strictSummary });
     // The second request uses the same complete read and the unarmed resolver rule.
@@ -208,7 +213,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
     }
     return result;
   }
-  catch { return { state: "pending", why: "Codex records unreadable" }; }
+  catch (e) { if (requireReadable) throw e; return { state: "pending", why: "Codex records unreadable" }; }
 }
 
 // The one read of a Codex review for the merge gate and for the request workflow: who may clear a P0/P1 thread follows the review

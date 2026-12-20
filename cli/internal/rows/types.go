@@ -251,7 +251,7 @@ type QuotaDisplay struct {
 	ReadingUsable bool `json:"readingUsable"`
 	// Order sorts available subscriptions: ascending by text, the one that lasts longest first, pay-as-you-go last.
 	Order string `json:"order" schema:"maxLength=24"`
-	// LimitingWindowID is the plan-wide window that stops the user first; TightestWindowID is the tighter of the two cells.
+	// LimitingWindowID is the displayed plan-wide window after the D661 hold. TightestWindowID is the tighter of the two cells.
 	LimitingWindowID string `json:"limitingWindowId,omitempty" null:"forbidden"`
 	TightestWindowID string `json:"tightestWindowId,omitempty" null:"forbidden"`
 	// Cells (D794) are the overview's short and long cell, always two.

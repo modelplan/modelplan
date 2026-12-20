@@ -394,7 +394,59 @@ export function codexLoopProblems(text) {
   return problems;
 }
 
+// The translator has one main-only job, one scoped App mint and one credential consumer.
+// Pin the complete executable workflow shape, including its serialization and App token boundary.
+const TRANSLATOR_PATH = ".github/workflows/review-translator.yml";
+const TRANSLATOR_WORKFLOW = [
+  "name: review translator",
+  "on:",
+  "  workflow_run:",
+  "    workflows: [merge-gates probe]",
+  "    types: [completed]",
+  "  schedule:",
+  "    - cron: '*/10 * * * *'",
+  "  workflow_dispatch:",
+  "permissions: {}",
+  "concurrency:",
+  "  group: review-translator",
+  "  cancel-in-progress: false",
+  "jobs:",
+  "  translate:",
+  "    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.CODEX_TRANSLATOR_PRS != '' && vars.CODEX_TRANSLATOR_PRS != 'off' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')",
+  "    runs-on: ubuntu-24.04",
+  "    timeout-minutes: 15",
+  "    environment: pr-review",
+  "    permissions:",
+  "      contents: read",
+  "    steps:",
+  "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2",
+  "        with:",
+  "          ref: main",
+  "          persist-credentials: false",
+  "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0",
+  "        with:",
+  "          node-version: '24'",
+  "      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0",
+  "        id: reviewer-app",
+  "        with:",
+  "          app-id: ${{ vars.REVIEWER_APP_ID }}",
+  "          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}",
+  "          owner: modelplan",
+  "          repositories: modelplan",
+  "          permission-pull-requests: write",
+  "      - run: node scripts/pr-review/app-review.mjs",
+  "        env:",
+  "          TRANSLATE_CONNECTOR: 'true'",
+  "          CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}",
+  "          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}",
+].join("\n");
+function translatorProblems(text) {
+  const executable = text.split("\n").filter((line) => !line.startsWith("#")).join("\n").trim();
+  return executable === TRANSLATOR_WORKFLOW ? [] : ["review-translator.yml must retain its main-only serialized credential boundary"];
+}
+
 export function reviewerCredentialProblems(text, path = "") {
+  if (path === TRANSLATOR_PATH) return translatorProblems(text);
   const problems = new Set();
   const dec = decodedVariant(text);
   // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.
@@ -1333,18 +1385,24 @@ function runsMacos(text) {
   return /macos/i.test(text);
 }
 
-// D587 WP2: the main train (train.yml) coalesces on purpose: one group, never cancelled, so GitHub keeps one pending run
-// and replaces it with the newest push. Allowed only in exactly this form and only for a workflow started by a push to main
-// or a dispatch (no pull_request, no other branch), whose replaced runs are the commits the next train covers.
-// Only main's own (protected) ref joins the coalescing group: a dispatch from any other ref, or a case variant of main,
-// gets a group of its own and cannot replace the pending main train (macrevb-1543-5); its plan job then refuses it.
-export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  cancel-in-progress: false";
+// D587 WP2: serialize main trains in one group; #2199 retains pending runs up to GitHub's maximum queue size.
+// Allowed only in exactly this form and only for a workflow started by a push to main or a dispatch.
+// Only main's own (protected) ref joins the group: a dispatch from any other ref, or a case variant of main,
+// gets a group of its own and its plan job refuses it (macrevb-1543-5).
+export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  queue: max\n  cancel-in-progress: false";
 export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
-export function macConcurrencyProblems(text) {
+const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
+const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
+
+export function macConcurrencyProblems(text, path = "") {
   const problems = [];
+  const conc = topLevelBlock(text, "concurrency");
+  // #2204: even pending PR runs must be allowed to record the queue-only notices skip.
+  if (path === REPO_CHECKS_PATH) {
+    return conc?.trimEnd() === REPO_CHECKS_CONCURRENCY ? [] : ["repo checks must queue PR runs without cancellation and give each non-PR run its own group"];
+  }
   const on = topLevelBlock(text, "on");
   if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
-  const conc = topLevelBlock(text, "concurrency");
   if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {
     if (conc.trimEnd() !== TRAIN_CONCURRENCY || on.trimEnd() !== TRAIN_ON) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
     return problems;

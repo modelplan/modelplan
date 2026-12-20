@@ -745,11 +745,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   private func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
-    switch value.skin {
-    case .teSilver: return .day
-    case .teBlack: return .night
-    default: return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .day
-    }
+    return value.skin.teTheme(systemIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
   }
   var pageURL: URL {
     let skin = usesTE ? "&skin=te" + (deck == nil ? "" : "&hardware=native") : ""
@@ -901,7 +897,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       return
     }
     // A second open during the rack-first entrance lets it finish.
-    if entering, !wasClosing { panel.makeKeyAndOrderFront(nil); return }
+    if entering, !wasClosing { bringToFront(panel); return }
     if wasClosing {
       // Re-opened during the close: stop the running close motion or fade (a zero-length group replaces it) and
       // present at the layout frame with the rack out, instead of leaving the window where the close had taken it.
