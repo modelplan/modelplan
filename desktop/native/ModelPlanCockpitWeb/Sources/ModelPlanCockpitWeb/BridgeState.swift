@@ -873,7 +873,8 @@ public final class CockpitBridgeState {
     let frame = try JSONDecoder().decode(HardwareFrame.self, from: JSONSerialization.data(withJSONObject: body))
     // The decoder ignores what it does not know; the same object must come back, so the frame is exactly v1.
     guard let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary,
-      again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
+      again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true,
+      frame.sliderPreview.map((0...3000).contains) ?? true
     else { throw CockpitBridgeError.invalidMessage }
     if let lock = frame.inputLock {
       guard !lock.reason.isEmpty, lock.allowedParts?.contains(where: \.isEmpty) != true else { throw CockpitBridgeError.invalidMessage }
