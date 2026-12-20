@@ -243,13 +243,16 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
     recommended && !showingPreview ? words.recommended : ''}${effort ? effortMark(effort) : ''}`.trimEnd() : words.emptyModelDisplay;
   const accessibleLabel = baseCaption ? `${label} · ${recommendedBase ? words.recommended + effortMark(key.base) : baseCaption}` : label;
+  const labelChanged = dot.getAttribute('aria-label') !== accessibleLabel;
   if (c.readingIndicator) {
     if (!dot.querySelector('.te-reading-progress')) {
       dot.removeAttribute('aria-label');
+      delete dot.dataset.caption;
       dot.innerHTML = '<span class="te-reading-progress" aria-hidden="true"><i></i><i></i><i></i></span>';
     }
-  } else if (dot.getAttribute('aria-label') !== accessibleLabel) {
-    dot.setAttribute('aria-label', accessibleLabel);
+  } else if (labelChanged || dot.dataset.caption !== caption) {
+    if (labelChanged) dot.setAttribute('aria-label', accessibleLabel);
+    dot.dataset.caption = caption;
     dot.innerHTML = dotMatrix(key, effort, showingPreview, caption, key?.current ? baseCaption : '');
   }
   return showingPreview;

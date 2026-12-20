@@ -669,6 +669,29 @@ function ownerModels() {
   return { data, models, session };
 }
 
+test('the dot caption repaints when a snapshot peer enters or leaves the model keys', async ({ page }) => {
+  const { data, models } = ownerModels();
+  models[0].name = 'Qwen 3 (0902)';
+  models[1].name = 'Qwen 3 (1017)';
+  const peer = data.details.recentSessions.pop();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  const dot = page.locator('[data-role=te-dot]');
+  const caption = dot.locator('text.name').first();
+  const label = 'Qwen 3 (0902) H';
+  await expect(caption).toHaveText('Qwen 3');
+  await expect(dot).toHaveAttribute('aria-label', label);
+
+  data.details.recentSessions.push(peer);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(caption).toHaveText('Qwen 3 (0902)');
+  await expect(dot).toHaveAttribute('aria-label', label);
+
+  data.details.recentSessions.pop();
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(caption).toHaveText('Qwen 3');
+  await expect(dot).toHaveAttribute('aria-label', label);
+});
+
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
     test(`TE display visual evidence: ${finish} ${locale}`, async ({ page }) => {
