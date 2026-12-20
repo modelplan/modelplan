@@ -412,8 +412,8 @@ test("D94: non-GUI jobs refuse GUI runners unless gui-2 is lent; the V1 host is 
 test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it owns (D112)", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   assert.match(text, /^      pr:\n        description: .*\n        type: string\n        default: ""$/m, "workflow_dispatch input pr");
-  assert.match(text, /^run-name: "\$\{\{ inputs\.pr && inputs\.sha && format\('desktop PR GUI #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| inputs\.pr && format\('desktop PR #\{0\} merged with main', inputs\.pr\) \|\| '' \}\}"$/m,
-    "the coordinator finds a pr dispatch by its title (D481: a PR GUI run by 'desktop PR GUI #<n> @ <sha>'); other runs keep GitHub's default title");
+  assert.match(text, /^run-name: "\$\{\{ .* \|\| inputs\.pr && inputs\.sha && format\('desktop PR GUI #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| inputs\.pr && format\('desktop PR #\{0\} merged with main', inputs\.pr\) \|\| '' \}\}"$/m,
+    "the coordinator finds a pr dispatch by its title (D481: a PR GUI run by 'desktop PR GUI #<n> @ <sha>'); other non-PR runs keep GitHub's default title");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   const resolver = job("pr-ref");
   assert.match(resolver, /if: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pr != '' && inputs\.sha == '' /, "a PR GUI run (D481) resolves no merge");
@@ -1216,6 +1216,54 @@ test("D254: merge_group, push, schedule and dispatch are never path-filtered or 
   assert.ok(prCancelProblems("on:\n  pull_request:\n  push:\nconcurrency:\n  group: g-${{ github.event.pull_request.number || github.sha }}\n  cancel-in-progress: true\n").length > 0);
   assert.ok(nonPrFilterProblems("on:\n  merge_group:\n    paths: [a]\n").length > 0);
   assert.ok(nonPrFilterProblems("on:\n  push:\n    paths: ['a', '!**/*.md']\n").length > 0);
+});
+
+test("2422: required heavy families skip draft scope, rerun on ready, and retain path scope", { skip: !HAVE_YAML }, () => {
+  const required = ["desktop", "official-visuals", "transport-fuzz", "u10-candidate", "u11-cockpit",
+    "u11a-aggregate", "u14-engine-drive", "u14-harness", "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"];
+  for (const family of required) {
+    const { doc } = parseWorkflowYaml(fs.readFileSync(new URL(family + ".yml", WF_DIR), "utf8"));
+    const title = doc["run-name"].replace(/^\$\{\{\s*|\s*\}\}$/g, "");
+    const runTitle = (event_name, draft) => new Function("github", "inputs", "return " + title)({
+      event_name, event: { pull_request: { draft } },
+    }, {});
+    assert.equal(runTitle("pull_request", true), "Ready-only CI deferred: draft PR (no ready proof)", family);
+    assert.equal(runTitle("pull_request", false), "Ready-only CI: ready PR", family);
+    assert.equal(runTitle("merge_group", false), "", family);
+    const scope = doc.jobs["queue-scope"];
+    const condition = scope.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
+    const enabled = (event_name, draft) => new Function("github", "return " + condition)({
+      event_name, event: { pull_request: { draft } },
+    });
+    assert.equal(enabled("pull_request", true), false, family);
+    assert.equal(enabled("pull_request", false), true, family);
+    assert.equal(enabled("merge_group", false), true, family);
+    assert.ok(doc.on.pull_request.types.includes("ready_for_review"), family);
+    assert.ok(doc.on.pull_request.types.includes("synchronize"), family);
+    const paths = scope.steps.find((step) => step.id === "scope").env.QUEUE_PATHS;
+    const matches = new RegExp(paths);
+    assert.equal(matches.test("scripts/unrelated-test.mjs"), false, family);
+    if (["desktop", "u10-candidate"].includes(family)) {
+      assert.equal(matches.test("desktop/native/Sources/ModelPlanShell/Example.swift"), true, family);
+    }
+    assert.ok(doc.on.push.paths.length, family);
+    assert.deepEqual(doc.on.merge_group, { types: ["checks_requested"] }, family);
+  }
+});
+
+test("2422: PR-triggered workflows can cancel superseded work, except queued repo checks", { skip: !HAVE_YAML }, () => {
+  for (const [file, text] of workflows()) {
+    const { doc } = parseWorkflowYaml(text);
+    if (!doc?.on || !Object.hasOwn(doc.on, "pull_request")) continue;
+    assert.ok(doc.concurrency, file);
+    assert.match(doc.concurrency.group, /github\.event\.pull_request\.number/, file);
+    if (file === "repo-checks.yml") {
+      assert.equal(doc.concurrency.queue, "max");
+      continue;
+    }
+    assert.ok(doc.concurrency["cancel-in-progress"] === true ||
+      doc.concurrency["cancel-in-progress"].includes("github.event_name == 'pull_request'"), file);
+  }
 });
 
 test("U11 cockpit webkit: the suite is sharded and one aggregate job named webkit keeps the gate's single result", () => {

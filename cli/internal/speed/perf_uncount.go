@@ -91,6 +91,11 @@ func (l *PerfLedger) subDBRow(source, parser string, r dbRow) bool {
 					if x.Kinds != nil {
 						x.Kinds.sub(q.TokenKinds)
 					}
+					if len(x.Slots) != 0 {
+						row := PerfRow{Slots: x.Slots}
+						row.subSlot(q)
+						x.Slots = row.Slots
+					}
 					if x.ObservedRequests == 0 {
 						s.Days = append(s.Days[:j], s.Days[j+1:]...)
 					}

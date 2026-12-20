@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
+import { recordConflicts } from "../record-wire-conflicts.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
@@ -581,6 +582,29 @@ test("native results replace ordinary PR run evidence while custom and transitio
   }
   assert.equal(R.prPolicyRuns(runs, ["data/published.json"], { dataSync: true }), runs);
   assert.equal(R.prPolicyRuns(runs, ["cli/main.go"], { base: "parent" }), runs);
+});
+
+test("2422: a draft family result cannot supply ready-only proof", () => {
+  const path = ".github/workflows/u4-swift-wire.yml";
+  const deferred = run(path, "success", 2, "completed", { display_title: R.DRAFT_DEFERRED_TITLE });
+  const ready = run(path, "success", 3, "completed", { display_title: R.READY_PROOF_TITLE });
+  const decide = (runs) => evalPr({ runs: [...greenCi, ...runs], comments: [comment(v("merge"))] });
+  for (const prior of [deferred, { ...deferred, conclusion: "skipped" }]) {
+    assert.equal(decide([prior]).state, R.PENDING);
+    assert.match(decide([prior]).why, /waiting for ready-only CI: u4-swift-wire result/);
+    assert.equal(decide([prior, ready]).state, R.SUCCESS);
+    for (const other of [
+      { ...ready, status: "queued", conclusion: null },
+      { ...ready, conclusion: "cancelled" },
+      { ...ready, conclusion: "skipped" },
+      { ...ready, head_sha: OLD },
+      { ...ready, event: "workflow_dispatch" },
+      { ...ready, pull_requests: [{ number: 8 }] },
+      { ...ready, display_title: "unmarked success" },
+    ]) assert.equal(decide([prior, other]).state, R.PENDING);
+  }
+  assert.equal(decide([ready, { ...deferred, id: 4 }]).state, R.PENDING);
+  assert.equal(decide([{ ...ready, conclusion: "skipped" }]).state, R.PENDING, "ready pushes also need a successful ready run");
 });
 
 test("D709-3: a queued, failed or cancelled Rocket report changes neither linux-ok nor mac-ok", () => {
@@ -2313,6 +2337,43 @@ function repo() {
   return { dir, g, put, sha: () => g("rev-parse", "HEAD"), done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 const MAINREF = "refs/remotes/origin/main";
+
+test("wire conflict recorder captures the unmerged index and distinguishes inherited overlap", () => {
+  const generated = [
+    "clients/swift/ModelPlanWire/Sources/ModelPlanWire/OfflineSurfaces.swift",
+    "schema/app-cli/app-server.json",
+  ];
+  for (const mode of ["generated-only", "source-plus-generated", "inherited stack overlap"]) {
+    const r = repo();
+    try {
+      for (const path of generated) {
+        mkdirSync(dirname(join(r.dir, path)), { recursive: true });
+        r.put(path, "base\n");
+      }
+      r.g("add", "."); r.g("commit", "-qm", "generated base");
+      r.g("checkout", "-qb", "stack");
+      for (const path of generated) r.put(path, "stack\n");
+      if (mode === "source-plus-generated") r.put("a.txt", "stack\n");
+      r.g("commit", "-qam", "stack changes");
+      const stack = r.sha();
+      r.g("checkout", "-qb", "pr");
+      r.put("b.txt", "own change\n"); r.g("commit", "-qam", "own change");
+      r.g("checkout", "-q", "main");
+      for (const path of generated) r.put(path, "main\n");
+      if (mode === "source-plus-generated") r.put("a.txt", "main\n");
+      r.g("commit", "-qam", "main changes");
+      r.g("update-ref", MAINREF, "HEAD");
+      r.g("checkout", "-q", "pr");
+      assert.throws(() => r.g("merge", "--no-edit", "main"));
+      const record = recordConflicts(r.dir, mode === "inherited stack overlap" ? stack : undefined);
+      assert.equal(record.category, mode);
+      assert.deepEqual(record.conflicts, mode === "source-plus-generated" ? ["a.txt", ...generated] : generated);
+      assert.deepEqual(JSON.parse(readFileSync(join(r.dir, ".git/wire-conflicts.jsonl"), "utf8")), record);
+      r.g("add", ".");
+      assert.throws(() => recordConflicts(r.dir), /before resolution/);
+    } finally { r.done(); }
+  }
+});
 
 test("carry proof: object-identical contribution over a clean main merge, fail closed otherwise", () => {
   const r = repo();

@@ -110,3 +110,48 @@ test("translator credential boundary rejects added permissions and extra token c
   assert.ok(reviewerCredentialProblems(workflow.replace("contents: read", "contents: write"), path).length);
   assert.ok(reviewerCredentialProblems(workflow.replace("ref: main", "ref: ${{ github.event.pull_request.head.sha }}"), path).length);
 });
+
+
+test("direct comment and requested review wakes share one serialized reconciliation job", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/review-translator.yml", import.meta.url), "utf8");
+  assert.match(workflow, /issue_comment:\n    types: \[created, edited, deleted\]/);
+  assert.match(workflow, /workflow_run:\n    workflows: \[merge-gates probe\]\n    types: \[requested, completed\]/);
+  assert.match(workflow, /schedule:\n    - cron: '\*\/10 \* \* \* \*'/);
+  assert.match(workflow, /jobs:\n  translate:\n    if: .*\n    concurrency:\n      group: review-translator\n      cancel-in-progress: false/);
+  assert.doesNotMatch(workflow, /^concurrency:/m, "skipped deliveries must not replace pending reconciliation");
+  const condition = /^    if: (.*)$/m.exec(workflow)[1];
+  const accepts = new Function("github", "vars", `return Boolean(${condition.replace(/==/g, "===").replace(/!=/g, "!==")});`);
+  const enabled = { CODEX_TRANSLATOR_PRS: "all" };
+  const dispatch = (event_name, event, overrides = {}, vars = enabled) => accepts({ repository: repo, ref: "refs/heads/main", event_name, event, ...overrides }, vars);
+  for (const action of ["created", "edited", "deleted"]) {
+    const event = { action, issue: { pull_request: {} }, comment: { user: CODEX_BOT } };
+    assert.equal(dispatch("issue_comment", event), true);
+    assert.equal(dispatch("issue_comment", { ...event, issue: {} }), false);
+    assert.equal(dispatch("issue_comment", { ...event, comment: { user: { ...CODEX_BOT, id: 1 } } }), false);
+    assert.equal(dispatch("issue_comment", event, { ref: "refs/heads/candidate" }), false);
+    assert.equal(dispatch("issue_comment", event, { repository: "fork/modelplan" }), false);
+    assert.equal(dispatch("issue_comment", event, {}, { CODEX_TRANSLATOR_PRS: "off" }), false);
+  }
+  for (const event of ["pull_request_review", "pull_request_review_comment"]) {
+    assert.equal(dispatch("workflow_run", { action: "requested", workflow_run: { event } }), true);
+    for (const conclusion of ["success", "failure", "cancelled", "skipped"]) {
+      assert.equal(dispatch("workflow_run", { action: "completed", workflow_run: { event, conclusion, run_attempt: 2 } }), true);
+    }
+  }
+  assert.equal(dispatch("workflow_run", { action: "requested", workflow_run: { event: "merge_group" } }), false);
+  assert.equal(dispatch("workflow_run", { action: "completed", workflow_run: { event: "pull_request", conclusion: "success" } }), true);
+  assert.equal(dispatch("schedule", {}), true, "recover a lost requested and completed delivery or a thread resolution");
+});
+
+test("early wake before authoritative evidence arrives is recovered by a later reconciliation", async () => {
+  const comments = [];
+  const w = world(comments);
+  assert.equal(await w.run(), "wait");
+  assert.equal(w.writes.length, 0);
+  comments.push({ ...summary(), user: { ...CODEX_BOT, id: 1 } });
+  assert.equal(await w.run(), "wait", "a spoofed API author cannot create a native review");
+  comments[0] = summary();
+  assert.equal(await w.run(), "APPROVE");
+  assert.equal(await w.run(), "duplicate", "completion or scheduled recovery is safe after the early delivery");
+  assert.equal(w.writes.length, 1);
+});

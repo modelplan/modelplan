@@ -11,6 +11,41 @@ import (
 	"time"
 )
 
+func TestUsageBindingsKeepAggregateAfterSessionPruning(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.Local)
+	date := day(now)
+	kinds := TokenKinds{InputTokens: i64(30), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}
+	sessions := make([]PerfSession, maxSessions+1)
+	sessions[0] = PerfSession{Ref: "old", Source: "zcode", LastAt: now.Add(-time.Hour),
+		Days: []SessionDay{{Day: date, Model: "fixture", Kinds: &kinds, ObservedRequests: 1, ObservedOutputTokens: 70}}}
+	sessions[1] = PerfSession{Ref: "kept", Source: "zcode", SubscriptionRef: "account", LastAt: now,
+		Days: []SessionDay{{Day: date, Model: "fixture", Kinds: &kinds, ObservedRequests: 1, ObservedOutputTokens: 20}}}
+	for i := 2; i < len(sessions); i++ {
+		sessions[i] = PerfSession{Source: "zcode", LastAt: now, Days: []SessionDay{{Day: date}}}
+	}
+	ledger := PerfLedger{Sessions: sessions, Rows: []PerfRow{
+		{Source: "zcode", Day: date, Model: "fixture", ObservedRequests: 2, ObservedOutputTokens: 90,
+			TokenKinds: TokenKinds{InputTokens: i64(60), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}},
+		{Source: "zcode", Day: date, Model: "fixture", Origin: OriginImport, ObservedRequests: 1, ObservedOutputTokens: 40},
+	}}
+	ledger.prune(now)
+	if len(ledger.Sessions) != maxSessions || ledger.Sessions[0].Ref != "kept" {
+		t.Fatal("fixture did not prune only the older session")
+	}
+	bindings := (PerfView{Ledger: ledger, Now: now, OK: true}).Usage(nil).Today.Bindings
+	if len(bindings) != 2 {
+		t.Fatalf("got %#v", bindings)
+	}
+	unbound, bound := bindings[0], bindings[1]
+	if unbound.SubscriptionRef != "" || unbound.Reason != ImportedWithoutSession || unbound.Tokens.Total != 100 ||
+		unbound.Tokens.Output != 110 || unbound.Tokens.Complete {
+		t.Fatalf("unbound = %#v", unbound)
+	}
+	if bound.SubscriptionRef != "account" || bound.Tokens.Total != 50 || bound.Tokens.Output != 20 || !bound.Tokens.Complete {
+		t.Fatalf("bound = %#v", bound)
+	}
+}
+
 // gitRepo makes <root>/acme as a checkout with a .git directory and <root>/acme-wt as one of its
 // worktrees (a .git file and a commondir), the way git lays them out.
 func gitRepo(t *testing.T, root string) (repo, worktree string) {
@@ -227,14 +262,18 @@ func TestSessionSubscription(t *testing.T) {
 	if err := ObserveCodex(cache, []string{p}, func(string) bool { return false }, Ingest{Subscription: "1111aaaa2222bbbb"}, t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	// A later turn read under another account keeps the session's first subscription.
+	// A later turn read under another account makes the whole session ambiguous.
 	writeLines(t, p, cxTurnLines(100, high, 30, req{500, 20, 1})...)
 	if err := ObserveCodex(cache, []string{p}, func(string) bool { return false }, Ingest{Subscription: "3333cccc4444dddd"}, t0.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	top := view(t, cache, t0.Add(5*time.Minute)).Ranking().Recent7d.Top
-	if len(top) != 1 || top[0].SubscriptionRef == nil || *top[0].SubscriptionRef != "1111aaaa2222bbbb" || top[0].ObservedOutputTokens != 1000 {
+	if len(top) != 1 || top[0].SubscriptionRef != nil || top[0].ObservedOutputTokens != 1000 {
 		t.Fatalf("top = %+v", top)
+	}
+	ledger, ok := LoadPerf(cache)
+	if !ok || len(ledger.Sessions) != 1 || ledger.Sessions[0].BindingReason != TwoAccounts {
+		t.Fatalf("ambiguous session: %+v", ledger.Sessions)
 	}
 }
 
