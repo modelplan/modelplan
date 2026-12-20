@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -117,7 +118,10 @@ export function refresh(c: TE, deliveredAt: number) {
     const scrollScope = windowScroll?.dataset.scope;
     const scrollTop = windowScroll?.scrollTop ?? 0;
     const scrollFocused = document.activeElement === windowScroll;
+    const restoreWhereScroll = keepWhereScroll(c.top);
     c.top.innerHTML = topHTML;
+    restoreWhereScroll();
+    updateWhereIndicator(c.top);
     const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
       nextWindowScroll.scrollTop = scrollTop;

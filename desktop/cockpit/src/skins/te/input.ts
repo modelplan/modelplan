@@ -10,6 +10,7 @@ import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
+import { scrollWhere } from './where.js';
 import type { TE } from './state.js';
 import { armTapeReturn, resetTape, scrub, widenTape } from './tape-input.js';
 import { tapeSpan, tapeStep } from './tape.js';
@@ -221,6 +222,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
   const before = snapshotGlass(c, action === 'next');
+  const whereOffset = previousPage === 2 ? c.top.querySelector('.te-where-sessions')?.scrollTop : 0;
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
@@ -228,6 +230,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!c.glance && (action === 'next' || ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
     c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
+  const oldWhere = whereOffset ? c.screen.querySelector('.te-ghost .te-where-sessions') : null;
+  if (oldWhere) oldWhere.scrollTop = whereOffset!;
   if (action === 'alerts' && !c.alerts) {
     focusElement(c, c.get('te-alert'));
   } else if (action.startsWith('consent-review:')) {
@@ -309,6 +313,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   const key = event.key.toLowerCase();
   if (target.closest('[data-role=quota-home-window-scroll]') &&
     ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
+  if (!c.glance && !event.altKey && !event.ctrlKey && !target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
+    scrollWhere(c.top, key, target)) { event.preventDefault(); return; }
   if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
   const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
     { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };

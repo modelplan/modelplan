@@ -722,3 +722,120 @@ test('Projects ellipsizes rows and Alerts uses a three-pixel thumb', async ({ pa
   await page.keyboard.press('l');
   expect(await page.locator('.te-screen > .te-lower').evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('3px');
 });
+
+function manySessions(count) {
+  const data = usageData();
+  const today = data.history.usage.today;
+  const base = today.sessions[1];
+  today.sessions = Array.from({ length: count }, (_, index) => ({ ...base, title: 'Work ' + (index + 1),
+    sessionRef: '00000000000000b' + index, tokens: tokens(9_000 - index * 1_000) }));
+  today.sessionCount = count;
+  data.history.usage.recent7d = data.history.usage.recent30d = today;
+  return data;
+}
+const box = locator => locator.evaluate(node => {
+  const { x, y, width, height } = node.getBoundingClientRect();
+  return { x, y, width, height };
+});
+const scrolled = list => list.evaluate(node => node.scrollTop);
+// A row is reachable when it is drawn whole inside the list's window.
+async function expectInList(list, row) {
+  await expect.poll(async () => {
+    const outer = await box(list), inner = await box(row);
+    return inner.y >= outer.y && inner.y + inner.height <= outer.y + outer.height;
+  }).toBe(true);
+}
+
+for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]) {
+  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }) => {
+    const { receive, sessions } = await openWhere(page, manySessions(count));
+    expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    // The Deck's opening scale must be over before anything is measured.
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+    const rows = sessions.getByRole('row');
+    const header = page.locator('.te-where-labels'), more = page.locator('[data-role=te-where-position]');
+    for (const range of ['today', '7d', '30d']) {
+      expect(await receive('shell', { ...shell, range })).toBe(true);
+      await expect(rows).toHaveCount(count);
+      await expect(more).toHaveText(`1–4 / ${count}`);
+      await expect(more).toBeInViewport();
+      expect(await scrolled(sessions)).toBe(0);
+      const top = await box(page.locator('[data-role=te-screen] .te-top'));
+      const headerBox = await box(header);
+      // The four visible rows fill the rest of the upper area, 48 px each.
+      for (let index = 0; index < 4; index++) {
+        const row = await box(rows.nth(index));
+        expect([row.y - top.y, row.height]).toEqual([40 + index * 48, 48]);
+      }
+      await rows.first().hover();
+      await page.mouse.wheel(0, 2000);
+      await expectInList(sessions, rows.last());
+      expect(await box(header)).toEqual(headerBox);
+      expect(await page.locator('[data-role=te-screen] .te-top').evaluate(node => node.scrollTop)).toBe(0);
+      await expect(more).toHaveText(`${count - 3}–${count} / ${count}`);
+      await page.mouse.wheel(0, -2000);
+      await expectInList(sessions, rows.first());
+
+      await page.keyboard.press('End');
+      await expectInList(sessions, rows.last());
+      await page.keyboard.press('Home');
+      await expectInList(sessions, rows.first());
+      await page.keyboard.press('PageDown');
+      await expectInList(sessions, rows.nth(Math.min(count - 1, 7)));
+      await page.keyboard.press('PageUp');
+      await expectInList(sessions, rows.first());
+    }
+  });
+}
+
+test('#2044: a focused Where list scrolls by arrows, keeps its place across repaints and starts over in a new scope', async ({ page }) => {
+  const data = manySessions(8);
+  const { receive, sessions } = await openWhere(page, data);
+  const rows = sessions.getByRole('row');
+  await sessions.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => scrolled(sessions)).toBe(48);
+  // Arrows belong to the focused list: the deck does not select a subscription.
+  await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => scrolled(sessions)).toBe(0);
+  await page.keyboard.press('End');
+  await expectInList(sessions, rows.last());
+  const offset = await scrolled(sessions);
+  data.history.usage.today.sessions[7].title = 'Renamed work';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(rows.last()).toContainText('Renamed work');
+  expect(await scrolled(sessions)).toBe(offset);
+  await expect(sessions).toBeFocused();
+  expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
+  await expect.poll(() => scrolled(sessions)).toBe(0);
+});
+
+test('#2044: four Where sessions show no count, and an unlisted-session notice stays in view with them', async ({ page }) => {
+  const data = manySessions(4);
+  const { receive, sessions } = await openWhere(page, data);
+  const more = page.locator('[data-role=te-where-more]');
+  await expect(sessions.getByRole('row')).toHaveCount(4);
+  await expect(more).toHaveCount(0);
+  await expect(page.locator('[data-role=te-where-position]')).toHaveCount(0);
+  await expect(sessions).not.toHaveAttribute('tabindex', '0');
+  const today = data.history.usage.today;
+  today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
+  expect(await receive('display', { data })).toBe(true);
+  await expect(more).toHaveText('More sessions fall outside this list');
+  await expect(more).toBeInViewport();
+  expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+});
+
+test('#2044: the page under a range wipe stays where the Where list was scrolled', async ({ page }) => {
+  const { sessions } = await openWhere(page, manySessions(8));
+  await page.keyboard.press('End');
+  const offset = await scrolled(sessions);
+  expect(offset).toBeGreaterThan(0);
+  await page.locator('[data-role=te-screen]').evaluate(screen => new MutationObserver(() => {
+    const old = screen.querySelector('.te-ghost .te-where-sessions');
+    if (old) window.ghostOffset = old.scrollTop;
+  }).observe(screen, { childList: true }));
+  await page.keyboard.press('t');
+  await expect.poll(() => page.evaluate(() => window.ghostOffset)).toBe(offset);
+});
