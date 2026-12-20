@@ -7,6 +7,7 @@
 // Exit 0 once the report is written (opt-in CI job: not a gate); --strict exits 1 on any difference; 3 = no prototype snapshot (skip).
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import * as H from './harness.mjs';
 import { FIXTURES } from './fixtures.mjs';
 import { SCENARIOS, FRAME_TIMES } from './scenarios.mjs';
@@ -82,9 +83,13 @@ function diffTraces(scenario, p, s) {
 
 async function main() {
   if (!existsSync(H.SNAPSHOT)) { console.log('te-fidelity: SKIP no prototype snapshot (npm run fidelity:snapshot --prefix desktop/cockpit)'); return 3; }
+  const unknown = wanted.filter(id => !SCENARIOS.some(s => s.id === id));
+  if (unknown.length) { console.error('Unknown scenarios: ' + unknown.join(', ')); return 1; }
+  const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: H.here, encoding: 'utf8' }).trim();
+  const snapshot = sha256(H.SNAPSHOT);
   mkdirSync(resolve(OUT, 'frames'), { recursive: true });
   const env = await H.start({ build: !flag('no-build') });
-  const result = { meta: { when: new Date().toISOString(), theme: THEME, snapshot: sha256(H.SNAPSHOT).slice(0, 12), frameTimes: FRAME_TIMES }, scenarios: [], tokens: [], gaps: [], errors: [] };
+  const result = { meta: { when: new Date().toISOString(), theme: THEME, revision, snapshot, frameTimes: FRAME_TIMES }, scenarios: [], tokens: [], gaps: [], errors: [] };
   const pixelPage = await env.browser.newPage(); await pixelPage.goto('about:blank');
   // one fresh prototype page per run: a knob preview or a held time slider left by one scenario would block the next one (the page's own state machine)
   const freshProto = async fixture => { const p = await H.protoSide(env, { theme: THEME }); await p.reset(fixture); return p; };

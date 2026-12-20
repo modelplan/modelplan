@@ -22,3 +22,21 @@ Deviations: none
 - [ ] No local ranking: numbers and verdicts come from the publication
 - [ ] Read-only, anonymous, nothing uploaded; never switches model or effort
 - [ ] English and Chinese text updated together
+
+<!-- For an opted-in TE design self-check, run the existing TE fidelity report workflow on
+     the submitted PR branch with the approved D26 reference URL and relevant scenario IDs
+     (e.g. knob-drag-hold). The workflow verifies the reference against snapshot/source.json.
+     Paste the following evidence into this PR's design self-check:
+
+     TE fidelity self-check @ <full PR head SHA>
+     Reference: D26 prototype SHA-256 <report snapshot hash>
+     Compared states: <scenario, fixture and paired trace states from report>
+     Findings: <observed geometry/state mismatches, gaps or errors and author assessment>
+     Evidence: <workflow run URL with summary and te-fidelity-report artifact>
+
+     The designer uses that same run's report.html, report.json and frame images for the
+     existing Design-conformance review and DESIGN: pass|fail @ <head SHA> marker.
+     Verify the report revision equals the PR head and its reference hash equals the approved
+     pin. Refresh evidence after a new head; a skipped, failed or missing comparison is not
+     a completed self-check. No additional render is needed to review a completed report.
+-->
