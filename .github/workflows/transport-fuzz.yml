@@ -1,4 +1,5 @@
 name: Transport fuzz
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || '' }}"
 on:
   # WP3.1: no paths filter on pull_request; queue-scope below decides the scope, so the result job always reports.
   pull_request:
@@ -142,7 +143,8 @@ jobs:
   result:
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'transport-fuzz result' || 'transport-fuzz result (non-admission)' }}
     needs: [queue-scope, linux]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

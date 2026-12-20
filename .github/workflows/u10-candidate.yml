@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 name: U10 candidate interface
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || '' }}"
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   workflow_call:
@@ -195,7 +196,8 @@ jobs:
   result:
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'u10-candidate result' || 'u10-candidate result (non-admission)' }}
     needs: [queue-scope, contracts]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

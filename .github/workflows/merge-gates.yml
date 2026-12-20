@@ -145,7 +145,10 @@ jobs:
       || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
       || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed' && contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
-      && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped'))
+      && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped')
+      && !(github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'skipped'
+      && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)'))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/desktop.yml'
       && startsWith(github.event.workflow_run.display_title, 'desktop PR GUI #'))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed'

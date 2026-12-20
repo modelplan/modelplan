@@ -73,7 +73,16 @@ test("D2357: each required result has its own context and runs with explicit nee
     assert.match(result, /^ {10}ref: \$\{\{ github\.event\.repository\.default_branch \}\}$/m, file);
     assert.match(result, /^ {10}persist-credentials: false$/m, file);
     assert.match(result, /^ {10}sparse-checkout: scripts\/ci-ok$/m, file);
-    assert.match(result, /^ {4}if: \$\{\{ always\(\) && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'\) \}\}$/m, file);
+    const heavy = !["ci.yml", "repo-checks.yml"].includes(file);
+    const condition = /^    if: \$\{\{ (.*) \}\}$/m.exec(result)?.[1];
+    assert.ok(condition, file);
+    for (const [event, draft, enabled] of [
+      ["pull_request", true, !heavy], ["pull_request", false, true], ["merge_group", false, true], ["push", false, false],
+    ]) {
+      assert.equal(!!ghExpr(condition.replace("always()", "true"), {
+        "github.event_name": event, "github.event.pull_request.draft": draft,
+      }), enabled, file);
+    }
     assert.doesNotMatch(result, /^ {8}if:/m, file);
     assert.match(result, /NEEDS: \$\{\{ toJSON\(needs\) \}\}/, file);
     assert.match(result, /run: node scripts\/ci-ok\/final\.mjs/, file);

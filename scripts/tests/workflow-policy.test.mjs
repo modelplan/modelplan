@@ -412,8 +412,8 @@ test("D94: non-GUI jobs refuse GUI runners unless gui-2 is lent; the V1 host is 
 test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it owns (D112)", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   assert.match(text, /^      pr:\n        description: .*\n        type: string\n        default: ""$/m, "workflow_dispatch input pr");
-  assert.match(text, /^run-name: "\$\{\{ inputs\.pr && inputs\.sha && format\('desktop PR GUI #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| inputs\.pr && format\('desktop PR #\{0\} merged with main', inputs\.pr\) \|\| '' \}\}"$/m,
-    "the coordinator finds a pr dispatch by its title (D481: a PR GUI run by 'desktop PR GUI #<n> @ <sha>'); other runs keep GitHub's default title");
+  assert.match(text, /^run-name: "\$\{\{ .* \|\| inputs\.pr && inputs\.sha && format\('desktop PR GUI #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| inputs\.pr && format\('desktop PR #\{0\} merged with main', inputs\.pr\) \|\| '' \}\}"$/m,
+    "the coordinator finds a pr dispatch by its title (D481: a PR GUI run by 'desktop PR GUI #<n> @ <sha>'); other non-PR runs keep GitHub's default title");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   const resolver = job("pr-ref");
   assert.match(resolver, /if: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pr != '' && inputs\.sha == '' /, "a PR GUI run (D481) resolves no merge");
@@ -1223,6 +1223,13 @@ test("2422: required heavy families skip draft scope, rerun on ready, and retain
     "u11a-aggregate", "u14-engine-drive", "u14-harness", "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"];
   for (const family of required) {
     const { doc } = parseWorkflowYaml(fs.readFileSync(new URL(family + ".yml", WF_DIR), "utf8"));
+    const title = doc["run-name"].replace(/^\$\{\{\s*|\s*\}\}$/g, "");
+    const runTitle = (event_name, draft) => new Function("github", "inputs", "return " + title)({
+      event_name, event: { pull_request: { draft } },
+    }, {});
+    assert.equal(runTitle("pull_request", true), "Ready-only CI deferred: draft PR (no ready proof)", family);
+    assert.equal(runTitle("pull_request", false), "Ready-only CI: ready PR", family);
+    assert.equal(runTitle("merge_group", false), "", family);
     const scope = doc.jobs["queue-scope"];
     const condition = scope.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
     const enabled = (event_name, draft) => new Function("github", "return " + condition)({
