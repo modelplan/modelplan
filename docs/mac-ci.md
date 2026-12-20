@@ -103,9 +103,13 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
 `modelplan-mac-nongui`. They fall back to hosted when the pool is full, discovery fails or owner
 admission is unavailable. D94 lending applies. The standalone Claude Code job stays hosted because
-the current pin supplies that task only inside the protected main train fallback. Linux PR coverage
-and the consolidated train checks keep their existing routes. The PR native-headless owner path
-becomes active after the maintainer updates the immutable caller pin and runner-group authorization.
+the current pin supplies that task only inside the protected main train fallback. Linux PR coverage keeps its existing routes.
+After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
+native-headless runs select the same non-GUI pool. A missing or stale owner
+selection uses hosted `macos-latest`; the train judge accepts headless evidence from either
+admitted pool. The merge-queue native-headless leg stays hosted. The selector uses the workflow
+token and infers free slots from active jobs. An offline pool without waiting jobs requires the
+existing `MAC_CI_RUNNER_V2` switch to disable owner admission.
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,

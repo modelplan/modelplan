@@ -446,3 +446,21 @@ for (const [workflow, key, event] of pooledMacFamilies) {
     assert.doesNotMatch(caller, /modelplan-mac|self-hosted/);
   });
 }
+
+test("#2459: train native-headless selects idle owner capacity and falls back on offline or saturated evidence", () => {
+  const label = macPoolLabel;
+  const available = { status: "online", busy: false, labels: [{ name: label }] };
+  const options = { label, now, fallbackMinutes: 15 };
+  assert.equal(decide({ ...options, runners: [available] }).pool, "owner");
+  assert.equal(decide({ ...options, runners: [{ ...available, status: "offline" }] }).pool, "hosted");
+  assert.equal(decide({ ...options, runners: [{ ...available, busy: true }] }).pool, "hosted");
+  assert.equal(decide({ ...options, jobs: [job("waiting", 16, { labels: [label] })] }).down, true);
+
+  const workflow = read(".github/workflows/train.yml");
+  const picker = job_(workflow, "nongui-pool");
+  const headless = job_(workflow, "native-headless");
+  assert.match(picker, /uses: \.\/.github\/workflows\/nongui-pool\.yml/);
+  assert.match(headless, /needs: \[plan, nongui-pool\]/);
+  assert.match(headless, /!cancelled\(\) && needs\.plan\.result == 'success'/);
+  assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
+});
