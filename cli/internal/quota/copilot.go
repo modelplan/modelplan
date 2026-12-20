@@ -36,10 +36,9 @@ func (copilotAdapter) Detect(context.Context) adapterTarget {
 func (copilotAdapter) Vendor() string { return "copilot" }
 
 func (copilotAdapter) Routes() []contract.Route {
-	return []contract.Route{{ID: "copilot.runtime", Permission: consent.ScopeCopilotRuntimeUsage, Priority: 1, BudgetGroup: "copilot.runtime"}}
+	return []contract.Route{{Owner: "copilot", ID: "copilot.runtime", Permission: consent.ScopeCopilotRuntimeUsage, Priority: 1, BudgetGroup: "copilot.runtime"}}
 }
 
-func (copilotAdapter) ConsentScope() string    { return consent.ScopeCopilotRuntimeUsage }
 func (copilotAdapter) DiagnosticRoute() string { return "stdio" }
 
 func (copilotAdapter) Read() *nativeReader {

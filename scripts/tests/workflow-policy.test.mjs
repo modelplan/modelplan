@@ -1763,6 +1763,7 @@ test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing mai
   const jobs = "jobs:\n  a:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@8a22050adc0cbcc85e4159e54cbd50647245b6c0\n";
   const wf = (on, conc) => `name: t\n${on}\npermissions:\n  contents: read\n${conc}\n${jobs}`;
   assert.deepEqual(macConcurrencyProblems(wf(TRAIN_ON, TRAIN_CONCURRENCY)), []);
+  assert.ok(macConcurrencyProblems(wf(TRAIN_ON, TRAIN_CONCURRENCY.replace("  queue: max\n", ""))).length, "a pending train must not be replaced by a newer push");
   assert.ok(macConcurrencyProblems(wf("on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:", TRAIN_CONCURRENCY)).length, "no pull_request with the train group");
   assert.ok(macConcurrencyProblems(wf("on:\n  push:\n  workflow_dispatch:", TRAIN_CONCURRENCY)).length, "push to every branch is refused");
   assert.ok(macConcurrencyProblems(wf(TRAIN_ON, "concurrency:\n  group: main-train\n  cancel-in-progress: true")).length, "a running train is never cancelled");
@@ -1788,6 +1789,31 @@ test("train-ok.yml may mint only the pinned gates App token (merge-gates environ
   for (const [why, b] of bad) { assert.notEqual(b, text, why); assert.ok(reviewerCredentialProblems(b, path).length > 0, why); }
   // Any other workflow still may not mint an App token at all.
   assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
+});
+
+test("release dispatch rejects a mismatched candidate before the Mac build", { skip: !HAVE_YAML }, () => {
+  const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
+  assert.deepEqual(doc.on.workflow_dispatch.inputs.expected_sha, {
+    description: "Full main commit SHA of the approved release candidate",
+    required: true,
+    type: "string",
+  });
+  const { candidate, build } = doc.jobs;
+  assert.equal(candidate["runs-on"], "ubuntu-latest");
+  assert.equal(candidate.if, build.if);
+  assert.equal(build.needs, "candidate");
+  assert.equal(candidate.steps.length, 1);
+  const step = candidate.steps[0];
+  assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
+  const sha = "a".repeat(40);
+  for (const [expected, status] of [[sha, 0], ["b".repeat(40), 1], ["", 1], [sha.slice(0, 12), 1], [sha.toUpperCase(), 1]]) {
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: { ...process.env, EXPECTED_SHA: expected, GITHUB_SHA: sha },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+  }
+  assert.equal(build.steps[0].with.ref, "${{ github.sha }}");
 });
 
 test("D594: only the sign job of macos-release.yml names the macos-release environment or a secret", () => {
@@ -1857,7 +1883,7 @@ test("D648: in train-ok.yml only red and requeue hold actions: write; requeue ho
     ["SOL-1628-2: requeue gains a second shell step ('- run:')", appendRequeueStep("      - run: node scripts/train/red.mjs\n")],
     ["SOL-1628-2: requeue gains a second shell step ('name:' then 'run:')", appendRequeueStep("      - name: Extra\n        run: node scripts/train/red.mjs\n")],
     ["SOL-1628-2: red gains a second shell step", text.replace("      - name: Rerun once, attribute, keep the incident\n", "      - run: echo extra\n      - name: Rerun once, attribute, keep the incident\n")],
-    ["requeue in an environment", text.replace("  requeue:\n    needs: publish\n", "  requeue:\n    needs: publish\n    environment: merge-gates\n")],
+    ["requeue in an environment", text.replace("  requeue:\n", "  requeue:\n    environment: merge-gates\n")],
   ];
   // The SOL-1628 fixtures need the structural (parsed YAML) view: skipped when PyYAML is missing (repo-checks sets MODELPLAN_REQUIRE_YAML=1).
   const structural = parseWorkflowYaml("a: 1").doc !== undefined;
@@ -2033,6 +2059,14 @@ test("#1594 / D665: desktop.yml never uploads its packaged app during an owner t
     real.replace(guard, guard.replace("!inputs.owner_test", "!inputs.owner_test || inputs.gui")),
     real.replace(guard, guard.replace("native-app-unverified-", "native-app-${{ inputs.owner_test && 'test' || 'unverified' }}-").replace("${{ always() && !inputs.owner_test }}", "always()")),
   ]) { assert.notEqual(b, real); assert.ok(desktopOwnerTestProblems(b).some((p) => /#1594/.test(p)), b.length); }
+});
+
+test("#2346: workflow fetches into origin/main use a forced refspec", () => {
+  const dir = new URL("../../.github/workflows/", import.meta.url);
+  const unforcedFetch = /\bgit\s+fetch\b[^\n]*\s["']?(?:refs\/heads\/)?main:refs\/remotes\/origin\/main\b/;
+  const offenders = fs.readdirSync(dir).filter((file) => /\.ya?ml$/.test(file))
+    .filter((file) => unforcedFetch.test(fs.readFileSync(new URL(file, dir), "utf8")));
+  assert.deepEqual(offenders, [], "force the origin/main refspec so shallow fetches survive main advancing");
 });
 
 test("D715: pinned trusted-mac uploads dock-visual for owner-gui and fetches origin/main before the partition; every caller pins one SHA", { skip: HAVE_YAML ? false : "needs PyYAML" }, () => {

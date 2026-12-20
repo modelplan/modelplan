@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+# The no-secret probe supplies review and comment events; the sweep covers thread resolution.
+name: review translator
+on:
+  workflow_run:
+    workflows: [merge-gates probe]
+    types: [completed]
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: review-translator
+  cancel-in-progress: false
+jobs:
+  translate:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.CODEX_TRANSLATOR_PRS != '' && vars.CODEX_TRANSLATOR_PRS != 'off' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: pr-review
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: reviewer-app
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          owner: modelplan
+          repositories: modelplan
+          permission-pull-requests: write
+      - run: node scripts/pr-review/app-review.mjs
+        env:
+          TRANSLATE_CONNECTOR: 'true'
+          CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}
+          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}

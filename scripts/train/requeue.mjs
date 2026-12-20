@@ -3,13 +3,13 @@
 // On 2026-12-08 every cancelled leg of every started main train was a GitHub-hosted macOS job that never got a machine:
 // GitHub's job record has no runner and no step, and its check run carries the annotation "The job was not acquired by
 // Runner of type hosted even after multiple attempts" (hosted macOS arm64 capacity). No newer train cancelled a running
-// one: train.yml's concurrency (main-train, cancel-in-progress false) only replaces the one PENDING run, which has no jobs
-// (train.mjs judges it void). Such a train fails although nothing in it ran and failed, so no train-green commit appears
+// one: train.yml's former single-pending concurrency group only replaced a PENDING run, which has no jobs
+// (train.mjs judges it void). #2199 retains pending trains up to GitHub's maximum queue size. Such a train fails although nothing in it ran and failed, so no train-green commit appears
 // while GitHub's macOS capacity is short.
 //
-// train-ok.yml runs this after publish. It asks GitHub to rerun the failed jobs of the newest main train run only when:
+// The original D648 planner asked GitHub to rerun the failed jobs of the newest main train run only when:
 //   - it is the newest train run on main and no train run is queued, waiting or running (a newer commit's train would be
-//     better evidence, and a rerun queued in the one concurrency group could replace a waiting train);
+//     better evidence, and a rerun would consume another slot in the serialized queue);
 //   - it completed without success, below MAX_ATTEMPTS;
 //   - every job of its current attempt that did not succeed (or skip) is a never-acquired job: cancelled, no runner,
 //     no step, and its check run carries GitHub's not-acquired annotation. A product failure, a timeout, a job that ran,
@@ -19,6 +19,8 @@
 // The run is re-read just before the request: still the newest, same attempt, nothing waiting or running.
 // Switch: vars.TRAIN_REQUEUE == 'off' skips the job (rollback); unset = on.
 //   node scripts/train/requeue.mjs [--dry-run]   GITHUB_TOKEN (actions: write, checks: read), GITHUB_REPOSITORY
+import { appendFileSync } from "node:fs";
+import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { judgeTrain, POLICY } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
@@ -128,16 +130,28 @@ export async function runRequeue({ gh, dryRun = false, say = () => {}, policy = 
   return p;
 }
 
+// The train-ok workflow has a single Actions-write entry point. Candidate
+// dispatches reserve full proof at the exact SHA; ordinary events retry only
+// confirmed acquisition misses before the publisher evaluates the train.
+export async function runTrainRequeue({ gh, env, dryRun = false, say = () => {} }) {
+  if (env.TRAIN_CANDIDATE_SHA) {
+    if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
+    const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun, say });
+    if (!result.run) throw new Error(result.why);
+    return result;
+  }
+  if (!dryRun && (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
+      || env.GITHUB_WORKFLOW_REF !== "modelplan/modelplan/.github/workflows/train-ok.yml@refs/heads/main")) throw new Error("main train publisher only");
+  return retryTrainAcquisition({ gh, dryRun, say });
+}
+
 async function main() {
   const env = process.env;
   const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY || "modelplan/modelplan" });
-  if (env.TRAIN_CANDIDATE_SHA) {
-    if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
-    const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
-    if (!result.run) throw new Error(result.why);
-    return;
+  const result = await runTrainRequeue({ gh, env, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
+  if (!env.TRAIN_CANDIDATE_SHA && env.GITHUB_OUTPUT) {
+    appendFileSync(env.GITHUB_OUTPUT, `pending=${result.pending}\ncapacity-cancelled=${result.capacityCancelled}\n`);
   }
-  await runRequeue({ gh, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
 }
 
 if (import.meta.url === "file://" + process.argv[1]) {

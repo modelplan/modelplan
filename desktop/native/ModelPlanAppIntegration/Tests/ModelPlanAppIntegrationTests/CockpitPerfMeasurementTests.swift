@@ -308,7 +308,10 @@ extension CommunityCockpitEntryTests {
         XCTAssertFalse(detachPage.isAttached, "the cockpit is detached")
         try await Task.sleep(for: .seconds(2))
         try await Self.perfClose(detachPage, probe)
-        try await section("detached", detached: true)
+        // Keep each batch on disk so the report can show its samples even if a later batch is incomplete.
+        for batch in 1...4 {
+            try await section("detached-\(batch)", detached: true)
+        }
         await entry.composition.stop()
     }
 }

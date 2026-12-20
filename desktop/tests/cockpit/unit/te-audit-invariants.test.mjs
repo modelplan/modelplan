@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
-import { KNOWN, classify } from '../audit/known.mjs';
+import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
 
 const clean = () => ({ dupIds: [], unresolved: [], clipped: [], images: [], backgrounds: [], lanes: [], readings: 0, modelKeys: [], usageBars: 0, gaps: 0, text: 'ok', attrText: '', legend: [], points: 0 });
@@ -86,7 +86,13 @@ test('D863: a known bug is expected while it reproduces and flips when it stops,
 test('D863: every known bug names an invariant that exists and an issue to flip it with', () => {
   const ids = new Set(INVARIANTS.map(i => i.id));
   for (const e of KNOWN) { assert.ok(ids.has(e.invariant), e.id); assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id); assert.ok(e.scenario === '*' || SCENARIOS[e.scenario], e.id); }
-  assert.equal(new Set(KNOWN.map(e => e.id)).size, KNOWN.length);
+  for (const e of ALL_KNOWN) {
+    assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id);
+    if (e.harness === 'reader') {
+      assert.ok(e.scenario && e.actual && e.expected && e.actual !== e.expected, e.id);
+    } else assert.ok(KNOWN.includes(e), e.id);
+  }
+  assert.equal(new Set(ALL_KNOWN.map(e => e.id)).size, ALL_KNOWN.length);
 });
 test('D863: every audited scenario names its scene and a label', () => {
   for (const [id, s] of Object.entries(SCENARIOS)) assert.ok(s.scene && s.label, id);
@@ -141,7 +147,7 @@ test('provider comparison keeps cache-inclusive ranking and the ninth selected m
 
 test('ZCode saved-login payload keeps the original reading and never makes a failed refresh current', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
-  const { quotaRows, glanceReadingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const fixtures = engineProviders();
   const now = Date.parse('2026-11-04T12:00:00Z');
   const [fresh] = quotaRows(fixtures['zcode-login-fresh'].display, now);
@@ -151,8 +157,8 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(retained.observed, fresh.observed);
   assert.equal(fresh.windows[0].remaining, 60);
   assert.equal(retained.windows[0].remaining, 60);
-  assert.equal(glanceReadingCurrent(fresh, now), true);
-  assert.equal(glanceReadingCurrent(retained, now + 5 * 60_000), false);
+  assert.equal(readingCurrent(fresh), true);
+  assert.equal(readingCurrent(retained), false);
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.
@@ -275,3 +281,49 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     assert.deepEqual(result.flipped, [], 'remove retired short-name defects');
   });
 }
+
+// Replay the Go mixed-account classification through the TE rendering path.
+test('mixed Codex accounts preserve current and retained quota independently', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRowsHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+  const data = engineProviders()['codex-mixed-accounts'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now);
+  assert.equal(rows.length, 2);
+  const [current, retained] = rows;
+  assert.equal(current.row.state, 'stale');
+  assert.equal(current.account.valueState, 'current');
+  assert.equal(retained.account.valueState, 'retained');
+  const c = { appearance: { locale: 'en' }, range: 'today', shortTime: () => '', rows, local: value => value.en, tapeOffset: 0, since: () => '', text: () => '', glance: false };
+  const html = quotaRowsHTML(c, undefined, rows, now, true);
+  assert.match(html, /data-reading-value="75"/);
+  assert.match(html, /data-remaining="35"/);
+  assert.doesNotMatch(html, /data-reading-value="35"/);
+  assert.equal(readingCurrent(current), true);
+  assert.equal(readingCurrent(retained), false);
+  assert.match(quotaRowsHTML(c, current, rows, now, true), /data-reading-value="75"/);
+  const legacy = structuredClone(data);
+  for (const account of legacy.projection.rows[0].accounts) delete account.quotaDisplay;
+  const legacyRows = quotaRows(legacy, now);
+  assert.equal(legacyRows[0].windows[0].remaining, 75);
+  assert.equal(legacyRows[1].windows[0].remaining, 35);
+  assert.equal(readingCurrent(legacyRows[0]), false, 'legacy values are displayed without a current quota verdict');
+  const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
+  const afterRetained = quotaRows(data, retainedExpiry);
+  assert.equal(afterRetained[0].windows[0].remaining, 75);
+  assert.equal(afterRetained[1].windows[0].remaining, null);
+  assert.match(quotaRowsHTML({ ...c, rows: afterRetained }, undefined, afterRetained, retainedExpiry, true), /data-reading-value="75"/);
+  const staleAt = Date.parse(current.account.quotaDisplay.find(entry => entry.state === 'stale').from);
+  const aged = quotaRows(data, staleAt);
+  assert.equal(aged[0].stale, true);
+  assert.equal(readingCurrent(aged[0]), false);
+  const agedHTML = quotaRowsHTML({ ...c, rows: aged }, undefined, aged, staleAt, true);
+  assert.match(agedHTML, /data-remaining="75"/);
+  assert.doesNotMatch(agedHTML, /data-reading-value="75"/);
+  const expiry = Date.parse(current.windows[0].wire.displayUntil);
+  const expired = quotaRows(data, expiry);
+  assert.equal(expired[0].windows[0].remaining, null);
+  assert.equal(expired[1].windows[0].remaining, null);
+  assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
+});

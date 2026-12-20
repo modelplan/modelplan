@@ -21,7 +21,7 @@ export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -30,7 +30,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到完整面板 instead of 展开. No receipt. */
+  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到面板 instead of 展开. No receipt. */
   {readonly type:'glance'; readonly offersDeck:boolean} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (Glance's "Allow in the Deck" handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
@@ -73,7 +73,7 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
-  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到完整面板). */
+  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到面板). */
   glance?(offersDeck:boolean):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
@@ -426,7 +426,7 @@ export class CockpitBridge {
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
+    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
     // #1756: Glance hands a consent disclosure to the Deck, by the tool's id.
     if(action==='glanceConsent') {
       if(!tool||!identity(tool))return false;
@@ -438,6 +438,10 @@ export class CockpitBridge {
       return true;
     }
     // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
+    if(action==='historyConsent') {
+      if(tool!=='antigravity'||!this.detectedIds.has(tool))return false;
+      this.emit('action',this.requestId(),{action,key:tool});return true;
+    }
     if(action==='openSettingsRow') {
       if(!tool||!(tool==='supported'||tool==='detected'||this.detectedIds.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;

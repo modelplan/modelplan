@@ -62,11 +62,19 @@ func TestCleanupLocksWaitForShortHolder(t *testing.T) {
 		if err := os.MkdirAll(observed, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(observed, "pace.lock"), nil, 0o600); err != nil {
+		marker := filepath.Join(observed, "pace.lock")
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(marker, old, old); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := acquireCleanupLocks(cache, observed, names, 100*time.Millisecond); ok {
-			t.Fatal("a lock held for good must still fail the erase")
+			t.Fatal("age alone cannot prove a legacy marker was abandoned")
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("cleanup removed the legacy marker: %v", err)
 		}
 		for _, n := range names[:3] {
 			if _, err := os.Stat(filepath.Join(observed, n)); !os.IsNotExist(err) {

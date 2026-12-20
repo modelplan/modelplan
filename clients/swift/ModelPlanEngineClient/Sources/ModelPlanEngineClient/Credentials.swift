@@ -192,15 +192,17 @@ extension ProcessEngineClient {
     func credentialIsCurrent(_ operation: String) -> Bool {
         credentialRequests.values.contains { $0.request.operationId == operation && $0.session == sessionID && $0.stamp == floor && runtime.now() < $0.expires }
     }
-    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result: WireCredentialResult) async {
+    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result readResult: WireCredentialResult) async {
         guard let worker = credentialWorkers[provider], worker.operation == operation.request.operationId else { return }
         defer { credentialWorkers.removeValue(forKey: provider) }
         guard !worker.retired, credentialIsCurrent(worker.operation), !gateClosed else {
             denyRetiredCredential(worker, deadline: operation.deadline)
             return
         }
+        let result = credentialResultAtCurrentTime(readResult, provider: provider)
         guard result.operationId == worker.operation,
-              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error"].contains(result.outcome.rawValue),
+              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired"].contains(result.outcome.rawValue),
+              result.outcome != .loginExpired || provider == "claude",
               (result.outcome.rawValue == "ok" ? validCredentialToken(result) : result.accessToken == nil && result.expiresAt == nil) else {
             sendCredentialOutcome(worker.operation, outcome: "error")
             if let waiting = credentialRequests.removeValue(forKey: provider) { waiting.timer?.cancel() }
@@ -223,6 +225,8 @@ extension ProcessEngineClient {
                     $0.keychain?.rawValue == "allow" && !$0.cleanupPending && $0.disabledReason == nil
             }) != true {
                 reply = try! WireCredentialResult(operationId: worker.operation, outcome: .denied)
+            } else {
+                reply = credentialResultAtCurrentTime(result, provider: provider)
             }
         }
         // Claim the sole result before dropping the worker. A later facts or clear
@@ -244,13 +248,23 @@ extension ProcessEngineClient {
               floor != worker.stamp || epochUncertain else { return }
         sendCredentialOutcome(worker.operation, outcome: "denied")
     }
+    private func credentialResultAtCurrentTime(_ result: WireCredentialResult, provider: String) -> WireCredentialResult {
+        // The login can expire during the native callback or the consent probe. Send only the reason.
+        guard provider == "claude", result.outcome == .ok, let token = result.accessToken, !token.isEmpty,
+              token.utf8.count <= 64 << 10, let expiry = credentialExpiry(result), expiry <= Date(),
+              let expired = try? WireCredentialResult(operationId: result.operationId, outcome: .loginExpired) else { return result }
+        return expired
+    }
     func validCredentialToken(_ result: WireCredentialResult) -> Bool {
         guard let token = result.accessToken, !token.isEmpty, token.utf8.count <= 64 << 10 else { return false }
-        guard let expires = result.expiresAt else { return true }
+        guard result.expiresAt != nil else { return true }
+        return credentialExpiry(result).map { $0 > Date() } ?? false
+    }
+    private func credentialExpiry(_ result: WireCredentialResult) -> Date? {
+        guard let expires = result.expiresAt else { return nil }
         let plain = ISO8601DateFormatter(); plain.formatOptions = [.withInternetDateTime]
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue) else { return false }
-        return date > Date()
+        return plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue)
     }
     func sendCredentialOutcome(_ operation: String, outcome: String) {
         guard child != nil else { return }
