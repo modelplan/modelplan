@@ -189,15 +189,12 @@ extension G1SettingsJourneys {
         let glanceWeb = try XCTUnwrap(content.view as? WKWebView)
         let glanceImages = try await captureAlertPair(capture, app: app, web: glanceWeb, window: panel,
                                                      surface: "glance", appearance: appearance, dark: dark) {
-            let coordinates = try await glanceWeb.callAsyncJavaScript("""
-                const rect = document.querySelector('[data-role=te-alert]').getBoundingClientRect();
-                return [rect.left + rect.width / 2, rect.top + rect.height / 2];
-                """, arguments: [:], in: nil, contentWorld: .page)
-            let center = try XCTUnwrap(coordinates as? [Double])
-            let x = try XCTUnwrap(center.first)
-            let top = try XCTUnwrap(center.dropFirst().first)
-            let y = glanceWeb.isFlipped ? top : glanceWeb.bounds.height - top
-            try self.press(in: panel, at: glanceWeb.convert(CGPoint(x: x, y: y), to: nil))
+            // L is the production Alerts shortcut, including while the report owns keyboard input.
+            panel.makeFirstResponder(glanceWeb)
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: "l", charactersIgnoringModifiers: "l", isARepeat: false, keyCode: 37))
+            glanceWeb.keyDown(with: event)
         }
         return deckImages + glanceImages
     }
@@ -209,7 +206,8 @@ extension G1SettingsJourneys {
         let list = "document.querySelector('[data-role=te-reminder-list]')"
         let finish = dark ? "black" : "silver"
         _ = try XCTUnwrap(app.teUpdateReminder)
-        try await waitForAlertDOM(web, surface: surface, "\(key)?.dataset.unread === '1' && document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(finish)'")
+        let root = "document.querySelector('[data-role=te-deck]')"
+        try await waitForAlertDOM(web, surface: surface, "\(key)?.dataset.unread === '1' && \(root)?.dataset.finish === '\(finish)' && \(root)?.dataset.active === 'true'")
         try await toggle()
         try await waitForAlertDOM(web, surface: surface, "\(list)?.querySelectorAll('[data-level=blue][data-unread=true]').length === 1 && \(list)?.textContent.includes('App update available')")
         let before = try await capture.capture(window, scenario: "te-\(surface)-alerts-before-\(appearance)", locale: "en-US")
@@ -222,14 +220,6 @@ extension G1SettingsJourneys {
         try await waitForAlertDOM(web, surface: surface, "\(list)?.textContent.includes('No reminders') && !\(list)?.textContent.includes('App update available')")
         let after = try await capture.capture(window, scenario: "te-\(surface)-alerts-after-\(appearance)", locale: "en-US")
         return [before, after]
-    }
-
-    private func press(in window: NSWindow, at point: CGPoint) throws {
-        for eventType in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: eventType, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
-        }
     }
 
     private func waitForAlertDOM(_ web: WKWebView, surface: String, _ expression: String) async throws {
