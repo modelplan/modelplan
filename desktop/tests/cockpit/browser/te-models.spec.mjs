@@ -771,6 +771,65 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   }
 }
 
+test('TE display visual evidence: provider contract model names', async ({ page }) => {
+  const out = process.env.COCKPIT_TE_VISUAL_OUT;
+  test.skip(!out, 'Run in the visual job to collect TE captures.');
+  await mkdir(out, { recursive: true });
+  test.setTimeout(60_000);
+  const { data, models, session } = ownerModels();
+  const shown = models.slice(0, 3);
+  shown[0].name = 'GPT-6 Luna 1104';
+  shown[2].name = 'Experimental Deep Reasoning Model Extended Preview 6.2';
+  const expected = ['Luna 6', 'Sol 6.2', shown[2].name];
+  const { history } = mutators.rich(scenes.default().data);
+  const { today } = history.usage;
+  const ref = data.subscriptions[0].subscriptionRef;
+  data.details.recentSessions = shown.map((model, index) =>
+    session(model.id, index, '2026-11-04T12:20:00Z', 'high', (3 - index) * 1000));
+  const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+  const sessions = data.details.recentSessions.map(({ totalTokens, ...entry }, index) => ({ ...today.sessions[0], ...entry,
+    projectRef: null, projectKind: 'none', projectState: 'none', title: `Session ${index + 1}`,
+    tokens: tokens(totalTokens), share: totalTokens / 6000 }));
+  data.history = { ...history, sources: ['codex'], subscriptions: [{ ...history.subscriptions[0], subscriptionRef: ref }],
+    cost: { ...history.cost, models: { ...history.cost.models, today: sessions.map(entry => ({
+      source: 'codex', model: entry.model, pricedTokens: 0, unpricedTokens: entry.tokens.total, estimatedUsd: 0,
+    })) } },
+    usage: { ...history.usage, today: { ...today, sessions, sessionCount: sessions.length,
+      projects: [], projectCount: 0, tokens: tokens(6000) } },
+  };
+  const receive = await openOwnerModels(page, withEffortComparisons(data), 'day', 'today');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const deck = page.locator('[data-role=te-deck]');
+  const pageKeys = deck.locator('[data-role=te-page-key]');
+  expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+  for (const [locale, labels] of [['en', ['Usage', 'Where', 'Models']], ['zh-CN', ['用量', '去向', '模型']]]) {
+    for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      for (const [index, surface, selector] of [
+        [1, 'usage', '[data-role=te-usage-rows]'],
+        [2, 'where', '[data-role=te-where-sessions]'],
+        [3, 'model-keys', '[data-role=te-model-key]'],
+      ]) {
+        const pageKey = pageKeys.nth(index);
+        await expect(pageKey).toHaveAccessibleName(labels[index - 1]);
+        await pageKey.click();
+        const area = deck.locator(selector);
+        for (const [modelIndex, model] of shown.entries()) {
+          const named = index === 3 ? area.and(page.getByTitle(model.name, { exact: true })).locator('.te-model-window > span:first-child') :
+            area.getByTitle(model.name, { exact: true });
+          await expect(named).toBeVisible();
+          await expect(named).toHaveText(expected[modelIndex]);
+        }
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.fonts.ready);
+        await expect(deck.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+        await deck.screenshot({ path: join(out, `contract-${surface}-${finish}-${locale}-1x.png`), scale: 'css', animations: 'disabled' });
+      }
+    }
+  }
+});
+
 test('D766: keyboard focus shows on the effort controls and clears on pointer input', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
@@ -1099,8 +1158,12 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await page.getByRole('button', { name: 'Where', exact: true }).click();
   const where = page.locator('[data-role=te-where-sessions]');
-  await expect(where).toContainText('Astra 6.2');
-  await expect(where).toContainText('Sol 6.1');
+  const historicalAstra = where.getByTitle(astra.name, { exact: true });
+  const historicalSol = where.getByTitle(oldSol.name, { exact: true });
+  await expect(historicalAstra).toHaveText('Astra 6.2');
+  await expect(historicalAstra).toHaveAttribute('aria-label', astra.name);
+  await expect(historicalSol).toHaveText('Sol 6.1');
+  await expect(historicalSol).toHaveAttribute('aria-label', oldSol.name);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const chart = page.locator('[data-role=te-effort-map]');
   await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });
