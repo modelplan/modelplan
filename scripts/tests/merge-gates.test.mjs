@@ -4247,10 +4247,8 @@ test("D488 defer: when the later entries leave, the entry becomes the tail and r
 test("D488 rollout: no deferral until main's evaluator carries the cover marker", async () => {
   assert.ok(NEW_RULES.split("\n").includes(D.COVER_MARKER), "this rules.mjs carries the marker gui-defer looks for");
   assert.equal(typeof R.guiCoverState, "function", "and the verifier the marker promises");
-  // main before D488: the real rules.mjs at the merge base with origin/main (no marker; old guiLegState).
-  const base = execFileSync("git", ["merge-base", "HEAD", "origin/main"], { cwd: root, encoding: "utf8" }).trim();
-  const oldRules = execFileSync("git", ["show", `${base}:scripts/merge-gates/rules.mjs`], { cwd: root, encoding: "utf8" });
-  const preD488 = oldRules.split("\n").includes(D.COVER_MARKER) ? oldRules.replace(D.COVER_MARKER, "") : oldRules;
+  // Fixture: main before D488 has no cover marker, independently of the checkout's merge base.
+  const preD488 = NEW_RULES.replace(D.COVER_MARKER, "");
   const covered = (mainRules) => stubGh({ queues: [[entry(1302, 1), entry(1306, 2)]], runs: () => [coverRun()],
     compare: { [SHA3]: { status: "ahead", ahead_by: 1, behind_by: 0 } }, jobs: { 902: coverJobs }, mainRules });
   // Mixed revision: new workflow and script, old main evaluator -> own GUI leg, decided at once (no wait).
