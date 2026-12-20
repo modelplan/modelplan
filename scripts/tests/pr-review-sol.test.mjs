@@ -1735,6 +1735,7 @@ test("#2414: automatic review state and CI success govern the first recovery req
   assert.equal(next([cxDone(H)], 60).action, "none", "completed review at head");
   assert.equal(next([running], 10).action, "none", "running review");
   assert.equal(next([running], 60).action, "none", "running review has state even after the deadline");
+  assert.equal(next([{ ...running, body: running.body.replace('"in_progress"', '"queued"') }], 60).action, "none", "queued review");
   assert.equal(next([], 29).action, "none", "missing review within grace period");
   assert.equal(next([cxDone(OLD)], 29).action, "none", "stale summary within grace period");
   assert.equal(next([cxDone(OLD)], 31).action, "request", "stale summary never satisfies the current head");
@@ -1905,6 +1906,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
   const repo = "modelplan/modelplan";
   const TOKEN = "github_pat_testtoken0123456789";
   const state = { comments: [], dispatched: [], files: t1n, ci: "success", pr: pr() };
+  const automaticCompletion = cxDone(H);
   const syncBot = { ...R.DATA_SYNC.bot, type: "Bot" };
   const repoRecord = { full_name: repo };
   const syncBranch = "data/sync-0.5.21-42";
@@ -1918,7 +1920,10 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(state.pr);
     if (u === `/repos/${repo}/pulls/7/files`) return send(state.files);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
-    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) {
+      if (state.completeOnRead && --state.completeOnRead === 0) state.comments.push(automaticCompletion);
+      return send(state.comments);
+    }
     if (u === `/repos/${repo}/pulls`) return send([state.pr]);
     if (u === `/repos/${repo}/actions/runs/42`) return send(syncEvidence);
     if (u === `/repos/${repo}/commits/${H}`) return send({ sha: H, author: syncBot, parents: [{ sha: OLD }] });
@@ -1952,6 +1957,11 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     r = await run({ CODEX_NOW: "2026-12-04T00:49:00Z" });
     assert.equal(r.code, 0, r.log);
     assert.equal(state.comments.length, 0, "sweep uses CI completion, not run creation");
+    state.completeOnRead = 2;
+    r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(r.code, 0, r.log);
+    assert.deepEqual(state.comments, [automaticCompletion], "an automatic completion during the sweep cancels the request");
+    state.comments = [];
     r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
     assert.equal(r.code, 0, r.log);
     assert.equal(state.comments.length, 1);
@@ -2348,11 +2358,40 @@ test("AUD-04: a completed but unusable Codex review keeps the request/fallback p
   assert.equal(C.codexReview({ comments: [unresolved], reviewComments: [], threads: [], head: H }).state, "pending");
   const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, ciSucceededAt: "2026-12-04T00:20:00Z", now: T0, ...o });
   assert.equal(next([unresolved, req], { codex: { state: "pending" } }).action, "fallback", "40 minutes after the request, GLM takes it");
-  assert.equal(next([unresolved], { codex: { state: "pending" } }).action, "none", "a completed automatic review is not requested again");
+  assert.equal(next([unresolved], { codex: { state: "pending" } }).action, "request", "an unusable completion without a request can recover");
   assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codex: { state: "pending" } }).action, "none", "inside the wait");
   assert.equal(next([cxDone(H), req], { codex: { state: "pass" } }).action, "none", "a usable review suppresses the fallback");
   assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
   assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodexForLoop\(\{ gh, repo, number: n, comments, head/);
+});
+
+test("#2414: resolved threads with a stale automatic summary get one recovery request and a bounded fallback", async () => {
+  const ciSucceededAt = "2026-12-04T00:20:00Z";
+  const summary = { ...cxDone(H), body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
+  const finding = { id: 1, user: CXBOT, body: "[P1] Blocking finding" };
+  const comments = [summary];
+  const read = (isResolved) => C.readCodexForLoop({
+    gh: {
+      pages: async () => ({ items: [finding], complete: true }),
+      graphql: async () => ({ repository: { pullRequest: { reviewThreads: {
+        totalCount: 1, nodes: [{ isResolved, comments: { nodes: [{ databaseId: finding.id }] } }],
+      } } } }),
+    },
+    repo: "modelplan/modelplan", number: 7, comments, head: H, loopMode: "off",
+  });
+  const codex = await read(true);
+  assert.equal(codex.state, "pending");
+  assert.equal(codex.threadsResolved, true);
+  const next = (minutes, extra = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true,
+    ciSucceededAt, now: Date.parse(ciSucceededAt) + minutes * 60000, codex, ...extra });
+  const blocking = await read(false);
+  assert.equal(blocking.state, "block");
+  assert.equal(next(31, { codex: blocking }).action, "none", "an open blocker is a usable review");
+  assert.equal(next(29).action, "none");
+  assert.equal(next(30).action, "request");
+  const request = { user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) };
+  assert.equal(next(31, { comments: [...comments, request] }).action, "none");
+  assert.deepEqual(next(61, { comments: [...comments, request] }), { action: "fallback", reason: "timeout" });
 });
 
 // #2414: one recovery request per head, even when the completed summary still flags resolved findings.

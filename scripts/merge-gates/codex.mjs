@@ -207,7 +207,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
   catch (e) { if (requireReadable) throw e; log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
   try {
     const result = codexReview({ comments, reviewComments, threads, head, rule, strictSummary });
-    // The second request uses the same complete read and the unarmed resolver rule.
+    // Expose fully resolved threads under the unarmed resolver rule to callers.
     if (result.state === "pending" && rule === "any" && allCodexThreadsResolved({ reviewComments, threads })) {
       return { ...result, threadsResolved: true };
     }
@@ -277,9 +277,10 @@ export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, 
   if (codex?.state === "incomplete") return none(codex.why);
   if (reviewed) return none("a workflow verdict already exists at this head");
   const st = codexState(comments);
-  // AUD-04: "completed" alone is not a review the gate can use. An already-requested head keeps its fallback clock.
+  // AUD-04: a completed review can still need recovery when the evaluator cannot use it.
+  const currentStatus = st?.sha === head ? st.status : null;
   const codexUsable = !codex || codex.state === "pass" || codex.state === "block";
-  if (st && !st.unreadable && st.sha === head && st.status === "completed" && codexUsable) return none("Codex reviewed this head");
+  if (currentStatus === "completed" && codexUsable) return none("Codex reviewed this head");
   if (fallbackMarked(comments, head)) {
     const runId = comments.filter((c) => fallbackMarked([c], head))
       .map((c) => Number(/^Fallback run: ([1-9][0-9]*)$/m.exec(c.body)?.[1])).findLast(Number.isSafeInteger);
@@ -288,8 +289,8 @@ export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, 
   const asked = requestedAt(comments, head);
   if (!asked) {
     if (Number.isFinite(Date.parse(ciStartedAt)) && codexQuota(comments, ciStartedAt)) return { action: "fallback", reason: "quota" };
-    if (st?.sha === head && st.status) return none("waiting for automatic Codex review");
-    if (now - Date.parse(ciSucceededAt) >= waitMs) return { action: "request", reason: "no automatic Codex review state within 30 minutes of CI success" };
+    if (currentStatus === "queued" || currentStatus === "in_progress") return none("waiting for automatic Codex review");
+    if (now - Date.parse(ciSucceededAt) >= waitMs) return { action: "request", reason: "no usable automatic Codex review within 30 minutes of CI success" };
     return none("waiting for automatic Codex review");
   }
   if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };

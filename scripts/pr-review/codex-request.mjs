@@ -2,8 +2,8 @@
 // codex-review.yml: the ready-when-green Codex request and its fallback (WP4b, vars.CODEX_REVIEW_MODE), and the verdict watch
 // (review-watch.mjs, vars.VERDICT_WATCH_MODE): a review at the head with no machine-readable verdict gets one verdict-only
 // re-request, then after 30 minutes one VERDICT-FALLBACK note and a dispatch of the workflow reviewer. Automatic Codex reviews
-// run on every push. Wait for the exact-head summary; if none appears within 30 minutes of CI success, ask once with
-// "@codex review". Confirmed quota exhaustion or a timed-out explicit request follows the existing workflow fallback.
+// run on every push. Wait for the exact-head review; if there is no active or usable review after the 30-minute CI grace
+// period, ask once with "@codex review". Confirmed quota exhaustion or a timed-out request follows the workflow fallback.
 // Routine (NORMAL tier-1/2) heads only: sensitive IMPORTANT heads (D566: credentials, privacy/consent, CI trust) keep the Sol review and tier 0 needs none.
 //
 // Runs main's code only (checkout of main, no PR code); the PR is read through the API. The owner's comment token (GH_TOKEN,
@@ -11,9 +11,10 @@
 // only from the owner. It is used for the API only and never printed.
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
-import { closeOutdatedCodexThreads, codexNext, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
+import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
@@ -125,8 +126,9 @@ async function one(n, triggerSha = "") {
     return say(`#${n}: reran fallback run ${next.runId} once`);
   }
   if (next.action === "request") {
-    // The automatic review or another scheduler may have posted while the findings were being read.
+    // A changed summary needs a fresh findings read on the next sweep.
     const latest = await gh.all(`/issues/${n}/comments`);
+    if (!isDeepStrictEqual(codexState(comments), codexState(latest))) return say(`#${n}: Codex summary changed; nothing posted`);
     if (decide(current, latest).action !== "request") return say(`#${n}: review state changed; nothing posted`);
     await gh.post(`/issues/${n}/comments`, { body: requestBody(head) });
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
