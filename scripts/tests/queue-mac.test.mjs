@@ -690,6 +690,25 @@ test("#2296 missing, malformed and mixed scope evidence never turns the candidat
 });
 
 
+test("#2312 CI and repo-checks validate exact producer jobs independently of a green result", () => {
+  for (const mode of ["legacy", "train"]) {
+    for (const make of [commit, sharedCommit]) {
+      for (const [path, expected, result] of [[CI, "cli", "ci result"], [REPO_CHECKS, "checks", "repo-checks result"]]) {
+        for (const damage of [
+          (jobs) => jobs.filter((j) => j.name !== expected),
+          (jobs) => [...jobs, job(expected)],
+          (jobs) => [...jobs, job("unexpected successful job")],
+          (jobs) => jobs.map((j) => j.name === expected ? { ...j, name: `${expected} / unexpected` } : j),
+        ]) {
+          const c = make();
+          mutateFamily(c, path, (r) => { r.jobs.push(job(result)); r.jobs = damage(r.jobs); });
+          assert.notEqual(group(c, { mode }).state, R.SUCCESS, `${mode}: ${path}`);
+        }
+      }
+    }
+  }
+});
+
 test("#2296 production job reader loads shared evidence and every family on the exact commit", async () => {
   for (const mode of ["legacy", "train"]) {
     const c = sharedCommit();

@@ -266,9 +266,24 @@ export function producerJobsState(runs) {
 function requiredEvidence(entries, jobs, shared = null) {
   const missing = [], unexpected = [];
   const found = new Map();
+  // #2312 expand: independently validate the exact producer jobs of CI and
+  // repo-checks while their native result checks still report to GitHub.
+  const workflow = entries[0]?.workflow;
+  const direct = [SHARED_SCOPE_WORKFLOW, ".github/workflows/repo-checks.yml"].includes(workflow);
+  if (direct) {
+    const allowed = new Set(entries.filter((e) => !shared || !scopeKeys.has(e.key)).map((e) => e.label));
+    allowed.add(resultNames[workflow]);
+    if (shared && workflow === SHARED_SCOPE_WORKFLOW) allowed.add(SHARED_SCOPE_JOB);
+    const seen = new Set();
+    for (const job of jobs) {
+      if (seen.has(job.name)) unexpected.push(`${job.name} listed more than once`);
+      seen.add(job.name);
+      if (!allowed.has(job.name) && !isTrainLeg(workflow, job)) unexpected.push(`${job.name} is an unexpected job`);
+    }
+  }
   for (const e of entries) {
     if (shared && scopeKeys.has(e.key)) continue;
-    const J = jobs.filter((j) => e.name.test(String(j.name ?? "")) && !isTrainLeg(e.workflow, j));
+    const J = jobs.filter((j) => (direct ? j.name === e.label : e.name.test(String(j.name ?? ""))) && !isTrainLeg(e.workflow, j));
     if (!J.length) { missing.push(`${e.key} not listed`); continue; }
     const ran = J.some((j) => !(j.status === "completed" && j.conclusion === "skipped"));
     found.set(e.key, { jobs: J, ran, ok: J.every((j) => j.status === "completed" && OK.has(j.conclusion)) });
