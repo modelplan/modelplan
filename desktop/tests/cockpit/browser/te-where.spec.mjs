@@ -288,9 +288,9 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
     assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' capped subscription model keys');
     await expect(dial).toBeDisabled();
     await keys.nth(1).click();
-    await expect(page.locator('[data-role=te-dot]')).toContainText('Alpha');
+    await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', /^Alpha(?: |$)/);
     await keys.first().click();
-    await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
+    await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', /^Bravo(?: |$)/);
   }
   expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
   await expect(projects.locator('li b')).toHaveText('Project name hidden');
@@ -332,7 +332,7 @@ test('D698: the rich history-only fixture orders and enables scoped model keys o
       .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
     assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' model keys');
     await expect(dial).toBeDisabled();
-    await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
+    await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', /^Bravo(?: |$)/);
   }
   await expect(page.locator('[data-role=te-where-sessions] [data-reading]').first()).toHaveText('10K');
   await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
@@ -397,9 +397,9 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
     assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' mixed-session keys in own-token order');
     await keys.first().click();
     await keys.nth(1).click();
-    await expect(page.locator('[data-role=te-dot]')).toContainText('Alpha');
+    await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', /^Alpha(?: |$)/);
     await keys.first().click();
-    await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
+    await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', /^Bravo(?: |$)/);
   }
   await expect(sessions.getByRole('row')).toHaveCount(0);
 
@@ -409,7 +409,7 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
   expect(await receive('display', { data })).toBe(true);
   await expect(sessions.getByRole('row')).toHaveCount(1);
   await keys.nth(1).click();
-  await expect(page.locator('[data-role=te-dot]')).toContainText('Alpha');
+  await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', /^Alpha(?: |$)/);
 });
 
 test('MP1707-4 Where labels the selected project subtotal from capped legacy sessions', async ({ page }) => {
