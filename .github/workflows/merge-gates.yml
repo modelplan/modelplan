@@ -40,13 +40,10 @@ on:
       - Dock host port seam
       - Official Dock geometry
       - Official visual pack
-      - Transport fuzz
       - U10 candidate interface
-      - U11a aggregation
       - U11 cockpit web
       - U11 native cockpit
       - U14 engine Drive L1
-      - U14 harness
       - U14 macOS skeleton
       - U4b engine client
       - U4 Swift wire
@@ -56,9 +53,9 @@ on:
       - Verification pointer helper
       - mac-compile runner smoke
       - macOS updater compile
-    # requested: only a PR GUI run's start re-evaluates (the job's if: below), so a newer
-    # same-head PR GUI run turns the gate pending as soon as it is queued; every other run re-evaluates on completion.
-    types: [completed, requested]
+    # Linux-only native-result producers are reconciled by the periodic sweep, including policy PRs and queue groups.
+    # GUI starts are advisory; completion and reconciliation still read their latest attempt.
+    types: [completed]
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in
   # PR or queue runs (hosted.mjs PRE_MERGE_SKIP), so those runs complete, and fire workflow_run above, once their
   # required jobs finish.
@@ -129,8 +126,7 @@ jobs:
     #   contains() ignores case, a superset of the rules' case-sensitive markers. Any other comment cannot change
     #   the result, and every later event re-reads all comments anyway.
     # - workflow_run: completions of listed PR, queue and same-repository branch workflows. Manual branch
-    #   runs can count as PR CI even when their event has no PR list. The PR GUI start also wakes the batch
-    #   so the newer run can turn the gate pending. Skipped probes have no gate evidence.
+    #   runs can count as PR CI even when their event has no PR list. Skipped probes have no gate evidence.
     # A skipped run posts nothing: the required `modelplan-gates` status is a commit status this job writes, so
     # skipping leaves the head's last evaluated state (or no status, which blocks), never a pass.
     if: >-

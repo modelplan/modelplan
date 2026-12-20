@@ -1380,12 +1380,36 @@ test("gate batch re-reads every PR head after a coalesced wake or partial failur
     setRefs([]);
     // The initial batch is interrupted by an unreadable PR. A later event identifies only the first head.
     intercept((path) => path === `/compare/${base}...${second}` ? null : undefined);
-    const partial = await replay();
+    const partial = await replay(headRun, "issue_comment");
     assert.notEqual(partial.code, 0, partial.out);
     assert.ok(posts.has(other), "an independent head is still evaluated after the read failure");
     intercept(null);
     const result = await replay(headRun, "issue_comment");
     assert.equal(result.code, 0, result.out);
+    assert.deepEqual([...posts.keys()].sort(), [first, second, other].sort());
+  });
+});
+
+test("2425: targeted producer and review wakes cut API reads; a lost wake is reconciled", async (t) => {
+  await gateReplay(async ({ replay, posts, requests, headRun, first, second, other, setRefs }) => {
+    setRefs([]);
+    const batch = await replay(headRun, "issue_comment");
+    assert.equal(batch.code, 0, batch.out);
+    const before = requests.length;
+    assert.equal(posts.size, 3);
+    const targeted = await replay(headRun);
+    assert.equal(targeted.code, 0, targeted.out);
+    const after = requests.length;
+    assert.deepEqual([...posts.keys()], [first]);
+    assert.ok(after < before, `${before} -> ${after}`);
+    t.diagnostic(`API requests for three open PRs: batch ${before}, targeted ${after}`);
+    // An untrusted event may supply a misleading PR list. Only live exact-head matches are evaluated.
+    const review = await replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml", event: "pull_request_review",
+      pull_requests: [{ number: 8 }] });
+    assert.equal(review.code, 0, review.out);
+    assert.deepEqual([...posts.keys()], [first]);
+    const catchUp = await replay(headRun, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+    assert.equal(catchUp.code, 0, catchUp.out);
     assert.deepEqual([...posts.keys()].sort(), [first, second, other].sort());
   });
 });
@@ -1569,7 +1593,7 @@ test("gate batch never publishes PR evidence for a head that moved", async () =>
     assert.equal(result.code, 0, result.out);
     assert.equal(posts.has(first), false);
     assert.equal(posts.has(movedHead), false);
-    const next = await replay(run(R.ANCHOR_WORKFLOW, "success", 123, "completed", { pull_requests: [{ number: 8 }] }));
+    const next = await replay(run(R.ANCHOR_WORKFLOW, "success", 123, "completed", { head_sha: movedHead, pull_requests: [{ number: 7 }] }));
     assert.equal(next.code, 0, next.out);
     assert.equal(posts.get(movedHead), "success");
     assert.equal(posts.has(first), false);
@@ -1600,7 +1624,7 @@ test("macrev2-1941-2: batches serve missing and oldest PR heads across limited b
   await gateReplay(async ({ replay, posts, statuses, headRun, intercept, setRefs, evaluationFile, first, second, other }) => {
     setRefs([]);
     writeFileSync(evaluationFile, JSON.stringify({ [first]: 200, [second]: 100 }));
-    for (const [name, sha] of [["workflow_run", other], ["workflow_dispatch", second], ["schedule", first], ["schedule", other]]) {
+    for (const [name, sha] of [["issue_comment", other], ["workflow_dispatch", second], ["schedule", first], ["schedule", other]]) {
       let heads = 0;
       intercept((path) => {
         if (path.startsWith("/compare/") && ++heads > 1) return "rate limit";
@@ -1776,7 +1800,7 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
     }
 
     pulls[0].head.sha = commit("New PR 7 head", base);
-    assert.doesNotMatch(await batch(), skipped, "a new head cannot use an old entry");
+    assert.doesNotMatch(await batch("schedule"), skipped, "a new head cannot use an old entry");
     assert.ok(requests.some((path) => path.endsWith("..." + pulls[0].head.sha)));
   });
 });
@@ -1965,7 +1989,7 @@ test("gate batch skips drafts and held PRs until ready or unheld", async () => {
     setRefs([]);
     pulls[0].draft = true;
     pulls[1].labels = [{ name: "hold" }];
-    const firstBatch = await replay();
+    const firstBatch = await replay(headRun, "issue_comment");
     assert.equal(firstBatch.code, 0, firstBatch.out);
     assert.deepEqual([...posts.keys()], [other]);
     assert.ok(!requests.some((path) => /^\/pulls\/[78]\//.test(path)), "no PR evidence was read");
@@ -2056,7 +2080,7 @@ test("#1916: a completed manual PR check wakes the merge group it left pending",
 test("#1916: every PR check that can be run by hand is able to wake a merge group", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   const listed = new Set(/workflows:\n((?:\s+- .+\n)+)/.exec(gates)[1].split("\n").map((l) => l.replace(/^\s+- /, "").trim()));
-  const ignored = new Set([".github/workflows/te-fidelity-report.yml", ".github/workflows/rocket-widget-report.yml"]);
+  const ignored = new Set([".github/workflows/te-fidelity-report.yml", ".github/workflows/rocket-widget-report.yml", ".github/workflows/transport-fuzz.yml", ".github/workflows/u11a-aggregate.yml", ".github/workflows/u14-harness.yml"]);
   const manual = readdirSync(join(root, ".github/workflows")).map((name) => `.github/workflows/${name}`).filter((path) => {
     const text = readFileSync(join(root, path), "utf8");
     return /^  pull_request:/m.test(text) && /^  workflow_dispatch:/m.test(text) && !ignored.has(path);
@@ -2549,15 +2573,17 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   assert.doesNotMatch(jobIf, /conclusion != 'cancelled'/);
 });
 
-test("merge-gates: every awaited workflow triggers a gate evaluation", () => {
+test("merge-gates: custom evidence workflows trigger evaluation and Linux-only producers reconcile on schedule", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
 
-  // Trigger-list audit: every workflow the gate awaits (anchor, queue, data-sync checks, probe) is in workflow_run.workflows.
+  // Custom evidence producers still wake immediately; periodic reconciliation covers the Linux-only exceptions.
   const dir = join(root, ".github/workflows");
   const nameOf = (p) => /^name:\s*(.+)$/m.exec(readFileSync(join(root, p), "utf8"))[1].trim();
   const listed = new Set(/workflows:\n((?:\s+- .+\n)+)/.exec(gates)[1].split("\n").map((l) => l.replace(/^\s+- /, "").trim()).filter(Boolean));
+  const periodic = ["transport-fuzz.yml", "u11a-aggregate.yml", "u14-harness.yml"].map(f => `.github/workflows/${f}`);
   for (const p of [R.ANCHOR_WORKFLOW, ...R.QUEUE_WORKFLOWS, ...R.MAC_TAIL_WORKFLOWS, R.DATA_SYNC.repoChecks, ".github/workflows/merge-gates-probe.yml"])
-    assert.ok(listed.has(nameOf(p)), `merge-gates does not trigger on '${nameOf(p)}' (${p})`);
+    assert.equal(listed.has(nameOf(p)), !periodic.includes(p), p);
+  assert.match(gates, /schedule:\n    - cron:/);
   assert.ok(readdirSync(dir).length > 0);
 });
 
@@ -3932,13 +3958,13 @@ test("D481 (macrev2-1310-3): the newest same-head run decides whatever its state
   assert.equal(evalGui({ runs: [...greenCi, older, guiRun("failure", 51)] }).state, R.FAILURE, "the second run's completed result");
   assert.equal(evalGui({ runs: [...greenCi, older, guiRun("success", 51, "completed", { jobs: guiJobs, guiRecord: ringRecord, guiAbsent: "none" })] }).state, R.SUCCESS);
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
-  assert.match(gates, /^    types: \[completed, requested\]$/m, "a run's start is an event");
+  assert.match(gates, /^    types: \[completed\]$/m, "GUI progress is advisory and reconciliation reads the current attempt");
   const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
-  // Only a PR GUI run re-evaluates on its start; every other workflow_run still waits for completion.
+  // A PR GUI completion uses the dispatch title; other producers use their event type.
   assert.match(jobIf, /\(github\.event_name == 'workflow_run' && github\.event\.action == 'completed' && contains\(fromJSON\('\["pull_request","pull_request_review","merge_group"\]'\)/);
   const guiClause = /\|\| \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_dispatch'.*\n.*\n/.exec(jobIf)?.[0] ?? "";
   assert.match(guiClause, /startsWith\(github\.event\.workflow_run\.display_title, 'desktop PR GUI #'\)\)/);
-  assert.doesNotMatch(guiClause, /event\.action/, "the PR GUI clause takes requested and completed");
+  assert.doesNotMatch(guiClause, /event\.action/, "the trigger itself requires completion");
   const evaluate = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
   assert.match(evaluate, /\/check-runs\/\$\{scope\.id\}\/annotations/, "the record is read from gui-scope's annotations");
 });

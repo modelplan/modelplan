@@ -103,7 +103,7 @@ export function mergeGatesProblems(text) {
 }
 
 // WP5 auto-merge on approval (process review 2026-12-03). It writes merge state with the owner's token, so: it starts
-// only from events that run main's definition (workflow_run after merge-gates, schedule, workflow_dispatch), on a
+// only from events that run main's definition (schedule, workflow_dispatch), on a
 // GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
 // once, only in the step that runs scripts/auto-merge/arm.mjs.
 // Text-only reader of a job's own `if:` (no YAML parser): the key line at 4-space indent plus every deeper-indented
@@ -142,16 +142,14 @@ export function jobIfText(lines) {
   return out.join("\n");
 }
 export const AUTO_MERGE_PATH = ".github/workflows/auto-merge-on-approval.yml";
-export const AUTO_MERGE_TRIGGERS = Object.freeze(["workflow_run", "schedule", "workflow_dispatch"]);
+export const AUTO_MERGE_TRIGGERS = Object.freeze(["schedule", "workflow_dispatch"]);
 export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
 export function autoMergeProblems(text) {
   const problems = [];
-  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from workflow_run, schedule and workflow_dispatch");
-  if (!/^ {4}workflows: \[merge-gates\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("auto-merge-on-approval.yml's workflow_run follows only merge-gates");
+  if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from schedule and workflow_dispatch");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
   if (/self-hosted|pull_request_target|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
-  // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, after a
-  // successful non-queue gate run, and a manual run only by the owner account.
+  // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, and a manual run only by the owner account.
   // Read the parsed job-level if: of the token-bearing job, never the job text (a comment or step name could hold the needles).
   let cond = "";
   const parsed = parseWorkflowYaml(text);
@@ -173,7 +171,7 @@ export function autoMergeProblems(text) {
     cond = bearing.length === 1 && typeof bearing[0].if === "string" ? bearing[0].if : "";
   }
   for (const needle of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'",
-    "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"])
+    "github.actor_id == '11829005'"])
     if (!cond.includes(needle)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${needle}`);
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))

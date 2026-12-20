@@ -458,14 +458,14 @@ test("the live workflow requires the pinned YAML parser before the token-bearing
   assert.equal(live.steps[arm].if, undefined);
 });
 
-test("the workflow keeps its trust boundary", () => {
+test("the scheduled author-token workflow keeps its trust boundary", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
   assert.deepEqual(autoMergeProblems(text), []);
   assert.ok(text.includes("RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}"));
   assert.deepEqual(workflowProblems(text, AUTO_MERGE_PATH), []);
   const bad = [
-    ["  workflow_run:\n", "  pull_request:\n  workflow_run:\n"],
-    ["    workflows: [merge-gates]", "    workflows: [ci]"],
+    ["  schedule:\n", "  pull_request:\n  schedule:\n"],
+    ["  schedule:\n", "  workflow_run:\n    workflows: [merge-gates]\n  schedule:\n"],
     ["permissions: {}", "permissions:\n  contents: write"],
     ["          ref: main", "          ref: ${{ github.event.workflow_run.head_sha }}"],
     ["          persist-credentials: false", "          persist-credentials: true"],
@@ -477,8 +477,8 @@ test("the workflow keeps its trust boundary", () => {
     assert.ok(text.includes(from), from);
     assert.ok(autoMergeProblems(text.replace(from, to)).length > 0, to);
   }
-  // the job starts only while the switch is set, on main's definition, after a successful non-queue gate run
-  for (const s of ["vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.ref == 'refs/heads/main'", "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"])
+  // the job starts only while the switch is set, on main's definition, on scheduled or owner-dispatched runs
+  for (const s of ["vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.ref == 'refs/heads/main'", "github.actor_id == '11829005'"])
     assert.ok(text.includes(s), s);
 });
 
@@ -490,7 +490,7 @@ test("a malformed or missing selector never widens to a repo-wide sweep", async 
     assert.equal(r.failed, 1, JSON.stringify(more));
     assert.deepEqual(gh.calls, [], JSON.stringify(more));
   }
-  // the schedule and workflow_run runs carry no selector and do sweep
+  // the scheduled runs carry no selector and do sweep
   const gh = fakeGh([pr()]);
   assert.equal((await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh, out: quiet, now: NOW })).acted.length, 1);
 });
@@ -527,7 +527,7 @@ test("a queue removal holds only the head it removed (keyed by SHA, not by date)
 
 test("the workflow condition keeps its main-ref guard", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
-  for (const s of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event != 'merge_group'", "github.actor_id == '11829005'"]) {
+  for (const s of ["github.repository == 'modelplan/modelplan'", "github.ref == 'refs/heads/main'", "vars.AUTO_MERGE_ON_APPROVAL != 'off'", "github.actor_id == '11829005'"]) {
     assert.ok(text.includes(s), s);
     const bad = autoMergeProblems(text.replace(s, "true"));
     assert.ok(bad.some((p) => /job condition/.test(p)), s);
@@ -538,7 +538,7 @@ test("the condition is read from the parsed job if:, not from inactive text", ()
   const text = fs.readFileSync(new URL("../../.github/workflows/auto-merge-on-approval.yml", import.meta.url), "utf8");
   const m = text.match(/^    if: >-\n(?:      .*\n)+/m);
   assert.ok(m, "job if: block");
-  const needles = "github.repository == 'modelplan/modelplan' github.ref == 'refs/heads/main' vars.AUTO_MERGE_ON_APPROVAL != 'off' github.event.workflow_run.conclusion == 'success' github.event.workflow_run.event != 'merge_group' github.actor_id == '11829005'";
+  const needles = "github.repository == 'modelplan/modelplan' github.ref == 'refs/heads/main' vars.AUTO_MERGE_ON_APPROVAL != 'off' github.actor_id == '11829005'";
   // if: removed, the expressions kept in a comment
   assert.ok(autoMergeProblems(text.replace(m[0], "    # " + needles + "\n")).some((p) => /job condition/.test(p)));
   // if: removed, the expressions kept in a step name
