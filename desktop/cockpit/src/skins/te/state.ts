@@ -62,6 +62,10 @@ export interface TE extends TapeState {
   engineBusy: boolean;
   readersOffText?: ShellState['readersOffText'];
   modelID: string;
+  modelComparison?: string;
+  clearModelComparison?: () => void;
+  modelChartRepainted?: (focusedModel?: string) => void;
+  showAllModels: boolean;
   preview: string | null;
   holdingDial: boolean;
   /** Set by the knob wiring: ends a held knob gesture. */
@@ -94,6 +98,7 @@ export interface TE extends TapeState {
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
   models: ModelKey[];
+  chartModels: ModelKey[];
   /** The mounted DOM, set once by the shell. */
   screen: HTMLElement;
   top: HTMLElement;
@@ -126,12 +131,12 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     numbers: new Map(),
     legends: new Map(),
     keyPress: new WeakMap(),
-    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
+    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: '', noteTimer: undefined,
-    rows: [], models: [],
+    rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,
     refresh: () => {}, act: () => {},
