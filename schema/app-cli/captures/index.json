@@ -116,6 +116,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "widgetRefill",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -758,6 +766,15 @@
       "required": [
         "en",
         "zh"
+      ]
+    },
+    {
+      "file": "RowsWidgetRefill.json",
+      "type": "RowsWidgetRefill",
+      "optional": [],
+      "required": [
+        "windowId",
+        "at"
       ]
     },
     {
@@ -2237,6 +2254,51 @@
       ]
     },
     {
+      "file": "WireCockpitUsageBinding.json",
+      "type": "WireCockpitUsageBinding",
+      "optional": [
+        {
+          "field": "subscriptionRef",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "costUsd",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "approximate",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "source",
+        "state",
+        "sessions",
+        "tokens",
+        "pricedTokens"
+      ]
+    },
+    {
       "file": "WireCockpitUsageOther.json",
       "type": "WireCockpitUsageOther",
       "optional": [
@@ -2474,6 +2536,14 @@
       "file": "WireCockpitUsageWindow.json",
       "type": "WireCockpitUsageWindow",
       "optional": [
+        {
+          "field": "bindings",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "costUsd",
           "omission": true,

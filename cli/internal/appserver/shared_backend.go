@@ -80,12 +80,15 @@ func (b *SharedBackend) now() time.Time {
 
 type SharedBackend struct {
 	quotaHolds    rows.QuotaWindowHolds
+	widgetRefills widgetRefills
 	activityMu    sync.Mutex
 	activity      []rows.ActivityInput
 	activityStamp Stamp
 	activityBusy  atomic.Bool
 	reportBusy    atomic.Bool
 	cleanupBusy   atomic.Bool
+	cleanupMu     sync.Mutex
+	cleanupStop   atomic.Bool
 	cleanupNext   atomic.Int64
 	cleanupDelay  atomic.Int64
 	reportedAt    time.Time
@@ -146,7 +149,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -223,7 +226,9 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
+	// The held display object is settled first: the refill reads the window it names.
 	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
+	b.widgetRefills.apply(&result.Projection, result.Stamp, result.quotaProjectedAt)
 	result.quotaProjectedAt = time.Time{}
 	return result, nil
 }
@@ -800,15 +805,26 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 		b.cleanupDelay.Store(0)
 		return
 	}
-	if now.UnixNano() < b.cleanupNext.Load() || !b.cleanupBusy.CompareAndSwap(false, true) {
+	if now.UnixNano() < b.cleanupNext.Load() || b.cleanupStop.Load() || !b.cleanupMu.TryLock() {
 		return
 	}
+	if b.cleanupStop.Load() {
+		b.cleanupMu.Unlock()
+		return
+	}
+	b.cleanupBusy.Store(true)
 	go func() {
+		defer b.cleanupMu.Unlock()
 		defer func() {
 			b.cleanupBusy.Store(false)
 			signalWatch(b.watchWake)
 		}()
-		_ = consent.RetryCleanup(consent.Path(), b.config.Cleanup)
+		_ = consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+			if b.cleanupStop.Load() {
+				return context.Canceled
+			}
+			return b.config.Cleanup(scope, forget, guard)
+		})
 		if consent.Capture().AnyCleanupPending() {
 			delay := 2 * time.Duration(b.cleanupDelay.Load())
 			if delay < cleanupRetryFirst {
@@ -825,6 +841,15 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 		b.cleanupNext.Store(0)
 		b.notify()
 	}()
+}
+
+// stopCleanup prevents new erasures and joins the in-flight retry. Exiting while
+// an eraser holds an exclusive cache marker leaves it behind for the next engine.
+// Unstarted scopes remain durably owed and are retried after restart.
+func (b *SharedBackend) stopCleanup() {
+	b.cleanupStop.Store(true)
+	b.cleanupMu.Lock()
+	b.cleanupMu.Unlock()
 }
 
 // laterPending: a later-installed tool still owes its D240 grant, which only a Get applies.

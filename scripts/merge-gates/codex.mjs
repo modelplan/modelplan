@@ -17,6 +17,7 @@ import { GLM_LANE, SOL_LANES, TERRA_LANES, dataSyncRunId, eligibleLanes, isRevie
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 export const CODEX_LANE = "(codex)";
 export const CODEX_WAIT_MS = 30 * 60 * 1000;
+const CODEX_AUTO_INACTIVITY_MS = 60 * 60 * 1000;
 // H1 (WP4 canary 3): who may resolve a P0/P1 thread. GraphQL names bots without the "[bot]" suffix; both forms are accepted.
 // The PR author or any other account resolving the thread leaves it open.
 const bareLogin = (login) => String(login ?? "").replace(/\[bot\]$/, "").toLowerCase();
@@ -200,6 +201,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
   } catch (e) {
     if (requireReadable) throw e;
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
+    if (e?.partialRead) return { state: "incomplete", why: "Codex comment read incomplete. Rerun the gate after the read failure clears." };
     return { state: "pending", why: "Codex findings unreadable" };
   }
   let threads = null;
@@ -289,8 +291,17 @@ export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, 
   const asked = requestedAt(comments, head);
   if (!asked) {
     if (Number.isFinite(Date.parse(ciStartedAt)) && codexQuota(comments, ciStartedAt)) return { action: "fallback", reason: "quota" };
-    if (currentStatus === "queued" || currentStatus === "in_progress") return none("waiting for automatic Codex review");
-    if (now - Date.parse(ciSucceededAt) >= waitMs) return { action: "request", reason: "no usable automatic Codex review within 30 minutes of CI success" };
+    const ciCompleted = Date.parse(ciSucceededAt);
+    if (now - ciCompleted >= waitMs) {
+      if (currentStatus !== "queued" && currentStatus !== "in_progress") {
+        return { action: "request", reason: "no usable automatic Codex review within 30 minutes of CI success" };
+      }
+      const updated = Date.parse(st.at);
+      const lastActivity = Number.isFinite(updated) ? updated : ciCompleted;
+      if (now - lastActivity >= CODEX_AUTO_INACTIVITY_MS) {
+        return { action: "request", reason: "automatic Codex review inactive for 60 minutes" };
+      }
+    }
     return none("waiting for automatic Codex review");
   }
   if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };

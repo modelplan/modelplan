@@ -33,3 +33,26 @@ test('macrevc-1585-1 no attributable history in a scope: no use on the card eith
  assert.equal(scopedCardUsage({...data,history:w},'ref1','30d',now).size,0);
  assert.equal(scopedCardUsage(data,'nope','30d',now).size,0);
 });
+
+test('Rocket subscription cards and Models use the same session-scoped tokens without borrowing source-wide prices',()=>{
+ const h=wire();
+ const tokens=total=>({total,input:0,output:total,cacheRead:0,cacheWrite:0,complete:true});
+ const other={tokens:tokens(0),count:0,share:0,costUsd:null};
+ const window={tokens:tokens(9300),projectCount:0,sessionCount:2,projects:[],sessions:[],otherProjects:other,otherSessions:other,
+  bindings:[
+   {source:'codex',subscriptionRef:'ref1',state:'bound',tokens:tokens(100),pricedTokens:100,costUsd:1,approximate:false},
+   {source:'codex',subscriptionRef:null,state:'unbound',tokens:tokens(9200),pricedTokens:9200,costUsd:92,approximate:false},
+  ],
+  subscriptionProjects:[{subscriptionRef:'ref1',models:[{model:'m1',tokens:100,lastObservedAt:'2026-11-30T17:00:00Z'}]}]};
+ h.usage={measure:'total-tokens',today:window,recent7d:window,recent30d:window};
+ for(const k of ['today','recent7d','recent30d'])h.cost.models[k]=[row('m1',100,1),row('unbound',9200,92)];
+ const mixed={...data,calculatedOn:'2026-11-30',history:h};
+ for(const [range,key] of [['today','recentToday'],['7d','recent7d'],['30d','recent30d']]){
+  const use=historyView(mixed,ids,now,'en').modelUseBySub.acc[key];
+  const card=scopedCardUsage(mixed,'ref1',range,now);
+  assert.deepEqual(use.top,[{name:'m1',tokens:100}]);
+  assert.equal(use.tokens,100);
+  assert.deepEqual(use.cost,{});
+  assert.deepEqual([...card],[['m1',{tokens:100,share:1}]]);
+ }
+});

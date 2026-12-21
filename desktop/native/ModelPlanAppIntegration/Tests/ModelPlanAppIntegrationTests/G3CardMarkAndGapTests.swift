@@ -16,6 +16,8 @@ private actor G350Engine: EngineClient {
     init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        try await publishLifecycleConsent(store, for: context)
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
         return context
     }
     func retry() async throws -> EngineDeliveryContext { try await start() }

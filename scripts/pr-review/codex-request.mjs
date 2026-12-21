@@ -2,8 +2,8 @@
 // codex-review.yml: the ready-when-green Codex request and its fallback (WP4b, vars.CODEX_REVIEW_MODE), and the verdict watch
 // (review-watch.mjs, vars.VERDICT_WATCH_MODE): a review at the head with no machine-readable verdict gets one verdict-only
 // re-request, then after 30 minutes one VERDICT-FALLBACK note and a dispatch of the workflow reviewer. Automatic Codex reviews
-// run on every push. Wait for the exact-head review; if there is no active or usable review after the 30-minute CI grace
-// period, ask once with "@codex review". Confirmed quota exhaustion or a timed-out request follows the workflow fallback.
+// run on every push. After the 30-minute CI grace period, ask once with "@codex review" if no usable review arrives.
+// A queued or running review also gets an hour from its last update. Confirmed quota exhaustion or a timed-out request follows the workflow fallback.
 // Routine (NORMAL tier-1/2) heads only: sensitive IMPORTANT heads (D566: credentials, privacy/consent, CI trust) keep the Sol review and tier 0 needs none.
 //
 // Runs main's code only (checkout of main, no PR code); the PR is read through the API. The owner's comment token (GH_TOKEN,
@@ -61,7 +61,7 @@ async function one(n, triggerSha = "") {
   if (/^[0-9a-f]{40}$/.test(head)) {
     const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
     const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${event}&per_page=20`)).workflow_runs ?? [];
-    const scoped = admittedDataSync ? runs.filter(prRunScope(pr)) : runs;
+    const scoped = runs.filter(prRunScope(pr));
     const last = scoped.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
     const success = !!last && last.status === "completed" && last.conclusion === "success";
     ciGreen ||= success;

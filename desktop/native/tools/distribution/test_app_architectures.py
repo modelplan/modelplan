@@ -43,6 +43,36 @@ class BundleArchitectureTests(unittest.TestCase):
             extra.unlink(); extra.symlink_to(Path(directory) / 'outside')
             with self.assertRaises(ValueError): arch.validate(app, main, cli, pin, inspector)
 
+    def test_release_rejects_debug_feel_tuning_panel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / 'Synthetic.app'
+            main = app / 'Contents/MacOS/ModelPlan'
+            cli = app / 'Contents/Helpers/modelplan'
+            helper = app / arch.HELPER
+            main.parent.mkdir(parents=True)
+            cli.parent.mkdir(parents=True)
+            (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({}))
+            macho = b'\xcf\xfa\xed\xfe'
+            for item in (main, cli, helper):
+                item.write_bytes(macho + b'compiled')
+            pin = hashlib.sha256(helper.read_bytes()).hexdigest()
+            arm64 = lambda _: ['arm64']
+            marker = b'ModelPlanTEFeelTuningPanel'
+
+            arch.validate(app, main, cli, pin, arm64)
+            with self.assertRaisesRegex(ValueError, 'missing TE feel tuning panel'):
+                arch.validate(app, main, cli, pin, arm64, expect_debug_feel_tuning=True)
+            main.write_bytes(macho + marker)
+            with self.assertRaisesRegex(ValueError, 'TE feel tuning panel in release bundle'):
+                arch.validate(app, main, cli, pin, arm64)
+            arch.validate(app, main, cli, pin, arm64, expect_debug_feel_tuning=True)
+
+            main.write_bytes(macho + b'compiled')
+            stray = app / 'Contents/Helpers/stray'
+            stray.write_bytes(macho + marker)
+            with self.assertRaisesRegex(ValueError, 'TE feel tuning panel in release bundle'):
+                arch.validate(app, main, cli, pin, arm64)
+
     def test_rejects_update_feed_and_sparkle_framework(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / 'Synthetic.app'
