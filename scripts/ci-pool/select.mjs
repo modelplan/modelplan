@@ -8,11 +8,20 @@
 //   with that label; default 1 for GUI and non-GUI, 2 for compile), FORCE (owner value or hosted: a forced pool, e.g. MAC_CI_GUI_POOL), FALLBACK_MINUTES
 //   (default 15), GITHUB_TOKEN (actions: read),
 //   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. A pool discovery failure selects hosted.
+//   Non-GUI only: MAC_NONGUI_POOL_STATE (coordinator heartbeat, Unix seconds:0 or Unix seconds:1).
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const COMPILE_LABEL = "modelplan-compile";
 const NONGUI_LABEL = "modelplan-mac-nongui";
+const NONGUI_STATE_MAX_AGE_MS = 15 * 60_000;
+
+function nonguiAvailable(state, now) {
+  const online = /^(\d+):1$/.exec(state ?? "");
+  if (!online) return false;
+  const age = now - Number(online[1]) * 1000;
+  return age >= 0 && age <= NONGUI_STATE_MAX_AGE_MS;
+}
 const QUEUE_STATUSES = ["queued", "pending", "waiting", "requested"];
 
 // -> { pool, reason }. jobs: Actions jobs of active runs ({status, labels, created_at, started_at, run_id}); runners:
@@ -175,6 +184,8 @@ export async function main(env) {
     else if (label === NONGUI_LABEL && env.OWNER_NONGUI_RUNNER_MODE !== undefined &&
              env.OWNER_NONGUI_RUNNER_MODE.toLowerCase() !== "self-hosted") {
       result = { pool: "hosted", reason: "owner non-GUI admission is unavailable" };
+    } else if (label === NONGUI_LABEL && !nonguiAvailable(env.MAC_NONGUI_POOL_STATE, opts.now)) {
+      result = { pool: "hosted", reason: "non-GUI pool has no fresh online heartbeat" };
     } else {
       const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === NONGUI_LABEL ? undefined : label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
       result = decide({ ...opts, jobs });

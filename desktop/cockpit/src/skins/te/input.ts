@@ -10,9 +10,10 @@ import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
+import { scrollWhere } from './where.js';
 import type { TE } from './state.js';
-import { armTapeReturn, resetTape, scrub, widenTape } from './tape-input.js';
-import { tapeSpan, tapeStep } from './tape.js';
+import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
+import { tapeStep } from './tape.js';
 
 const knob = teParams.knobAddendum.values;
 type KnobPoint = { x: number; y: number };
@@ -61,6 +62,8 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
+  if (c.tapeDrag) return;
+  if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.base ? null : effort;
@@ -136,10 +139,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     }
   } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
     const range = action as CockpitRange;
-    c.tapeBaseRange = null;
-    c.range = range;
-    if (c.tapeOffset > tapeSpan(range)) resetTape(c);
-    else armTapeReturn(c);
+    pickRange(c, range);
     if (c.root.dataset.tourStep === undefined) c.actions.action('rangeSelect', range);
     c.preview = null;
   } else if (/^page[0-3]$/.test(action)) {
@@ -149,7 +149,11 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
     if (c.alerts) {
-      if (c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
+      const ids = c.openedAlertIDs ?? [];
+      const records = ids.filter(id => id.length === 32);
+      if (records.length) c.actions.acknowledgeUnread(records);
+      const offer = c.appearance.teUpdateReminder;
+      if (offer && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
     } else if (!c.glance) {
       c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
     }
@@ -185,6 +189,10 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
+  else if (action === 'history-consent') {
+    const tool = selected?.row.id;
+    if (!c.glance && tool && c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) c.actions.action('historyConsent', tool);
+  }
   else if (action === 'consent-to-deck' && c.glance) {
     const tool = consentTool(c);
     if (tool && tool.id === button?.dataset.tool) c.actions.action('glanceConsent', tool.id);
@@ -197,7 +205,15 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     }
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
-  else if (action === 'tape-now') resetTape(c);
+  else if (action === 'tape-now') resetTape(c, true);
+  else if (action === 'tape-member') {
+    const index = c.rows.findIndex(row => row.id === button?.dataset.member);
+    if (index < 0) return;
+    c.page = Math.floor(index / PAGE_SIZE);
+    select(c, index % PAGE_SIZE);
+    return;
+  }
+  else if (action === 'tape-previous' || action === 'tape-next') { moveToEvent(c, action === 'tape-next'); return; }
   else if (action === 'quota-gap' && button) {
     const row = c.rows.find(item => item.id === button.dataset.gapRow);
     const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);
@@ -216,6 +232,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  keepTape(c);
   const before = snapshotGlass(c, action === 'next');
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
@@ -305,13 +322,16 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   const key = event.key.toLowerCase();
   if (target.closest('[data-role=quota-home-window-scroll]') &&
     ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
+  if (!c.glance && !event.altKey && !event.ctrlKey && !target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
+    scrollWhere(c.top, key, target)) { event.preventDefault(); return; }
   if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
   const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
     { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
   if (key === 'escape') {
     if (c.preview) c.preview = null;
     else if (c.gap) c.gap = null;
-    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
+    else if (c.alerts) c.alerts = false;
+    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
     else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
@@ -343,10 +363,9 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'arrowleft' || key === 'arrowright') {
     if (c.glance) return;
     const direction = key === 'arrowright' ? 1 : -1;
-    if (target.closest('[data-role=quota-tape]')) {
-      if (direction > 0 && event.shiftKey && c.tapeOffset === tapeSpan(c.range)) {
-        if (!event.repeat && widenTape(c)) scrub(c, c.tapeOffset);
-      } else scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
+    if (target.closest('[data-role=quota-tape], .te-tape-event-controls')) {
+      if (event.shiftKey) stepTape(c, direction * tapeStep(c.range), !event.repeat);
+      else moveToEvent(c, direction > 0);
     } else if (target === document.body || target === c.root) stepDial(c, direction);
     else return;
   }
@@ -457,6 +476,7 @@ export function wireInput(c: TE) {
     if (activatesOnPress(button) && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
+      moveToEvent(c, true, Number(button.dataset.tapeEvent));
       c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
       c.noteTimer = after(c, c.screen, 6000, () => { c.note = ''; c.refresh(); });
       c.refresh();

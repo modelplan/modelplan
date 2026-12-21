@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 const autoReviewCfg = `{"model":"codex-auto-review","effort":"low"}`
@@ -51,6 +53,30 @@ func TestAutoReviewTokensHaveNoModel(t *testing.T) {
 	}
 	if unreviewed("codex-auto-review") != "" || unreviewed("gpt") != "gpt" {
 		t.Fatal("records stored before the rule are renamed on read")
+	}
+}
+
+func TestAutoReviewUsageIsUnbound(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	view := PerfView{OK: true, Now: now, Ledger: PerfLedger{
+		UsageSessions: map[string][]SessionResponse{
+			"review": {{Source: "codex", Response: Response{
+				At: now.Add(-time.Hour), Buckets: tokenacct.Buckets{Input: 10, Output: 2},
+			}}},
+		},
+	}}
+	rankings := view.UsageCappedWithProjectScopes(nil, RankCap, func(string) bool { return false })
+	for _, w := range []UsageWindow{rankings.Today, rankings.Recent7d, rankings.Recent30d} {
+		if w.Review.Runs != 1 || w.Total.Total != 12 || w.Sessions != 0 || w.Projects != 0 || len(w.UnboundModels) != 0 {
+			t.Fatalf("expected accounting-only review activity: %+v", w)
+		}
+		if len(w.Bindings) != 1 {
+			t.Fatalf("expected one binding for review activity: %+v", w.Bindings)
+		}
+		b := w.Bindings[0]
+		if b.Source != "codex" || b.SubscriptionRef != "" || b.Sessions != 0 || b.Tokens != w.Review.Tokens || b.Cost.State != w.Review.Cost.State {
+			t.Fatalf("expected the review total as unbound Codex usage: %+v", b)
+		}
 	}
 }
 

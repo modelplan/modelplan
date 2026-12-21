@@ -27,19 +27,24 @@ private actor LaunchEngine: EngineClient {
     }
     func start() async throws -> EngineDeliveryContext {
         if failStart { throw EngineClientError.notReady }
-        if !released { await withCheckedContinuation { gate = $0 } }
-        // A stop while the handshake is pending ends that start, as a real engine stop does.
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            if !released { await withCheckedContinuation { gate = $0 } }
+            try Task.checkCancellation()
+        } onCancel: {
+            Task { await self.stop() }
+        }
         if stoppedWhileGated { stoppedWhileGated = false; throw CancellationError() }
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.consentChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: facts), delivery: context)))
+        if !holdRows { try await deliverRows() }
         return context
     }
     func retry() async throws -> EngineDeliveryContext { try await start() }
     /// macrevb-881-3: resume a pending start so lifecycle teardown (stopAndWait) can finish.
     func stop() async { if let pending = gate { gate = nil; stoppedWhileGated = true; pending.resume() } }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion {
-        if !holdRows { try await deliverRows() }
-        return .init(requestID: .string("fr-rows"))
+        .init(requestID: .string("fr-rows"))
     }
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("fr-facts")) }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {

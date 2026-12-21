@@ -10,6 +10,8 @@ const OPEN_PULLS = "/pulls?state=open";
 export const MAX_STACK_LAYERS = 2;
 export const MAIN_REF = "refs/remotes/origin/main";
 
+// pending: the reads failed, are incomplete or contradict each other, so they establish nothing. failure: consistent reads
+// establish a policy violation. The lander lets only a failure release lower priorities (async.mjs collectStack).
 const pending = (why) => ({ state: "pending", why });
 const fail = (why) => ({ state: "failure", why });
 const known = (stack = null) => ({ state: "success", stack });
@@ -69,6 +71,7 @@ function resolve(pr, repo, stacks, pulls) {
     return pending("GitHub stack has an unresolved member");
   }
   if (stack.base.ref !== "main") return fail("native stack must target main");
+  if (active.some((p) => !live.has(p.number))) return pending("GitHub stack and open PR list disagree");
   if (active.length > MAX_STACK_LAYERS) return fail(`native stack exceeds ${MAX_STACK_LAYERS} open layers`);
   const members = [];
   for (const e of active) {
@@ -118,11 +121,27 @@ export function commitReader(cwd, main, cache = new Map()) {
   };
 }
 
+async function membership(gh, repo, pr, pulls) {
+  const [stacks, open] = await Promise.all([completeList(gh, `/stacks?pull_request=${pr.number}`), pulls()]);
+  return { admission: resolve(pr, repo, stacks, open), open };
+}
+
+// GitHub membership only, without the Git ancestry proof. The lander has no PR history; the modelplan-gates status
+// at each member head carries readStackAdmission's ancestry verdict.
+export async function readStackMembership({ gh, repo, pr, pulls = () => openPulls(gh) }) {
+  try {
+    if (!number(pr?.number)) return pending("PR number is unavailable");
+    return (await membership(gh, repo, pr, pulls)).admission;
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    return pending("stack membership could not be established");
+  }
+}
+
 export async function readStackAdmission({ gh, repo, pr, pulls = () => openPulls(gh), commits }) {
   try {
     if (!number(pr?.number)) return pending("PR number is unavailable");
-    const [stacks, open] = await Promise.all([completeList(gh, `/stacks?pull_request=${pr.number}`), pulls()]);
-    const admission = resolve(pr, repo, stacks, open);
+    const { admission, open } = await membership(gh, repo, pr, pulls);
     if (admission.state !== "success") return admission;
     const readCommits = commits();
     const unproven = admission.stack?.landed.find((p) => readCommits(p.sha).size !== 0);
