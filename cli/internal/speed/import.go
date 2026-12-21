@@ -450,6 +450,7 @@ type importJob struct {
 	noProjects        bool
 	projectLabelsFile string
 	projectRescan     span // covered time read solely for folder names
+	namesUnread       bool // a log could not be read while names were owed: the migration is not done
 }
 
 var errGrantWithdrawn = errors.New("history grant withdrawn during the import")
@@ -819,6 +820,9 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 				return withdraw(i)
 			}
 			// Unreadable: its span stays covered but the file is retried on the next import.
+			if j.projectRescan.lo.Before(j.projectRescan.hi) {
+				j.namesUnread = true // a names-only read has no retry record: leave the migration owed
+			}
 			rf := RetryFile{Key: RetryKey(p), Path: p}
 			for _, r := range it.ranges {
 				rf.Spans = append(rf.Spans, Span{From: r.lo, Through: r.hi})
@@ -1143,7 +1147,9 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	}
 	c.Epoch = epoch
 	c.AccountingVersion = 1
-	c.ProjectsVersion = 1
+	if !j.namesUnread {
+		c.ProjectsVersion = 1
+	}
 	c.Archived = j.source == "codex"
 	c.Complete = true
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
@@ -1323,10 +1329,22 @@ func (l *ImportLedger) prune(now time.Time) {
 	}
 	l.Rows = kept
 	l.pruneProjects(from)
+	// The file must stay readable: shrink whichever of the rows and the project entries takes more bytes,
+	// oldest first, until it fits. Names alone cannot make the usage rows unreadable.
 	for {
 		b, _ := json.Marshal(l)
-		if len(b) < maxFile || len(l.Rows) == 0 {
+		if len(b) < maxFile || len(l.Rows) == 0 && len(l.Projects) == 0 {
 			break
+		}
+		rows, _ := json.Marshal(l.Rows)
+		projects, _ := json.Marshal(l.Projects)
+		if len(l.Projects) > 0 && (len(l.Rows) == 0 || len(projects) >= len(rows)) {
+			n := len(l.Projects) / 10
+			if n == 0 {
+				n = 1
+			}
+			l.Projects = l.Projects[n:]
+			continue
 		}
 		n := len(l.Rows) / 10
 		if n == 0 {

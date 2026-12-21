@@ -3,6 +3,7 @@ package speed
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -254,5 +255,61 @@ func TestImportedProjectsFeedTheRankingBeforeTheLiveDays(t *testing.T) {
 	}
 	if top[0].Ref == "" || strings.Contains(top[0].Ref, "widgets") {
 		t.Fatalf("ref: %q", top[0].Ref)
+	}
+}
+
+// Names alone must not make the file unreadable: their bytes are pruned too, and the usage rows stay.
+func TestPruneShrinksProjectEntriesToTheByteLimit(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
+	led := ImportLedger{Coverage: map[string]Span{}}
+	led.Rows = []PerfRow{{Day: day(now), Source: "claude", Model: "claude-fixture", ObservedRequests: 1, ObservedOutputTokens: 10}}
+	name := strings.Repeat("&", maxFolderName-1)
+	for i := 0; i < maxImportProjects; i++ {
+		led.Projects = append(led.Projects, ImportProject{Day: day(now), Source: "claude",
+			Name: fmt.Sprintf("%s%d", name[:maxFolderName-6], i), ObservedOutputTokens: 1, Turns: 1})
+	}
+	if b, _ := json.Marshal(led); len(b) < maxFile {
+		t.Fatalf("fixture too small to prove the limit: %d bytes", len(b))
+	}
+	led.prune(now)
+	b, _ := json.Marshal(led)
+	if len(b) >= maxFile {
+		t.Fatalf("the pruned ledger is still %d bytes, the loader refuses %d", len(b), maxFile)
+	}
+	if len(led.Rows) != 1 || len(led.Projects) == 0 {
+		t.Fatalf("pruning kept %d usage rows and %d project entries; the rows must stay", len(led.Rows), len(led.Projects))
+	}
+}
+
+// A names-only rescan that cannot read a log must stay owed, so a later import retries it.
+func TestFailedNamesOnlyRescanStaysOwed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions do not stop root")
+	}
+	f := newFixture(t)
+	f.claudeLogIn("a.jsonl", secretCwd, -3)
+	adm := both()
+	f.run(30, adm)
+	l, _ := LoadImported(f.cache)
+	coverage := l.Coverage["claude-code"]
+	coverage.ProjectsVersion = 0
+	l.Coverage["claude-code"], l.Projects = coverage, nil
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(f.claude, "projects", canaryPath, "a.jsonl")
+	if err := os.Chmod(log, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, adm)
+	if l, _ = LoadImported(f.cache); l.Coverage["claude-code"].ProjectsVersion != 0 || len(l.Projects) != 0 {
+		t.Fatalf("a failed read finished the migration: %+v", l.Coverage["claude-code"])
+	}
+	if err := os.Chmod(log, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, adm)
+	if l, _ = LoadImported(f.cache); l.Coverage["claude-code"].ProjectsVersion != 1 || len(l.Projects) == 0 {
+		t.Fatalf("the retry did not recover the names: %+v", l)
 	}
 }
