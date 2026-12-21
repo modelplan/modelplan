@@ -28,6 +28,15 @@ registered ids. An empty line fails too.
 The `2487-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
 before you declare one.
 
+## When a run fails
+
+The failed job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
+verifier's last line, or the missing output. Scenarios after the failed one do not run. A job that never got a hosted
+runner has no such line; GitHub's own annotation says so, and a re-run is enough.
+
+A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
+merge `main` into the PR.
+
 ## Trust boundary
 
 - The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new

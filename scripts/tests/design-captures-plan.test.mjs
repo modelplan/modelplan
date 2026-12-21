@@ -72,7 +72,7 @@ function stagedRun(t) {
       fs.writeFileSync(path.join(root, tests, "PRTest.swift"), tag);
       if (repo === "trusted") {
         fs.mkdirSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot"), { recursive: true });
-        fs.writeFileSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift"), "trusted");
+        for (const name of ["DesignCapture2417.swift", "DesignCapture2487.swift"]) fs.writeFileSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot", name), "trusted");
       }
       git(root, "init", "-q");
       git(root, "add", "-A");
@@ -137,4 +137,46 @@ test("the bootstrap path (no registry on main) overlays the trusted default harn
   const log = fs.readFileSync(path.join(dir, "log"), "utf8");
   assert.ok(log.includes("HostedDesignCapture.swift=trusted") && log.includes("G1SettingsJourneys.swift=trusted"), log);
   assert.ok(log.includes("PRTest.swift=pr"), log);
+});
+
+function runStep(t, ids, override = {}) {
+  const { dir, head, bin, step, stub } = stagedRun(t);
+  for (const [name, body] of Object.entries(override)) stub(name, body);
+  const log = path.join(dir, "log");
+  const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
+    cwd: dir, encoding: "utf8",
+    env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: dir, LOG: log, PLAN: JSON.stringify(plan(`Design-captures: ${ids}`, registry)),
+      MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
+  });
+  return { result, out: result.stdout + result.stderr, log: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
+}
+
+// swift test --filter is a regular expression: run 50859940687 (and 50851137178) also ran ...2487DeckWaiting for ...2487Deck.
+test("each scenario's filter selects its own test only", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const names = Object.values(registry.scenarios).map((s) => `ModelPlanAppIntegrationTests.${s.filter}`);
+  const { log } = runStep(t, "2487-te-deck", { swift: 'echo "ARGS $*" >> "$LOG"; exit 1' });
+  const filter = / --filter (\S+)/.exec(log)[1];
+  assert.deepEqual(names.filter((n) => new RegExp(filter).test(n)), [`ModelPlanAppIntegrationTests.${registry.scenarios["2487-te-deck"].filter}`]);
+});
+
+for (const [why, swift, reason] of [
+  ["a harness that does not compile", 'echo "error: emit-module command failed"; echo "$GITHUB_WORKSPACE/capture-subject/X.swift:14:21: error: does not conform"; echo "error: fatalError"; exit 1',
+    "capture-subject/X.swift:14:21: error: does not conform"],
+  ["a failed test", 'echo "/r/Y.swift:190: error: -[G1SettingsJourneys t] : failed - Timed out waiting for key-sub-1"; exit 1', "Timed out waiting for key-sub-1"],
+  ["a crash", 'echo "Y.swift:3: Fatal error: nil"; exit 1', "Fatal error: nil"],
+  ["a silent exit", "exit 7", "swift test failed"],
+  ["a missing image", "true", "missing or empty output settings-general.png"],
+]) {
+  test(`a failed capture names the scenario and the reason: ${why}`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const { result, out } = runStep(t, "settings-general", { swift });
+    assert.notEqual(result.status, 0, out);
+    const error = out.split("\n").find((l) => l.startsWith("::error title=Design capture settings-general::"));
+    assert.ok(error?.includes(reason), out);
+  });
+}
+
+test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { result, out } = runStep(t, "2417-settings-alerts", { python3: 'echo "Capture directory does not match the registered inventory" >&2; exit 1' });
+  assert.notEqual(result.status, 0, out);
+  assert.match(out, /::error title=Design capture 2417-settings-alerts::.*does not match the registered inventory/);
 });
