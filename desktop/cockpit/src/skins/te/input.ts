@@ -62,6 +62,7 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   if (c.tapeDrag) return;
+  c.clearModelComparison?.();
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
@@ -103,6 +104,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
+  c.clearModelComparison?.();
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
@@ -225,6 +227,10 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.more = c.screenPage !== 3 || !c.more;
     if (c.screenPage !== 3) c.pages.models.onLeave();
     c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
+  }
+  else if (action.startsWith('chart-model:')) {
+    const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
+    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
@@ -469,6 +475,108 @@ export function wireInput(c: TE) {
   for (const type of ['contextmenu', 'dragstart']) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }
+  const chartPoint = (target: EventTarget | null) => target instanceof Element ?
+    target.closest<SVGElement>('[data-role=te-model-point]') : null;
+  let hovered: SVGElement | null = null;
+  let focused: SVGElement | null = null;
+  let settledHover: SVGElement | null = null;
+  let dwell: Animation | undefined;
+  let restore: Animation | undefined;
+  let fade: Animation | undefined;
+  c.clearModelComparison = () => {
+    dwell?.cancel();
+    restore?.cancel();
+    dwell = undefined;
+    restore = undefined;
+    fade?.cancel();
+    hovered = focused = settledHover = null;
+    c.modelComparison = undefined;
+  };
+  signal.addEventListener('abort', c.clearModelComparison, { once: true });
+  const updateComparison = () => {
+    const point = focused?.isConnected ? focused : settledHover?.isConnected ? settledHover : null;
+    const key = point && allowsAction(c, point.dataset.act) ?
+      c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
+    if (key && key.model.id !== c.modelID) {
+      restore?.cancel();
+      restore = undefined;
+      fade?.cancel();
+      if (c.modelComparison === key.model.id) return;
+      c.modelComparison = key.model.id;
+      c.refresh();
+    } else if (c.modelComparison && !hovered?.isConnected && restore === undefined) {
+      restore = after(c, c.top, 3000, () => {
+        restore = undefined;
+        c.modelComparison = undefined;
+        c.refresh();
+        if (!c.appearance.reduceMotion && !c.reduced.matches) {
+          fade = c.lower.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
+        }
+      });
+    }
+  };
+  c.modelChartRepainted = focusedModel => {
+    if (hovered && !hovered.isConnected) {
+      dwell?.cancel();
+      dwell = undefined;
+      hovered = settledHover = null;
+    }
+    if (focused && !focused.isConnected) focused = null;
+    if (focusedModel !== undefined) {
+      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`);
+      if (point) point.focus({ preventScroll: true });
+    }
+    updateComparison();
+  };
+  c.top.addEventListener('pointerover', event => {
+    const point = chartPoint(event.target);
+    if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;
+    hovered = point;
+    restore?.cancel();
+    restore = undefined;
+    dwell?.cancel();
+    dwell = after(c, c.top, 350, () => {
+      dwell = undefined;
+      settledHover = point;
+      updateComparison();
+    });
+  }, { signal });
+  c.top.addEventListener('pointerout', event => {
+    const point = chartPoint(event.target);
+    if (!point || point !== hovered || point === chartPoint(event.relatedTarget)) return;
+    dwell?.cancel();
+    dwell = undefined;
+    hovered = settledHover = null;
+    updateComparison();
+  }, { signal });
+  c.top.addEventListener('focusin', event => {
+    const point = chartPoint(event.target);
+    if (!point) return;
+    c.top.querySelector('[data-role=te-model-point][tabindex="0"]')?.setAttribute('tabindex', '-1');
+    point.setAttribute('tabindex', '0');
+    focused = point;
+    updateComparison();
+  }, { signal });
+  c.top.addEventListener('focusout', event => {
+    if (chartPoint(event.target) !== focused || !focused) return;
+    focused = chartPoint(event.relatedTarget);
+    if (!focused) updateComparison();
+  }, { signal });
+  c.top.addEventListener('keydown', event => {
+    const point = chartPoint(event.target);
+    if (!point) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      c.act(point.dataset.act!);
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      c.root.dataset.kbdNav = '';
+      const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')]
+        .sort((a, b) => Number(a.dataset.cost) - Number(b.dataset.cost));
+      const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+      points[(points.indexOf(point) + step + points.length) % points.length]?.focus();
+    }
+  }, { signal });
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);

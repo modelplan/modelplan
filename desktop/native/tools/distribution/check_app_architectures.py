@@ -10,6 +10,7 @@ without its sandbox XPC services, and the Info.plist must not turn on profiling 
 import argparse
 import base64
 import hashlib
+import mmap
 from pathlib import Path
 import plistlib
 import re
@@ -20,6 +21,7 @@ MAGIC = {bytes.fromhex(value) for value in (
     'cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca')}
 HELPER = Path('Contents/Helpers/modelplan-credential-agent')
 SPARKLE = Path('Contents/Frameworks/Sparkle.framework')
+DEBUG_FEEL_PANEL = b'ModelPlanTEFeelTuningPanel'
 # Keys whose value would send more than the version, or install without asking (D531 design, privacy).
 FORBIDDEN_UPDATE_KEYS = ('SUEnableSystemProfiling', 'SUAutomaticallyUpdate', 'SUAllowsAutomaticUpdates')
 
@@ -67,7 +69,15 @@ def inspect(path):
     return subprocess.check_output(['xcrun', 'lipo', '-archs', str(path)], text=True, timeout=30).split()
 
 
-def validate(app, main, cli, approved_sha, inspector=inspect, update=None):
+def has_debug_feel_panel(path):
+    with path.open('rb') as stream:
+        if not stream.read(1):
+            return False
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as contents:
+            return contents.find(DEBUG_FEEL_PANEL) >= 0
+
+
+def validate(app, main, cli, approved_sha, inspector=inspect, update=None, *, expect_debug_feel_tuning=False):
     app, main, cli = Path(app), Path(main), Path(cli)
     if app.is_symlink() or not app.is_dir() or not re.fullmatch('[0-9a-f]{64}', approved_sha):
         raise ValueError('invalid app or independent helper pin')
@@ -88,7 +98,13 @@ def validate(app, main, cli, approved_sha, inspector=inspect, update=None):
             raise ValueError('missing or linked app executable')
         if inspector(path) != ['arm64']:
             raise ValueError('app executable must contain exactly arm64')
+    if has_debug_feel_panel(main) != expect_debug_feel_tuning:
+        raise ValueError('missing TE feel tuning panel in debug bundle' if expect_debug_feel_tuning
+                         else 'TE feel tuning panel in release bundle')
+
     for path in app.rglob('*'):
+        if DEBUG_FEEL_PANEL.decode('ascii') in path.name and not expect_debug_feel_tuning:
+            raise ValueError('TE feel tuning panel in release bundle')
         if path.is_symlink():
             try:
                 target = path.resolve(strict=True)
@@ -97,12 +113,15 @@ def validate(app, main, cli, approved_sha, inspector=inspect, update=None):
             if not target.is_relative_to(app.resolve()):
                 raise ValueError('external bundle link')
             continue
-        if not path.is_file() or path == helper or path in required:
+        if not path.is_file() or path == helper or path == main:
             continue
         with path.open('rb') as stream:
             magic = stream.read(4)
-        if magic in MAGIC and inspector(path) != ['arm64']:
-            raise ValueError('bundled executable must contain exactly arm64')
+        if magic in MAGIC:
+            if not expect_debug_feel_tuning and has_debug_feel_panel(path):
+                raise ValueError('TE feel tuning panel in release bundle')
+            if path not in required and inspector(path) != ['arm64']:
+                raise ValueError('bundled executable must contain exactly arm64')
 
 
 if __name__ == '__main__':
@@ -112,10 +131,12 @@ if __name__ == '__main__':
     parser.add_argument('--approved-helper-sha256', required=True)
     parser.add_argument('--update-feed-url', help='D531: the exact SUFeedURL an updater build carries')
     parser.add_argument('--update-public-key-file', type=Path, help='D531: the committed EdDSA public key')
+    parser.add_argument('--expect-debug-feel-tuning', action='store_true', help='local debug tuning build only')
     args = parser.parse_args()
     if (args.update_feed_url is None) != (args.update_public_key_file is None):
         parser.error('--update-feed-url and --update-public-key-file go together')
     update = None
     if args.update_feed_url is not None:
         update = (args.update_feed_url, args.update_public_key_file.read_text().strip())
-    validate(args.app, args.main, args.app / 'Contents/Helpers/modelplan', args.approved_helper_sha256, update=update)
+    validate(args.app, args.main, args.app / 'Contents/Helpers/modelplan', args.approved_helper_sha256, update=update,
+             expect_debug_feel_tuning=args.expect_debug_feel_tuning)

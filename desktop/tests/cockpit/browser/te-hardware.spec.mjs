@@ -898,6 +898,35 @@ test('P2-47 TS-10 only live horizontal contact can push past the edge', async ({
   await scroll('ended');
 });
 
+test('a late trackpad end releases the tape and starts its 60 s return', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  const band = await page.locator('.te-tape-overlay').boundingBox();
+  const scroll = (phase, dx = 0) => input({ kind: 'tapeScroll', phase,
+    x: Math.round(band.x + band.width / 2), y: Math.round(band.y + 12), delta: dx * 1000 });
+  const screen = page.locator('[data-role=te-screen]');
+  const returns = () => screen.evaluate(element => element.getAnimations()
+    .filter(animation => animation.effect?.getTiming().duration === 60_000).length);
+  const back = page.getByRole('button', { name: 'Back to now' });
+  await scroll('began');
+  await scroll('changed', 150);
+  await expect(back).toBeVisible();
+  // What the shell's link queues behind a full delivery queue: other inputs first, then the one end.
+  await input({ kind: 'lockedKeyHint', partId: 'key-next' });
+  expect(await returns()).toBe(0);
+  expect(await scroll('ended')).toBe(true);
+  await expect.poll(returns).toBe(1);
+  // A second end changes nothing, and the next gesture still moves the tape.
+  await scroll('ended');
+  expect(await returns()).toBe(1);
+  await scroll('began');
+  expect(await returns()).toBe(0);
+  await scroll('ended');
+  await expect.poll(returns).toBe(1);
+  await screen.evaluate(element => element.getAnimations()
+    .find(animation => animation.effect?.getTiming().duration === 60_000).finish());
+  await expect(back).toHaveCount(0);
+});
+
 for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) {
   test(`P2-53 tape drag transfers arrow focus from the knob (${finish}, ${locale})`, async ({ page }) => {
     test.slow();

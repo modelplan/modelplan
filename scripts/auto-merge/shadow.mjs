@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Admission decision: the lander (async.mjs) submits on it, and the read-only shadow report compares it with the queue.
-import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { decide, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
@@ -53,7 +53,7 @@ export function admission(pr, ctx) {
   if (!ctx.force && failure && trusted) return block('repeated queue failure; changed head required', { failure });
   if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
   if (!gateGreen(ctx.statuses)) return block('modelplan-gates missing trusted success');
-  if (labels(pr).includes('overlap')) return block('overlap label');
+  if (labels(pr).includes(OVERLAP_LABEL)) return block('overlap label');
   if (priority(pr) <= 1) {
     if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
     if (ctx.higherPriority !== false) return block('higher priority eligible head first');

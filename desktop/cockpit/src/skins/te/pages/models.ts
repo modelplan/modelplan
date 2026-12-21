@@ -3,7 +3,7 @@ import { historyConsentOffer } from '../overlays/consent.js';
 import { unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
-import { compare } from '../overlays/comparison.js';
+import { compare, compareModels } from '../overlays/comparison.js';
 import { providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
 import type { ModelsPage } from '../page.js';
@@ -25,17 +25,21 @@ export function createModelsPage(): ModelsPage {
         return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
           heading: pageHeading(c, v), header: marker => marker };
       }
-      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale));
+      const map = modelMap([...(v.chartModels ?? v.models)], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels);
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
+      const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
+      const comparison = key && other && !unscored ? compareModels(c, key, other) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
-      const lower = !key ? '' : marker ?
+      const lower = comparison ?? (!key ? '' : marker ?
         `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
-        compare(c, key, true, unscored ? words.noScores : map.hint);
+        compare(c, key, true, unscored ? words.noScores : map.hint));
+      const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       return {
         top: map.html, lower, labels: '', showsFailed: true,
+        overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}</span>${marker}`,
+        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${words.modelCount(count)}</small>` : ''}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

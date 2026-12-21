@@ -70,13 +70,9 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     /// titles and `CanonicalTool` aliases); anything else is taken as a tool id already. Lowercased.
     public static func toolID(vendor: String) -> String {
         let key = vendor.lowercased()
-        switch key {
-        case "openai": return "codex"
-        case "glm", "zcode": return "zai"
-        case "opencode": return "opencodego"
-        case "claude-code": return "claude"
-        default: return key
-        }
+        // The row's OpenAI vendor key is the Codex display identity.
+        if key == "openai" { return "codex" }
+        return GeneratedProviders.catalogue.providers.first { $0.aliases.contains(key) }?.id ?? key
     }
 
     /// Codes that describe consent or timing, not a prerequisite: first run asks for consent itself.
