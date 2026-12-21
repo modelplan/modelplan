@@ -561,7 +561,11 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		if len(j.ranges) > 0 && j.db {
 			prog.total++
 		} else if len(j.ranges) > 0 || j.projectRescan.lo.Before(j.projectRescan.hi) {
-			j.list = j.files(ctx, j.earliest())
+			var complete bool
+			j.list, complete = j.walk(ctx, j.earliest())
+			if !complete && j.projectRescan.lo.Before(j.projectRescan.hi) {
+				j.namesUnread = true // part of the logs were not listed: the names are not all read
+			}
 			prog.total += len(j.list)
 		}
 		if len(j.pend) > 0 { // find the unreadable logs again by their hash (no path is stored)

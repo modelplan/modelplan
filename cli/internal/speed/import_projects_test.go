@@ -361,3 +361,35 @@ func TestRepeatedNamesRescanDoesNotCountAReadableLogTwice(t *testing.T) {
 			l.Coverage["claude-code"].ProjectsVersion)
 	}
 }
+
+// A folder that cannot be listed must not finish the names migration, and the retry then recovers the names.
+func TestUnlistedFolderKeepsTheNamesMigrationOwed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions do not stop root")
+	}
+	f := newFixture(t)
+	f.claudeLogIn("a.jsonl", secretCwd, -3)
+	adm := both()
+	f.run(30, adm)
+	l, _ := LoadImported(f.cache)
+	coverage := l.Coverage["claude-code"]
+	coverage.ProjectsVersion = 0
+	l.Coverage["claude-code"], l.Projects = coverage, nil
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.claude, "projects", canaryPath)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, adm)
+	l, _ = LoadImported(f.cache)
+	os.Chmod(dir, 0o755)
+	if l.Coverage["claude-code"].ProjectsVersion != 0 {
+		t.Fatalf("an unlisted folder finished the migration: %+v", l.Coverage["claude-code"])
+	}
+	f.run(30, adm)
+	if l, _ = LoadImported(f.cache); l.Coverage["claude-code"].ProjectsVersion != 1 || len(l.Projects) == 0 {
+		t.Fatalf("the retry did not recover the names: %+v", l)
+	}
+}
