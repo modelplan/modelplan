@@ -2129,10 +2129,18 @@ function comparisonFixture(used, close = false) {
   const secondRow = data.projection.rows[1];
   secondRow.accounts[0].subscriptionRef = secondRef;
   data.subscriptions.push({ subscriptionRef: secondRef, accounts: [{ tool: secondRow.id, account: secondRow.accounts[0] }] });
-  const catalog = Array.from({ length: used + 6 }, (_, index) => ({
-    ...models[0], id: 'comparison-' + index, name: 'Model ' + (index + 1),
-    efforts: [{ effort: 'medium', label: 'Medium', ability: close && index === 1 ? 10.5 : 10 + index * 5, cost: 1 + index, time: 30, star: true }],
-  }));
+  const catalog = Array.from({ length: used + 6 }, (_, index) => {
+    const ability = close && index === 1 ? 10.5 : 10 + index * 5;
+    const cost = 1 + index;
+    return {
+      ...models[0], id: 'comparison-' + index, name: 'Model ' + (index + 1),
+      efforts: [
+        { effort: 'low', label: 'Low', ability: ability - 3, cost: cost * .65, time: 24, star: false },
+        { effort: 'medium', label: 'Medium', ability, cost, time: 30, star: true },
+        { effort: 'high', label: 'High', ability: ability + 3, cost: cost * 1.35, time: 42, star: false },
+      ],
+    };
+  });
   data.details.publication.models = catalog.slice(0, 3);
   data.details.publishedModels = catalog;
   data.details.subscriptions = [first.subscriptionRef, secondRef].map((subscriptionRef, parity) => ({
@@ -2150,7 +2158,7 @@ function comparisonFixture(used, close = false) {
 test('model comparison: nine used and six unused cap the reference points and keep the ninth selectable', async ({ page }) => {
   const data = comparisonFixture(9);
   const outsideRoster = data.details.publishedModels.at(-1);
-  outsideRoster.efforts[0].ability = 1;
+  outsideRoster.efforts.find(effort => effort.star).ability = 1;
   for (const subscription of data.details.subscriptions) {
     subscription.reportedModels = subscription.reportedModels.filter(model => model !== outsideRoster.id);
   }
@@ -2164,6 +2172,7 @@ test('model comparison: nine used and six unused cap the reference points and ke
   await page.getByRole('button', { name: 'More +6', exact: true }).click();
   await page.locator('[data-act="extra:5"]').click();
   await expect(chart.locator('g.focus > polyline')).toHaveCount(1);
+  expect(await chart.locator('g.focus > polyline').evaluate(line => line.getTotalLength())).toBeGreaterThan(0);
   await expect(chart.locator('.used-model')).toHaveCount(8);
   await expect(chart.locator('.model-name')).toHaveCount(8);
   await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: 'Model 8' }).locator('.model-name')).toHaveCount(0);
@@ -2182,7 +2191,7 @@ test('model comparison: nine used and six unused cap the reference points and ke
 test('model comparison: five used and six unused fill three rings and keep the selected ring across pages', async ({ page }) => {
   await openOwnerModels(page, comparisonFixture(5), 'day');
   const models = page.locator('[data-act=page3]');
-  await models.click();
+  await models.press('Enter');
   const chart = page.locator('[data-role=te-effort-map]');
   const rings = chart.locator('.unused-model');
   await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(5);
@@ -2195,14 +2204,14 @@ test('model comparison: five used and six unused fill three rings and keep the s
   await expect(chart.locator('[data-role=te-selected-model-ring]')).toHaveCount(1);
   await expect(chart.locator('[data-role=te-selected-model-ring][tabindex]')).toHaveCount(0);
   expect(await names()).toEqual(before);
-  await page.locator('[data-act=page1]').click();
-  await models.click();
+  await page.locator('[data-act=page1]').press('Enter');
+  await models.press('Enter');
   await expect(chart.locator('g.focus .model-name')).toContainText(before[0]);
 });
 
 test('model comparison: hover dwell and focus retain all bars and fade after leaving', async ({ page }) => {
   const receive = await openOwnerModels(page, comparisonFixture(5));
-  await page.locator('[data-act=page3]').click();
+  await page.locator('[data-act=page3]').press('Enter');
   expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
   await page.clock.install({ time: now });
   await page.clock.pauseAt(new Date(now.getTime() + 1000));
@@ -2254,7 +2263,7 @@ test('model comparison: hover dwell and focus retain all bars and fade after lea
 
 test('model comparison: one Tab stop walks every point in cost order and reverses', async ({ page }) => {
   await openOwnerModels(page, comparisonFixture(5));
-  await page.locator('[data-act=page3]').click();
+  await page.locator('[data-act=page3]').press('Enter');
   const points = page.locator('[data-role=te-model-point]');
   const tabStop = page.locator('[data-role=te-model-point][tabindex="0"]');
   const costs = (await points.evaluateAll(nodes => nodes.map(node => Number(node.dataset.cost)))).sort((a, b) => a - b);
@@ -2297,16 +2306,18 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await deck.screenshot({ path: join(out, `${scenario}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
       };
 
-      await models.click();
+      await models.press('Enter');
       await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(8);
       await expect(chart.locator('.unused-model')).toHaveCount(0);
       await capture('models-nine-used');
-      await deck.locator('[data-act=model3]').click();
-      await deck.locator('[data-act="extra:5"]').click();
+      await deck.locator('[data-act=model3]').press('Enter');
+      await deck.locator('[data-act="extra:5"]').press('Enter');
       await expect(chart.locator('.model-name')).toHaveCount(8);
+      expect(await chart.locator('g.focus > polyline').evaluate(line => line.getTotalLength())).toBeGreaterThan(0);
       await capture('models-ninth-selected');
 
       expect(await receive('display', { data: five })).toBe(true);
+      await deck.locator('[data-act=model0]').press('Enter');
       await expect(chart.locator('.unused-model')).toHaveCount(3);
       await capture('models-five-used-rings');
       await used.hover({ force: true });
@@ -2322,12 +2333,12 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await ring.locator('circle').click();
       await expect(chart.locator('[data-role=te-selected-model-ring]')).toBeVisible();
       await capture('models-ring-selected');
-      await deck.locator('[data-act=model0]').click();
-      await models.click();
+      await deck.locator('[data-act=model0]').press('Enter');
+      await models.press('Enter');
       await expect(chart).toHaveAttribute('data-view', 'wireframe');
       await capture('models-3d');
 
-      await models.click();
+      await models.press('Enter');
       expect(await receive('display', { data: close })).toBe(true);
       await used.hover({ force: true });
       await page.clock.runFor(400);
@@ -2347,7 +2358,7 @@ for (const scale of [1, 3]) {
     try {
       const page = await context.newPage();
       const receive = await openOwnerModels(page, comparisonFixture(5));
-      await page.locator('[data-act=page3]').click();
+      await page.locator('[data-act=page3]').press('Enter');
       expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
       await page.clock.install({ time: now });
       await page.clock.pauseAt(new Date(now.getTime() + 1000));
