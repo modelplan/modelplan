@@ -19,7 +19,7 @@ export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, e
   const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
   const days = (localDay(date) - localDay(new Date(now))) / DAY;
   if (days === 0) return { text: clock, dated: false };
-  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) :
+  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
     teEventMonthDay[locale](date);
   return { text: day + ' ' + clock, dated: true };
 }
@@ -113,7 +113,9 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
     }
     bits += band(availableFrom, end, 'available');
     const reset = recovery(markerWindow, now);
-    const pins = reset <= end ? [reset] : [];
+    // An earlier announced reset replaces the measured weekly one; the estimated cycles after it stay.
+    const back = markerWindow.wire.role === 'weekly' ? Math.min(reset, earlyReset) : reset;
+    const pins = reset === back && reset <= end ? [reset] : [];
     const period = (markerWindow.wire.durationSeconds ?? 0) * 1000;
     // Future markers are estimates for fixed cycles. A rolling window gives only its observed next reset.
     if (markerWindow.wire.resetMode === 'fixed' && period > 0 && (end - now) / period <= 12) {

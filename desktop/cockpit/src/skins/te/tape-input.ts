@@ -264,7 +264,7 @@ export function eventNeighbours(c: TE, events = tapeEventList(c)) {
   const now = c.model?.now ?? Date.now();
   const at = now + c.tapeOffset;
   const first = firstQuotaEvent(events);
-  return { current: events.find(event => event.at === at), next: c.tapeOffset ? events.find(event => event.at > at) : first,
+  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next: c.tapeOffset ? events.find(event => event.at > at) : first,
     previous: at === first?.at ? undefined : events.filter(event => event.at < at).at(-1) };
 }
 

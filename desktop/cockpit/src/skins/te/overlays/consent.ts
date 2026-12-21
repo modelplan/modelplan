@@ -13,7 +13,7 @@ export function pendingTools(c: TE) {
   const list = c.rows.filter(row => row.consent).map(row => ({
     id: row.row.id, name: c.local(row.row.name), detected: true,
   }));
-  return [...list, ...c.detected.filter(tool => tool.detected && !c.rows.some(row => row.row.id === tool.id))];
+  return [...list, ...c.detected.filter(tool => tool.detected && !tool.historyConsentPending && !c.rows.some(row => row.row.id === tool.id))];
 }
 
 export function consentTool(c: TE) {
@@ -102,4 +102,10 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
       <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
   }).join('');
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
+}
+
+export function historyConsentOffer(c: TE, tool: string | undefined): string {
+  if (!tool || c.glance || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
+  const words = teConsentWords[c.appearance.locale];
+  return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-act="history-consent">${words.allowHistory}</button></div>`;
 }

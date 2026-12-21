@@ -2,6 +2,8 @@
 export const teConsentWords = {
   en: {
     allowRead: 'Allow and read ⏎',
+    historyNotAllowed: 'History not allowed yet',
+    allowHistory: 'Allow history…',
     allowInDeck: 'Allow in the Full Panel ⏎',
     reviewFirst: (name: string) => `See what ${name} reads ⏎`,
     waitingTitle: (name: string) => `${name} waiting for consent`,
@@ -27,6 +29,8 @@ export const teConsentWords = {
   },
   'zh-CN': {
     allowRead: '允许读取 ⏎',
+    historyNotAllowed: '尚未授权读取历史',
+    allowHistory: '允许读取历史…',
     allowInDeck: '到完整面板同意 ⏎',
     reviewFirst: (name: string) => `先看 ${name} 要读什么 ⏎`,
     waitingTitle: (name: string) => `${name} 等你同意`,

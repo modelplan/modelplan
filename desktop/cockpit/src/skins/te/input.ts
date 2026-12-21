@@ -181,6 +181,10 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
+  else if (action === 'history-consent') {
+    const tool = selected?.row.id;
+    if (!c.glance && tool && c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) c.actions.action('historyConsent', tool);
+  }
   else if (action === 'consent-to-deck' && c.glance) {
     const tool = consentTool(c);
     if (tool && tool.id === button?.dataset.tool) c.actions.action('glanceConsent', tool.id);

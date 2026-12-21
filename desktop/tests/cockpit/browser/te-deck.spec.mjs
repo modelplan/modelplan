@@ -826,7 +826,9 @@ for (const [locale, name, reason, more] of [
 ]) {
   test(`a blank model key or More key keeps a name and a disabled reason in the accessibility tree (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale } });
-    expect(await receive('display', { data: readings() })).toBe(true);
+    const data = readings();
+    data.details.publication.models[0].name = 'GPT-6 Astra';
+    expect(await receive('display', { data })).toBe(true);
     const keys = page.locator('[data-role=te-model-key]');
     const blank = keys.nth(2), enabled = keys.nth(0);
     await expect(blank).toBeDisabled();
@@ -838,7 +840,7 @@ for (const [locale, name, reason, more] of [
     await expect(keys.nth(3)).toHaveAccessibleName(more);
     await expect(keys.nth(3)).toHaveAccessibleDescription(reason);
     await expect(enabled).toBeEnabled();
-    await expect(enabled).not.toHaveAttribute('aria-label');
+    await expect(enabled).toHaveAccessibleName('GPT-6 Astra');
   });
 }
 
@@ -2305,7 +2307,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
 
     const tape = page.locator('[data-role=quota-tape]');
     await tape.hover();
-    await page.mouse.wheel(0, -80);
+    await page.mouse.wheel(0, 80);
     await expect(page.locator('.te-tape-preview')).toBeVisible();
     await withoutHint(level);
     await page.locator('[data-act=tape-now]').click();
@@ -2611,5 +2613,26 @@ test.describe('#2087 Deck page details', () => {
         if (name.length > 20) expect(await label.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
       }
     });
+  }
+});
+
+// #2145: a readable quota does not admit independently scoped Antigravity history.
+test('Antigravity unset history offers confirmation on Usage and Models', async ({ page }) => {
+  const { receive } = await open(page);
+  const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+  const data = fixtures['antigravity-quota-only'].display;
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
+  await page.getByRole('button', { name: /Antigravity/ }).first().click();
+  const panel = page.locator('[data-role=te-screen] > .te-lower');
+  const requests = () => page.evaluate(() => window.sent.filter(m => m.action === 'historyConsent').map(m => m.key));
+  const expected = [];
+  for (const name of ['Usage', 'Models']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(panel.getByText('History not allowed yet', { exact: true })).toBeVisible();
+    expect(await requests()).toEqual(expected);
+    await panel.getByRole('button', { name: 'Allow history…', exact: true }).click();
+    expected.push('antigravity');
+    expect(await requests()).toEqual(expected);
   }
 });

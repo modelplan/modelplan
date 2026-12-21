@@ -883,7 +883,7 @@ test('P2-47 TS-10 only live horizontal contact can push past the edge', async ({
   const { input } = await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
   const band = await page.locator('.te-tape-overlay').boundingBox();
   const scroll = (phase, dx = 0) => input({ kind: 'tapeScroll', phase,
-    x: Math.round(band.x + band.width / 2), y: Math.round(band.y + 12), delta: (Math.abs(dx) > Math.abs(dy) ? dx : dy) * 1000 });
+    x: Math.round(band.x + band.width / 2), y: Math.round(band.y + 12), delta: dx * 1000 });
   const range = page.locator('[data-role=quota-tape]');
   await scroll('began');
   await scroll('changed', 400);
