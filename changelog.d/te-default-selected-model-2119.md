@@ -1,0 +1,1 @@
+TE selects the running or most recently used model on entry and keeps a listed model selected across range, page and subscription changes. Unknown destination states are blank and unfamiliar effort tiers retain their published labels.

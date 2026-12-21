@@ -11,7 +11,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
+import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { paintTapeCursor, resetTape } from './tape-input.js';
@@ -45,7 +45,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   c.models = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay) : [];
-  if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
+  if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.model ? selectedModelID(c.modelID, c.models, c.model.data, scopedRows, all, now) : ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;

@@ -163,6 +163,45 @@ export interface ModelKey {
   unlisted?: boolean;
 }
 
+/** Keep the current selection while it is listed; otherwise prefer live activity, then the most recent use. */
+export function selectedModelID(previous: string, keys: readonly ModelKey[], data: WireCockpitData,
+  rows: readonly QuotaRow[], all: boolean, now: number): string {
+  if (keys.some(key => key.model.id === previous)) return previous;
+  const listed = new Set(keys.map(key => key.model.id));
+  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
+  const refs = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && verified.has(row.id)).map(row => row.id));
+  const belongs = (ref: string | null) => ref === null ? all : refs.has(ref);
+  let latest = '', latestAt = -Infinity, running = '', runningAt = -Infinity;
+  const observe = (model: string | null, display: string | undefined, timestamp: string, live = false) => {
+    const name = observedModelName(null, display);
+    const id = model === 'unknown' || !model ? name.kind === 'unlisted' ? 'unlisted:' + name.name : '' : model;
+    const at = Date.parse(timestamp);
+    if (!listed.has(id) || !Number.isFinite(at) || at > now) return;
+    if (at > latestAt) { latest = id; latestAt = at; }
+    if (live && at > runningAt) { running = id; runningAt = at; }
+  };
+  for (const session of data.details?.sessions ?? []) {
+    if (belongs(session.subscriptionRef)) observe(session.model, session.modelDisplay, session.lastObservedAt, session.state === 'running');
+  }
+  for (const session of data.details?.recentSessions ?? []) {
+    if (belongs(session.subscriptionRef) && !session.modelApprox) observe(session.model, session.modelDisplay, session.lastObservedAt);
+  }
+  const history = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ? data.history.usage.recent30d : undefined;
+  for (const session of history?.sessions ?? []) {
+    if (belongs(session.subscriptionRef) && !session.modelApprox) observe(session.model, session.modelDisplay, session.lastObservedAt);
+  }
+  for (const scope of history?.subscriptionProjects ?? []) {
+    if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);
+  }
+  if (all) for (const model of history?.unboundModels ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);
+  const scope = all && !hasHiddenMembers(data) ? 'all' : !all && refs.size === 1 ? rows[0]?.id : undefined;
+  const ranked = data.details?.effortComparisons?.recent30d.find(entry => entry.scope === scope);
+  for (const model of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
+    if (model.current) observe(model.model, model.modelDisplay, model.current.observedAt);
+  }
+  return running || latest || keys[0]?.model.id || '';
+}
+
 /** A fallback is a chart/compare reference only, never an observed or recommended tier. */
 export function unusedEffort(key: ModelKey | undefined): string | null {
   if (!key || key.current || key.model.recommended || key.model.efforts.some(level => level.star)) return null;

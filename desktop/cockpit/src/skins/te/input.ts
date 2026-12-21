@@ -54,7 +54,7 @@ export function select(c: TE, index: number) {
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
   c.scope = row.id;
   if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
-  c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
+  c.preview = null; c.more = false; c.alerts = false; resetTape(c);
   c.refresh();
 }
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
@@ -131,7 +131,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (!c.glance && c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
-    c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+    c.preview = null; c.more = false; c.alerts = false;
     if (action === 'next') {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
       c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));

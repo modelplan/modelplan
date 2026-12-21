@@ -102,12 +102,12 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const recommended = published && session.effort && session.effort === published.recommended;
     const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
-      nameHTML(words.unknownModel, 'span', 'te-muted')) + (mark === '—' || !published ? '' :
-      ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
+      nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort || !published ? '' :
+      ` <span>${recommended ? '<i class="star">★</i>' : ''}${html(mark)}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
       <small class="te-where-tool">${selected || !row ? '' : brand(row)}${nameHTML(tool)}</small></span>
       <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' + words.running +
-        (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
+        (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : ''}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row?.id ?? 'unbound')}"
         ${(!row || !row.stale && !row.failed) ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
