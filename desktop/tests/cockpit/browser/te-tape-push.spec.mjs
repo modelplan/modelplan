@@ -218,13 +218,18 @@ for (const locale of ['en', 'zh-CN']) {
         await expect(deck.plate).toBeVisible();
       };
       await preview();
-      const verb = zh ? '13:00 重置' : 'resets 13:00';
+      // Spec section 5: in the preview the time is on the plate and the event text does not repeat it.
+      const verb = zh ? '重置' : 'resets';
+      const once = text => expect(text.match(/13:00/g)).toHaveLength(1);
+      await expect(deck.plate).toHaveText('13:00');
       // The acceptance width: 334 is where the text may end while Preview, the plate and "Back to now" are shown.
       await expect.poll(() => conclusion(page)).toMatchObject({ cut: false, nameCut: false, clear: true });
       const short = await conclusion(page);
       expect(short.name).toBe('Codex');
       expect(short.text).toContain(verb);
-      if (!zh) expect(short.text).toMatch(/Codex resets 13:00$/);
+      expect(short.text).toMatch(zh ? /Codex (周额)?重置$/ : /Codex (weekly )?resets$/);
+      once(short.text);
+      once(await page.locator('.te-quota-conclusion').getAttribute('title'));
       expect(short.text).not.toContain('…');
 
       const row = deck.data.projection.rows[0];
@@ -234,6 +239,9 @@ for (const locale of ['en', 'zh-CN']) {
       await expect.poll(() => conclusion(page)).toMatchObject({ cut: false, nameCut: true, clear: true });
       const long = await conclusion(page);
       expect(long.text).toContain(verb);
+      once(long.text);
+      // The room the repeated time took is the name's again.
+      expect(await page.locator('.te-quota-conclusion .te-tape-event-name').evaluate(name => name.offsetWidth)).toBeGreaterThan(zh ? 125 : 49);
       expect(long.text).not.toMatch(zh ? /周额/ : /weekly/);
       await expect(page.locator('.te-quota-conclusion .te-tape-event-name')).toHaveCSS('text-overflow', 'ellipsis');
     });
@@ -255,6 +263,9 @@ for (const reduceMotion of [false, true]) {
     await expect(page.locator('.te-tape-note')).toHaveCount(1);
     await expect(heading.locator('.te-tape-preview')).toBeVisible();
     await expect(heading).toHaveAttribute('title', /publication/);
+    // One 16:00, on the plate: neither the event text nor its source writes it again.
+    expect((await heading.textContent()).match(/\d\d:\d\d/g)).toEqual(['13:00']);
+    expect((await heading.getAttribute('title')).match(/\d\d:\d\d/g)).toEqual(['13:00']);
     // The reason runs on only where it cannot cut into the fact's verb or time.
     await expect.poll(() => heading.evaluate(element => {
       const more = element.querySelector('.te-conclusion-more'), fact = document.createRange();
@@ -265,6 +276,26 @@ for (const reduceMotion of [false, true]) {
     })).toBe(true);
     await expect.poll(() => heading.evaluate(element => element.getBoundingClientRect().bottom <=
       document.querySelector('[data-role=quota-tape]').getBoundingClientRect().top)).toBe(true);
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`B3 spec section 4: the plate writes today's time alone, a weekday within six days and a date beyond, ${locale}`, async ({ page }) => {
+    const zh = locale === 'zh-CN';
+    const deck = await open(page, { locale });
+    await deck.tape.press('Shift+ArrowRight');
+    await expect(deck.plate).toHaveText('13:00');
+    for (let i = 0; i < 23; i++) await deck.tape.press('Shift+ArrowRight');
+    await expect(deck.plate).toHaveText(zh ? '四 12:00' : 'Thu 12:00');
+    await page.keyboard.press('Escape');
+    // A week ahead is the same weekday at the same time: only a date tells it from now.
+    expect(await deck.receive('shell', { ...deck.today, range: '7d' })).toBe(true);
+    await deck.reachEnd();
+    await page.mouse.move(deck.band.x + deck.band.width + 27, deck.y);
+    await page.mouse.up();
+    await expect(deck.tape).toHaveAttribute('data-range', '30d');
+    await expect(deck.plate).toHaveText(zh ? '11月11日 12:00' : 'Nov 11 12:00');
+    await expect(deck.tape.locator('.te-tape-ruler-plate')).toHaveText(zh ? '11月11日 12:00' : 'Nov 11 12:00');
   });
 }
 
@@ -426,8 +457,10 @@ test('TS-03 TS-04 TS-05 next and previous preview the same event as the conclusi
   await expect(previous).toBeDisabled();
   await expect(next).toBeEnabled();
   const event = await conclusion.textContent();
+  expect(event).toContain(' 13:00 ');
   await next.click();
-  await expect(conclusion).toContainText(event.trim());
+  // Spec section 5: the same event, with its time on the plate instead of in the text.
+  await expect(conclusion).toContainText(event.trim().replace(' 13:00 ', ''));
   await expect(conclusion).toContainText('预演');
   await expect(page.locator('.te-tape-preview')).toBeVisible();
   await previous.click();
