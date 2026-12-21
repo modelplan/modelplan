@@ -117,7 +117,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 					coverage[source] = from
 				}
 			}
-			out.Projects = cockpitProjects(perf.Projects().WithImportedProjects(s.cache, now, importedProjects), projectLabels(), view.PublicModels)
+			out.Projects = cockpitProjects(perf.Projects().WithImportedProjects(s.cache, now, importedProjects, imported), projectLabels(), view.PublicModels)
 			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
 			if out.Cost != nil {

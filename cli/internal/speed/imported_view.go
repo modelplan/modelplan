@@ -87,23 +87,26 @@ func (v PerfView) ImportedProjects(imp ImportLedger, a consent.Admission) []Impo
 // sessions already label with the same name takes the tokens, any other becomes a project of its own.
 // Shares are over the window's total, which now includes the imported tokens. cache names the
 // ledger whose key makes the reference of a project known only from import. Projects outside the
-// live ranking's top ten are not matched by name.
-func (r ProjectRanking) WithImportedProjects(cache string, now time.Time, ps []ImportProject) ProjectRanking {
-	if len(ps) == 0 {
+// live ranking's top ten are not matched by name. rows are the admitted imported usage rows (ImportedRows):
+// their tokens are in the window's total, and the part that no named folder accounts for is unattributed,
+// as for a live session that records no working directory.
+func (r ProjectRanking) WithImportedProjects(cache string, now time.Time, ps []ImportProject, rows []PerfRow) ProjectRanking {
+	if len(ps) == 0 && len(rows) == 0 {
 		return r
 	}
-	r.Recent7d = r.Recent7d.withImported(cache, windowFrom(now, 7), ps)
-	r.Recent30d = r.Recent30d.withImported(cache, windowFrom(now, 30), ps)
+	r.Recent7d = r.Recent7d.withImported(cache, windowFrom(now, 7), ps, rows)
+	r.Recent30d = r.Recent30d.withImported(cache, windowFrom(now, 30), ps, rows)
 	return r
 }
 
-func (w ProjectWindow) withImported(cache, from string, ps []ImportProject) ProjectWindow {
+func (w ProjectWindow) withImported(cache, from string, ps []ImportProject, rows []PerfRow) ProjectWindow {
 	type sum struct {
 		tokens int64
 		last   string
 	}
 	by := map[string]*sum{}
 	var names []string
+	var named int64
 	for _, p := range ps {
 		if p.Day < from || p.ObservedOutputTokens <= 0 || p.Name == "" {
 			continue
@@ -118,8 +121,19 @@ func (w ProjectWindow) withImported(cache, from string, ps []ImportProject) Proj
 		if p.Day > s.last {
 			s.last = p.Day
 		}
-		w.TotalObservedOutputTokens += p.ObservedOutputTokens
+		named += p.ObservedOutputTokens
 	}
+	var imported int64
+	for _, r := range rows {
+		if r.Day >= from {
+			imported += r.ObservedOutputTokens
+		}
+	}
+	if imported < named {
+		imported = named
+	}
+	w.TotalObservedOutputTokens += imported
+	w.UnattributedOutputTokens += imported - named
 	if len(names) == 0 {
 		return w
 	}

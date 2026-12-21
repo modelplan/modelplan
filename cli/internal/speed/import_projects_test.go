@@ -248,7 +248,7 @@ func TestImportedProjectsFeedTheRankingBeforeTheLiveDays(t *testing.T) {
 	if len(ps) != 2 {
 		t.Fatalf("only admitted days before the first live day count: %+v", ps)
 	}
-	r := (PerfView{Now: now}).Projects().WithImportedProjects(cache, now, ps)
+	r := (PerfView{Now: now}).Projects().WithImportedProjects(cache, now, ps, nil)
 	top := r.Recent7d.Top
 	if len(top) != 2 || *top[0].Label != "widgets" || top[0].Share != 0.75 || *top[1].Label != "docs" || top[1].Share != 0.25 {
 		t.Fatalf("%+v", top)
@@ -413,5 +413,24 @@ func TestPruneDropsProjectEntriesOfUncoveredDays(t *testing.T) {
 	}
 	if len(led.Projects) != 1 || led.Projects[0].Day != newer {
 		t.Fatalf("project entries of an uncovered day were kept: %+v", led.Projects)
+	}
+}
+
+// Imported tokens of turns without a working directory stay in the share denominator, as for live sessions.
+func TestImportedSharesCountTokensWithoutAFolder(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
+	ps := []ImportProject{{Day: "2026-11-18", Source: "claude-code", Name: "widgets", ObservedOutputTokens: 100, Turns: 1}}
+	rows := []PerfRow{{Day: "2026-11-18", Source: "claude-code", ObservedOutputTokens: 1000}}
+	w := (PerfView{Now: now}).Projects().WithImportedProjects(cache, now, ps, rows).Recent7d
+	if w.TotalObservedOutputTokens != 1000 || w.UnattributedOutputTokens != 900 {
+		t.Fatalf("total %d, unattributed %d; want 1000 and 900", w.TotalObservedOutputTokens, w.UnattributedOutputTokens)
+	}
+	if len(w.Top) != 1 || w.Top[0].Share != 0.1 {
+		t.Fatalf("the folder's share must be 10%%: %+v", w.Top)
+	}
+	// Usage with no named folder at all still counts as unattributed.
+	if w := (PerfView{Now: now}).Projects().WithImportedProjects(cache, now, nil, rows).Recent7d; w.TotalObservedOutputTokens != 1000 || w.UnattributedOutputTokens != 1000 {
+		t.Fatalf("unnamed imported usage: %+v", w)
 	}
 }
