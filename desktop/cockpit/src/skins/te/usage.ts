@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { shortModelName } from '../../short-model-name.js';
-import { nameHTML } from './label.js';
+import { modelNameHTML, nameHTML } from './label.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
@@ -231,6 +230,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     if (matching) for (const model of owned) if (model.trend?.length === trendSize) model.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
   const names = publishedModelLookup(data?.details);
+  const modelNames = [...models.keys()].flatMap(id => names.get(id)?.name ?? []);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
   const amount = (value: UsageCount) => usageNumber(value.tokens).join('');
   const rangeLabel = teRangeNames[locale][range];
@@ -246,7 +246,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         data-current="${!retained && index === current}" data-last="${index === trendSize - 1}"/>`;
     }).join('')}</svg>`;
   };
-  const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string, display = name) => {
+  const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string) => {
     const price = value && usagePrice(value);
     const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}"
@@ -256,20 +256,18 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
       `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
     const effort = modelID && efforts.get(modelID);
+    const title = modelID && names.has(modelID) ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
     const detail = selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${effortMark(effort.current)}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
-      <div class="te-usage-name" role="rowheader">${brand(row)}${nameHTML(name, 'b', '', display)}${detail}</div>
+      <div class="te-usage-name" role="rowheader">${brand(row)}${title}${detail}</div>
       <div role="cell">${trendHTML(modelID ?? key)}</div>
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
-  const peers = single.map(([id]) => names.get(id)?.name ?? id);
-  const entries = selected ? single.map(([id, value]) => {
-    const name = names.get(id)?.name ?? id;
-    return line(selected.id + ':' + id, name, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id, shortModelName(name, peers));
-  }) :
+  const entries = selected ? single.map(([id, value]) =>
+    line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
     visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   if (bindingRows && unboundBySource.size) {

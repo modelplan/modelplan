@@ -696,3 +696,25 @@ test('Long Usage heading stays clear of the daily column in English and Chinese'
     expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
   }
 });
+
+test('D691: the dot matrix keeps a full name that fits, and a long model key wraps', async ({ page }) => {
+  const data = usageSample();
+  data.details.publication.models[0].name = 'GPT-6 Sol';
+  data.details.publication.models[1].name = 'Claude Sonnet 5.5';
+  data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({
+    sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model, effort: 'high', projectLabel: null,
+    lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: index ? 200_000 : 600_000,
+  }));
+  await openUsage(page, data);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const caption = page.locator('[data-role=te-dot] text.name').first();
+  const key = name => page.locator('[data-role=te-model-key]').and(page.getByTitle(name, { exact: true }));
+  await key('GPT-6 Sol').click();
+  await expect(caption).toHaveText('GPT-6 Sol');
+  await expect(key('GPT-6 Sol').locator('.te-model-window > span').first()).toHaveText('Sol 6');
+  await expect(key('Claude Sonnet 5.5').locator('.te-model-window > span').first()).toHaveText('Sonnet');
+  await expect(key('Claude Sonnet 5.5').locator('.te-model-bottom > span')).toHaveText('5.5');
+  await key('Claude Sonnet 5.5').click();
+  await expect(caption).toHaveText('Sonnet 5.5');
+});

@@ -175,7 +175,7 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   expect(await receive('display', { data })).toBe(true);
   const model = claude.locator('.te-where-model');
   await expect(model).toHaveText('Sonnet 4.6 ★H');
-  await expect(model.getByTitle('Claude Sonnet 4.6')).toHaveAttribute('aria-label', 'Claude Sonnet 4.6');
+  await expect(model.locator('.te-name')).toHaveAttribute('title', 'Claude Sonnet 4.6');
   expect(await model.evaluate(cell => cell.scrollWidth <= cell.clientWidth)).toBe(true);
   const projects = page.locator('[data-role=te-where-projects]');
   await expect(projects.locator('h2')).toContainText('Today · 2 sessions · 1 running');

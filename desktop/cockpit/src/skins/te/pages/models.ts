@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { shortModelName } from '../../../short-model-name.js';
 import { historyConsentOffer } from '../overlays/consent.js';
-import { nameHTML } from '../label.js';
+import { modelNameHTML, nameHTML } from '../label.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare } from '../overlays/comparison.js';
 import { providerHistoryNotice } from '../usage-data.js';
@@ -29,7 +28,7 @@ export function createModelsPage(): ModelsPage {
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :
-        `<h2>${nameHTML(key.model.name, 'span', '', shortModelName(key.model.name, v.models.map(entry => entry.model.name)))}</h2><p>${html(words.noScores)}</p>`;
+        `<h2>${key.unlisted ? nameHTML(key.model.name) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2><p>${html(words.noScores)}</p>`;
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),

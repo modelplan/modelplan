@@ -376,3 +376,18 @@ test("evaluate.mjs reads every job list through gh.runJobs (no direct /jobs read
   assert.doesNotMatch(src, /\/jobs[?\x60"]/);
   assert.ok((src.match(/gh\.runJobs\(/g) ?? []).length >= 6);
 });
+
+test("#2312 job evidence from an unfinished run is bound to its attempt and confirmed before green", async (t) => {
+  const f = fakeGitHub();
+  const active = { status: "in_progress", jobs: [{ name: "native-smoke", status: "completed", conclusion: "success" }] };
+  f.addRun(7, "a", [active]);
+  const gh = withFake(t, f);
+  const run = await gh.get("/actions/runs/7");
+  const read = () => gh.runJobs(run, 500, { confirmAttempt: true });
+  assert.equal((await read())[0].conclusion, "success");
+  assert.deepEqual(await gh.confirmJobAttempts(), [], "the same running attempt may supply finished jobs");
+  await read();
+  f.state.runs.get(7).attempts.push(green(["native-smoke"]));
+  assert.deepEqual(await gh.confirmJobAttempts(), [{ run: 7, attempt: 1, now: 2, status: "completed" }]);
+  assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 2, "a running attempt's list is not cached");
+});
