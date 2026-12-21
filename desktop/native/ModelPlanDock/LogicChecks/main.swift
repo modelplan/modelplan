@@ -907,11 +907,12 @@ do {
     try runWidgetLogicChecks()
     try test("P2-48 widget refill replay: one fill of at most 390 ms, direct when it cannot play, once per fact") {
         let t0 = now, window = "week"
+        let subscriptionID = fresh("sub-a").id
         func fact(_ seconds: TimeInterval, _ id: String = window) -> TEWidgetRefillFact { .init(windowID: id, at: t0.addingTimeInterval(seconds)) }
         var gate = TEWidgetRefillGate()
         func offer(_ f: TEWidgetRefillFact?, shown: String? = window, from: Int? = 0, to: Int? = 12, visible: Bool = true,
                    reduced: Bool = false) -> TEWidgetRefillReplay? {
-            gate.offer(subscriptionID: "codex", fact: f, displayedWindowID: shown, previousCells: from, newCells: to,
+            gate.offer(subscriptionID: subscriptionID, fact: f, displayedWindowID: shown, previousCells: from, newCells: to,
                        visible: visible, reduceMotion: reduced, now: t0.addingTimeInterval(100))
         }
         try expect(abs(TEWidgetRefillReplay.longest - 0.39) < 1e-9 && TEWidgetRefillReplay.litCells(fraction: 0.92) == 11, "390 ms bound and the cell count of 92 %")
@@ -942,7 +943,7 @@ do {
         try expect(offer(fact(7), from: nil) == nil && offer(fact(8), to: nil) == nil, "no drawn bar or no new value: direct")
         try expect(offer(fact(9), from: 12, to: 12) == nil && offer(fact(10), from: 8, to: 5) == nil, "no new cell, nothing to play")
         try expect(offer(fact(11)) != nil, "a later cue plays again")
-        gate.forget("codex")
+        gate.forget(subscriptionID)
         try expect(offer(fact(12)) == nil && offer(fact(13)) != nil, "a subscription that returns starts from a first snapshot")
     }
     print("PASS \(groups) groups; \(assertions) assertions")
