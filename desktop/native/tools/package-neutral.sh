@@ -20,6 +20,7 @@ beta_cockpit=false
 cockpit_pins=false
 owner_test_parts=false
 owner_test_plist=''
+tuning_check=()
 # D57/D321: one app, named ModelPlan. A build from source defaults to the neutral edition; only the
 # project's own release and test-build flows set MODELPLAN_EDITION=official to include the official
 # visuals (reserved licence, own use only; see the official visuals LICENSE.md).
@@ -78,11 +79,19 @@ case "${3:-}" in
     '') ;;
     --unverified) identity_mode=unverified ;;
     --e2e-journey) identity_mode=unverified; configuration=debug ;;
-    --owner-test) identity_mode=unverified; cockpit_entry=true; cockpit_pins=true
-        owner_test_plist='<key>ModelPlanOwnerTestBuild</key><true/>'$'\n' ;;
+    --owner-test|--debug-tuning) identity_mode=unverified; cockpit_entry=true; cockpit_pins=true
+        owner_test_plist='<key>ModelPlanOwnerTestBuild</key><true/>'$'\n'
+        if [ "$3" = --debug-tuning ]; then
+            if [ "$edition" != official ] || [ "$updater" != 0 ]; then
+                echo '--debug-tuning needs MODELPLAN_EDITION=official and MODELPLAN_SPARKLE=0' >&2
+                exit 1
+            fi
+            configuration=debug
+            tuning_check=(--expect-debug-feel-tuning)
+        fi ;;
     --owner-test-parts) identity_mode=unverified; cockpit_pins=true; owner_test_parts=true ;;
     --beta-cockpit) cockpit_entry=true; cockpit_pins=true; beta_cockpit=true ;;
-    *) echo 'Optional third argument must be --unverified, --e2e-journey, --owner-test, --owner-test-parts or --beta-cockpit (CI only)' >&2; exit 1 ;;
+    *) echo 'Optional third argument must be --unverified, --e2e-journey, --owner-test, --debug-tuning, --owner-test-parts or --beta-cockpit' >&2; exit 1 ;;
 esac
 if [ "$#" -gt 3 ]; then echo 'Too many packaging arguments' >&2; exit 1; fi
 if [ "$beta_cockpit" = true ]; then
@@ -116,10 +125,12 @@ export SWIFTPM_MODULECACHE_OVERRIDE="$output_dir/module-cache"
 for architecture in arm64 x86_64; do
     if [ "$architecture" = arm64 ]; then
     if [ "$configuration" = debug ]; then
+        debug_defines=()
+        if [ "$3" = --e2e-journey ]; then debug_defines=(-Xswiftc -DMODELPLAN_E2E_JOURNEY); fi
         swift build --package-path "$app_package" --scratch-path "$output_dir/build-$architecture" \
             --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration debug \
             --triple "$architecture-apple-macosx14.0" --jobs 2 --product ModelPlanCommunityApp \
-            -Xswiftc -DMODELPLAN_E2E_JOURNEY
+            ${debug_defines[@]+"${debug_defines[@]}"}
     else
     swift build --package-path "$app_package" --scratch-path "$output_dir/build-$architecture" \
         --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration release \
@@ -258,7 +269,7 @@ python3 "$native_root/tools/distribution/check_release_names.py" --app "$app" --
 update_check=()
 if [ "$updater" = 1 ]; then update_check=(--update-feed-url "$update_feed" --update-public-key-file "$update_key_file"); fi
 python3 "$native_root/tools/distribution/check_app_architectures.py" --app "$app" \
-    --main "$app/Contents/MacOS/ModelPlan" --approved-helper-sha256 "$credential_sha" ${update_check[@]+"${update_check[@]}"}
+    --main "$app/Contents/MacOS/ModelPlan" --approved-helper-sha256 "$credential_sha" ${update_check[@]+"${update_check[@]}"} ${tuning_check[@]+"${tuning_check[@]}"}
 if [ "$updater" = 1 ]; then
     # Inside out: Sparkle's nested helper app and Autoupdate before the framework, the framework before the app.
     sparkle_root="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
