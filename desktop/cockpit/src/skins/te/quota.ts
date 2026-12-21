@@ -221,29 +221,47 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       .map(([id]) => liveByID.get(id) ?? fallbackKey(byID.get(id) ?? { id, name: id, efforts: [], recommended: '' }, true));
     return [...rankedKeys, ...liveKeys.filter(key => (totals.get(key.model.id) ?? 0) <= 0)];
   };
+  // Each subscription's place on screen, for the tie order on both paths below: most used first; on equal use the key
+  // showing ★ (current effort is the recommended one) first, then subscription order.
+  const positions = new Map(rows.flatMap((row, index) =>
+    row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
   if (comparisons && currentDay && !visibleAll) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
-      // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      const rankedKeys = [...ranked.models, ...ranked.liveModels ?? []].flatMap<ModelKey>(entry => {
+      // The engine breaks ties by its default subscription order; the saved order is known only here. Each
+      // subscription's own scope says which models it used.
+      const named = (entry: typeof ranked.models[number]) => JSON.stringify([entry.model, entry.modelDisplay]);
+      const places = new Map<string, number>();
+      // A capped list (otherModels) or a dropped scope (truncated) hides who else used a model. The engine ranked with
+      // all of it, so its order stands then.
+      const complete = !comparisons.truncated && scopes.every(own => !positions.has(own.scope) || !own.otherModels);
+      for (const own of complete ? scopes : []) {
+        const position = positions.get(own.scope);
+        if (position === undefined) continue;
+        for (const entry of [...own.models, ...own.liveModels ?? []])
+          places.set(named(entry), Math.min(places.get(named(entry)) ?? Infinity, position));
+      }
+      const star = (key: ModelKey) => Number(key.current !== null && key.current === key.model.recommended);
+      const ordered = (entries: typeof ranked.models) => entries.flatMap(entry => {
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' ? unlistedModel(entry.modelDisplay) : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
         const ladder = publicationMatches && current && model.efforts.some(level => level.effort === current) ?
           comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
           undefined;
-        return ladder && current ? [{ model, current, base: current, ladder }] : [{ ...fallbackKey(model), unlisted: !byID.has(model.id) }];
-      });
+        const key = ladder && current ? { model, current, base: current, ladder } : { ...fallbackKey(model), unlisted: !byID.has(model.id) };
+        return [{ key, tokens: entry.tokens, position: places.get(named(entry)) ?? Infinity }];
+      }).sort((a, b) => b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key);
+      // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
+      const rankedKeys = [...ordered(ranked.models), ...ordered(ranked.liveModels ?? [])];
       return ranked.models.length ? rankedKeys : withUsageModels(rankedKeys);
     }
   }
 
   // Without a Go scope, the legacy feeds can still populate the model map and keys.
-  const positions = new Map(rows.flatMap((row, index) =>
-    row.account?.subscriptionRef && row.account.subscriptionRef === row.id && verified.has(row.id) ? [[row.id, index] as const] : []));
   const catalog = new Map<string, ModelKey['model']>(byID);
   const observedID = (id: string | null, display?: string) => {
     if (id && catalog.has(id)) return id;
