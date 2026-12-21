@@ -282,9 +282,13 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     const attributes = new Map();
     const button = { setAttribute(name, value) { attributes.set(name, value); }, removeAttribute(name) { attributes.delete(name); } };
     const legends = new Map();
-    paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
-      buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
-      range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
+        buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
+        range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    } finally { globalThis.document = originalDocument; }
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-name-fits', scenario, detail, view: { kind: 'deck', page: 1, scope: 0 } });
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');

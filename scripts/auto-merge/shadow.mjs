@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Read-only admission proposal. The active lander's mutation path is deliberately independent.
+// Admission decision: the lander (async.mjs) submits on it, and the read-only shadow report compares it with the queue.
 import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
@@ -11,17 +11,19 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SHA = /^[0-9a-f]{40}$/;
-// The active lander queries main only; comparison also includes other open PRs.
+// arm.mjs's main-only listing; the comparison also includes other open PRs.
 const LIST = MAIN_LIST.replace('baseRefName: "main", ', '');
 const OBSERVE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { headRefOid state isInMergeQueue autoMergeRequest { enabledAt } } } }`;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 export const fix = pr => labels(pr).includes('queue-unblock');
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
+// The only trusted publisher of the modelplan-gates status.
+export const GATE_CREATOR = Object.freeze({ login: 'modelplan-gates[bot]', id: 364911924 });
 const gateGreen = statuses => {
   // REST status history is newest first. Never fall back to an older success or to another publisher.
   const gate = statuses?.find(s => s.context === 'modelplan-gates');
-  return gate?.state === 'success' && gate.creator?.login === 'modelplan-gates[bot]' && gate.creator?.id === 364911924;
+  return gate?.state === 'success' && gate.creator?.login === GATE_CREATOR.login && gate.creator?.id === GATE_CREATOR.id;
 };
 
 export function repeatedFailure(failures, head) {
@@ -38,13 +40,13 @@ export function repeatedFailure(failures, head) {
 }
 
 export function admission(pr, ctx) {
-  // Reuse the legacy readiness and trust decision with the scope enabled for observation only.
+  // Reuse decide.mjs's readiness and trust decision with the scope enabled; async.mjs applies the switch scope.
   const readiness = { ...ctx, sw: parseSwitch('on') };
   const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, readiness);
   const trusted = pr.state === 'OPEN' && pr.baseRefName === 'main' && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === ctx.repo
     && pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
   const block = (why, extra = {}) => ({ action: trusted && pr.autoMergeRequest && !pr.isInMergeQueue ? 'disarm' : 'none', why, ...extra });
-  // The legacy function also checks identity, head, review, conflict, hold and required rules.
+  // decide() also checks identity, head, review, conflict, hold and required rules.
   // Never propose withdrawal for an untrusted PR or an already queued entry.
   const existing = decide(pr, readiness);
   const failure = repeatedFailure(ctx.failures, pr.headRefOid);

@@ -1,4 +1,5 @@
 name: U11 native cockpit
+# Issue #2459 pin placeholder: replace every trusted-mac SHA below after the new callee lands and is approved.
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   workflow_call:
@@ -88,7 +89,7 @@ jobs:
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     # Runs in the pinned trusted-mac.yml (docs/mac-ci.md): the ordinary owner Macs with MAC_CI_NONGUI=enabled,
     # hosted macos-15 otherwise. D857 always starts the train leg on hosted macos-15. D587 WP5 keeps the PR guard.
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: u11-native
       os: macos-15

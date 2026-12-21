@@ -7,6 +7,7 @@ linkCompiledStudy();
 const { localCountWindows, providerHistoryNotice } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage-data.js');
 const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
 const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
+const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
 
 test('selected provider local history explains empty usage independently of quota', () => {
   const selected = { id: 'fixture', row: { id: 'antigravity', name: { en: 'Antigravity', zh: 'Antigravity' } }, consent: false };
@@ -50,4 +51,42 @@ test('local count windows exclude unsupported coverage, availability and measure
   assert.deepEqual(localCountWindows({
     ...data, history: { ...data.history, coverage: 'unavailable' },
   }, [row], row, 'today'), []);
+});
+
+test('TE Usage gives unreadable local count models no row and keeps a row-less total', () => {
+  const window = { measure: 'reader-total', tokens: 42,
+    models: [{ model: 'synthetic-model', tokens: 37 }, { model: 'unknown', tokens: 5 }] };
+  const source = { source: 'kimi', subscriptionRef: null, availability: 'ok', today: window };
+  const data = { subscriptions: [], history: { coverage: 'local-history', subscriptions: [], localCounts: [source] } };
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const render = () => usageHTML(data, [], [], undefined, [], now, now, 'today', 'en', () => '', () => '', () => '').top;
+
+  assert.match(render(), /synthetic-model/);
+  assert.doesNotMatch(render(), />unknown</);
+  window.models = [{ model: 'unknown', tokens: 42 }];
+  assert.match(render(), />kimi</);
+  assert.doesNotMatch(render(), />unknown</);
+});
+
+test('TE Where shows the local count notice the way it shows other session notices', () => {
+  const window = { measure: 'reader-total', tokens: 42, models: [] };
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const session = index => ({ sessionRef: 'session-' + index, subscriptionRef: null, source: 'synthetic', model: null,
+    effort: null, projectKind: 'none', projectRef: null, projectLabel: null, projectState: 'none', title: null, running: false,
+    firstObservedAt: new Date(now - 120_000).toISOString(), lastObservedAt: new Date(now - 60_000).toISOString(),
+    tokens: { total: 10 } });
+  const render = count => {
+    const usage = { sessions: Array.from({ length: count }, (_, index) => session(index)), projects: [], bindings: [],
+      otherSessions: { count: 0 }, otherProjects: { count: 0 } };
+    const data = { subscriptions: [], history: { coverage: 'local-history', subscriptions: [],
+      usage: { measure: 'total-tokens', today: usage },
+      localCounts: [{ source: 'kimi', subscriptionRef: null, availability: 'ok', today: window }] } };
+    return whereHTML(data, [], [], undefined, 'today', { locale: 'en', showProjectNames: false }, now, now, () => '').top;
+  };
+  const notice = 'Local counts cannot be linked';
+
+  assert.match(render(1), new RegExp('<p class="te-muted">' + notice));
+  assert.doesNotMatch(render(1), /te-where-foot/);
+  assert.match(render(4), new RegExp('data-role="te-where-more" title="' + notice));
+  assert.equal(render(4).split('<p ').length, 2);
 });

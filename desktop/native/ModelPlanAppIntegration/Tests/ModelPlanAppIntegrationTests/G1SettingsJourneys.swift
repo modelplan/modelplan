@@ -68,7 +68,8 @@ private struct G1WaitTimedOut: Error {}
 
     func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
                        startsComposition: Bool = true, handshake: Bool = false,
-                       updateService: (any AppUpdateServing)? = nil, automaticUpdates: Bool? = nil) async throws -> EngineDockMenuApplication {
+                       updateService: (any AppUpdateServing)? = nil, automaticUpdates: Bool? = nil,
+                       captureSkin: SettingsSkin? = nil, captureRows: WireRowsSnapshot? = nil) async throws -> EngineDockMenuApplication {
         let profile = profileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("g1-settings-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -91,7 +92,7 @@ private struct G1WaitTimedOut: Error {}
             rows = discoveredMembers == 0 ? [] : [row]
             projection["rows"] = rows; root["projection"] = projection
         }
-        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        let rows = try captureRows ?? WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         var facts: WireConsentFacts?
         if handshake {
             // The captured facts with no tool scopes: the reader answered and found nothing to tick, so Done needs no choice.
@@ -102,7 +103,8 @@ private struct G1WaitTimedOut: Error {}
         }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
         if let automaticUpdates { try await store.update { $0.automaticUpdates = automaticUpdates } }
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
+        if let captureSkin { try await store.update { $0.skin = captureSkin; $0.theme = captureSkin == .teBlack ? .night : .day } }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), edition: captureSkin == nil ? .current : .official, makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
         app.updateService = updateService
         await app.prepare()
@@ -326,8 +328,7 @@ private struct G1WaitTimedOut: Error {}
         }
     }
 
-    // SET-9-07 (automatic update checks) and SET-9-20 (manual check) are removed in v1 by D16.
-    // The normal entry must not offer any update control, in either language, on any pane.
+    // #2390: builds without an update service keep the About row with a disabled key.
     func testG1_SET_9_07_D16_NoUpdateControlsInV1() async throws {
         for locale in ["en-US", "zh-CN"] {
             let app = try await entry(locale: locale)
@@ -335,12 +336,14 @@ private struct G1WaitTimedOut: Error {}
             for pane in SettingsStructure.task65.panes {
                 await app.settingsHost.present(paneID: pane.id, origin: .userInitiated)
                 let views = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
-                for id in ["settings.automaticUpdates", "settings.updateStatus"] {
-                    XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == id }, "\(pane.id) offers \(id)")
-                }
-                let labels = views.compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title }
-                for title in ["Check for updates automatically", "App updates", "自动检查更新", "应用更新"] {
-                    XCTAssertFalse(labels.contains(title), "\(pane.id) shows \(title)")
+                XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == "settings.automaticUpdates" })
+                let button = views.first { $0.accessibilityIdentifier() == "settings.updateStatus" } as? NSButton
+                if pane.id == "about" {
+                    XCTAssertFalse(try XCTUnwrap(button).isEnabled)
+                    let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
+                    XCTAssertTrue(labels.contains(locale == "zh-CN" ? "更新服务不可用" : "Update service unavailable"))
+                } else {
+                    XCTAssertNil(button)
                 }
             }
         }
