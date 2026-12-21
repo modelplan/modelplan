@@ -15,6 +15,7 @@ import (
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"os"
 	"regexp"
 	"sort"
@@ -67,7 +68,7 @@ func claudeFieldString(b json.RawMessage) string {
 // Every field is decoded independently: an older/null/unknown effort never
 // discards a present model or causes inheritance from a different turn.
 func parseClaudeSessionFields(b []byte) ClaudeSessionFields {
-	return parseClaudeSessionFieldsPublished(b, func(model string) bool { return publication.CachedModelIDs("", "claude")[model] })
+	return parseClaudeSessionFieldsPublished(b, func(model string) bool { return publication.CachedModelIDs("", toolid.Claude)[model] })
 }
 
 func parseClaudeSessionFieldsPublished(b []byte, published func(string) bool) ClaudeSessionFields {

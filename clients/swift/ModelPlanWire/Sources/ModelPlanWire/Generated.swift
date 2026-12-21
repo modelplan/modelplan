@@ -225,6 +225,7 @@ public struct RowsAccount: Codable, Sendable {
     public let `windows`: [RowsWindow]
     public let `nextChangeAt`: WireTimestamp?
     public let `quotaDisplay`: [RowsQuotaDisplay]?
+    public let `widgetRefill`: RowsWidgetRefill?
     private enum CodingKeys: String, CodingKey {
         case `kind`
         case `today`
@@ -245,8 +246,9 @@ public struct RowsAccount: Codable, Sendable {
         case `windows`
         case `nextChangeAt`
         case `quotaDisplay`
+        case `widgetRefill`
     }
-    public init(`kind`: RowsAccountKind? = nil, `today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `sourceDetail`: RowsSourceDetail? = nil, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow], `nextChangeAt`: WireTimestamp? = nil, `quotaDisplay`: [RowsQuotaDisplay]? = nil) throws {
+    public init(`kind`: RowsAccountKind? = nil, `today`: RowsAccountToday? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `sourceDetail`: RowsSourceDetail? = nil, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow], `nextChangeAt`: WireTimestamp? = nil, `quotaDisplay`: [RowsQuotaDisplay]? = nil, `widgetRefill`: RowsWidgetRefill? = nil) throws {
         self.`kind` = `kind`
         self.`today` = `today`
         self.`activity` = `activity`
@@ -266,6 +268,7 @@ public struct RowsAccount: Codable, Sendable {
         self.`windows` = `windows`
         self.`nextChangeAt` = `nextChangeAt`
         self.`quotaDisplay` = `quotaDisplay`
+        self.`widgetRefill` = `widgetRefill`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -295,6 +298,8 @@ public struct RowsAccount: Codable, Sendable {
         self.`nextChangeAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`nextChangeAt`)
         if c.contains(.`quotaDisplay`), try c.decodeNil(forKey: .`quotaDisplay`) { throw WireDecodeError.invalidIdentity }
         self.`quotaDisplay` = try? c.decodeIfPresent([RowsQuotaDisplay].self, forKey: .`quotaDisplay`)
+        if c.contains(.`widgetRefill`), try c.decodeNil(forKey: .`widgetRefill`) { throw WireDecodeError.invalidIdentity }
+        self.`widgetRefill` = try? c.decodeIfPresent(RowsWidgetRefill.self, forKey: .`widgetRefill`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -319,6 +324,7 @@ public struct RowsAccount: Codable, Sendable {
         try c.encode(`windows`, forKey: .`windows`)
         try c.encodeIfPresent(`nextChangeAt`, forKey: .`nextChangeAt`)
         try c.encodeIfPresent(`quotaDisplay`, forKey: .`quotaDisplay`)
+        try c.encodeIfPresent(`widgetRefill`, forKey: .`widgetRefill`)
     }
     private func validate() throws {
         if let value = `subscriptionRef` { try WireValidation.reference(value) }
@@ -2224,6 +2230,34 @@ public enum RowsValueState: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct RowsWidgetRefill: Codable, Sendable {
+    public let `windowId`: String
+    public let `at`: WireTimestamp
+    private enum CodingKeys: String, CodingKey {
+        case `windowId`
+        case `at`
+    }
+    public init(`windowId`: String, `at`: WireTimestamp) throws {
+        self.`windowId` = `windowId`
+        self.`at` = `at`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`windowId` = try c.decode(String.self, forKey: .`windowId`)
+        self.`at` = try c.decode(WireTimestamp.self, forKey: .`at`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`windowId`, forKey: .`windowId`)
+        try c.encode(`at`, forKey: .`at`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct RowsWindow: Codable, Sendable {
     public let `source`: RowsWindowSource?
     public let `modelScope`: RowsModelScope?

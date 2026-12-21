@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: MIT
-# WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is armed for GitHub's native auto-merge as the
-# author account, so the merge queue takes it without the coordinator; a push (or a hold label, or a return to draft)
-# withdraws the arm. Decisions: scripts/auto-merge/decide.mjs (read GitHub's own verdict, never re-decide it).
+# WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is submitted to GitHub's merge queue through
+# the asynchronous merge endpoint as the author account, so the queue takes it without the coordinator; a push (or a
+# hold label, or a return to draft) withdraws an earlier auto-merge request. Decisions: scripts/auto-merge/decide.mjs
+# (read GitHub's own verdict, never re-decide it); submissions: scripts/auto-merge/async.mjs.
 #
 # Switch: repository variable AUTO_MERGE_ON_APPROVAL = off (or unset) | canary:<pr>[,<pr>] | on. Off starts no job.
+# "on" is the canary path with every open PR in scope. Native stacks are submitted as one unit only while the
+# repository variable AUTO_MERGE_STACKS (same grammar, off when unset) covers their members.
 #
 # Triggers: modelplan-gates status changes, ci and repo checks completions for PRs, periodic reconciliation,
-# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility.
+# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility; an event
+# wake evaluates only the PRs at the head it concerns (WAKE_HEAD), plus the earlier P2/P3 merge requests that a ready
+# P0/P1 there withdraws, and the five-minute schedule reconciles everything.
 #
 # Trust boundary: the job runs only from main's definition; the checkout is main's scripts
 # only and no PR code is fetched or run. The arm must come from the owner account, because trusted-mac.yml admits
@@ -59,19 +64,42 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      # Not-ready evidence from earlier sweeps (scripts/auto-merge/evidence.mjs). It only orders reads and never permits a
+      # submission; without it the lander evaluates everything again. Only runs of main's workflows can write this cache.
+      - name: Restore readiness evidence
+        id: readiness
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: .lander-readiness.json
+          key: lander-readiness-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            lander-readiness-v1-
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - run: python3 -m pip install --disable-pip-version-check pyyaml==6.0.2
       - name: Verify the YAML parser
         run: python3 -I -c 'import yaml'
-      - name: Arm or withdraw auto-merge (author token only here)
+      - name: Submit to the merge queue or withdraw auto-merge (author token only here)
         run: node scripts/auto-merge/arm.mjs
         env:
           GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           AUTO_MERGE_ON_APPROVAL: ${{ vars.AUTO_MERGE_ON_APPROVAL }}
+          AUTO_MERGE_STACKS: ${{ vars.AUTO_MERGE_STACKS }}
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           PR: ${{ inputs.pr }}
           FORCE: ${{ inputs.force }}
+          LANDER_READINESS_FILE: .lander-readiness.json
+      - name: Save readiness evidence
+        if: always() && steps.readiness.outcome == 'success' && hashFiles('.lander-readiness.json') != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: .lander-readiness.json
+          key: ${{ steps.readiness.outputs.cache-primary-key }}

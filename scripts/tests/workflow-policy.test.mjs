@@ -10,7 +10,7 @@ import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workfl
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
-import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
+import { NATIVE_HEADLESS_ROUTE, TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
 import { compileResult } from "../mac-compile/result.mjs";
 import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
@@ -1304,19 +1304,31 @@ test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shar
 });
 
 test("D254: trusted-mac.yml changes only together with a pin to exactly that content (callers and the runner group pin its SHA)", () => {
-  const r = spawnSync("git", ["diff", "--quiet", "origin/main", "--", ".github/workflows/trusted-mac.yml"], { encoding: "utf8" });
-  const callers = workflows().flatMap(([, t]) => [...t.matchAll(/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.ok(callers.length > 0 && callers.every((s) => /^[0-9a-f]{40}$/.test(s)), "every caller pins trusted-mac.yml by full SHA");
-  // Outside a checkout with origin/main the diff cannot run; a status of 128 is not a failure of this rule.
-  if (r.status !== 1) return;
-  // An edit nobody pins does nothing (the callers keep running the old SHA): a change must move every pin to a commit
-  // whose trusted-mac.yml is exactly this file, and the owner adds that ref to the runner group before it merges.
-  const current = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
-  for (const sha of new Set(callers)) {
-    const pinned = spawnSync("git", ["show", `${sha}:.github/workflows/trusted-mac.yml`], { encoding: "utf8" });
-    assert.equal(pinned.status, 0, `pinned commit ${sha} is not in this checkout`);
-    assert.equal(pinned.stdout, current, `trusted-mac.yml differs from origin/main but the pin ${sha} does not carry this content`);
+  const pin = /workflows\/trusted-mac\.yml@([0-9a-f]{40})/g;
+  const callers = workflows().filter(([, text]) => /uses: .*workflows\/trusted-mac\.yml@/.test(text));
+  const pins = callers.flatMap(([, text]) => [...text.matchAll(pin)].map((m) => m[1])).sort();
+  assert.ok(pins.length > 0 && new Set(pins).size === 1, "every caller uses the same immutable SHA");
+
+  const git = (...args) => spawnSync("git", args, { encoding: "utf8" });
+  const previous = git("show", "origin/main:" + TRUSTED_MAC_PATH);
+  if (previous.status !== 0) return; // No origin/main in a source archive or shallow checkout.
+  const findPins = git("grep", "-h", "-o", "-E", "workflows/trusted-mac[.]yml@[0-9a-f]{40}", "origin/main", "--", ".github/workflows");
+  assert.equal(findPins.status, 0, "origin/main has immutable caller pins");
+  const basePins = [...findPins.stdout.matchAll(pin)].map((m) => m[1]).sort();
+  const current = fs.readFileSync(TRUSTED_MAC_PATH, "utf8");
+  const samePins = JSON.stringify(pins) === JSON.stringify(basePins);
+  if (previous.stdout === current && samePins) return;
+
+  const sha = pins[0];
+  const pinned = git("show", `${sha}:${TRUSTED_MAC_PATH}`);
+  assert.equal(pinned.status, 0, `pinned commit ${sha} is not in this checkout`);
+  if (samePins && previous.stdout === pinned.stdout && callers.every(([, text]) =>
+    text.includes("# Issue #2459 pin placeholder: replace every trusted-mac SHA below after the new callee lands and is approved."))) {
+    // The #2459 staging PR changes only the inactive callee definition. The follow-up changes every pin
+    // together, and this test then requires the new pin to contain exactly the landed definition.
+    return;
   }
+  assert.equal(pinned.stdout, current, `pin ${sha} must carry the current trusted-mac.yml`);
 });
 
 test("D254 pr-scope reads NUL-separated paths: tab, quote, newline and unicode names under desktop/native still run the Macs; failures fail closed", () => {
@@ -1454,7 +1466,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["5c32724947418b59d4c0125e120d5f5cb0b4818f"]);
+  assert.deepEqual([...pins], ["3f5708e05d135cebb6c143a7ea11f539a8d1e896"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1718,7 +1730,7 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
   assert.deepEqual(JSON.parse(labels[2]), ["self-hosted", "macOS", "ARM64", "modelplan-mac-nongui"]);
   const reusable = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
   const guardStep = reusable.slice(reusable.indexOf("    - name: Train legs run on the owner Macs only, for main's train.yml only (D587)"), reusable.indexOf("        fi\n", reusable.indexOf("RUNNER_ENVIRONMENT\" = github-hosted")) + 11).replace(/^    /, "");
-  for (const job of ["native", "native-headless", "u11-native", "perf"]) {
+  for (const job of ["native", "u11-native", "perf"]) {
     const body = reusable.split(`\n  ${job}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
     const guard = body.indexOf("- name: Train legs run on the owner Macs only, for main's train.yml only (D587)");
     assert.ok(guard > 0, job);
@@ -1735,6 +1747,14 @@ test("D587 WP2: the train clause admits only main's train.yml, and every train l
     { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/MAIN" }, { GITHUB_WORKFLOW_REF: "Modelplan/modelplan/.github/workflows/train.yml@refs/heads/main" },
     { GITHUB_REPOSITORY: "ModelPlan/modelplan" }, { RUNNER_ENVIRONMENT: "github-hosted" }])
     assert.equal(runGuard(over), 1, JSON.stringify(over));
+  const headless = jobBlock(reusable, "native-headless");
+  const headlessGuard = headless.indexOf("- name: Verify the exact main train caller before checkout");
+  const headlessCheckout = headless.indexOf("- uses: actions/checkout@v4");
+  assert.ok(headlessGuard > 0 && headlessGuard < headlessCheckout);
+  const headlessScript = headless.slice(headlessGuard).split("run: |\n")[1].split("\n    - name:")[0];
+  const runHeadlessGuard = (over) => spawnSync("bash", ["-c", headlessScript], { env: { PATH: process.env.PATH, ...exact, ...over } }).status;
+  assert.equal(runHeadlessGuard({ RUNNER_ENVIRONMENT: "github-hosted" }), 0);
+  assert.equal(runHeadlessGuard({ GITHUB_REF: "refs/heads/MAIN" }), 1);
   // The measurement job is the desktop.yml perf commands, from main's own commit, on an owner GUI Mac only.
   const perf = reusable.split("\n  perf:\n")[1].split("\n  probe:\n")[0];
   assert.match(perf, /if: \$\{\{ inputs\.task == 'perf' && github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/);
@@ -2201,5 +2221,22 @@ test("D857: the pinned fallback preserves each hosted workload and admits its so
       return step;
     };
     assert.deepEqual(copies.map(workload), originals.map(workload), key);
+  }
+});
+
+test("#2459: only the trusted native-headless route admits a current-attempt owner selection", () => {
+  const text = fs.readFileSync(TRUSTED_MAC_PATH, "utf8");
+  const headless = jobBlock(text, "native-headless");
+  assert.ok(headless.includes(NATIVE_HEADLESS_ROUTE));
+  assert.doesNotMatch(headless, /secrets\.|environment:|owner Macs only/);
+  assert.deepEqual(workflowProblems(text, TRUSTED_MAC_PATH), []);
+  assert.ok(workflowProblems(headless, ".github/workflows/desktop.yml").length);
+
+  const checks = headless.split("inputs.fallback_attempt == github.run_attempt");
+  assert.equal(checks.length, 4, "train, PR, and main dispatch each require the current attempt");
+  for (let index = 1; index < checks.length; index++) {
+    const altered = checks.slice(0, index).join("inputs.fallback_attempt == github.run_attempt") +
+      "true" + checks.slice(index).join("inputs.fallback_attempt == github.run_attempt");
+    assert.ok(workflowProblems(text.replace(headless, altered), TRUSTED_MAC_PATH).length);
   }
 });

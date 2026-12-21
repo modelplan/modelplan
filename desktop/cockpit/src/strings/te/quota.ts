@@ -58,8 +58,9 @@ export const teQuotaWords = {
     waitForReset: 'Wait for the reset',
     failedAll: "Can't read the latest quota · the greyed numbers are the last read",
     backToNow: 'Back to now',
-    tapeEstimate: 'Estimate · only reset times are certain',
-    dragHelp: 'Drag to see ahead',
+    dragHelp: 'Drag or press ▶ to look ahead',
+    previousEvent: 'Previous event',
+    nextEvent: 'Next event',
     keychainAccess: 'Keychain access needed',
     keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
     subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
@@ -78,8 +79,9 @@ export const teQuotaWords = {
     waitForReset: '等它恢复',
     failedAll: '读不到最新额度 · 下面是上次读到的数（已变灰）',
     backToNow: '回到现在',
-    tapeEstimate: '估算 · 只有恢复时间是确定的',
-    dragHelp: '拖动看以后',
+    dragHelp: '拖动或按 ▶ 看以后',
+    previousEvent: '上一件',
+    nextEvent: '下一件',
     keychainAccess: '需要钥匙串访问权限',
     keychainHint: '在订阅管理中查看该工具的钥匙串访问权限',
     subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限',
@@ -126,6 +128,10 @@ export const teGlanceConclusion = {
     page: (page: number) => `（第 ${page} 页）`,
   },
 } as const;
+
+/** What a screen reader hears when the previewed moment or the range changes (D875). */
+export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string) =>
+  locale === 'en' ? `Range ${range}, preview ${time}` : `范围 ${range}，预演 ${time}`;
 
 export const teTapeWords = {
   en: {
@@ -218,5 +224,23 @@ export const teHomeQuotaWords = {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
+  },
+} as const;
+
+
+export const teTapeLegend = {
+  en: {
+    available: 'Available',
+    metered: 'Available, pay-as-you-go',
+    'empty-rail': 'Unavailable now',
+    forecast: 'Runs out at current pace (estimate)',
+    peak: 'Official peak, counts faster',
+  },
+  'zh-CN': {
+    available: '额度内可用',
+    metered: '按量付费可用',
+    'empty-rail': '现在用不了',
+    forecast: '按当前速度会用完（估算）',
+    peak: '官方高峰，扣得快',
   },
 } as const;

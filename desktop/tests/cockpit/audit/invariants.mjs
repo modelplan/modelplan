@@ -333,9 +333,10 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     if (!unbound || usage) return missing('Wire unbound usage');
   } else if (variant !== 'quota-only' && !usage) return missing('Wire usage');
 
-  if (variant === 'bound' && !bound) return missing('Wire session');
-  if (variant !== 'bound' && bound) return missing('Wire privacy (unexpected account attribution)');
+  if ((variant === 'bound' || variant === 'mixed') && !bound) return missing('Wire session');
+  if (variant !== 'bound' && variant !== 'mixed' && bound) return missing('Wire privacy (unexpected account attribution)');
   const { kind, page, range, scope } = view;
+  if (variant === 'mixed' && (usage !== 9300 || unbound !== 9300)) missing('Mixed bound and unbound usage');
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
     if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
@@ -364,8 +365,13 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   if (page === 1 && !(variant === 'unbound' && explicitBinding)) {
     const key = 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model);
     if (!facts.usage.some(([id, tokens]) => id === key && tokens === usage)) missing('Usage');
+    if (variant === 'mixed' && scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Mixed unbound Usage');
   }
   if (page === 2 && bound) {
+    if (variant === 'mixed') {
+      const expectedSessions = scope === 'all' ? 2 : 1;
+      if (facts.sessions.length !== expectedSessions || facts.sessions.includes('unbound') !== (scope === 'all')) missing('Mixed Destination session attribution');
+    }
     if (!facts.sessions.includes(ref)) missing('Destination sessions');
     if (!facts.projects) missing('Destination projects');
   }

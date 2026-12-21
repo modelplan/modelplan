@@ -25,7 +25,7 @@
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
-import { canHaveCapacityMiss } from "./hosted-retry.mjs";
+import { canHaveCapacityMiss, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
 export const QUEUE_MAC_VARIABLE = "QUEUE_MAC_MODE";
@@ -269,10 +269,24 @@ export function queueScopeLayout(runs, sha) {
   return { state: "success", runs: layout.runs, decisions: shared?.decisions ?? null };
 }
 
+export function queueSmokeLayout(runs, sha, now = Date.now()) {
+  const retry = runs.find((run) => run.path === ".github/workflows/desktop.yml" && run.nativeSmokeCapacity);
+  if (!retry) return queueScopeLayout(runs, sha);
+  // Use a successful smoke placeholder only to validate exact-attempt scope and
+  // the other jobs. Both callers must use smokeRetry before returning green.
+  const layout = queueScopeLayout(runs.map((run) => run === retry ? {
+    ...run, conclusion: null, jobs: run.jobs.map((job) => job.name === "native-smoke"
+      ? { ...job, conclusion: "success" } : job),
+  } : run), sha);
+  const stop = hostedRetryStop(retry, now);
+  return { ...layout, smokeRetry: stop ? { state: "failure", why: `native-smoke hosted Mac infrastructure: ${stop}` }
+    : { state: "pending", why: `${HOSTED_WAIT}: native-smoke` } };
+}
+
 // Scope decisions cannot exempt result jobs when the trusted queue diff includes
 // producer changes. The native smoke still uses its separate Mac scope.
-export function producerJobsState(runs, sha) {
-  const layout = queueScopeLayout(runs, sha);
+export function producerJobsState(runs, sha, { allowSmokeRetry = false } = {}) {
+  const layout = allowSmokeRetry ? queueSmokeLayout(runs, sha) : queueScopeLayout(runs, sha);
   if (layout.state !== "success") return layout;
   const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
   if (evidence.unexpected.length) return { state: "failure", why: evidence.unexpected.join(", ") };
@@ -287,7 +301,7 @@ export function producerJobsState(runs, sha) {
       }
     }
   }
-  return { state: "success" };
+  return layout.smokeRetry ?? { state: "success" };
 }
 
 // Evidence problems of jobs that are required: {missing: [...] (pending), unexpected: [...] (failure)}.

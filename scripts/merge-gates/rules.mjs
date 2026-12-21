@@ -29,12 +29,16 @@ export const REPO = "modelplan/modelplan";
 export const TRUSTED = Object.freeze({ login: "guanbear", id: 11829005 });
 // Workflows that belong to the gate itself never count as CI for the head they judge.
 export const SELF_WORKFLOWS = Object.freeze([".github/workflows/merge-gates.yml", ".github/workflows/merge-gates-probe.yml"]);
+export const REPORT_ONLY_WORKFLOWS = Object.freeze([
+  ".github/workflows/te-fidelity-report.yml",
+  ".github/workflows/rocket-widget-report.yml",
+  ".github/workflows/design-captures.yml",
+]);
 // Report-only workflows and the retired CI shadow are never gate evidence.
 const IGNORED_WORKFLOWS = new Set([
   ...SELF_WORKFLOWS,
   ".github/workflows/ci-ok.yml",
-  ".github/workflows/te-fidelity-report.yml",
-  ".github/workflows/rocket-widget-report.yml",
+  ...REPORT_ONLY_WORKFLOWS,
 ]);
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created
 // with it, so its completion means the head's run list is complete.
@@ -1123,7 +1127,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueScopeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueSmokeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1132,10 +1136,11 @@ import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, shar
 // A lone cancellation or startup_failure still reaches CI.
 // statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
-export function latestRuns(runs, scope = () => true, { keepCancelled = false } = {}) {
+const ACTIVE_RUN_STATES = new Set(["queued", "in_progress", "pending", "requested", "waiting"]);
+const cancelledRun = (run) => run.status === "completed" && run.conclusion === "cancelled";
+
+function runChoices(runs, scope) {
   const workflows = new Map();
-  const newer = (run, prev) => !prev || run.id > prev.id
-    || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
   for (const r of runs) {
     const path = String(r.path ?? "").split("@")[0];
     if (IGNORED_WORKFLOWS.has(path) || !scope(r)) continue;
@@ -1145,20 +1150,32 @@ export function latestRuns(runs, scope = () => true, { keepCancelled = false } =
     const workflow = r.workflow_id ?? path;
     if (!workflows.has(workflow)) workflows.set(workflow, new Map());
     const byId = workflows.get(workflow);
-    if (newer(r, byId.get(r.id))) byId.set(r.id, r);
+    const previous = byId.get(r.id);
+    if (!previous || (r.run_attempt ?? 1) > (previous.run_attempt ?? 1)) byId.set(r.id, r);
   }
   return [...workflows.values()].map((byId) => {
-    const latest = [...byId.values()].reduce((prev, r) => newer(r, prev) ? r : prev);
-    if (keepCancelled || latest.hostedCapacityOnly || latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
-    // Keep the newest run's event authoritative when recovering from a duplicate cancellation.
-    let replacement;
-    for (const r of byId.values()) {
-      if (r.head_sha !== latest.head_sha || r.event !== latest.event) continue;
-      if (r.status !== "in_progress" && (r.status !== "completed" || r.conclusion === "cancelled")) continue;
-      if (newer(r, replacement)) replacement = r;
-    }
-    return replacement ?? latest;
+    const [latest, ...older] = [...byId.values()].sort((a, b) => b.id - a.id);
+    if (!cancelledRun(latest)) return [latest];
+    return [latest, ...older.filter((r) => r.head_sha === latest.head_sha && r.event === latest.event
+      && (["completed", "in_progress"].includes(r.status) || (r.run_attempt > 1 && ACTIVE_RUN_STATES.has(r.status))))];
   });
+}
+
+const usableRun = (run) => !cancelledRun(run) || run.hostedCapacityOnly;
+
+export function latestRuns(runs, scope = () => true, { keepCancelled = false } = {}) {
+  return runChoices(runs, scope).map((choices) => (keepCancelled ? choices[0] : choices.find(usableRun) ?? choices[0]));
+}
+
+// Classify each cancellation that could displace the next eligible run.
+export async function selectRuns(runs, scope, classifyCancellation) {
+  return Promise.all(runChoices(runs, scope).map(async (choices) => {
+    for (const run of choices) {
+      if (cancelledRun(run) && run.hostedCapacityOnly === undefined) await classifyCancellation(run);
+      if (usableRun(run)) return run;
+    }
+    return choices[0];
+  }));
 }
 
 // A PR head's runs: made in this repository (never a fork's run for the same sha) and owned by this PR. A
@@ -1309,15 +1326,14 @@ const touchesCiPolicy = (paths) => touchesWorkflows(paths) || paths.includes("sc
 // This uses the existing workflow run listing and does not read extra job lists.
 export const DRAFT_DEFERRED_TITLE = "Ready-only CI deferred: draft PR (no ready proof)";
 export const READY_PROOF_TITLE = "Ready-only CI: ready PR";
-export function readyOnlyPending(runs, pr) {
+function readyOnlyPending(runs, pr) {
   const scope = prRunScope(pr);
   const candidates = runs.filter((run) => run.event === "pull_request" && scope(run)
     && Object.hasOwn(resultNames, run.path) && ![ANCHOR_WORKFLOW, DATA_SYNC.repoChecks].includes(run.path));
   const routed = new Set(candidates.filter((run) => [DRAFT_DEFERRED_TITLE, READY_PROOF_TITLE].includes(run.display_title)).map((run) => run.path));
   const latest = latestRuns(candidates, () => true, { keepCancelled: true });
   return latest.filter((run) => routed.has(run.path)
-    && (run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success"))
-    .map((run) => resultNames[run.path]);
+    && (run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success"));
 }
 
 export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
@@ -1453,7 +1469,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (ci.info) notes.push(ci.info);
   if (ci.state === FAILURE) return res(FAILURE, say(ci.why), extra);
   const readyPending = readyOnlyPending(runs, pr);
-  if (readyPending.length) return res(PENDING, say("waiting for ready-only CI: " + readyPending.join(", ")), extra);
+  if (readyPending.length) {
+    const checksInProgress = ci.checksInProgress || readyPending.some((run) => ACTIVE_RUN_STATES.has(run.status));
+    return res(PENDING, say("waiting for ready-only CI: " + readyPending.map((run) => resultNames[run.path]).join(", ")), { ...extra, checksInProgress });
+  }
 
   // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
   // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
@@ -1929,10 +1948,11 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = RE
   const status = ciState([], queueStatuses, { required: [] });
   if (status.state === FAILURE) return status;
   const selected = latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true });
-  const layout = queueScopeLayout(selected, groupSha);
+  const layout = queueSmokeLayout(selected, groupSha, now);
   if (layout.state !== SUCCESS) return layout;
   const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
   if (evidence.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
+  if (layout.smokeRetry) return layout.smokeRetry;
   const desktop = layout.runs.find((run) => run.path === DESKTOP_WORKFLOW);
   const jobs = desktop.jobs.filter((job) => job.name === "queue-scope" || job.name === "native-smoke");
   const timeout = groupTimeout([{ ...desktop, jobs }], [], repo, now);
