@@ -1381,13 +1381,15 @@ test('te-native-review-obs: the chart has a name, the comparison drops "vs —" 
   const { data } = ownerModels();
   const receive = await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  const label = await page.locator('[data-role=te-effort-map]').getAttribute('aria-label');
-  expect(label).toMatch(/Effort ladder · .+ · showing .+ · recommended .+/);
-  expect(await page.locator('[data-role=te-effort-map]').getAttribute('role')).toBe('img');
+  const chart = page.locator('[data-role=te-effort-map]');
+  const chartGroup = chart.and(page.getByRole('group', { name: /Effort ladder · .+ · showing .+ · recommended .+/ }));
+  await expect(chartGroup).toBeVisible();
+  await expect(chartGroup.getByRole('button', { name: / · Used · / }).first()).toBeVisible();
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
-  await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('aria-label', /档位梯子图 · .+ · 显示 .+ · 推荐 .+/);
+  await expect(chart.and(page.getByRole('group', { name: /档位梯子图 · .+ · 显示 .+ · 推荐 .+/ }))).toBeVisible();
   expect(await receive('appearance', { ...appearance, locale: 'en', reduceMotion: true })).toBe(true);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(chart.and(page.getByRole('img', { name: /^3D effort ladder/ }))).toBeVisible();
   await page.getByRole('button', { name: 'Where', exact: true }).click();
   const empty = page.locator('.te-where-empty');
   if (await empty.count()) {
@@ -1648,7 +1650,7 @@ test('macrevd-1896-5: the selected flat name fits in both languages and finishes
         models[0].name = name;
         expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
         await expect(chart).toHaveAttribute('data-view', 'ladder');
-        await expect(page.getByRole('img', { name: new RegExp(name) })).toBeVisible();
+        await expect(chart.and(page.getByRole('group', { name: new RegExp(name) }))).toBeVisible();
         await expect(label).toHaveCount(1);
         const context = locale + ', ' + theme + ', ' + length;
         const geometry = await label.evaluate(node => {
