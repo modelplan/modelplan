@@ -20,7 +20,7 @@ import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, SHARED_SCOPE_OUTPUTS, sharedQueueScope, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
-import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
+import { VISUAL_JOB, VISUAL_WORKFLOW, parseVisualChange, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
@@ -340,6 +340,10 @@ const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D
 const readCodexHere = (number, comments, head, requireReadable = false) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, loopMode: env.CODEX_LOOP_MODE, log });
 
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
+// Visual PRs need status evidence while held for acceptance. This predicate is for
+// PR status evaluation only. A declaration supplies no hold or landing authority.
+const checksReady = (pr) => ready(pr) || (pr.state === "open" && !pr.draft
+  && parseVisualChange(pr.body).areas.length > 0);
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
 
 async function filesAtPrHead(pr) {
@@ -385,7 +389,7 @@ async function readReviewEvidence(number) {
 async function prResult(number, { strictGui = false, expectedHead, pulls } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
-  if (!ready(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
+  if (!checksReady(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
   // Read the publication baseline before any verdict evidence, so a subsequent
   // publisher cannot be mistaken for part of this evaluation's original snapshot.
   const combined = await gh.get(`/commits/${head}/status`);
@@ -444,14 +448,14 @@ async function evaluatePrAndPost(number, expectedHead) {
   }, attemptsMoved({ pr: number }));
   if (!result) return log({ pr: number, skipped: "PR is not ready at the listed head" });
   const now = await gh.get(`/pulls/${number}`);
-  if (!ready(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
+  if (!checksReady(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
   let verdict = result;
   if (result.state === SUCCESS) {
     const fresh = await readReviewEvidence(number);
     const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true) : null;
     const admission = await readAdmission(now);
     const current = await gh.get(`/pulls/${number}`);
-    if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
+    if (!checksReady(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
     const combined = await gh.get(`/commits/${result.head}/status`);
     if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
     const previousGate = gateStatus(combined.statuses);
@@ -844,7 +848,7 @@ async function evaluatePrHeads(record, prHead, name) {
     const { number, head: { sha } } = pr;
     const entry = savedEntries[sha];
     const at = entry?.number === number ? entry.at : entry?.number == null ? entry?.at ?? entry : undefined;
-    if (!ready(pr)) {
+    if (!checksReady(pr)) {
       // A release can restore the original PR metadata. Discard reusable evidence when an event sees the hold.
       if (saved?.policy === policy && entry?.number === number && entry.reads && withinEventWindow(name, at)) {
         current[sha] = { number, at };

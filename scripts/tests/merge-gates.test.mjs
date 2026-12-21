@@ -1160,6 +1160,32 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   }
 }
 
+test("held visual PR: batch and explicit evaluation publish checks for a new head, but the held PR cannot pass merge-group admission", async () => {
+  await gateReplay(async ({ replay, headRun, repoChecksRun, first, group, pulls, posts, requests }) => {
+    const candidate = pulls[0];
+    candidate.body = "Visual-change: grip";
+    candidate.labels = [{ name: "hold" }];
+    const batch = await replay(repoChecksRun);
+    assert.equal(batch.code, 0, batch.out);
+    assert.equal(posts.get(first), R.SUCCESS, batch.out);
+    const targeted = await replay(headRun, "workflow_dispatch", { pr: "7" });
+    assert.equal(targeted.code, 0, targeted.out);
+    assert.equal(posts.get(first), R.SUCCESS, targeted.out);
+
+    const queued = await replay(headRun, "workflow_dispatch", { group_sha: group });
+    assert.notEqual(posts.get(group), R.SUCCESS, queued.out);
+    assert.ok(requests.includes("/pulls/7"), queued.out);
+
+    candidate.body = "Visual-change: none";
+    const nonVisual = await replay(headRun, "workflow_dispatch", { pr: "7" });
+    assert.equal(posts.has(first), false, nonVisual.out);
+    candidate.body = "Visual-change: grip";
+    candidate.draft = true;
+    const draft = await replay(headRun, "workflow_dispatch", { pr: "7" });
+    assert.equal(posts.has(first), false, draft.out);
+  });
+});
+
 async function replayProducerScope(firstPaths, expected, { reason, allRun = false, shared = false } = {}) {
   const fuzz = ".github/workflows/transport-fuzz.yml";
   const fuzzId = 100 + R.QUEUE_WORKFLOWS.indexOf(fuzz);
