@@ -268,6 +268,16 @@ test('P1 published detents work without a recommendation in All, a subscription,
   await openOwnerModels(page, data);
   const dial = page.getByRole('button', { name: 'Effort preview' });
   const keys = page.locator('[data-role=te-detent-key]');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-model-key]').first().locator('b')).toHaveText('');
+  await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', models[0].name);
+  await expect(page.locator('[data-role=te-dot] circle.on, [data-role=te-dot] circle.star')).toHaveCount(0);
+  await expect(page.locator('.te-effort-map .focus circle.unused')).toHaveCount(1);
+  await expect(page.locator('.te-effort-map .focus .model-name')).toContainText('H');
+  await expect(page.locator('.te-effort-map .focus')).not.toContainText('★');
+  const comparison = page.locator('.te-compare-head');
+  await expect(comparison.locator('.te-badge')).toHaveText('H');
+  await expect(comparison.locator('.te-compare-name')).toHaveAttribute('aria-label', models[0].name);
   for (const scope of ['All', 'subscription']) {
     if (scope === 'subscription') await page.locator('[data-role=te-subscription]').first().click();
     await expect(dial).toBeEnabled();
