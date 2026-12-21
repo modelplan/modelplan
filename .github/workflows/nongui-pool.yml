@@ -8,9 +8,13 @@ on:
       attempt:
         value: ${{ jobs.pick.outputs.attempt }}
 jobs:
+  # Counts from GitHub's live runner list. Skipped outside main and while its switch is off; the pick is then hosted.
+  inventory:
+    uses: ./.github/workflows/runner-inventory.yml
   pick:
+    needs: inventory
     # A protected main train can run after a merge by an actor other than the owner.
-    if: ${{ (github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft))) }}
+    if: ${{ !cancelled() && ((github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft)))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -30,7 +34,7 @@ jobs:
       - id: pick
         env:
           LABEL: modelplan-mac-nongui
-          MAC_NONGUI_POOL_STATE: ${{ vars.MAC_NONGUI_POOL_STATE }}
+          RUNNER_INVENTORY: ${{ needs.inventory.outputs.inventory }}
           OWNER_NONGUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
           OWN_RUN_ID: ${{ github.run_id }}

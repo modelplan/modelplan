@@ -17,8 +17,8 @@
 # Build seed: written only by a nightly or owner-dispatched seed of main on the owner pool, read-only for PR jobs.
 # With the repository variable MAC_CI_SEED_SLOTS=on the `seed` job renews each runner's own seed (docs/mac-ci.md).
 #
-# The PR trigger chooses a pool before queueing. Owner dispatches default to the owner pool.
-# An owner dispatch can override the pool. Hosted builds are cold and never use or publish a seed.
+# The PR trigger, the sweep and a default dispatch choose a pool before queueing (pool auto, scripts/ci-pool/select.mjs).
+# An explicit owner or hosted dispatch overrides it; owner skips the availability check and is for maintenance. Hosted builds are cold and never use or publish a seed.
 name: mac-compile
 # The title names what was compiled; pr-review-sol.yml binds a mac-compile success to a head through it.
 run-name: "${{ (github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed' || inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha) || github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha) || '' }}"
@@ -47,10 +47,10 @@ on:
         type: boolean
         default: false
       pool:
-        description: "Where the compile runs: owner (compile Macs, default) or hosted (GitHub-hosted macos-15)"
+        description: "Where the compile runs: auto (live selection, default), hosted (GitHub-hosted macos-15) or owner (compile Macs without an availability check, maintenance only)"
         type: choice
-        options: [owner, hosted]
-        default: owner
+        options: [auto, owner, hosted]
+        default: auto
 permissions:
   contents: read
 # Both pools share a group by head. A confirmed overflow cancellation frees its slot. Seeds use their own group; per-slot
@@ -60,8 +60,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Counts from GitHub's live runner list for automatic selection. A seed, or a dispatch that names its pool, needs none.
+  inventory:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && inputs.pool == 'auto' && !inputs.seed)) }}
+    uses: ./.github/workflows/runner-inventory.yml
   plan:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || (github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')) }}
+    needs: inventory
+    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || (github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -89,11 +94,12 @@ jobs:
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
           SEED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.seed) }}
           SHA_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
-          POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'owner' }}
+          POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'auto' }}
           OVERFLOW: ${{ github.event_name == 'workflow_dispatch' && inputs.overflow }}
         run: |
           set -euo pipefail
-          case "$POOL" in owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
+          case "$POOL" in auto|owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
+          [ "$SEED" != true ] || [ "$POOL" != auto ] || POOL=owner
           [ "$SEED" != true ] || [ "$POOL" = owner ] || { echo "::error::a seed run builds on the owner pool only"; exit 1; }
           echo "pool=$POOL" >> "$GITHUB_OUTPUT"
           # Pin seed code and renewal evidence to the same main SHA recorded by the workflow run.
@@ -146,10 +152,11 @@ jobs:
           PR: ${{ steps.pr.outputs.pr }}
         run: node scripts/mac-compile/result.mjs
       - id: pick
-        if: steps.result.outputs.already_done != 'true' && github.event_name == 'workflow_run'
+        if: steps.result.outputs.already_done != 'true' && steps.pr.outputs.pool == 'auto'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           LABEL: modelplan-compile
+          RUNNER_INVENTORY: ${{ needs.inventory.outputs.inventory }}
           OWNER_VALUE: owner
           CAPACITY: ${{ vars.MAC_CI_COMPILE_CAPACITY || '2' }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
