@@ -174,7 +174,7 @@ export async function verifiedAncestry(gh, statuses, parentHead, childHead) {
   return cache.get(pair);
 }
 
-export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null, store = null }) {
+export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null, wakePr = null, wakeApproval = false, wakeBranch = null, store = null }) {
   const readOne = async number => (await gh.graphql(ASYNC_ONE, { owner, name, number })).repository.pullRequest;
   const acted = [];
   const requests = [];
@@ -198,6 +198,24 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
 
+  // An approval arrives as a completed probe run, whose PR list GitHub often leaves empty. Its head branch identifies the
+  // reviewed PR instead. Several open PRs of one branch (into different bases) cannot be told apart, so none is woken.
+  if (wakeApproval) {
+    try {
+      const head = encodeURIComponent(`${owner}:${wakeBranch}`);
+      const sources = (await all(gh, `/pulls?state=open&head=${head}`))
+        .filter(pr => pr?.head?.ref === wakeBranch && pr.head.repo?.full_name === repo && pr.head.sha === wake);
+      if (sources.length !== 1) {
+        out(`approval: ${sources.length ? "several open PRs match" : "no open PR matches"} this event at ${wake}; nothing to do`);
+        return failures.finish(acted);
+      }
+      wakePr = sources[0].number;
+    } catch (e) {
+      failures.run("approval source read", e);
+      return failures.finish(acted);
+    }
+  }
+
   // "on" lists every open pull request and then follows the canary path exactly.
   let scope = only === null ? [...sw.prs] : [only];
   let listed = null;
@@ -218,6 +236,12 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   }
   // A native stack is judged as one unit only while its own switch covers it and no release freeze applies.
   const stackable = number => !releaseFreeze && inScope(stacks, number);
+  // An event wake concerns the PRs whose live head is the one it names. A PR event and an approval concern one PR only, and
+  // GitHub must still show an approval of that PR at exactly this head: a review of an older head wakes nothing.
+  const approvedAtHead = async pr => (await failures.withPr(pr.number, () => all(gh, `/pulls/${pr.number}/reviews`)))
+    .some(review => review?.state === "APPROVED" && review.commit_id === pr.headRefOid);
+  const woken = async pr => wake === null
+    || (pr.headRefOid === wake && (wakePr === null || pr.number === wakePr) && (!wakeApproval || await approvedAtHead(pr)));
   const selected = [];
   const cheap = new Map();
   const pendingLow = [];
@@ -228,9 +252,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         ?? await failures.withPr(number, async () => (await gh.graphql(SCOPE_PR, { owner, name, number })).repository.pullRequest);
       if (pr?.number !== number) throw new Error("scoped PR unavailable");
       if (pr.state === "OPEN" && (pr.baseRefName === "main" || (pr.stack && stackable(number)))) {
-        // An event wake concerns the head it names; the five-minute reconciliation covers everything else.
+        // The five-minute reconciliation covers every PR that this event does not concern.
         // Earlier merge requests of P2/P3 are kept aside: a ready higher priority at the woken head withdraws them.
-        if (wake !== null && pr.headRefOid !== wake) {
+        if (!await woken(pr)) {
           if (pr.autoMergeRequest && priority(pr) >= 2 && !cheapNone(pr)) pendingLow.push(pr);
           continue;
         }
@@ -241,7 +265,22 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       failures.record(number, "scoped outcome read", e);
     }
   }
-  if (!selected.length) return failures.finish(acted);
+  if (!selected.length) {
+    if (wakePr !== null) out(`#${wakePr}: no open PR in scope matches this event at ${wake}; nothing to do`);
+    return failures.finish(acted);
+  }
+
+  // The PRs that the event itself selected, bound to its head for the whole run. Later reads bring in other PRs (higher
+  // priorities, pending lower requests, stack members) as evidence only.
+  const targets = new Set(wake === null ? [] : selected);
+  // A PR event or an approval acts for its own PR: it submits only its target, and it withdraws only the target's own
+  // request or, once the target itself is ready, a lower-priority request kept aside above (lowRequests). Other wakes keep
+  // the wider reconciliation they had.
+  const targeted = wakePr !== null;
+  const lowRequests = new Set();
+  const mayAct = (number, action) => !targeted || targets.has(number) || (action === "disarm" && lowRequests.has(number));
+  // A target whose head moved after the event still presses other PRs, but this event no longer acts for it.
+  const superseded = unit => candidates.some(c => c.unit.key === unit.key && targets.has(c.pr.number) && c.pr.headRefOid !== wake);
 
   let required;
   try { required = await loadRequired(); }
@@ -469,9 +508,11 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
   const pressing = () => candidates.filter(c => c.ready && c.included !== false);
-  // A wake that finds a ready P0/P1 also examines the earlier P2/P3 requests at other heads, never deferred.
-  if (pressing().some(c => c.rank <= 1)) {
+  // A wake that finds a ready P0/P1 also examines the earlier P2/P3 requests at other heads, never deferred. For a PR event
+  // or an approval that must be its target, ready with every stack member below it, not a parent read along with it.
+  if (pressing().some(c => c.rank <= 1 && !superseded(c.unit) && (!targeted || targets.has(c.pr.number)))) {
     for (const pr of pendingLow) {
+      lowRequests.add(pr.number);
       selected.push(pr.number);
       await collect(pr.number, priority(pr));
     }
@@ -601,6 +642,15 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       out(`#${pr.number}: none (${clean(decision.why)})`);
       return;
     }
+    if (!mayAct(pr.number, decision.action)) {
+      out(`#${pr.number}: ${decision.action} left to its own event or the schedule (evaluated for priority only)`);
+      return;
+    }
+    // As on a fresh read below, only a release freeze still withdraws a request at a head that moved.
+    if (superseded(unit) && !releaseFreeze) {
+      out(`#${pr.number}: action dropped, the head is no longer the event's ${wake}`);
+      return;
+    }
     let action = decision.action;
     let head = pr.headRefOid;
     try {
@@ -695,16 +745,21 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       if (decision.action === "none") out(`#${pr.number}: none (${clean(decision.why)})`);
       else if (held) out(`#${pr.number}: none (${clean(held)})`);
     }
+    if (superseded(unit)) {
+      out(`stack #${stack.number}: action dropped, the head is no longer the event's ${wake}`);
+      return;
+    }
     // A withdrawal touches only members that both switches cover and, in a dispatch, only the requested member.
     const withdrawals = visible.filter(({ pr, decision }) => decision.action === "disarm" && inScope(stacks, pr.number)
-      && (only === null || pr.number === only));
+      && (only === null || pr.number === only) && mayAct(pr.number, "disarm"));
     for (const entry of withdrawals) await withdrawMember(entry);
     if (entries.some(({ decision }) => decision.action === "disarm")) return;
     // A dispatch submits exactly the prefix that ends at the requested member: never a member above it, and never a
-    // shorter prefix in its place.
-    const top = only === null ? unit.top : entries.findIndex(({ pr }) => pr.number === only);
+    // shorter prefix in its place. A PR event or an approval does the same for its target; a stack without one is evidence.
+    const end = only ?? (targeted ? numbers.find(number => targets.has(number)) ?? 0 : null);
+    const top = end === null ? unit.top : entries.findIndex(({ pr }) => pr.number === end);
     if (top > unit.top) {
-      if (unit.top >= 0) out(`#${only}: stack #${stack.number} submission dropped (a dispatch submits only the prefix ending at #${only})`);
+      if (unit.top >= 0) out(`#${end}: stack #${stack.number} submission dropped (a ${targeted ? "targeted wake" : "dispatch"} submits only the prefix ending at #${end})`);
       return;
     }
     if (top < 0) return;

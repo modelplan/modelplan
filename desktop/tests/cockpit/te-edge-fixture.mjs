@@ -56,13 +56,19 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       ];
     }
   } else if (scenario === 'usage-unpublished') {
-    const names = ['model-a', ...unpublishedNames];
-    today.sessions = names.map((model, index) => ({ ...makeSession(index), model, tokens: tokens((3 - index) * 1000), share: (3 - index) / 6 }));
+    // As the engine reports it: an unpublished model has the id "unknown" and its readable name in modelDisplay.
+    const used = [{ model: 'model-a' }, ...unpublishedNames.map(modelDisplay => ({ model: 'unknown', modelDisplay }))];
+    today.sessions = used.map((model, index) => ({ ...makeSession(index), ...model, tokens: tokens((3 - index) * 1000), share: (3 - index) / 6 }));
     today.sessionCount = 3;
     today.tokens = tokens(6000);
     today.projects = [{ ...today.projects[0], tokens: today.tokens, sessions: 3, sources: ['codex'], subscriptionRefs: [ref] }];
-    const models = names.map((model, index) => ({ model, source: 'codex', pricedTokens: index ? 0 : 3000,
-      unpricedTokens: index ? (3 - index) * 1000 : 0, estimatedUsd: index ? null : 0.003 }));
+    today.bindings = [{ source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 3, tokens: today.tokens, pricedTokens: 3000, costUsd: 0.003 }];
+    today.subscriptionProjects = [{ subscriptionRef: ref, sessionCount: 3, projects: [], otherProjects: 0,
+      models: today.sessions.map(({ model, modelDisplay, lastObservedAt, tokens: { total } }) =>
+        ({ model, ...modelDisplay && { modelDisplay }, effort: null, lastObservedAt, tokens: total })) }];
+    // The price list knows no unpublished name: their tokens share one unpriced entry.
+    const models = [{ model: 'model-a', source: 'codex', pricedTokens: 3000, unpricedTokens: 0, estimatedUsd: 0.003 },
+      { model: 'unknown', source: 'codex', pricedTokens: 0, unpricedTokens: 3000, estimatedUsd: null }];
     data.history.cost.models = { today: models, recent7d: models, recent30d: models };
     data.history.cost.hourly = [{ at: at(-30), source: 'codex', pricedTokens: 3000, unpricedTokens: 3000, estimatedUsd: 0.003 }];
     data.history.cost.daily = [{ at: data.calculatedOn, source: 'codex', pricedTokens: 3000, unpricedTokens: 3000, estimatedUsd: 0.003 }];
