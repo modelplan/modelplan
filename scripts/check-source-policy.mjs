@@ -1,6 +1,5 @@
 import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems, workflowProblems } from "./workflow-policy.mjs";
 import assert from "node:assert/strict";
-import { checkReleasePolicy } from "./release-policy.mjs";
 import { verifyPortholePack } from "./check-porthole-pack.mjs";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -11,8 +10,6 @@ const root = resolve(new URL("..", import.meta.url).pathname);
 const read = async (p) => readFile(resolve(root, p));
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 const policy = JSON.parse(await read("source-policy.json"));
-const releaseProblems = checkReleasePolicy(root);
-assert.deepEqual(releaseProblems, [], releaseProblems.join("\n"));
 verifyFontPack(root);
 verifyPortholePack(root);
 execFileSync(process.execPath, [resolve(root, "scripts/quota-colour.mjs"), "--check"]);

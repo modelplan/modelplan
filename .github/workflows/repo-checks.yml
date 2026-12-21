@@ -141,6 +141,10 @@ jobs:
       - name: "source-policy: plugin version tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/plugin-versions.test.mjs scripts/tests/release-policy.test.mjs
+      # Compares the merge commit with its first parent, so it runs only here (full history), not in check-source-policy.
+      - name: "source-policy: release sections and plugin versions in ordinary PRs"
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: node scripts/release-policy.mjs
       - name: "source-policy: mac-scope tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-scope.test.mjs

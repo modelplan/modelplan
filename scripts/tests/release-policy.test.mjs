@@ -2,9 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkReleasePolicy, releaseProblems } from "../release-policy.mjs";
 
 const plugin = "claude-code/.claude-plugin/plugin.json";
@@ -52,14 +53,25 @@ test("native CLI pin changes also permit release metadata", () => {
   assert.deepEqual(problems({ [native]: manifest("0.5.92"), "CHANGELOG.md": "## CLI v0.5.92\n- Release.\n" }), []);
 });
 
+const repo = fileURLToPath(new URL("../..", import.meta.url));
+const script = join(repo, "scripts/release-policy.mjs");
 
-test("the source policy compares the whole local PR and the CI merge commit against their base", () => {
+function fixture(run) {
   const root = mkdtempSync(join(tmpdir(), "release-policy-"));
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe", encoding: "utf8" });
   const put = (file, text) => {
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
+  };
+  const commit = (message, file, text) => {
+    put(file, text);
+    git("add", ".");
+    git("commit", "-m", message);
+  };
+  const pullRequest = (ref, labels = []) => {
+    put(".git/event.json", JSON.stringify({ pull_request: { head: { ref }, labels } }));
+    return { GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: join(root, ".git/event.json") };
   };
   try {
     git("init", "-b", "main");
@@ -68,26 +80,65 @@ test("the source policy compares the whole local PR and the CI merge commit agai
     for (const [file, text] of Object.entries(before)) put(file, text);
     git("add", ".");
     git("commit", "-m", "base");
-    git("update-ref", "refs/remotes/origin/main", "HEAD");
-    git("switch", "-c", "ordinary");
-    put("CHANGELOG.md", "## CLI v0.5.91\n- Edited.\n");
-    git("commit", "-am", "edit release history");
-    git("commit", "--allow-empty", "-m", "unrelated later commit");
-    assert.match(checkReleasePolicy(root, {})[0], /CHANGELOG.md/);
-    git("switch", "main");
-    git("merge", "--no-ff", "ordinary", "-m", "PR merge commit");
-    const event = join(root, "event.json");
-    const env = { GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event };
-    const setEvent = (ref, labels = []) => put("event.json", JSON.stringify({ pull_request: { head: { ref }, labels } }));
-    setEvent("ordinary");
-    assert.match(checkReleasePolicy(root, env)[0], /CHANGELOG.md/);
-    setEvent("release-policy-fix");
-    assert.match(checkReleasePolicy(root, env)[0], /CHANGELOG.md/);
-    setEvent("release/v0.5.91");
-    assert.deepEqual(checkReleasePolicy(root, env), []);
-    setEvent("ordinary", [{ name: "release-candidate" }]);
-    assert.deepEqual(checkReleasePolicy(root, env), []);
+    run({ root, git, commit, pullRequest });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+test("a multi-commit PR is compared as a whole against the current base of its merge commit", () => {
+  fixture(({ root, git, commit, pullRequest }) => {
+    git("switch", "-c", "edits");
+    commit("edit release history", "CHANGELOG.md", "## CLI v0.5.91\n- Edited.\n");
+    commit("later work", "docs/later.md", "Later.");
+    git("switch", "-c", "clean", "main");
+    commit("first", "changelog.d/first.md", "First.");
+    commit("temporary edit", "CHANGELOG.md", "## Temporary\n");
+    commit("undo it", "CHANGELOG.md", before["CHANGELOG.md"]);
+    // The base moves after both branches fork: its release collation must not count against either PR.
+    git("switch", "main");
+    commit("release on main", "CHANGELOG.md", "## CLI v0.5.91\n- Previous release.\n- Collated on main.\n");
+    const base = git("rev-parse", "HEAD").trim();
+    const merge = branch => {
+      git("switch", "--detach", base);
+      git("merge", "--no-ff", branch, "-m", "PR merge commit");
+    };
+    merge("clean");
+    assert.deepEqual(checkReleasePolicy(root, pullRequest("clean")), []);
+    merge("edits");
+    assert.match(checkReleasePolicy(root, pullRequest("edits"))[0], /CHANGELOG.md/);
+    assert.match(checkReleasePolicy(root, pullRequest("release-policy-fix"))[0], /CHANGELOG.md/);
+    assert.deepEqual(checkReleasePolicy(root, pullRequest("release/v0.5.91")), []);
+    assert.deepEqual(checkReleasePolicy(root, pullRequest("edits", [{ name: "release-candidate" }])), []);
+    const run = env => execFileSync(process.execPath, [script], { cwd: root, stdio: "pipe", env: { ...process.env, ...env } });
+    assert.throws(() => run(pullRequest("edits")), error => /CHANGELOG.md/.test(String(error.stderr)));
+    run({ GITHUB_EVENT_NAME: "merge_group" });
+  });
+});
+
+test("a shallow checkout of a PR head passes the shared source policy, which needs no git history", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-policy-shallow-"));
+  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe", encoding: "utf8" });
+  try {
+    // As u10-candidate.yml does: one commit, the PR head itself, no parent and no origin/main.
+    git("init");
+    git("fetch", "--depth=1", pathToFileURL(repo).href, "HEAD");
+    git("checkout", "--detach", "FETCH_HEAD");
+    assert.throws(() => git("rev-parse", "--verify", "HEAD^1"));
+    const event = join(root, ".git/event.json");
+    writeFileSync(event, JSON.stringify({ pull_request: { head: { ref: "ordinary" }, labels: [] } }));
+    const env = { ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event };
+    execFileSync(process.execPath, ["scripts/check-source-policy.mjs"], { cwd: root, stdio: "pipe", env });
+    // The comparison itself cannot run there, and must fail instead of passing without a base.
+    assert.throws(() => checkReleasePolicy(root, env), /HEAD\^1/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("only repo-checks.yml runs the release comparison, from a full-history checkout", () => {
+  const dir = join(repo, ".github/workflows");
+  const callers = readdirSync(dir).filter(file => /node scripts\/release-policy\.mjs/.test(readFileSync(join(dir, file), "utf8")));
+  assert.deepEqual(callers, ["repo-checks.yml"]);
+  assert.match(readFileSync(join(dir, "repo-checks.yml"), "utf8"), /fetch-depth: 0/);
 });
