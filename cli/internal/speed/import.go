@@ -1462,13 +1462,13 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 		}
 	}
 	switch source {
-	case "claude-code", "codex":
+	case toolid.ClaudeCodeSource, toolid.Codex:
 		root := os.Getenv("CLAUDE_CONFIG_DIR")
 		if root == "" {
 			root = filepath.Join(home, ".claude")
 		}
 		job := importJob{source: source, root: &ImportRoot{Dir: root}, dirs: []string{"projects"}, walkAdmission: admitted}
-		if source == "codex" {
+		if source == toolid.Codex {
 			job.root.Dir, job.dirs, job.prefix = codexHome, CodexImportDirs, "rollout-"
 		}
 		files, complete := job.walk(ctx, cutoff)
@@ -1499,17 +1499,17 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			}
 			for i, record := range p.records {
 				recorded := session
-				if source == "claude-code" {
+				if source == toolid.ClaudeCodeSource {
 					recorded = p.diagnostic.claudeSessions[i]
 				}
 				add(recorded, record.Model, record.At)
 			}
 		}
-	case "opencode", "zcode":
+	case toolid.OpenCodeSource, toolid.ZCodeSource:
 		path := ZCodeDB(home)
 		read := readZCode(zcodeSessionID)
 		lastRowQuery := "SELECT COALESCE(MAX(rowid), 0) FROM model_usage"
-		if source == "opencode" {
+		if source == toolid.OpenCodeSource {
 			path, read = OpenCodeDB(home), readOpenCode
 			lastRowQuery = "SELECT COALESCE(MAX(rowid), 0) FROM session_message WHERE type IN ('assistant', 'compaction')"
 		}

@@ -126,6 +126,15 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
 
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
 
+/** When the subscription is back within quota: the last reset among its exhausted plan windows, and only when each of them
+ * has a current reading, may run over and names a future reset (#2013). */
+export function returnsWithinQuota(row: QuotaRow, now: number): number | undefined {
+  const exhausted = row.windows.filter(window => planWide(window) && window.remaining === 0);
+  if (!exhausted.length || !readingCurrent(row) || exhausted.some(window =>
+    window.stale || !window.full || !Number.isFinite(window.reset) || window.reset <= now)) return undefined;
+  return Math.max(...exhausted.map(window => window.reset));
+}
+
 const windowOf = (row: QuotaRow, id?: string) => id === undefined ? undefined : row.windows.find(window => window.wire.id === id);
 
 /** The plan-wide window the user is shown: the one that stops them first, held for ten minutes after a switch (P2-52). */

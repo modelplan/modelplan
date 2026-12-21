@@ -136,10 +136,13 @@ test('only an input of the v1 schema reaches the page', () => {
   assert.equal(f.receive(f.send('hardware', { visible: true, occluded: false, input: { context: CONTEXT, viewRevision: 3, event: commit(1) } })), false, 'no key state');
   assert.deepEqual(f.taken, []);
   const shapes = JSON.parse(JSON.stringify(definitions.HardwareInputEvent.oneOf)).map(choice => choice.$ref);
-  assert.equal(shapes.length, 12);
+  assert.equal(shapes.length, 13);
+  assert.ok(shapes.includes('#/$defs/HardwareTapeScroll'));
   const hint = { kind: 'lockedKeyHint', partId: 'key-next' };
   assert.equal(f.receive(f.input(hint)), true);
-  assert.deepEqual(f.taken, [{ ...hint, active: true }]);
+  const scroll = { kind: 'tapeScroll', phase: 'changed', x: 150, y: 320, delta: 20_000 };
+  assert.equal(f.receive(f.input(scroll)), true);
+  assert.deepEqual(f.taken, [{ ...hint, active: true }, { ...scroll, active: true }]);
   assert.equal(conforms({ kind: 'focusChanged' }, { $ref: '#/$defs/HardwareInputEvent' }, definitions), true);
 });
 
