@@ -132,8 +132,8 @@ test("#2430: the inventory token reaches one step of one main-only job, and call
   assert.deepEqual(workflowProblems(text, file), []);
   for (const [from, to] of [
     ["github.ref == 'refs/heads/main' && ", ""], ["    environment: runner-inventory\n", ""], ["ref: main", "ref: ${{ github.sha }}"],
-    ["run: node scripts/ci-pool/inventory.mjs", "run: node scripts/ci-pool/other.mjs"], ["  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"],
-    ["          PREVIEW: \"true\"", "          PREVIEW: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"], ["      inventory: ${{ steps.read.outputs.inventory }}", "      inventory: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"],
+    ["run: node scripts/ci-pool/inventory.mjs", "run: node scripts/ci-pool/other.mjs"], ["  workflow_call:\n", "  pull_request:\n  workflow_call:\n"],
+    ["          CREDENTIAL: ${{ inputs.credential }}", "          CREDENTIAL: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"], ["      inventory: ${{ steps.read.outputs.inventory }}", "      inventory: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"],
   ]) {
     assert.ok(text.includes(from), from);
     assert.notDeepEqual(runnerInventoryProblems(text.replace(from, to), file), [], from + " -> " + to);
@@ -146,7 +146,7 @@ test("#2430: the inventory token reaches one step of one main-only job, and call
 test("#2430: live selection is off by default, and an untrusted event never reads the inventory", () => {
   const doc = (name) => parseWorkflowYaml(read(".github/workflows/" + name)).doc;
   const { read: job } = doc("runner-inventory.yml").jobs;
-  assert.match(job.if, /&& \(vars\.MAC_POOL_INVENTORY == 'on' \|\| startsWith\(github\.workflow_ref, 'modelplan\/modelplan\/\.github\/workflows\/runner-inventory\.yml@'\)\) \}\}$/);
+  assert.match(job.if, /&& \(vars\.MAC_POOL_INVENTORY == 'on' \|\| startsWith\(github\.workflow_ref, 'modelplan\/modelplan\/\.github\/workflows\/runner-inventory-proof\.yml@'\)\) \}\}$/);
   assert.doesNotMatch(job.if, /pull_request|merge_group/);
   for (const [name, source, picker, step] of [["desktop.yml", "gui-inventory", "gui-pool", "pick"], ["mac-compile.yml", "inventory", "plan", "pick"], ["nongui-pool.yml", "inventory", "pick", "pick"]]) {
     const { jobs } = doc(name);
@@ -158,6 +158,30 @@ test("#2430: live selection is off by default, and an untrusted event never read
     assert.equal(env.RUNNER_INVENTORY, "${{ needs." + source + ".outputs.inventory }}", name);
     assert.doesNotMatch(JSON.stringify(jobs[picker]), /POOL_STATE/, name);
   }
+});
+
+test("#2430: every caller of a local workflow grants what its nested jobs ask for", () => {
+  // GitHub refuses to start a run whose nested job asks for more than its caller grants. The PR checks list does not show it.
+  const dir = new URL("../../.github/workflows/", import.meta.url), rank = { none: 0, read: 1, write: 2 };
+  const docs = new Map(fs.readdirSync(dir).filter((n) => /\.ya?ml$/.test(n)).map((n) => [n, parseWorkflowYaml(read(".github/workflows/" + n)).doc]));
+  const problems = (name, granted = null, path = name) => Object.entries(docs.get(name).jobs).flatMap(([id, job]) => {
+    const asked = job.permissions ?? docs.get(name).permissions ?? granted;
+    const over = granted && asked && typeof asked === "object" ? Object.entries(asked).filter(([scope, level]) => rank[level] > rank[granted[scope] ?? "none"]).map(([scope, level]) => `${path} > ${id}: ${scope}: ${level}`) : [];
+    const callee = /^\.\/\.github\/workflows\/(.+)$/.exec(job.uses ?? "")?.[1];
+    return [...over, ...(callee ? problems(callee, typeof asked === "object" ? asked : null, `${path} > ${id}`) : [])];
+  });
+  assert.deepEqual([...docs.keys()].flatMap((name) => problems(name)), []);
+  docs.get("runner-inventory.yml").jobs.read.permissions = { contents: "read", actions: "read" };
+  assert.ok(problems("desktop.yml").some((p) => /gui-inventory > read: actions: read/.test(p)), "the failure of 2026-12-21 is caught");
+});
+
+test("#2430: the proof workflow runs on main by hand and routes nothing", () => {
+  const { jobs, on, true: yamlOn } = parseWorkflowYaml(read(".github/workflows/runner-inventory-proof.yml")).doc;
+  assert.deepEqual(Object.keys(on ?? yamlOn), ["workflow_dispatch"]);
+  assert.deepEqual(Object.keys(jobs), ["read", "preview"]);
+  assert.equal(jobs.read.uses, "./.github/workflows/runner-inventory.yml");
+  assert.equal(jobs.preview.steps.at(-1).env.PREVIEW, "true");
+  assert.equal(jobs.preview.outputs, undefined);
 });
 
 test("#2430: a compile without a named pool goes through the selector, the sweep included", () => {
