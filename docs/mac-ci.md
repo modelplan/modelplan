@@ -107,10 +107,14 @@ the current pin supplies that task only inside the protected main train fallback
 After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
 native-headless runs select the same non-GUI pool. A missing or stale owner
 selection uses hosted `macos-latest`; the train judge accepts headless evidence from either
-admitted pool. The merge-queue native-headless leg stays hosted. The coordinator supplies `MAC_NONGUI_POOL_STATE`
-as `<Unix seconds>:<0 or 1>` (offline or online). Missing, offline, malformed, future-dated, or
-more than 15-minute-old state selects hosted. A fresh online state still needs a free slot,
-which the selector infers from active jobs using the read-only workflow token.
+admitted pool. The merge-queue native-headless leg stays hosted.
+
+Every pool needs a host health snapshot before the selector places work on it (#2430). The coordinator supplies
+`MAC_NONGUI_POOL_STATE`, `MAC_GUI_POOL_STATE` and `MAC_COMPILE_POOL_STATE` as `<Unix seconds>:<0 or 1>`
+(offline or online). A missing, offline, malformed or future-dated snapshot, or one more than 90 seconds old,
+makes the pool unavailable and selects hosted: a pool without jobs may simply be off. Hosted GUI capacity being
+full does not change that, the run then waits for a hosted slot. A fresh online snapshot still needs a free slot,
+which the selector infers from active jobs using the read-only workflow token. Only a forced pool skips the snapshot.
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
@@ -161,7 +165,7 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when job counts show a free slot,
+answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when its health snapshot is fresh and job counts show a free slot,
 and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
 dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the read-only Actions token and defaults to one owner GUI
 slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
@@ -715,13 +719,13 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 job posts `mac-compile` on the PR head. The plan job validates the PR against the API. Only the Mac job runs
 PR code, with read-only permissions and no persisted credentials.
 
-- The PR trigger uses automatic routing. The selector uses the owner pool when a slot is free and
+- The PR trigger uses automatic routing. The selector uses the owner pool when it is known online with a free slot and
   uses GitHub-hosted macOS otherwise. The sweep and owner dispatches default to the owner pool, and
   manual PR dispatches supply the full current head SHA and can choose `pool=hosted`. The main seed
   always uses the owner runner. The hosted job starts cold and skips classes that need the owner runner.
-- **Five-minute overflow (D486, 2026-11-28, confirmed by D736).** The watcher checks a ready, open PR's
-  current head and full compile status history, matching each result to its run title. After five minutes
-  in the owner queue it clears redundant pending requests, then rechecks the owner job. It requests
+- **Two-minute overflow (D486, 2026-11-28; D736; threshold lowered by #2430).** The watcher checks a ready, open PR's
+  current head and full compile status history, matching each result to its run title. After two minutes
+  of runnable time in the owner queue it clears redundant pending requests, then rechecks the owner job. It requests
   owner cancellation only while the job appears unassigned. A hosted replacement requires confirmed
   cancellation without a runner and a fresh PR check. A job observed with a runner stays on the owner pool.
 - PR runs use one concurrency group per head across both pools. The replacement is dispatched after

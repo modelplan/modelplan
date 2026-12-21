@@ -150,6 +150,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           LABEL: modelplan-compile
+          POOL_STATE: ${{ vars.MAC_COMPILE_POOL_STATE }}
           OWNER_VALUE: owner
           CAPACITY: ${{ vars.MAC_CI_COMPILE_CAPACITY || '2' }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}

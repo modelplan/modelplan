@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Dual-pool selector (owner 2026-12-02): a run uses the owner's Mac pool when it is online and idle, else the
+// Dual-pool selector (owner 2026-12-02): a run uses the owner's Mac pool when it is known online and idle, else the
 // GitHub-hosted pool, instead of queueing for one pool while the other is free. Used by desktop.yml (gui-pool,
 // GUI-native legs), mac-compile.yml (plan, compile legs), and nongui-pool.yml. Non-GUI test legs use repository-wide occupancy.
 //
@@ -8,26 +8,39 @@
 //   with that label; default 1 for GUI and non-GUI, 2 for compile), FORCE (owner value or hosted: a forced pool, e.g. MAC_CI_GUI_POOL), FALLBACK_MINUTES
 //   (default 15), GITHUB_TOKEN (actions: read),
 //   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. A pool discovery failure selects hosted.
-//   Non-GUI only: MAC_NONGUI_POOL_STATE (coordinator heartbeat, Unix seconds:0 or Unix seconds:1).
+//   POOL_STATE (host health snapshot of the pool, Unix seconds:0 or Unix seconds:1). Missing, offline, malformed,
+//   future-dated or over 90 s old: the pool is unavailable and only FORCE can select it (#2430).
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const COMPILE_LABEL = "modelplan-compile";
 const NONGUI_LABEL = "modelplan-mac-nongui";
-const NONGUI_STATE_MAX_AGE_MS = 15 * 60_000;
+export const POOL_STATE_MAX_AGE_MS = 90_000;
 
-function nonguiAvailable(state, now) {
-  const online = /^(\d+):1$/.exec(state ?? "");
-  if (!online) return false;
-  const age = now - Number(online[1]) * 1000;
-  return age >= 0 && age <= NONGUI_STATE_MAX_AGE_MS;
+const labelled = (runners, label) => (runners ?? []).filter((r) => (r.labels ?? []).some((l) => l.name === label));
+
+// Why the owner pool cannot take work, or null when it is known to be online. An absence of jobs says nothing about
+// the host, so without a snapshot only a listed online runner proves availability; a provided snapshot must be fresh.
+export function poolUnavailable({ label, health, runners = null, now = Date.now() }) {
+  const known = labelled(runners, label);
+  if (known.length && !known.some((r) => r.status === "online")) return `every ${label} runner is offline`;
+  if (!health) return known.length ? null : `${label} health is unknown (no snapshot)`;
+  const state = /^(\d+):([01])$/.exec(health);
+  if (!state) return `the ${label} health snapshot is malformed`;
+  const age = now - Number(state[1]) * 1000;
+  if (age < 0) return `the ${label} health snapshot is dated in the future`;
+  if (age > POOL_STATE_MAX_AGE_MS) return `the ${label} health snapshot is ${Math.round(age / 1000)} s old (limit ${POOL_STATE_MAX_AGE_MS / 1000} s)`;
+  return state[2] === "1" ? null : `the ${label} health snapshot reports the pool offline`;
 }
 const QUEUE_STATUSES = ["queued", "pending", "waiting", "requested"];
 
 // -> { pool, reason }. jobs: Actions jobs of active runs ({status, labels, created_at, started_at, run_id}); runners:
-// null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}).
-function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
+// null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}); health: the
+// host health snapshot. Job counts measure occupancy only after the pool is known to be online.
+function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, health, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
+  const unavailable = poolUnavailable({ label, health, runners, now });
+  if (unavailable) return { pool: "hosted", down: true, reason: unavailable };
   // A per-runner seed renewal stops for owner PR work (seed-renew.mjs), so queued or running it takes no capacity:
   // counting it would send the PR to hosted, and no owner compile would then exist for the seed to yield to.
   const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) &&
@@ -38,15 +51,14 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
   const running = mine.filter((j) => j.status === "in_progress");
   const stale = queued.filter((j) => now - Date.parse(reserveWaiting ? (j.created_at ?? j.started_at) : j.created_at) > fallbackMinutes * 60000);
   if (stale.length) return { pool: "hosted", down: true, reason: `${stale.length} job(s) waited over ${fallbackMinutes} min for ${label}: the pool is saturated or offline` };
-  const known = (runners ?? []).filter((r) => (r.labels ?? []).some((l) => l.name === label));
+  const known = labelled(runners, label);
   if (known.length) {
     const online = known.filter((r) => r.status === "online");
-    if (!online.length) return { pool: "hosted", down: true, reason: `every ${label} runner is offline` };
     const idle = online.filter((r) => !r.busy).length - queued.length;
     return idle > 0 ? { pool: ownerValue, reason: `${idle} idle ${label} runner(s)` } : { pool: "hosted", reason: `no idle ${label} runner (${online.length} online)` };
   }
   const free = capacity - running.length - queued.length;
-  return free > 0 ? { pool: ownerValue, reason: `${free} of ${capacity} ${label} slot(s) free by job count (no runner token)` } : { pool: "hosted", reason: `${running.length} running + ${queued.length} queued jobs fill ${capacity} ${label} slot(s)` };
+  return free > 0 ? { pool: ownerValue, reason: `${free} of ${capacity} ${label} slot(s) free by job count` } : { pool: "hosted", reason: `${running.length} running + ${queued.length} queued jobs fill ${capacity} ${label} slot(s)` };
 }
 
 // Hosted macOS GUI jobs (native-hosted-gui) of other runs that are running or queued: hosted Macs are shared with every
@@ -58,6 +70,7 @@ export function decide(o) {
   const { jobs = [], ownRunId = "", ownerValue = "owner", force = "" } = o;
   const hostedCap = o.hostedCap === 1 ? 1 : 2;
   if (o.label !== "modelplan-mac-gui" || r.pool !== "hosted" || force === "hosted") return r;
+  if (r.down) return r; // offline, unknown or stalled: wait for a hosted slot, never for a pool that may not come back
   const active = hostedGuiActive(jobs, ownRunId);
   if (active >= hostedCap) return { pool: ownerValue, capped: true, reason: `${active} hosted GUI job(s) already running or queued (cap ${hostedCap}); preferring the owner pool and waiting there (${r.reason})` };
   return r;
@@ -73,7 +86,7 @@ export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs
   if (busy.length) return { defer: false, reason: `a ${label} job started within ${deferMinutes} min: the Macs work, the leg waits` };
   const stale = mine.filter((j) => j.status === "queued" && now - Date.parse(j.created_at) >= win);
   if (stale.length) return { defer: true, reason: `${stale.length} ${label} job(s) queued for ${deferMinutes}+ min and none started in that time` };
-  const known = (runners ?? []).filter((r) => (r.labels ?? []).some((l) => l.name === label));
+  const known = labelled(runners, label);
   if (known.length && !known.some((r) => r.status === "online")) return { defer: true, reason: `every ${label} runner is offline and no job started for ${deferMinutes} min` };
   return { defer: false, reason: "no evidence that the GUI Macs are down: the leg waits" };
 }
@@ -173,7 +186,7 @@ export function hostedSlot(runId, forced, cap = 2) {
 
 export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
-  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), now: Date.now() };
+  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), health: env.POOL_STATE, now: Date.now() };
   const forced = opts.force === "hosted" || opts.force === ownerValue;
   const canUseOwner = label !== "modelplan-mac-gui" ||
     (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
@@ -184,11 +197,11 @@ export async function main(env) {
     else if (label === NONGUI_LABEL && env.OWNER_NONGUI_RUNNER_MODE !== undefined &&
              env.OWNER_NONGUI_RUNNER_MODE.toLowerCase() !== "self-hosted") {
       result = { pool: "hosted", reason: "owner non-GUI admission is unavailable" };
-    } else if (label === NONGUI_LABEL && !nonguiAvailable(env.MAC_NONGUI_POOL_STATE, opts.now)) {
-      result = { pool: "hosted", reason: "non-GUI pool has no fresh online heartbeat" };
+    } else if (poolUnavailable(opts)) {
+      result = decide(opts); // hosted whatever the occupancy: no Actions read
     } else {
       const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === NONGUI_LABEL ? undefined : label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
-      result = decide({ ...opts, jobs });
+      result = decide({ ...opts, jobs, now: Date.now() }); // the snapshot can expire during the read
     }
   } catch (e) {
     result = { pool: "hosted", reason: `pool discovery failed, selecting hosted: ${String(e.message).slice(0, 160)}` };
@@ -203,7 +216,8 @@ export async function main(env) {
         partitionAligned = !!manifest?.packages && !!baseline?.packages &&
           env.GUI_CLASSES.split(",").every((name) => ownerGuiNeeded(name, manifest) === ownerGuiNeeded(name, baseline));
       } catch { partitionAligned = false; }
-      if (!partitionAligned && canUseOwner && !forced) {
+      // An unavailable pool stays hosted: gui-owner-unavailable then fails the run instead of queueing it.
+      if (!partitionAligned && canUseOwner && !forced && !result.down && !poolUnavailable({ ...opts, now: Date.now() })) {
         result = { pool: ownerValue, reason: "selected GUI partition differs from main or could not be verified" };
       }
     }
