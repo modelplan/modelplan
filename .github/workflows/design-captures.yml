@@ -19,14 +19,20 @@ on:
         description: Full current PR head SHA
         type: string
         required: true
+      force:
+        description: Capture again although this scenario set is already stored for this head
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   pull-requests: read
+  actions: read
 
+# One group per PR for every trigger, so a second run of the same head sees the first one's result. Only a push cancels.
 concurrency:
-  group: design-captures-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: design-captures-pr-${{ github.event.pull_request.number || inputs.pr || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 
 jobs:
   design-captures:
@@ -78,17 +84,44 @@ jobs:
             exit 0
           fi
           node trusted/scripts/design-captures-plan.mjs trusted/desktop/native/tools/ci/design-capture-registry.json
+      # The key is repository, PR, head and scenario set (#2525). A failed lookup captures.
+      - name: Skip a set that is already captured
+        id: dedupe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.head.outputs.pr }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+          PLAN: ${{ steps.plan.outputs.plan }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set_key=$(jq -r '[.scenarios[].id] | sort | join("+")' <<< "$PLAN")
+          mkdir -p "$RUNNER_TEMP/design-capture-set"
+          printf '%s\n' "$set_key" > "$RUNNER_TEMP/design-capture-set/set.txt"
+          echo "set=$set_key" >> "$GITHUB_OUTPUT"
+          if [ -f trusted/scripts/design-capture-readiness.mjs ]; then
+            node trusted/scripts/design-capture-readiness.mjs dedupe || echo "::warning::could not check for a stored capture"
+          fi
+      - name: Record the scenario set
+        if: steps.dedupe.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-capture-set-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}-${{ steps.dedupe.outputs.set }}
+          path: ${{ runner.temp }}/design-capture-set/set.txt
+          overwrite: true
+          retention-days: 14
       # The subject is the verified PR head.
       - uses: actions/checkout@v4
+        if: steps.dedupe.outputs.skip != 'true'
         with:
           ref: ${{ steps.head.outputs.sha }}
           path: capture-subject
           persist-credentials: false
       - uses: actions/setup-node@v4
-        if: steps.plan.outputs.npm == 'true'
+        if: steps.plan.outputs.npm == 'true' && steps.dedupe.outputs.skip != 'true'
         with:
           node-version: "24"
       - name: Capture the declared scenarios
+        if: steps.dedupe.outputs.skip != 'true'
         timeout-minutes: 23
         env:
           PLAN: ${{ steps.plan.outputs.plan }}
@@ -129,6 +162,7 @@ jobs:
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@v4
+        if: steps.dedupe.outputs.skip != 'true'
         with:
           name: design-captures-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
           path: ${{ runner.temp }}/design-captures/

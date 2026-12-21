@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT
+// design-capture-readiness.yml: once an open visual PR's exact head has its build proof, make sure design-captures.yml has
+// captured the declared scenarios for it, and dispatch the capture when it has not. Every run recomputes from GitHub's
+// records, so a missed or replaced event loses nothing. Runs from main on hosted Linux; reads PRs through the API only.
+//  - Build proof: mac-compile success at the head for Swift or desktop/native changes; otherwise (no Mac compile exists)
+//    the U11 cockpit web success at the head, or ci for paths U11 does not watch.
+//  - One key per PR, head and scenario set: design-captures.yml records it as the artifact
+//    design-capture-set-pr-<pr>-<sha>-<set> before capturing, for manual, pull_request and dispatched runs alike.
+//  - Only a successful run of main's definition (or a pull_request run of a PR that leaves the workflow alone) with the
+//    images still stored counts. Results for an older head never count.
+//  - MAX_ATTEMPTS failed runs end a key; MAX_IN_FLIGHT caps the captures queued or running.
+//  - Capture failures of two PRs with no success between them are a shared harness fault: one issue is opened (that run
+//    fails), and nothing is dispatched until somebody closes it.
+// `node scripts/design-capture-readiness.mjs dedupe` is design-captures.yml's own check of the same key.
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseDeclaration } from "./design-captures-plan.mjs";
+import { compileResult } from "./mac-compile/result.mjs";
+import { client } from "./merge-gates/github.mjs";
+import { isTrusted, needsCompile, prPaths } from "./merge-gates/rules.mjs";
+import { visualPathsChanged } from "./merge-gates/visual.mjs";
+import { compileRunHead } from "./pr-review/sol.mjs";
+
+export const MAX_ATTEMPTS = 2;
+export const MAX_IN_FLIGHT = 2;
+const WORKFLOW = ".github/workflows/design-captures.yml";
+const RUNS = "/actions/workflows/design-captures.yml";
+const SUSPENDED = "<!-- design-capture-suspended -->";
+const BOT = { login: "github-actions[bot]", id: 41898282 };
+const RECORD_STEP = "Record the scenario set";
+const CAPTURE_STEP = "Capture the declared scenarios";
+const HEAD_STEP = "Verify the current PR head";
+const PLAN_STEP = "Read the Design-captures declaration";
+const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
+const TITLE = /^design-captures PR #([1-9][0-9]*) @ ([0-9a-f]{40})$/;
+const DECLARED = /^\s*design-captures\s*:/im;
+// A Visual-change line that declares something: bold or code marks aside, a value that does not start with "none".
+const visualChange = (body) => String(body ?? "").split("\n")
+  .some((line) => /^\s*Visual-change\s*:[ \t]*(?!none\b)[^\s]/i.test(line.replace(/[*`]/g, "")));
+
+export const setKey = (ids) => [...ids].sort().join("+");
+const imagesName = (pr, sha) => `design-captures-pr-${pr}-${sha}`;
+const setName = (pr, sha, ids) => `design-capture-set-pr-${pr}-${sha}-${setKey(ids)}`;
+
+const prFiles = async (gh, pr) => prPaths(await gh.all(`/pulls/${pr}/files`));
+const recordedRuns = async (gh, name) =>
+  (await gh.all(`/actions/artifacts?name=${encodeURIComponent(name)}`, "artifacts")).map((a) => a.workflow_run.id);
+const stepsOf = async (gh, run) => (await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs")).flatMap((j) => j.steps ?? []);
+const conclusionOf = (steps, name) => steps.find((s) => s.name === name)?.conclusion;
+
+function trustedDefinition(run, repo, paths) {
+  if (run.path !== WORKFLOW || run.head_repository?.full_name !== repo) return false;
+  if (run.event === "workflow_dispatch") return run.head_branch === "main";
+  return run.event === "pull_request" && !paths.includes(WORKFLOW);
+}
+
+async function hasImages(gh, run, pr, sha) {
+  const artifacts = await gh.all(`/actions/runs/${run.id}/artifacts`, "artifacts");
+  return artifacts.some((a) => a.name === imagesName(pr, sha) && !a.expired && a.size_in_bytes > 0);
+}
+
+const captured = async (gh, repo, run, paths, pr, sha) =>
+  run.status === "completed" && run.conclusion === "success" && trustedDefinition(run, repo, paths) && hasImages(gh, run, pr, sha);
+
+export async function dedupe({ gh, repo, pr, sha, ids, runId }) {
+  const paths = await prFiles(gh, pr);
+  for (const id of await recordedRuns(gh, setName(pr, sha, ids))) {
+    if (id !== Number(runId) && await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr, sha)) return true;
+  }
+  return false;
+}
+
+// The scenario ids this PR needs captured, or null. A draft is captured only when it declares scenarios.
+function wanted(pr, paths, registry, log) {
+  const declared = DECLARED.test(pr.body ?? "");
+  if (!declared && (pr.draft || !visualChange(pr.body) || !needsCompile(paths))) return null;
+  const parsed = parseDeclaration(pr.body, registry);
+  if (parsed.error) log(`::warning::#${pr.number}: ${parsed.error}`);
+  return parsed.ids ?? null;
+}
+
+async function buildProof(gh, repo, pr, paths) {
+  const sha = pr.head.sha;
+  if (needsCompile(paths) || paths.some((p) => p.endsWith(".swift"))) {
+    const status = await compileResult(gh, repo, sha, pr.number);
+    return { ok: status?.state === "success", of: "mac-compile" };
+  }
+  const file = visualPathsChanged(paths) ? "u11-cockpit" : "ci";
+  const { workflow_runs: runs } = await gh.get(`/actions/workflows/${file}.yml/runs?head_sha=${sha}&event=pull_request&per_page=10`);
+  return { ok: runs.find((r) => r.status === "completed")?.conclusion === "success", of: file };
+}
+
+// Failed runs of this key. A run that stopped before recording its set counts for every set of its head; a run that
+// found the head already moved counts for none.
+async function attempts(gh, recent, pr, sha, ids) {
+  const failed = new Set();
+  for (const id of await recordedRuns(gh, setName(pr, sha, ids))) {
+    const run = await gh.get(`/actions/runs/${id}`);
+    if (run.status === "completed" && (FAILED.has(run.conclusion) || run.conclusion === "cancelled")) failed.add(run.id);
+  }
+  for (const run of recent) {
+    const [, n, head] = TITLE.exec(run.display_title ?? "") ?? [];
+    if (Number(n) !== pr || head !== sha || run.status !== "completed" || !FAILED.has(run.conclusion) || failed.has(run.id)) continue;
+    const steps = await stepsOf(gh, run);
+    if (conclusionOf(steps, HEAD_STEP) !== "failure" && conclusionOf(steps, RECORD_STEP) !== "success") failed.add(run.id);
+  }
+  return failed.size;
+}
+
+// The failed runs that show a shared harness fault (newest first), or null. since: ignore runs created up to then.
+async function sharedFault(gh, recent, since) {
+  const prs = new Set(), evidence = [];
+  for (const run of recent) {
+    if (run.status !== "completed" || Date.parse(run.created_at) <= since) continue;
+    if (run.conclusion !== "success" && !FAILED.has(run.conclusion)) continue;
+    const steps = await stepsOf(gh, run);
+    if (run.conclusion === "success") {
+      if (conclusionOf(steps, CAPTURE_STEP) === "skipped") continue;
+      return null;
+    }
+    // A moved head and a bad declaration are the PR's own.
+    if ([HEAD_STEP, PLAN_STEP].some((name) => conclusionOf(steps, name) === "failure")) continue;
+    prs.add(TITLE.exec(run.display_title ?? "")?.[1] ?? String(run.id));
+    evidence.push(run);
+    if (prs.size === 2) return evidence;
+  }
+  return null;
+}
+
+// Returns { suspended, newFault } or true when an open issue or a new fault stops dispatching.
+async function suspension(gh, repo, recent, dryRun) {
+  const issues = (await gh.all(`/issues?state=all&creator=${encodeURIComponent(BOT.login)}`))
+    .filter((i) => i.user?.id === BOT.id && i.body?.includes(SUSPENDED));
+  if (issues.some((i) => i.state === "open")) return { suspended: true, newFault: false };
+  const evidence = await sharedFault(gh, recent, Math.max(0, ...issues.map((i) => Date.parse(i.closed_at))));
+  if (!evidence) return { suspended: false, newFault: false };
+  const list = evidence.map((r) => `- https://github.com/${repo}/actions/runs/${r.id} (${r.display_title})`).join("\n");
+  if (!dryRun) {
+    await gh.post("/issues", {
+      title: "Design captures: automatic dispatch suspended after a shared harness failure",
+      body: `${SUSPENDED}\nCaptures of two pull requests failed with no success between them:\n\n${list}\n\n` +
+        "Automatic dispatch is suspended. Fix the shared cause (harness, registry, verifier or runner image) on `main`, " +
+        "then close this issue to resume. Manual `design-captures` dispatches still work.",
+    });
+  }
+  return { suspended: true, newFault: true };
+}
+
+export async function reconcile({ gh, repo, registry, only = null, dryRun = false, log = console.log }) {
+  const recent = [...(await gh.get(`${RUNS}/runs?per_page=100`)).workflow_runs].sort((a, b) => b.id - a.id);
+  const state = await suspension(gh, repo, recent, dryRun);
+  const result = { ...state, dispatched: [], failed: 0 };
+  if (state.suspended) {
+    log(state.newFault ? "::error::design captures: shared harness failure; dispatch suspended, see the issue just opened"
+      : "design captures: dispatch is suspended while the harness-failure issue is open");
+    return result;
+  }
+  let active = recent.filter((r) => r.status !== "completed").length;
+  for (const pr of await gh.all("/pulls?state=open&base=main")) {
+    if (only && !(only.pr === pr.number || only.sha === pr.head.sha)) continue;
+    if (!isTrusted(pr.user) || pr.head.repo?.full_name !== repo) continue;
+    if (!DECLARED.test(pr.body ?? "") && (pr.draft || !visualChange(pr.body))) continue;
+    const sha = pr.head.sha;
+    const say = (why) => log(`design-captures: #${pr.number} @ ${sha.slice(0, 12)}: ${why}`);
+    try {
+      const paths = await prFiles(gh, pr.number);
+      const ids = wanted(pr, paths, registry, log);
+      if (!ids) continue;
+      const proof = await buildProof(gh, repo, pr, paths);
+      if (!proof.ok) { say(`waiting for ${proof.of}`); continue; }
+      const title = `design-captures PR #${pr.number} @ ${sha}`;
+      if (recent.some((r) => r.display_title === title && r.status !== "completed")) { say("a capture run is queued or running"); continue; }
+      let done = false;
+      for (const id of await recordedRuns(gh, setName(pr.number, sha, ids))) {
+        done ||= await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr.number, sha);
+      }
+      if (done) { say(`${setKey(ids)} is captured`); continue; }
+      const tried = await attempts(gh, recent, pr.number, sha, ids);
+      if (tried >= MAX_ATTEMPTS) { say(`::warning::${setKey(ids)} failed ${tried} times; push a fix or dispatch design-captures by hand`); continue; }
+      if (active >= MAX_IN_FLIGHT) { say(`waiting: ${active} captures are queued or running`); continue; }
+      if (!dryRun) await gh.post(`${RUNS}/dispatches`, { ref: "main", inputs: { pr: String(pr.number), sha } });
+      active++;
+      result.dispatched.push({ pr: pr.number, sha, ids });
+      say(`${dryRun ? "would dispatch" : "dispatched"} ${setKey(ids)} (attempt ${tried + 1})`);
+    } catch (e) {
+      result.failed++;
+      log(`::error::design-captures: #${pr.number}: ${e.message}`);
+    }
+  }
+  return result;
+}
+
+// Which PRs the triggering event is about; null means all of them, false means none.
+export function scope(event, input) {
+  if (input) return { pr: Number(input) };
+  const run = event?.workflow_run;
+  if (!run) return null;
+  if (run.path === ".github/workflows/mac-compile.yml") {
+    const sha = compileRunHead(run);
+    return sha ? { sha } : false;
+  }
+  if (run.path === WORKFLOW) {
+    const pr = TITLE.exec(run.display_title ?? "")?.[1];
+    return pr ? { pr: Number(pr) } : false;
+  }
+  return run.event === "pull_request" ? { sha: run.head_sha } : false;
+}
+
+async function main(env) {
+  const repo = env.GITHUB_REPOSITORY;
+  const gh = client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
+  if (process.argv[2] === "dedupe") {
+    const ids = JSON.parse(env.PLAN).scenarios.map((s) => s.id);
+    const skip = env.FORCE !== "true" && await dedupe({ gh, repo, pr: Number(env.PR), sha: env.HEAD_SHA, ids, runId: env.GITHUB_RUN_ID });
+    console.log(skip ? `Already captured: ${setKey(ids)} at this head; skipping (force to capture again)` : "No stored capture of this set at this head");
+    fs.appendFileSync(env.GITHUB_OUTPUT, `skip=${skip}\n`);
+    return;
+  }
+  const only = scope(env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, "utf8")) : null, env.PR);
+  if (only === false) return console.log("design captures: the triggering run names no PR");
+  const registry = JSON.parse(fs.readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+  const result = await reconcile({ gh, repo, registry, only, dryRun: env.DRY_RUN === "true" });
+  if (result.newFault || result.failed) process.exitCode = 1;
+}
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.env);

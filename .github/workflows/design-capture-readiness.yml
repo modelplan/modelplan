@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+# Capture readiness (#2525): when a visual PR's exact head has its build proof and no capture of its declared scenarios,
+# dispatch design-captures.yml for it (scripts/design-capture-readiness.mjs). The schedule covers missed events.
+#
+# Trust boundary: workflow_run, schedule and workflow_dispatch run main's definition; the only checkout is main's scripts and
+# the scenario registry; PRs are read through the API. No secrets and no PR code. The job token may dispatch a workflow
+# (actions: write) and open the one suspension issue (issues: write).
+name: design-capture readiness
+on:
+  workflow_run:
+    workflows: [mac-compile, "U11 cockpit web", design-captures]
+    types: [completed]
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number (empty: every open PR)"
+        type: string
+        required: false
+      dry_run:
+        description: "Report what would be dispatched, and write nothing"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: write
+  issues: write
+  pull-requests: read
+  statuses: read
+  checks: read
+# One reader at a time, so two events cannot dispatch the same capture; a replaced pending run loses nothing.
+concurrency:
+  group: design-capture-readiness
+  cancel-in-progress: false
+jobs:
+  ready:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts
+            desktop/native/tools/ci
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      # An event run narrows to its PR; the schedule reads every open PR.
+      - run: node scripts/design-capture-readiness.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          DRY_RUN: ${{ inputs.dry_run }}

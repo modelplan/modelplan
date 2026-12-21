@@ -119,6 +119,14 @@ test("an undeclared ready native PR with a visual change gets the default scenar
   assert.deepEqual(w.dispatched.map((d) => d.pr), ["7", "9"]);
 });
 
+test("a Visual-change line that says none, in any spelling, asks for nothing", async () => {
+  for (const body of ["Visual-change: none", "**Visual-change:** none", "Visual-change: `none`; not drawn yet", "Visual-change:\n\nProse"]) {
+    const w = world({ prs: [visual({ body })] });
+    await w.tick();
+    assert.deepEqual(w.dispatched, [], body);
+  }
+});
+
 test("a cockpit-only change has no mac-compile: the U11 cockpit success at the head stands in for it", async () => {
   const waiting = world({ prs: [visual({ files: [COCKPIT], compiled: false, cockpit: "skipped" })] });
   await waiting.tick();
