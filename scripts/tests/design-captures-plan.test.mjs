@@ -58,8 +58,7 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 
-for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
-  test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+function stagedRun(t) {
     const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/design-captures.yml", import.meta.url), "utf8"));
     const step = workflow.doc.jobs["design-captures"].steps.find((item) => item.name === "Capture the declared scenarios");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-step-"));
@@ -89,6 +88,12 @@ d=capture-subject/${tests}
 for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
     stub("python3", 'echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"');
     const head = spawnSync("git", ["-C", path.join(dir, "capture-subject"), "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+    return { dir, head, bin, tests, step, stub };
+}
+
+for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
+  test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const { dir, head, bin, step } = stagedRun(t);
     const p = plan(`Design-captures: ${order.join(", ")}`, registry);
     const log = path.join(dir, "log");
     const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
@@ -111,3 +116,25 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
     assert.match(fs.readFileSync(log, "utf8"), /VERIFY trusted\/desktop\/native\/tools\/ci\/design-capture-pilot\/verify\.py PR=4242/);
   });
 }
+
+test("the bootstrap path (no registry on main) overlays the trusted default harness over a modified PR head", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { dir, head, bin, step } = stagedRun(t);
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/design-captures.yml", import.meta.url), "utf8"));
+  const planStep = workflow.doc.jobs["design-captures"].steps.find((item) => item.id === "plan");
+  fs.writeFileSync(path.join(bin, "gh"), "#!/bin/bash\necho 'Design-captures: 2417-settings-alerts'\n", { mode: 0o755 });
+  const output = path.join(dir, "output");
+  fs.writeFileSync(output, "");
+  const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "4242",
+    LOG: path.join(dir, "log"), MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" };
+  const first = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", planStep.run], { cwd: dir, encoding: "utf8", env });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const line = fs.readFileSync(output, "utf8").split("\n").find((l) => l.startsWith("plan="));
+  const fallback = JSON.parse(line.slice(5));
+  assert.deepEqual(fallback.scenarios.map((s) => s.id), ["settings-general"]);
+  assert.deepEqual(fallback.scenarios[0], { id: "settings-general", ...registry.scenarios["settings-general"] });
+  const run = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: dir, encoding: "utf8", env: { ...env, PLAN: line.slice(5) } });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const log = fs.readFileSync(path.join(dir, "log"), "utf8");
+  assert.ok(log.includes("HostedDesignCapture.swift=trusted") && log.includes("G1SettingsJourneys.swift=trusted"), log);
+  assert.ok(log.includes("PRTest.swift=pr"), log);
+});

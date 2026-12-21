@@ -73,7 +73,7 @@ jobs:
           if [ ! -f trusted/scripts/design-captures-plan.mjs ]; then
             # Bootstrap only: main has no registry until the change that adds it merges; run the default scenario.
             echo "::warning::main has no design-capture registry yet; running the default scenario"
-            echo 'plan={"scenarios":[{"id":"settings-general","filter":"G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral","harnessFiles":[],"swiftFlags":[],"npmBuild":false,"outputs":["settings-general.png","manifest.json"],"verifier":null}],"npm":false}' >> "$GITHUB_OUTPUT"
+            echo 'plan={"scenarios":[{"id":"settings-general","filter":"G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral","harnessFiles":["desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift","desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift"],"swiftFlags":[],"npmBuild":false,"outputs":["settings-general.png","manifest.json"],"verifier":null}],"npm":false}' >> "$GITHUB_OUTPUT"
             echo 'npm=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
