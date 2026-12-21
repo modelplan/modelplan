@@ -167,10 +167,10 @@ private actor CountingEngine: EngineClient {
         let started = try await counts()
         XCTAssertEqual(started.starts, 1, "unknown lock state still permits early execution")
         locks.post(name: SystemEvents.screenLockedNotification, object: nil)
-        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.post(name: try edge(.systemSleep), object: nil)
         try await settle()
 
-        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.post(name: try edge(.systemSleep, resume: true), object: nil)
         try await settle()
         let awake = try await counts()
         XCTAssertEqual(awake.starts, 1, "wake does not clear the independent lock")
