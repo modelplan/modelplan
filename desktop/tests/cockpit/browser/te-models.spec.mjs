@@ -777,6 +777,25 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await page.locator('[data-act=page2]').click();
       await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'Sessions can’t be linked to an account' : '会话无法归到账号');
       await capture('where-unlinked');
+
+      // #2044: more rows than the four in view, then the longest notice over three linked and three unassigned rows.
+      await page.getByRole('button', { name: locale === 'en' ? 'All' : '全部', exact: true }).click();
+      const listed = count => Array.from({ length: count }, (_, index) => ({ ...first, title: `Session ${index + 1}`,
+        sessionRef: `00000000000000d${index}` }));
+      const show = async (sessions, bindings) => {
+        data.history.usage.today = { ...today, sessions, sessionCount: sessions.length, ...(bindings && { bindings }) };
+        expect(await receive('display', { data })).toBe(true);
+        await expect(page.locator('.te-where-session')).toHaveCount(sessions.length);
+      };
+      await show(listed(8));
+      await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 8');
+      await capture('where-overflow');
+      const reasons = ['signed_out_at_read', 'two_accounts', 'imported_without_session'];
+      await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
+        reasons.map(reason => ({ source: first.source, state: 'unbound', subscriptionRef: null, sessions: 1, reason,
+          pricedTokens: 0, tokens: first.tokens, costUsd: null })));
+      await expect(page.locator('[data-role=te-where-more]')).toBeVisible();
+      await capture('where-overflow-notice');
     });
   }
 }

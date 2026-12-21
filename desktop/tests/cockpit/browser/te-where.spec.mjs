@@ -845,6 +845,82 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expectInList(sessions, rows.last());
 });
 
+// Every piece of text and every vendor mark of the rows in view, against the floating notice.
+const covered = list => list.evaluate(node => {
+  const view = node.getBoundingClientRect(), notice = node.querySelector('[data-role=te-where-more]')
+    ?? node.parentElement.querySelector('[data-role=te-where-more]');
+  const box = notice.getBoundingClientRect(), hits = [];
+  const meets = r => r.width > 0 && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top;
+  for (const row of node.querySelectorAll('.te-where-session')) {
+    const own = row.getBoundingClientRect();
+    if (own.bottom <= view.top + 1 || own.top >= view.bottom - 1) continue;
+    for (const mark of row.querySelectorAll('.te-vendor')) if (meets(mark.getBoundingClientRect())) hits.push('mark');
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let text; (text = walker.nextNode());) {
+      if (!text.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      // An ellipsized name draws only as far as its box.
+      const clip = text.parentElement.getBoundingClientRect();
+      for (const r of range.getClientRects()) {
+        const right = Math.min(r.right, clip.right);
+        if (meets({ left: r.left, right, top: r.top, bottom: r.bottom, width: right - r.left })) hits.push(text.textContent.trim());
+      }
+    }
+  }
+  return hits;
+});
+
+function noticeData(fixture) {
+  const data = manySessions(fixture === 'unassigned' ? 6 : 8);
+  const today = data.history.usage.today;
+  today.sessions.slice(3, 6).forEach(session => { session.subscriptionRef = null; });
+  today.bindings = ['signed_out_at_read', 'two_accounts', 'imported_without_session'].map(reason => ({ source: 'claude',
+    state: 'unbound', subscriptionRef: null, sessions: 1, reason, pricedTokens: 0, tokens: tokens(4_000), costUsd: null }));
+  if (fixture === 'running') {
+    today.sessions.forEach(session => { session.running = true; session.lastObservedAt = '2026-11-04T12:21:00Z'; });
+  }
+  if (fixture !== 'unassigned') today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
+  return data;
+}
+
+for (const fixture of ['unassigned', 'unlisted', 'running']) {
+  for (const [theme, locale] of [['day', 'en'], ['day', 'zh-CN'], ['night', 'en'], ['night', 'zh-CN']]) {
+    test(`#2044: the floating Where notice covers no row text: ${fixture}, ${theme}, ${locale}`, async ({ page }) => {
+      const { receive, sessions } = await openWhere(page, noticeData(fixture));
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+      await page.evaluate(() => document.fonts.ready);
+      const notice = page.locator('[data-role=te-where-more]');
+      const labels = page.locator('[data-role=te-screen] .te-where-labels small');
+      for (const step of ['Home', 'ArrowDown', 'End']) {
+        if (step === 'ArrowDown') await sessions.focus();
+        await page.keyboard.press(step);
+        await expect.poll(() => covered(sessions)).toEqual([]);
+      }
+      const own = await box(notice), first = await box(labels.nth(0)), last = await box(labels.nth(2));
+      expect(own.x).toBeGreaterThanOrEqual(first.x);
+      expect(own.x + own.width).toBeLessThanOrEqual(last.x + last.width + 27);
+      // The full sentence stays one hover away, and a cut one says so.
+      await expect(notice).toHaveAttribute('title', await notice.textContent());
+      expect(await notice.evaluate(node => getComputedStyle(node).textOverflow)).toBe('ellipsis');
+      await expect.poll(() => notice.evaluate(node => {
+        const r = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return hit === node ? 'notice' : hit?.outerHTML.slice(0, 120);
+      })).toBe('notice');
+      // The wheel over the notice still moves the list.
+      await page.keyboard.press('Home');
+      await notice.hover();
+      await page.mouse.wheel(0, 2000);
+      await expect.poll(() => scrolled(sessions)).toBeGreaterThan(0);
+      // The three column names keep one baseline beside the range.
+      const bottoms = await labels.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom));
+      expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1);
+    });
+  }
+}
+
 test('#2044: the page under a range wipe stays where the Where list was scrolled', async ({ page }) => {
   const { sessions } = await openWhere(page, manySessions(8));
   await page.keyboard.press('End');

@@ -128,6 +128,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   }
   const listedBySubscription = new Map<string, number>();
   let active = 0;
+  let timedRows = false;
   const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
   const duration = (at: string, running: boolean) => {
     const minutes = Math.floor((now - Date.parse(at)) / 60_000);
@@ -145,6 +146,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
+    timedRows ||= running && !!elapsed;
     const published = session.model && labels.get(session.model);
     const observed = observedModelName(published ? published.name : null, session.modelDisplay);
     const mark = effortMark(session.effort);
@@ -222,12 +224,15 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const fixedNotice = listed >= rowsInView ? sessionNotice : '';
   const listNotice = listed < rowsInView ? sessionNotice : '';
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
+  // The floating notice never covers text of any session row (#2044): it keeps to the second line right of the tool name,
+  // and right of the Sessions column too when a running row writes its elapsed time there. A cut one is read on hover.
+  // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
+  const floating = fixedNotice ? `<div class="te-where-foot"><p class="te-muted te-where-more${timedRows ? ' te-where-more-narrow' : ''}" data-role="te-where-more" title="${html(fixedNotice)}">${html(fixedNotice)}</p></div>` : '';
   return {
     header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${rowsInView} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}
-      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(listNotice || noRecords)}</p>` : ''}</div>
-      ${fixedNotice ? `<p class="te-muted te-where-more" data-role="te-where-more">${html(fixedNotice)}</p>` : ''}`,
+      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(listNotice || noRecords)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
