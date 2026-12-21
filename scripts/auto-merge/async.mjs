@@ -173,7 +173,7 @@ export async function verifiedAncestry(gh, statuses, parentHead, childHead) {
   return cache.get(pair);
 }
 
-export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null, store = null }) {
+export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null, wakePr = null, wakeApproval = false, store = null }) {
   const readOne = async number => (await gh.graphql(ASYNC_ONE, { owner, name, number })).repository.pullRequest;
   const acted = [];
   const requests = [];
@@ -217,6 +217,13 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   }
   // A native stack is judged as one unit only while its own switch covers it and no release freeze applies.
   const stackable = number => !releaseFreeze && inScope(stacks, number);
+  // An event wake concerns the PRs whose live head is the one it names. A PR event names its PR as well. An approval wake
+  // names only the head (GitHub leaves the run's PR list empty at times), so GitHub must show an approval of that PR at
+  // exactly this head: a review of an older head, or of another PR at the same head, wakes nothing.
+  const approvedAtHead = async pr => (await failures.withPr(pr.number, () => all(gh, `/pulls/${pr.number}/reviews`)))
+    .some(review => review?.state === "APPROVED" && review.commit_id === pr.headRefOid);
+  const woken = async pr => wake === null
+    || (pr.headRefOid === wake && (wakePr === null || pr.number === wakePr) && (!wakeApproval || await approvedAtHead(pr)));
   const selected = [];
   const cheap = new Map();
   const pendingLow = [];
@@ -227,9 +234,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         ?? await failures.withPr(number, async () => (await gh.graphql(SCOPE_PR, { owner, name, number })).repository.pullRequest);
       if (pr?.number !== number) throw new Error("scoped PR unavailable");
       if (pr.state === "OPEN" && (pr.baseRefName === "main" || (pr.stack && stackable(number)))) {
-        // An event wake concerns the head it names; the five-minute reconciliation covers everything else.
+        // The five-minute reconciliation covers every PR that this event does not concern.
         // Earlier merge requests of P2/P3 are kept aside: a ready higher priority at the woken head withdraws them.
-        if (wake !== null && pr.headRefOid !== wake) {
+        if (!await woken(pr)) {
           if (pr.autoMergeRequest && priority(pr) >= 2 && !cheapNone(pr)) pendingLow.push(pr);
           continue;
         }
@@ -240,7 +247,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       failures.record(number, "scoped outcome read", e);
     }
   }
-  if (!selected.length) return failures.finish(acted);
+  if (!selected.length) {
+    if (wakePr !== null || wakeApproval) out(`${wakePr === null ? "approval" : `#${wakePr}`}: no open PR in scope matches this event at ${wake}; nothing to do`);
+    return failures.finish(acted);
+  }
 
   let required;
   try { required = await loadRequired(); }
