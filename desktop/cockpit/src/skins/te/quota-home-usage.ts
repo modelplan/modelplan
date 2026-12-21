@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 import type { CockpitRange } from '../../range.js';
+import { shortModelName } from '../../../shared/runtime/model-display.js';
+import { unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
+import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
@@ -68,8 +71,14 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
     const share = compatible.length === values.size ?
       words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
+    // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
+    const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
+    const full = model ? model.model.name + marker : '';
+    const short = !model ? '' : model.unlisted ? model.model.name : shortModelName(model.model.name, c.models.map(key => key.model.name));
     return '<span class="te-home-usage-detail" role="cell">' +
-      (model ? '<small class="te-home-line-one" title="' + html(model.model.name) + '">' + words.mainModel + ' ' + html(model.model.name) + ' ' + star + html(effort) + '</small>' : '') +
+      (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + ' ' + effort) + '">' +
+        (marker ? '<span class="te-name">' + words.mainModel + ' ' + html(short) + '</span>' + unlistedHTML(marker, effort) :
+          words.mainModel + ' ' + html(short) + ' ' + star + html(effort)) + '</small>' : '') +
       '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
       '</button></small></span>';
   }

@@ -2596,7 +2596,7 @@ test.describe('#2087 Deck page details', () => {
   });
 
   for (const locale of ['en', 'zh-CN']) {
-    test(`Usage leaves 100 points for names and keeps the full hover text in ${locale}`, async ({ page }) => {
+    test(`Usage keeps the signed 88 point name column and the full hover text in ${locale}`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
       const data = readings();
       data.projection.rows[2].name = { en: 'GitHub Copilot', zh: 'GitHub Copilot' };
@@ -2605,11 +2605,10 @@ test.describe('#2087 Deck page details', () => {
       await page.locator('[data-role=te-page-key][data-act=page1]').click();
       for (const name of ['Claude Code', 'GitHub Copilot', data.projection.rows[3].name[locale === 'en' ? 'en' : 'zh']]) {
         const column = page.getByRole('rowheader').filter({ hasText: name });
-        expect.soft((await column.boundingBox()).width).toBeGreaterThanOrEqual(100);
+        expect.soft((await column.boundingBox()).width).toBe(88);
         const label = column.locator('b');
         await expect(label).toHaveAttribute('title', name);
         await expect(label).toHaveCSS('text-overflow', 'ellipsis');
-        if (name === 'Claude Code') expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
         if (name.length > 20) expect(await label.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
       }
     });

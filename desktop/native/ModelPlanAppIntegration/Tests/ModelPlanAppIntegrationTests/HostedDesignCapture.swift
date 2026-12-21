@@ -15,6 +15,8 @@ func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGI
     config.height = Int(window.frame.height * scale)
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
+    // A panel's shadow is a larger child window; including it shrinks the subject to fit the frame.
+    if #available(macOS 14.2, *) { config.includeChildWindows = false }
     return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
 }
 

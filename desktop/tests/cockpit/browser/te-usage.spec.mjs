@@ -627,3 +627,94 @@ test('ghglm-1709-8: Usage names recorded models from the supplemental published 
   await expect(rows).toContainText('Alpha');
   await expect(rows).not.toContainText('Old Alpha');
 });
+
+test('Usage rows and model keys use family and version while retaining the full model name', async ({ page }) => {
+  const data = usageSample();
+  data.details.publication.models[0].name = 'GPT-6.1 Terra';
+  data.details.publication.models[1].name = 'GPT-6.3 Astra';
+  data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({
+    sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model, effort: 'high', projectLabel: null,
+    lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: index ? 200_000 : 600_000,
+  }));
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  for (const [full, short] of [['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.3 Astra', 'Astra 6.3']]) {
+    const label = rows.getByTitle(full, { exact: true });
+    await expect(label).toHaveText(short);
+    await expect(label).toHaveAttribute('aria-label', full);
+    const rowHeader = rows.getByRole('rowheader').filter({ has: page.getByTitle(full, { exact: true }) });
+    await expect(rowHeader).toHaveAccessibleName(new RegExp(full.replace('.', '\\.')));
+    const key = page.locator('[data-role=te-model-key]').and(page.getByTitle(full, { exact: true }));
+    await expect(key).toContainText(short);
+    await expect(key).toHaveAttribute('aria-label', new RegExp(full));
+  }
+});
+
+test('Usage ellipsizes a long model name within the signed grid and exposes its full name', async ({ page }) => {
+  const fullName = 'GLM-5.3-Flash';
+  const data = usageSample();
+  data.details.publication.models[0].name = fullName;
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const rowHeader = rows.getByRole('rowheader', { name: fullName });
+  const label = rowHeader.getByTitle(fullName, { exact: true });
+  await expect(rowHeader).toHaveAccessibleName(fullName);
+  await expect(label).toHaveText(fullName);
+  await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+  const widths = await label.evaluate(node => ({
+    column: node.closest('.te-usage-row').firstElementChild.offsetWidth,
+    available: node.clientWidth,
+    text: node.scrollWidth,
+  }));
+  expect(widths.column).toBe(88);
+  expect(widths.available).toBe(84);
+  expect(widths.text).toBeGreaterThan(widths.available);
+});
+
+test('Long Usage heading stays clear of the daily column in English and Chinese', async ({ page }) => {
+  const data = usageSample();
+  data.projection.rows[0].name = { en: 'ZCode / GLM', zh: 'ZCode / GLM' };
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  await page.getByRole('button', { name: '30 days', exact: true }).click();
+  for (const [locale, heading] of [['en', 'Usage · ZCode / GLM'], ['zh-CN', '用量 · ZCode / GLM']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const title = page.locator('.te-screen > .te-top .te-screen-title > b');
+    await expect(title).toHaveAttribute('title', heading);
+    const column = page.locator('.te-screen > .te-top .te-usage-labels small').first();
+    await expect(column).toBeVisible();
+    const bounds = await title.boundingBox();
+    const daily = await column.boundingBox();
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(daily.x);
+    expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  }
+});
+
+test('D691: the dot matrix keeps a full name that fits, and a long model key wraps', async ({ page }) => {
+  const data = usageSample();
+  data.details.publication.models[0].name = 'GPT-6 Sol';
+  data.details.publication.models[1].name = 'Claude Sonnet 5.5';
+  data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({
+    sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model, effort: 'high', projectLabel: null,
+    lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: index ? 200_000 : 600_000,
+  }));
+  await openUsage(page, data);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const caption = page.locator('[data-role=te-dot] text.name').first();
+  const key = name => page.locator('[data-role=te-model-key]').and(page.getByTitle(name, { exact: true }));
+  await key('GPT-6 Sol').click();
+  await expect(caption).toHaveText('GPT-6 Sol');
+  await expect(key('GPT-6 Sol').locator('.te-model-window > span').first()).toHaveText('Sol 6');
+  await expect(key('Claude Sonnet 5.5').locator('.te-model-window > span').first()).toHaveText('Sonnet');
+  await expect(key('Claude Sonnet 5.5').locator('.te-model-bottom > span')).toHaveText('5.5');
+  await key('Claude Sonnet 5.5').click();
+  await expect(caption).toHaveText('Sonnet 5.5');
+});
