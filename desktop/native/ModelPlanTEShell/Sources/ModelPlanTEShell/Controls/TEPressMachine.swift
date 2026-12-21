@@ -64,7 +64,11 @@ public enum TEPressEvent: Equatable, Sendable {
 /// Pure logic: the host feeds pointer, keyboard and system events and reads `isPressed`; it calls `poll()` at
 /// `nextDeadlineMs` so a release that waits out the minimum hold ends on time.
 public final class TEPressMachine {
+#if DEBUG
+  public var params: TEControlParameters.Press
+#else
   public let params: TEControlParameters.Press
+#endif
   private let clock: TEControlClock
 
   private struct Held {

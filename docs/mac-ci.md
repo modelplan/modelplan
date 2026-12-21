@@ -128,7 +128,7 @@ without jobs is not evidence of anything.
   `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
   requests, merge groups and other branches skip the read, so their selectors pick hosted.
 - **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted.
-- **Proof before the switch.** Dispatch `runner inventory` on `main`. It reads the live list and prints what each selector
+- **Proof before the switch.** Dispatch `runner inventory proof` on `main`. It reads the live list and prints what each selector
   would pick, and routes nothing. `credential=invalid` proves the credential-failure fallback. Record one run each for
   owner selection, busy fallback, offline fallback and credential failure.
 - **Maintenance overrides.** The `gui_pool=owner-mac` input of `desktop` and the `pool=owner` input of `mac-compile` skip
