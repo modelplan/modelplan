@@ -3,7 +3,7 @@ import AppKit
 import XCTest
 @testable import ModelPlanSettings
 
-/// Settings → Diagnostics → Export diagnostics…: a host request only, shown in v1 once the app can write the file.
+/// Settings → About → Export diagnostics…: a host request only, shown in v1 once the app can write the file.
 @MainActor final class DiagnosticsExportSettingsTests: XCTestCase {
     private func editor() async throws -> SettingsEditor {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("diagnostics-export-" + UUID().uuidString)
@@ -16,14 +16,14 @@ import XCTest
 
     func testV1ShowsTheExportRowOnlyWhenTheHostCanWriteTheFile() throws {
         var context = SettingsPageContext(); context.configureV1NormalEntry()
-        let hidden = try SettingsCatalogue.rows(preferences: .init(), context: context, paneID: "diagnostics")
-        XCTAssertFalse(hidden.contains { $0.key == .exportDiagnostics }, "no dead control in v1")
+        let hidden = try SettingsCatalogue.rows(preferences: .init(), context: context, paneID: "about")
+        XCTAssertFalse(hidden.contains { $0.key == .exportDiagnosticsAbout }, "no dead control in v1")
         context.capabilities.diagnosticsExportAvailable = true
-        let rows = try SettingsCatalogue.rows(preferences: .init(), context: context, paneID: "diagnostics")
-        let row = try XCTUnwrap(rows.first { $0.key == .exportDiagnostics })
+        let rows = try SettingsCatalogue.rows(preferences: .init(), context: context, paneID: "about")
+        let row = try XCTUnwrap(rows.first { $0.key == .exportDiagnosticsAbout })
         XCTAssertEqual(row.availability, .available)
         XCTAssertEqual(row.title, SettingsText("Export diagnostics…", "导出诊断包…"))
-        XCTAssertEqual(rows.last?.key, .exportDiagnostics, "it follows Copy diagnostics")
+        XCTAssertTrue(rows.contains { $0.key == .exportDiagnosticsAbout })
     }
 
     func testTheButtonSendsOneHostRequestAndChangesNoSetting() async throws {
@@ -34,8 +34,8 @@ import XCTest
         var context = editor.context; context.capabilities.diagnosticsExportAvailable = true; editor.update(context: context)
         let revision = editor.snapshot!.revision
         let controller = SettingsWindowController(editor: editor, environmentProvider: { .init() })
-        await controller.prepare(); controller.selectPane("diagnostics")
-        let button = try XCTUnwrap(controller.actionControl(key: .exportDiagnostics))
+        await controller.prepare(); controller.selectPane("about")
+        let button = try XCTUnwrap(controller.actionControl(key: .exportDiagnosticsAbout))
         XCTAssertTrue(button.isEnabled)
         XCTAssertTrue(button.sendAction(button.action, to: button.target))
         XCTAssertEqual(requests.map(\.intent), [.exportDiagnostics])

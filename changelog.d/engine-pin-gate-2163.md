@@ -1,0 +1,1 @@
+Official beta and stable candidates in the macOS release workflow now require their CLI source tree to match the pinned release tag, or a committed exception identifying the reviewed older engine and its missing claimed fixes. Ordinary PR and owner test builds retain their existing checks.

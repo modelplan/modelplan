@@ -29,7 +29,7 @@ import (
 // after the restart, a transient failure and the recovery. At every step the report and the rows:
 //   - a subscription that was read never goes back to "not read yet" or disappears; after a failed
 //     read it shows the last good reading, marked stale;
-//   - a window labelled by its period alone (Session, Weekly, ...) is the plan's main limit, so no
+//   - a window labelled by its period alone (5 hours, Weekly, ...) is the plan's main limit, so no
 //     account shows two rows with the same period label and no group name (b8-owner-1).
 // Routes with a dedicated permission fixture or a documented exclusion are listed in testdata/lifecycle-coverage.md, which this file generates;
 // nothing is skipped silently. Synthetic fixtures only.
@@ -545,7 +545,7 @@ func lcAppendReportRows(in *rows.Input, r Report, tool, source string) {
 	}
 }
 
-var lcPeriodLabels = map[string]bool{"Session": true, "Daily": true, "Weekly": true, "Monthly": true}
+var lcPeriodLabels = map[string]bool{"5 hours": true, "Daily": true, "Weekly": true, "Monthly": true}
 
 // lcPeriodViolations (b8-owner-1): a window shown by its period alone (its rows label is the role's,
 // or it is an unnamed "other" limit, which the widget card heads with its role) is the plan's main

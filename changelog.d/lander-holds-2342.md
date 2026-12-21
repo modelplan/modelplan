@@ -1,0 +1,1 @@
+The native lander now respects main-push CI and release freezes, and withdraws pending lower-priority auto-merge requests when eligible higher-priority work is waiting. It also reads every status-check page so it can evaluate pull requests with more than 100 contexts. The lander records main push metadata independently and defers mutation if main moves during a sweep.
