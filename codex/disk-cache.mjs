@@ -7,7 +7,7 @@ import { decodePublicComponent, encodePublicComponent, encodePublicJSON, publicC
 
 const hashID=/^[0-9a-f]{64}$/,releaseID=/^[0-9a-f]{24}$/;
 // The readers' object cap (CLIENT_RAW_LIMIT) and a generous manifest cap.
-const OBJECT_LIMIT=250000,MANIFEST_LIMIT=1000000;
+const OBJECT_LIMIT=1000000,MANIFEST_LIMIT=1000000;
 export function cacheDirectory(){
   return process.env.MODELPLAN_CACHE || join(process.platform==='darwin'?join(homedir(),'Library/Caches'):
     process.platform==='win32'?process.env.LOCALAPPDATA||join(homedir(),'AppData/Local'):
