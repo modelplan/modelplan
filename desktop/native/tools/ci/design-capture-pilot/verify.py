@@ -19,9 +19,10 @@ expected = {
     )
 }
 head = os.environ["MODELPLAN_DESIGN_CAPTURE_SHA"]
+pr = int(os.environ["MODELPLAN_DESIGN_CAPTURE_PR"])
 attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
 if (manifest["subjectPR"], manifest["headSHA"], manifest["harnessSHA"], manifest["runAttempt"]) != (
-    2417, head, os.environ["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"], attempt
+    pr, head, os.environ["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"], attempt
 ):
     raise SystemExit("Capture manifest does not match the verified run")
 captures = manifest["captures"]
@@ -51,11 +52,11 @@ tiles = "\n".join(
     for scenario in sorted(expected, key=lambda name: (name.rsplit("-", 1)[0], name.endswith("-dark")))
 )
 (output / "contact-sheet.html").write_text(f"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>Design captures for PR #2417</title>
+<html lang="en"><meta charset="utf-8"><title>Design captures for PR #{pr}</title>
 <style>
 body {{ margin: 2rem; font: 16px system-ui; color: #e5e5e5; background: #222; }}
 main {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }}
 figure {{ margin: 0; }} img {{ display: block; width: 100%; max-height: 650px; object-fit: contain; }}
 figcaption {{ padding: .5rem 0; }}
-</style><h1>Design captures for PR #2417</h1><main>{tiles}</main></html>
+</style><h1>Design captures for PR #{pr}</h1><main>{tiles}</main></html>
 """, encoding="utf-8")
