@@ -373,6 +373,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-usage-price b { color:var(--te-muted); font:500 11px/24px var(--te-font) }
 .te-deck .te-usage-caption { display:flex; gap:6px }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-muted { padding-top:6px }
+/* #2118 (D541): the Unlisted marker. It never truncates; the model name does. */
+.te-deck .te-unlisted { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-name .star { color:var(--te-accent); font-style:normal }
 .te-deck :is([data-role=te-usage-trend],[data-snapshot-role=te-usage-trend]) { display:block; width:min(100%,96px); height:20px; margin-top:3px; fill:var(--te-rule) }
 .te-deck :is([data-role=te-usage-trend],[data-snapshot-role=te-usage-trend]) :is([data-current=true],[data-last=true]) { fill:var(--te-ink) }
@@ -960,6 +962,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck .te-home-line-one { top:var(--te-home-use-inset); line-height:20px }
 .te-deck .te-home-line-two { top:var(--te-home-detail-inset); line-height:12px; padding-bottom:3px }
+.te-deck .te-home-line-one.te-home-unlisted { display:flex; align-items:baseline; gap:4px }
+.te-deck .te-home-unlisted > .te-unlisted { flex:none }
 .te-deck .te-home-usage-value b { font-size:14px; font-weight:700 }
 /* C (D667): "用完" is 14/700 grey, and the recovery time under it is white, in every cell. */
 .te-deck .te-value b.te-used-up, .te-deck .te-value b.te-used-up sup { font-size:14px; font-weight:700; color:#959592 }

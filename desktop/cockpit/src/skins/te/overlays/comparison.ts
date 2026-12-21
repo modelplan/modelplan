@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { modelNameHTML } from '../label.js';
+import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
+import { teWhereWords } from '../../../strings/te/where.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { effortMark } from '../dot.js';
@@ -72,6 +73,8 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
 }
 
 export function moreModelsHTML(c: TE) {
+  const marker = teWhereWords[c.appearance.locale].unlistedModel;
   return `<h2>${c.text('moreModels')}</h2>${c.models.slice(3).map((entry, index) =>
-      `<button type="button" data-act="extra:${index}">${modelNameHTML(entry.model.name, c.models.map(key => key.model.name))}</button>`).join('')}`;
+      `<button type="button" data-act="extra:${index}">${entry.unlisted ? unlistedNameHTML(entry.model.name, marker) + unlistedHTML(marker) :
+        modelNameHTML(entry.model.name, c.models.map(key => key.model.name))}</button>`).join('')}`;
 }

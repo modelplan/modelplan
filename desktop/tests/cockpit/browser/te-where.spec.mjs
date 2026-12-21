@@ -704,7 +704,9 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
-  const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora · Unlisted' });
+  const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
+  await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');
+  await expect(usage.locator('.te-unlisted')).toHaveText('· Unlisted');
   await expect(usage).toContainText('3K');
   await expect(usage.locator('.star')).toHaveCount(0);
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
-import { modelNameHTML, nameHTML } from './label.js';
+import { modelNameHTML, nameHTML, unlistedHTML, unlistedNameHTML } from './label.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
@@ -227,7 +227,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const observed = names.has(entry.model) ? undefined : observedModelName(null, entry.modelDisplay);
     if (observed?.kind === 'unlisted') {
       const id = 'unlisted:' + observed.name;
-      unlisted.set(id, observed.name + teWhereWords[locale].unlistedModel);
+      unlisted.set(id, observed.name);
       models.set(id, { ...zero(), tokens: entry.tokens + (models.get(id)?.tokens ?? 0) });
       continue;
     }
@@ -267,8 +267,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
       `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
     const effort = modelID && efforts.get(modelID);
-    const title = modelID && names.has(modelID) ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
-    const detail = selected ? effort && effort.current ?
+    const marker = modelID && unlisted.has(modelID) ? teWhereWords[locale].unlistedModel : '';
+    const title = marker ? unlistedNameHTML(name, marker, 'b') :
+      modelID && names.has(modelID) ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
+    const detail = marker ? unlistedHTML(marker, effort && effort.current ? effortMark(effort.current) : '') : selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${effortMark(effort.current)}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">

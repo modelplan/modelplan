@@ -17,7 +17,9 @@ test('#2118 Usage names readable unpublished models and keeps their tokens', () 
   const blank = () => '';
   for (const [locale, label] of [['en', 'Aurora · Unlisted'], ['zh-CN', 'Aurora · 未收录']]) {
     const { top } = usageHTML(data, [row], [row], row, [], now, now, 'today', locale, blank, blank, blank);
-    assert.ok(top.includes(`title="${label}">${label}<`));
+    // The name prints alone with the full title; the marker is its own element, so the column cannot cut it.
+    assert.ok(top.includes(`<b class="te-name" title="${label}">Aurora</b>`));
+    assert.ok(top.includes(`<small class="te-unlisted">${label.slice('Aurora '.length)}</small>`));
     assert.match(top, /data-reading="usage:today:sub:unlisted:Aurora"\s+data-reading-value="3500"/);
     // Unreadable names get no row (#2113), and the raw id never shows.
     assert.equal((top.match(/class="te-usage-row[ "]/g) ?? []).length, 1);

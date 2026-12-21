@@ -245,7 +245,8 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const caption = showingPreview ? words.previewDisplay : key ?
     (key.unlisted ? key.model.name : shortModelName(key.model.name, c.models.map(entry => entry.model.name))) : words.emptyModelDisplay;
   const baseCaption = showingPreview && key?.base ? `${recommendedBase ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
-  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
+  const marker = key?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
+  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name}${marker} ${
     recommended && !showingPreview ? words.recommended : ''}${effort ? effortMark(effort) : ''}`.trimEnd() : words.emptyModelDisplay;
   const accessibleLabel = baseCaption ? `${label} · ${recommendedBase ? words.recommended + effortMark(key.base) : baseCaption}` : label;
   const labelChanged = dot.getAttribute('aria-label') !== accessibleLabel;
@@ -258,7 +259,7 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   } else if (labelChanged || dot.dataset.caption !== caption) {
     if (labelChanged) dot.setAttribute('aria-label', accessibleLabel);
     dot.dataset.caption = caption;
-    dot.innerHTML = dotMatrix(key, effort, showingPreview, caption, key?.current ? baseCaption : '');
+    dot.innerHTML = dotMatrix(key, effort, showingPreview, caption, key?.current ? baseCaption : '', marker.trim());
   }
   // D691: the dot matrix prints the full name when it fits, and the short name otherwise.
   const name = dot.querySelector<SVGTextElement>('text.name');
