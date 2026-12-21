@@ -608,8 +608,8 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(unscored).toBeVisible();
   await expect(page.getByRole('button', { name: 'More +1', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'More +1', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Unscored Nova', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Unlisted Foreign', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Unscored Nova · Unlisted', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Unlisted Foreign/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: models[2].name, exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await unscored.click();
@@ -829,7 +829,10 @@ test('TE display visual evidence: provider contract model names', async ({ page 
           const named = index === 3 ? area.and(page.getByTitle(model.name, { exact: true })).locator('.te-model-window > span:first-child') :
             area.getByTitle(model.name, { exact: true });
           await expect(named).toBeVisible();
-          await expect(named).toHaveText(expected[modelIndex]);
+          // A name too wide for its key moves the version to the second line, beside the effort.
+          const wrapped = index === 3 && modelIndex === 2;
+          await expect(named).toHaveText(wrapped ? model.name.replace(/ 6\.2$/, '') : expected[modelIndex]);
+          if (wrapped) await expect(area.and(page.getByTitle(model.name, { exact: true })).locator('.te-model-bottom > span')).toHaveText('6.2');
         }
         await page.mouse.move(0, 0);
         await page.evaluate(() => document.fonts.ready);
@@ -1830,4 +1833,123 @@ test('ruling-1216c-4: the hint reads "Turn to compare · Models again = 3D" on t
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
   await expect(hint).toHaveText('Turn to compare · Models again = flat');
+});
+
+// #2118 (D541): two unpublished names (one of them long), a long published name and a long subscription name.
+function unlistedScreens() {
+  const { data, models } = ownerModels();
+  models[0].name = 'GLM-5.3-Flash';
+  delete data.details.effortComparisons;
+  data.details.recentSessions = [];
+  data.details.sessions = [];
+  data.projection.rows[0].name = { en: 'ZCode / GLM', zh: 'ZCode / GLM' };
+  const ref = data.subscriptions[0].subscriptionRef;
+  const { history } = mutators.rich(scenes.default().data);
+  const used = (model, modelDisplay, tokens) =>
+    ({ model, ...modelDisplay && { modelDisplay }, effort: null, lastObservedAt: '2026-11-04T12:20:00Z', tokens });
+  const ranked = [used('unknown', 'Aurora', 5000), used(models[0].id, null, 4000), used(models[1].id, null, 3000),
+    used('unknown', 'Aurora Frontier', 2000)];
+  const tokens = { total: 14_000, input: 14_000, output: 0, cacheRead: 0, cacheWrite: 0, complete: true };
+  const window = base => ({ ...base, sessions: [], sessionCount: 0, projects: [], projectCount: 0, tokens,
+    bindings: [{ source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 1, tokens, pricedTokens: 0, costUsd: null }],
+    subscriptionProjects: [{ subscriptionRef: ref, sessionCount: 0, projects: [], otherProjects: 0, models: ranked }] });
+  const measured = { state: 'measured', tokens: tokens.total, unit: 'total' };
+  data.history = { ...history, sources: ['codex'], subscriptions: [{ ...history.subscriptions[0], subscriptionRef: ref,
+    usage: { today: measured, recent7d: measured, recent30d: measured } }],
+    usage: { ...history.usage, today: window(history.usage.today), recent7d: window(history.usage.recent7d),
+      recent30d: window(history.usage.recent30d) } };
+  return data;
+}
+
+const markerStyle = node => {
+  const style = getComputedStyle(node);
+  return [style.fontSize, style.fontWeight, style.color, node.scrollWidth <= node.clientWidth];
+};
+const mutedMarker = ['11px', '500', 'rgb(149, 149, 146)', true];
+
+test('#2118: the Unlisted marker stays whole on every surface and only the name truncates', async ({ page }) => {
+  const receive = await openOwnerModels(page, unlistedScreens());
+  const deck = page.locator('[data-role=te-deck]');
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  for (const [locale, marker] of [['en', '· Unlisted'], ['zh-CN', '· 未收录']]) {
+    for (const theme of ['day', 'night']) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      const pageKeys = deck.locator('[data-role=te-page-key]');
+
+      await pageKeys.nth(0).click();
+      const home = deck.locator('.te-home-usage-detail');
+      await expect(home.locator('.te-unlisted')).toHaveText(marker);
+      expect(await home.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      await expect(home.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
+      expect(await home.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(home.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+
+      await pageKeys.nth(1).click();
+      const rows = deck.locator('[data-role=te-usage-rows]');
+      for (const name of ['Aurora', 'Aurora Frontier']) {
+        const full = `${name} ${marker}`;
+        const header = rows.getByRole('rowheader').filter({ has: page.getByTitle(full, { exact: true }) });
+        await expect(header).toHaveAccessibleName(new RegExp(`${name}\\s*${marker}`));
+        await expect(header.getByTitle(full, { exact: true })).toHaveText(name);
+        await expect(header.getByTitle(full, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
+        await expect(header.locator('.te-unlisted')).toHaveText(marker);
+        expect(await header.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+        expect(await header.evaluate(node => node.offsetWidth)).toBe(88);
+        await expect(header.locator('..').locator('.star')).toHaveCount(0);
+      }
+      expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+
+      await pageKeys.nth(3).click();
+      await deck.locator('[data-role=te-model-key]').and(page.getByTitle('Aurora', { exact: true })).click();
+      const lower = deck.locator('.te-lower');
+      await expect(lower.locator('h2')).toHaveText('Aurora');
+      await expect(lower.locator('h2 .te-name')).toHaveAttribute('title', 'Aurora ' + marker);
+      expect(await lower.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      await expect(deck.locator('.te-dot text.note')).toHaveText(marker);
+      await expect(deck.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', 'Aurora ' + marker);
+
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+      const extra = deck.locator('button[data-act="extra:0"]');
+      await expect(extra.locator('.te-name')).toHaveText('Aurora Frontier');
+      expect(await extra.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+    }
+  }
+});
+
+test('TE display visual evidence: unlisted models and long names', async ({ page }) => {
+  const out = process.env.COCKPIT_TE_VISUAL_OUT;
+  test.skip(!out, 'Run in the visual job to collect TE captures.');
+  await mkdir(out, { recursive: true });
+  test.setTimeout(60_000);
+  const receive = await openOwnerModels(page, unlistedScreens());
+  const deck = page.locator('[data-role=te-deck]');
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  await page.getByRole('button', { name: '30 days', exact: true }).click();
+  const shoot = async name => {
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(deck.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+    await deck.screenshot({ path: join(out, `unlisted-${name}-1x.png`), scale: 'css', animations: 'disabled' });
+  };
+  for (const [locale, heading] of [['en', 'Usage · ZCode / GLM'], ['zh-CN', '用量 · ZCode / GLM']]) {
+    for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      const pageKeys = deck.locator('[data-role=te-page-key]');
+      await pageKeys.nth(0).click();
+      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toBeVisible();
+      await shoot(`home-${finish}-${locale}`);
+      await pageKeys.nth(1).click();
+      await expect(deck.locator('.te-screen > .te-top .te-screen-title > b')).toHaveAttribute('title', heading);
+      await expect(deck.locator('[data-role=te-usage-rows] .te-unlisted')).toHaveCount(2);
+      await shoot(`usage-${finish}-${locale}`);
+      await pageKeys.nth(3).click();
+      await deck.locator('[data-role=te-model-key]').and(page.getByTitle('Aurora', { exact: true })).click();
+      await shoot(`models-${finish}-${locale}`);
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+      await shoot(`more-${finish}-${locale}`);
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+    }
+  }
 });
