@@ -9,11 +9,15 @@
 # repository variable AUTO_MERGE_STACKS (same grammar, off when unset) covers their members.
 #
 # Triggers: modelplan-gates status changes, ci and repo checks completions for PRs, periodic reconciliation,
-# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility; an event
-# wake evaluates only the PRs at the head it concerns (WAKE_HEAD), plus the earlier P2/P3 merge requests that a ready
-# P0/P1 there withdraws, and the five-minute schedule reconciles everything.
+# and manual dispatch for one PR (force re-arms a head the queue removed). #2499: a PR that is already green when its
+# last blocker clears gets no such event, so three more wake it: ready_for_review, the removal of a label that blocks
+# landing (LANDING_BLOCKERS in decide.mjs), and a submitted approval. A review event runs at the PR's merge ref, which the
+# main-ref guard rejects, so an approval arrives as the completion of the unprivileged merge-gates probe.
+# Every wake reads live eligibility; an event wake evaluates only the PRs at the head it concerns (WAKE_HEAD; a PR event
+# also names its PR), plus the earlier P2/P3 merge requests that a ready P0/P1 there withdraws, and the five-minute
+# schedule reconciles everything.
 #
-# Trust boundary: the job runs only from main's definition; the checkout is main's scripts
+# Trust boundary: the job runs only from main's definition, also for the PR events; the checkout is main's scripts
 # only and no PR code is fetched or run. The arm must come from the owner account, because trusted-mac.yml admits
 # owner-Mac jobs in a merge group only for that actor, so the author's token (secret PR_REVIEW_COMMENT_TOKEN of the
 # pr-review environment, as mac-compile-sweep.yml uses) is named once, in the arm step. decide.mjs arms only trusted
@@ -22,8 +26,10 @@ name: auto-merge on approval
 on:
   status:
   workflow_run:
-    workflows: [ci, repo checks]
+    workflows: [ci, repo checks, merge-gates probe]
     types: [completed]
+  pull_request_target:
+    types: [ready_for_review, unlabeled]
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -43,9 +49,14 @@ jobs:
       ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
       && vars.AUTO_MERGE_ON_APPROVAL != '' && vars.AUTO_MERGE_ON_APPROVAL != 'off'
       && (github.event_name != 'status' || github.event.context == 'modelplan-gates')
-      && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
-      && github.event.workflow_run.head_repository.full_name == github.repository
-      && github.event.workflow_run.head_branch != 'main'))
+      && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch != 'main'
+      && ((github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.event == 'pull_request')
+      || (github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.event == 'pull_request_review'
+      && github.event.workflow_run.conclusion == 'success'))))
+      && (github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository
+      && (github.event.action == 'ready_for_review' || (github.event.action == 'unlabeled'
+      && contains(fromJSON('["hold","overlap"]'), github.event.label.name)))))
       && (github.event_name != 'workflow_dispatch' || github.actor_id == '11829005') }}
     # Filter unrelated events before they can take the reconciliation slot.
     concurrency:
@@ -91,7 +102,12 @@ jobs:
           AUTO_MERGE_STACKS: ${{ vars.AUTO_MERGE_STACKS }}
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+          WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.pull_request.head.sha || '' }}
+          WAKE_PR: ${{ github.event.pull_request.number }}
+          WAKE_ACTION: ${{ github.event.action }}
+          WAKE_LABEL: ${{ github.event.label.name }}
+          WAKE_RUN_EVENT: ${{ github.event.workflow_run.event }}
+          WAKE_BRANCH: ${{ github.event.workflow_run.head_branch }}
           PR: ${{ inputs.pr }}
           FORCE: ${{ inputs.force }}
           LANDER_READINESS_FILE: .lander-readiness.json

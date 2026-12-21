@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -44,7 +45,9 @@ export function refresh(c: TE, deliveredAt: number) {
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay) : [];
+  const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
+  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
+  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.model ? selectedModelID(c.modelID, c.models, c.model.data, scopedRows, all, now) : ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
@@ -59,7 +62,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
-    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models,
+    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
     modelKey: key, preview: showingPreview ? c.preview : null, tapeOffset: c.tapeOffset, showUsed: c.showUsed, firstRun, focusedTool: !!focusedTool,
   };
   const open = !firstRun && !focusedTool;
@@ -72,9 +75,10 @@ export function refresh(c: TE, deliveredAt: number) {
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
+  const showingEffortPreview = c.preview && key && !c.holdingDial;
   let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
     c.more ? moreModelsHTML(c) :
-    pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
+    pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
     const hint = `class="te-lock-hint" role="status">${html(c.lockHint)}`;
     const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
@@ -115,12 +119,18 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const repaintTop = c.top.dataset.html !== topHTML;
+  const focusedChartModel = repaintTop && document.activeElement instanceof SVGElement &&
+    c.top.contains(document.activeElement) && document.activeElement.dataset.role === 'te-model-point' ?
+    document.activeElement.dataset.modelId : undefined;
   if (repaintTop) {
     const windowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     const scrollScope = windowScroll?.dataset.scope;
     const scrollTop = windowScroll?.scrollTop ?? 0;
     const scrollFocused = document.activeElement === windowScroll;
+    const restoreWhereScroll = keepWhereScroll(c.top);
     c.top.innerHTML = topHTML;
+    restoreWhereScroll();
+    updateWhereIndicator(c.top);
     const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
       nextWindowScroll.scrollTop = scrollTop;
@@ -176,6 +186,7 @@ export function refresh(c: TE, deliveredAt: number) {
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
+  if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
 }
 
 export function fitQuotaConclusion(c: TE) {
@@ -233,6 +244,9 @@ function animateReadings(c: TE) {
 export function snapshotGlass(c: TE, keepTitle = false): HTMLElement[] {
   const snapshot = [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
   if (keepTitle) snapshot[0].querySelector<HTMLElement>('.te-screen-title')?.style.setProperty('visibility', 'hidden');
+  // A clone starts at the top of its list; wipePage puts it back where the reader had scrolled (#2044).
+  const offset = c.top.querySelector?.('.te-where-sessions')?.scrollTop;
+  if (offset) snapshot[0].querySelector<HTMLElement>('.te-where-sessions')!.dataset.whereOffset = String(offset);
   return snapshot;
 }
 
@@ -275,6 +289,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
     c.screen.append(wrapper);
+    const scrolled = old.querySelector<HTMLElement>('[data-where-offset]');
+    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.whereOffset);
     return [{ part, wrapper, old }];
   });
   const clear = () => {

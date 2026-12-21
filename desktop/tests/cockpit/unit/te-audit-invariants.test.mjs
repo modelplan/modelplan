@@ -124,6 +124,22 @@ test('provider contract detects loss of each rendered surface while its wire evi
   }
 });
 
+test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {
+  const provider = { name: 'Kimi' };
+  const state = ctx({
+    view: { kind: 'deck', page: 3, range: 'today', scope: 'all' },
+    who: who({ withData: { ref: 'member', quota: true, usage: 0, bound: false } }),
+    expect: { provider, variant: 'quota-only' },
+  });
+  const facts = { chart: ['Kimi · unused'], nonRingPoints: 0, keys: [] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  for (const invalid of [{ nonRingPoints: 1 }, { keys: ['Kimi'] }]) {
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, ...invalid } }, state), [{
+      invariant: 'provider-data-visible', detail: 'Models (unexpected model data on quota-only input): Kimi has no matching rendered data',
+    }]);
+  }
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
@@ -400,6 +416,39 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
 // Missing and provisional recommendations come from the publication producer.
 // A missing recommendation cannot gain a star; a provisional tier retains its
 // flag and remains visible within its own model's ladder.
+test('comparison rosters only infer unused models from complete rankings', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const data = engineProviders()['codex-comparison'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now);
+  const ref = rows[0].id;
+  const idle = { ...data.details.publishedModels[0], id: 'fixture-unused' };
+  data.details.publishedModels.push(idle);
+  data.details.subscriptions[0].reportedModels = data.details.publishedModels.map(model => model.id);
+
+  for (const [all, scope] of [[true, 'all'], [false, ref]]) {
+    const comparisons = data.details.effortComparisons;
+    const ranked = comparisons.today.find(entry => entry.scope === scope);
+    const original = ranked.models;
+    for (const showAll of [false, true]) {
+      const keys = () => modelKeys(data, rows, 'today', now, all, true, true, showAll);
+      assert.deepEqual(keys().filter(key => key.unused).map(key => key.model.id), [idle.id]);
+
+      ranked.models = original.slice(0, 1);
+      ranked.otherModels = original.length - 1;
+      assert.deepEqual(keys().map(key => [key.model.id, !!key.unused]), [[original[0].model, false]]);
+      ranked.models = original;
+      ranked.otherModels = 0;
+
+      comparisons.truncated = true;
+      assert.equal(keys().length, original.length);
+      assert.ok(keys().every(key => !key.unused));
+      comparisons.truncated = false;
+    }
+  }
+});
+
 test('comparison roster preserves missing and provisional recommendations', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
