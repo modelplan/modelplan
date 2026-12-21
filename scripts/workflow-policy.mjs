@@ -163,6 +163,7 @@ const AUTO_MERGE_EVENT_ENV = Object.freeze([
   "WAKE_ACTION: ${{ github.event.action }}",
   "WAKE_LABEL: ${{ github.event.label.name }}",
   "WAKE_RUN_EVENT: ${{ github.event.workflow_run.event }}",
+  "WAKE_BRANCH: ${{ github.event.workflow_run.head_branch }}",
 ]);
 export function autoMergeProblems(text) {
   const problems = [];

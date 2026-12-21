@@ -173,7 +173,7 @@ export async function verifiedAncestry(gh, statuses, parentHead, childHead) {
   return cache.get(pair);
 }
 
-export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null, wakePr = null, wakeApproval = false, store = null }) {
+export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null, wakePr = null, wakeApproval = false, wakeBranch = null, store = null }) {
   const readOne = async number => (await gh.graphql(ASYNC_ONE, { owner, name, number })).repository.pullRequest;
   const acted = [];
   const requests = [];
@@ -197,6 +197,24 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
 
+  // An approval arrives as a completed probe run, whose PR list GitHub often leaves empty. Its head branch identifies the
+  // reviewed PR instead. Several open PRs of one branch (into different bases) cannot be told apart, so none is woken.
+  if (wakeApproval) {
+    try {
+      const head = encodeURIComponent(`${owner}:${wakeBranch}`);
+      const sources = (await all(gh, `/pulls?state=open&head=${head}`))
+        .filter(pr => pr?.head?.ref === wakeBranch && pr.head.repo?.full_name === repo && pr.head.sha === wake);
+      if (sources.length !== 1) {
+        out(`approval: ${sources.length ? "several open PRs match" : "no open PR matches"} this event at ${wake}; nothing to do`);
+        return failures.finish(acted);
+      }
+      wakePr = sources[0].number;
+    } catch (e) {
+      failures.run("approval source read", e);
+      return failures.finish(acted);
+    }
+  }
+
   // "on" lists every open pull request and then follows the canary path exactly.
   let scope = only === null ? [...sw.prs] : [only];
   let listed = null;
@@ -217,9 +235,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   }
   // A native stack is judged as one unit only while its own switch covers it and no release freeze applies.
   const stackable = number => !releaseFreeze && inScope(stacks, number);
-  // An event wake concerns the PRs whose live head is the one it names. A PR event names its PR as well. An approval wake
-  // names only the head (GitHub leaves the run's PR list empty at times), so GitHub must show an approval of that PR at
-  // exactly this head: a review of an older head, or of another PR at the same head, wakes nothing.
+  // An event wake concerns the PRs whose live head is the one it names. A PR event and an approval concern one PR only, and
+  // GitHub must still show an approval of that PR at exactly this head: a review of an older head wakes nothing.
   const approvedAtHead = async pr => (await failures.withPr(pr.number, () => all(gh, `/pulls/${pr.number}/reviews`)))
     .some(review => review?.state === "APPROVED" && review.commit_id === pr.headRefOid);
   const woken = async pr => wake === null
@@ -248,7 +265,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
   if (!selected.length) {
-    if (wakePr !== null || wakeApproval) out(`${wakePr === null ? "approval" : `#${wakePr}`}: no open PR in scope matches this event at ${wake}; nothing to do`);
+    if (wakePr !== null) out(`#${wakePr}: no open PR in scope matches this event at ${wake}; nothing to do`);
     return failures.finish(acted);
   }
 
@@ -257,7 +274,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const targets = new Set(wake === null ? [] : selected);
   // A PR event or an approval acts for its own PR: it submits only its target, and it withdraws only the target's own
   // request or a lower-priority request kept aside above. Other wakes keep the wider reconciliation they had.
-  const targeted = wakePr !== null || wakeApproval;
+  const targeted = wakePr !== null;
   const lowRequests = new Set(pendingLow.map(pr => pr.number));
   const mayAct = (number, action) => !targeted || targets.has(number) || (action === "disarm" && lowRequests.has(number));
   // A target whose head moved after the event still presses other PRs, but this event no longer acts for it.

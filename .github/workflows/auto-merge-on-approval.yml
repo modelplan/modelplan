@@ -107,6 +107,7 @@ jobs:
           WAKE_ACTION: ${{ github.event.action }}
           WAKE_LABEL: ${{ github.event.label.name }}
           WAKE_RUN_EVENT: ${{ github.event.workflow_run.event }}
+          WAKE_BRANCH: ${{ github.event.workflow_run.head_branch }}
           PR: ${{ inputs.pr }}
           FORCE: ${{ inputs.force }}
           LANDER_READINESS_FILE: .lander-readiness.json
