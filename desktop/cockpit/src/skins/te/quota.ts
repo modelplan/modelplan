@@ -4,6 +4,8 @@ import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpit
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
+import { memberModelList } from '../../plan-models.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
@@ -169,6 +171,8 @@ export interface ModelKey {
   /** The comparison baseline, if available. A ladder can have detents without a baseline. */
   base: string | null;
   ladder?: WireCockpitEffortLadder;
+  unused?: boolean;
+  chartExcluded?: boolean;
   unlisted?: boolean;
 }
 
@@ -184,7 +188,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -202,6 +206,34 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
     const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
     return { model, current: null, base, ladder };
+  };
+  const withCatalogueModels = (used: ModelKey[], usageComplete: boolean) => {
+    if (!includeUnused) return used;
+    const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
+      makerIDs: providerCatalogue.providers.find(provider => provider.id === row.row.id)?.defaultMakers ?? [],
+      models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
+    }] : []);
+    const carriesModel = (carrier: typeof carriers[number], model: WireCockpitPublicationModel) =>
+      carrier.models ? carrier.models.has(model.id) : (carrier.makerIDs as readonly string[]).includes(model.developerId);
+    const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 &&
+      (showAllModels || carriers.some(carrier => carriesModel(carrier, model)));
+    // A legacy feed with no explicit roster cannot establish that a recorded model has been retired.
+    const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
+    const listed = used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
+      { ...key, chartExcluded: true } : key);
+    // An omitted catalogue model may have used or live evidence that did not fit on the wire.
+    if (!usageComplete) return listed;
+    const usedIDs = new Set(used.map(key => key.model.id));
+    const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
+    const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
+    const strongest = new Set(carriers.flatMap(carrier => {
+      const model = ordered.find(entry => carriesModel(carrier, entry) && displayEffort(entry.efforts, entry.recommended).isStar);
+      return model ? [model.id] : [];
+    }));
+    const unused = ordered.filter(model => !usedIDs.has(model.id))
+      .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
+      .map(model => ({ ...fallbackKey(model), unused: true }));
+    return [...listed, ...unused];
   };
   const unlistedModel = (display?: string) => {
     const observed = observedModelName(null, display);
@@ -257,7 +289,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       }).sort((a, b) => b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key);
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
       const rankedKeys = [...ordered(ranked.models), ...ordered(ranked.liveModels ?? [])];
-      return ranked.models.length ? rankedKeys : withUsageModels(rankedKeys);
+      const usageComplete = !ranked.otherModels && !comparisons.truncated;
+      return withCatalogueModels(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys), usageComplete);
     }
   }
 
@@ -339,5 +372,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
   const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
-  return rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys);
+  return withCatalogueModels(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys),
+    !currentDay || !comparisons?.truncated);
 }
