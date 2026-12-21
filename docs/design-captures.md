@@ -31,7 +31,8 @@ before you declare one.
 ## When a run fails
 
 The failed job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
-verifier's last line, or the missing output. Scenarios after the failed one do not run. A job that never got a hosted
+verifier's last line, or the missing output. Scenarios after the failed one do not run; the images of those that passed
+before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
 A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or

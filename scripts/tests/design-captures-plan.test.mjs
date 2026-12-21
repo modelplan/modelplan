@@ -148,7 +148,7 @@ function runStep(t, ids, override = {}) {
     env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: dir, LOG: log, PLAN: JSON.stringify(plan(`Design-captures: ${ids}`, registry)),
       MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
   });
-  return { result, out: result.stdout + result.stderr, log: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
+  return { dir, result, out: result.stdout + result.stderr, log: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
 }
 
 // swift test --filter is a regular expression: run 50859940687 (and 50851137178) also ran ...2487DeckWaiting for ...2487Deck.
@@ -179,4 +179,18 @@ test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML
   const { result, out } = runStep(t, "2417-settings-alerts", { python3: 'echo "Capture directory does not match the registered inventory" >&2; exit 1' });
   assert.notEqual(result.status, 0, out);
   assert.match(out, /::error title=Design capture 2417-settings-alerts::.*does not match the registered inventory/);
+});
+
+test("the images of scenarios that passed survive a later failure, and nothing of the failed one", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const swift = 'case "$*" in *SettingsGeneral*) echo half > "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"; exit 1;; esac\n'
+    + 'for f in manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done';
+  const { result, out, dir } = runStep(t, "2417-settings-alerts, settings-general", { swift });
+  assert.notEqual(result.status, 0, out);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed")), ["2417-settings-alerts"]);
+  assert.ok(fs.existsSync(path.join(dir, "design-captures-passed/2417-settings-alerts/manifest.json")));
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/design-captures.yml", import.meta.url), "utf8"));
+  const upload = workflow.doc.jobs["design-captures"].steps.at(-1);
+  assert.equal(upload.if, "failure()");
+  assert.match(upload.with.name, /^design-captures-partial-pr-/);
+  assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
 });
