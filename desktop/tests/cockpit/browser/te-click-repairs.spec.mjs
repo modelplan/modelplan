@@ -263,14 +263,13 @@ test('K-09 shortens the key shadow without moving the cap', async ({ page }) => 
   await page.mouse.up();
 });
 
-test('L-06 keeps the pointer dwell time after a subscription switch', async ({ page }) => {
+test('L-06 drops the pointer dwell time when the subscription switches', async ({ page }) => {
   await open(page, readings(sampleWithDetails()), { reduceMotion: true });
   await moveTo(page, page.locator('.te-tape-track').first());
   const tip = page.locator('.te-tape-tip');
   await expect(tip).toHaveText(/^\d\d:\d\d$/);
-  const time = await tip.textContent();
   await page.keyboard.press('2');
-  await expect(tip).toHaveText(time);
+  await expect(tip).toBeHidden();
 });
 
 test('MO-09 darkens the hovered tier glyph without a coloured target fill', async ({ page }) => {
