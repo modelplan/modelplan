@@ -1254,6 +1254,29 @@ function runsOnBlocks(text) {
   return out;
 }
 
+// #2430: the runner inventory token. Only runner-inventory.yml names it or its environment: once, in the one step that runs
+// main's inventory.mjs, in a job that only main reaches. Everything else gets the sanitized counts.
+export const RUNNER_INVENTORY_PATH = ".github/workflows/runner-inventory.yml";
+export function runnerInventoryProblems(text, path) {
+  const live = [text, decodedVariant(text)].map((t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"));
+  if (path !== RUNNER_INVENTORY_PATH) {
+    return live.some((t) => /RUNNER_INVENTORY_TOKEN|environment\s*:[^\n]*runner-inventory|^\s*name\s*:\s*["']?runner-inventory\b/im.test(t))
+      ? ["the runner inventory token and environment belong to runner-inventory.yml only"] : [];
+  }
+  const problems = [];
+  const jobs = jobBlocks(text), holders = jobs.filter((j) => j.lines.some((l) => l.includes("secrets.") || /^    environment:/.test(l)));
+  if (live.some((t) => (t.match(/\bsecrets\b/g) ?? []).length !== 1) || !text.includes("RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}")) problems.push("runner-inventory.yml names one secret, RUNNER_INVENTORY_TOKEN, once");
+  if (live.some((t) => /\b(?:pull_request|merge_group)\b|\bwrite\b/.test(t))) problems.push("runner-inventory.yml has no pull request or merge group path and no write permission");
+  const body = holders[0]?.lines ?? [], gate = body.find((l) => /^    if:/.test(l)) ?? "";
+  if (holders.length !== 1 || !body.includes("    environment: runner-inventory")
+    || !gate.startsWith("    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (")) problems.push("one main-only job reads the runner inventory in its environment");
+  const steps = stepBlocks(body), commands = steps.flat().filter((l) => /^\s*(?:-\s+)?(?:run|uses):/.test(l)).map((l) => l.trim().replace(/^-\s+/, ""));
+  if (commands.length !== 2 || !/^uses: actions\/checkout@[0-9a-f]{40}\b/.test(commands[0]) || commands[1] !== "run: node scripts/ci-pool/inventory.mjs") problems.push("the token's job only checks out and runs scripts/ci-pool/inventory.mjs");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("runner-inventory.yml checks out main only, without credentials");
+  return problems;
+}
+
 export function workflowProblems(text, path = "") {
   const problems = new Set();
   const check = (raw) => {
@@ -1269,6 +1292,7 @@ export function workflowProblems(text, path = "") {
   if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
   for (const p of reviewerCredentialProblems(text, path)) problems.add(p);
+  for (const p of runnerInventoryProblems(text, path)) problems.add(p);
   if (path === MAC_COMPILE_PATH) for (const p of macCompileProblems(text)) problems.add(p);
   if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);

@@ -8,38 +8,44 @@
 //   with that label; default 1 for GUI and non-GUI, 2 for compile), FORCE (owner value or hosted: a forced pool, e.g. MAC_CI_GUI_POOL), FALLBACK_MINUTES
 //   (default 15), GITHUB_TOKEN (actions: read),
 //   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. A pool discovery failure selects hosted.
-//   POOL_STATE (host health snapshot of the pool, Unix seconds:0 or Unix seconds:1). Missing, offline, malformed,
-//   future-dated or over 90 s old: the pool is unavailable and only FORCE can select it (#2430).
+//   RUNNER_INVENTORY (JSON from inventory.mjs through runner-inventory.yml: counts per pool from GitHub's live runner
+//   list). Missing, failed, malformed or over 90 s old: the pool is unavailable and work goes hosted (#2430).
+//   PREVIEW=true prints what every pool's selector would pick and writes no output.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const COMPILE_LABEL = "modelplan-compile";
 const NONGUI_LABEL = "modelplan-mac-nongui";
-export const POOL_STATE_MAX_AGE_MS = 90_000;
+const GUI_LABEL = "modelplan-mac-gui";
+export const INVENTORY_MAX_AGE_MS = 90_000;
+const count = (n) => Number.isSafeInteger(n) && n >= 0;
 
-const labelled = (runners, label) => (runners ?? []).filter((r) => (r.labels ?? []).some((l) => l.name === label));
+// Why the owner pool cannot take work, or null when GitHub just listed an online runner for it. A pool without jobs may
+// simply be off, so job counts never stand in for this.
+export function poolUnavailable({ label, inventory = null, now = Date.now() }) {
+  if (!inventory) return "no live runner inventory for this run";
+  if (inventory.error) return `the runner inventory is unavailable: ${String(inventory.error).slice(0, 120)}`;
+  if (!count(inventory.at)) return "the runner inventory is malformed";
+  const age = now - inventory.at;
+  if (age < 0) return "the runner inventory is dated in the future";
+  if (age > INVENTORY_MAX_AGE_MS) return `the runner inventory is ${Math.round(age / 1000)} s old (limit ${INVENTORY_MAX_AGE_MS / 1000} s)`;
+  const pool = inventory.pools?.[label];
+  if (!count(pool?.online) || !count(pool.idle) || pool.idle > pool.online) return `the runner inventory has no valid entry for ${label}`;
+  return pool.online ? null : `no ${label} runner is online with every required label`;
+}
 
-// Why the owner pool cannot take work, or null when it is known to be online. An absence of jobs says nothing about
-// the host, so without a snapshot only a listed online runner proves availability; a provided snapshot must be fresh.
-export function poolUnavailable({ label, health, runners = null, now = Date.now() }) {
-  const known = labelled(runners, label);
-  if (known.length && !known.some((r) => r.status === "online")) return `every ${label} runner is offline`;
-  if (!health) return known.length ? null : `${label} health is unknown (no snapshot)`;
-  const state = /^(\d+):([01])$/.exec(health);
-  if (!state) return `the ${label} health snapshot is malformed`;
-  const age = now - Number(state[1]) * 1000;
-  if (age < 0) return `the ${label} health snapshot is dated in the future`;
-  if (age > POOL_STATE_MAX_AGE_MS) return `the ${label} health snapshot is ${Math.round(age / 1000)} s old (limit ${POOL_STATE_MAX_AGE_MS / 1000} s)`;
-  return state[2] === "1" ? null : `the ${label} health snapshot reports the pool offline`;
+export function parseInventory(text) {
+  if (!text) return null;
+  try { return JSON.parse(text) ?? null; } catch { return { error: "malformed output" }; }
 }
 const QUEUE_STATUSES = ["queued", "pending", "waiting", "requested"];
 
-// -> { pool, reason }. jobs: Actions jobs of active runs ({status, labels, created_at, started_at, run_id}); runners:
-// null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}); health: the
-// host health snapshot. Job counts measure occupancy only after the pool is known to be online.
-function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, health, ownRunId = "" }) {
-  if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
-  const unavailable = poolUnavailable({ label, health, runners, now });
+// -> { pool, reason }. jobs: Actions jobs of active runs ({status, labels, created_at, started_at, run_id});
+// inventory: { at, pools: { label: { online, idle } } } or { at, error }. Work needs an idle runner in the inventory and a
+// slot under the configured capacity; queued jobs reserve both.
+function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], inventory = null, ownRunId = "" }) {
+  if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by the maintenance dispatch input or MAC_CI_GUI_POOL=hosted" };
+  const unavailable = poolUnavailable({ label, inventory, now });
   if (unavailable) return { pool: "hosted", down: true, reason: unavailable };
   // A per-runner seed renewal stops for owner PR work (seed-renew.mjs), so queued or running it takes no capacity:
   // counting it would send the PR to hosted, and no owner compile would then exist for the seed to yield to.
@@ -51,14 +57,10 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
   const running = mine.filter((j) => j.status === "in_progress");
   const stale = queued.filter((j) => now - Date.parse(reserveWaiting ? (j.created_at ?? j.started_at) : j.created_at) > fallbackMinutes * 60000);
   if (stale.length) return { pool: "hosted", down: true, reason: `${stale.length} job(s) waited over ${fallbackMinutes} min for ${label}: the pool is saturated or offline` };
-  const known = labelled(runners, label);
-  if (known.length) {
-    const online = known.filter((r) => r.status === "online");
-    const idle = online.filter((r) => !r.busy).length - queued.length;
-    return idle > 0 ? { pool: ownerValue, reason: `${idle} idle ${label} runner(s)` } : { pool: "hosted", reason: `no idle ${label} runner (${online.length} online)` };
-  }
-  const free = capacity - running.length - queued.length;
-  return free > 0 ? { pool: ownerValue, reason: `${free} of ${capacity} ${label} slot(s) free by job count` } : { pool: "hosted", reason: `${running.length} running + ${queued.length} queued jobs fill ${capacity} ${label} slot(s)` };
+  const { online, idle } = inventory.pools[label];
+  const free = Math.min(idle - queued.length, capacity - running.length - queued.length);
+  return free > 0 ? { pool: ownerValue, reason: `${free} ${label} slot(s) free (${idle} of ${online} online runner(s) idle)` }
+    : { pool: "hosted", reason: `${label} is occupied: ${idle} of ${online} online runner(s) idle, ${running.length} running + ${queued.length} queued jobs, capacity ${capacity}` };
 }
 
 // Hosted macOS GUI jobs (native-hosted-gui) of other runs that are running or queued: hosted Macs are shared with every
@@ -77,17 +79,18 @@ export function decide(o) {
 }
 
 // Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred to the nightly main GUI run when the owner GUI
-// Macs have started no GUI job for deferMinutes while GUI work waits (a queued GUI job older than that, or every runner
-// offline with a runner token). A running GUI job, or one started inside the window, means the Macs work: the leg waits.
-export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
+// Macs have started no GUI job for deferMinutes while GUI work waits (a queued GUI job older than that, or a
+// fresh live inventory without an online runner). A running GUI job, or one started inside the window, means the Macs work: the leg waits.
+export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs = [], inventory = null, ownRunId = "" }) {
   const win = deferMinutes * 60000;
   const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
   const busy = mine.filter((j) => j.status === "in_progress" || (j.started_at && now - Date.parse(j.started_at) < win));
   if (busy.length) return { defer: false, reason: `a ${label} job started within ${deferMinutes} min: the Macs work, the leg waits` };
   const stale = mine.filter((j) => j.status === "queued" && now - Date.parse(j.created_at) >= win);
   if (stale.length) return { defer: true, reason: `${stale.length} ${label} job(s) queued for ${deferMinutes}+ min and none started in that time` };
-  const known = labelled(runners, label);
-  if (known.length && !known.some((r) => r.status === "online")) return { defer: true, reason: `every ${label} runner is offline and no job started for ${deferMinutes} min` };
+  // Only a readable, fresh inventory proves an outage; a failed read says nothing about the Macs.
+  const fresh = !inventory?.error && now - inventory?.at >= 0 && now - inventory?.at <= INVENTORY_MAX_AGE_MS;
+  if (fresh && inventory.pools?.[label]?.online === 0) return { defer: true, reason: `every ${label} runner is offline and no job started for ${deferMinutes} min` };
   return { defer: false, reason: "no evidence that the GUI Macs are down: the leg waits" };
 }
 
@@ -186,7 +189,7 @@ export function hostedSlot(runId, forced, cap = 2) {
 
 export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
-  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), health: env.POOL_STATE, now: Date.now() };
+  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), inventory: parseInventory(env.RUNNER_INVENTORY), now: Date.now() };
   const forced = opts.force === "hosted" || opts.force === ownerValue;
   const canUseOwner = label !== "modelplan-mac-gui" ||
     (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
@@ -201,7 +204,7 @@ export async function main(env) {
       result = decide(opts); // hosted whatever the occupancy: no Actions read
     } else {
       const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === NONGUI_LABEL ? undefined : label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
-      result = decide({ ...opts, jobs, now: Date.now() }); // the snapshot can expire during the read
+      result = decide({ ...opts, jobs, now: Date.now() }); // the inventory can expire during the read
     }
   } catch (e) {
     result = { pool: "hosted", reason: `pool discovery failed, selecting hosted: ${String(e.message).slice(0, 160)}` };
@@ -224,7 +227,7 @@ export async function main(env) {
   }
   console.log(`pool=${result.pool} (${result.reason})`);
   const out = [`pool=${result.pool}`, `reason=${result.reason}`];
-  const summary = [`${label === NONGUI_LABEL ? "Non-GUI" : "GUI"} pool: ${result.pool} (${result.reason})`];
+  const summary = [`${label === NONGUI_LABEL ? "Non-GUI" : label === COMPILE_LABEL ? "Compile" : "GUI"} pool: ${result.pool} (${result.reason})`];
   if (env.GUI_CLASSES !== undefined) {
     out.push(`owner_admitted=${canUseOwner}`, `partition_aligned=${partitionAligned}`);
     const needed = ownerGuiNeeded(env.GUI_CLASSES, manifest);
@@ -237,7 +240,7 @@ export async function main(env) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
         const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", completedSince: opts.now - deferMinutes * 60000 });
-        const d = ownerDeferral({ label, deferMinutes, jobs, ownRunId: opts.ownRunId, now: opts.now });
+        const d = ownerDeferral({ label, deferMinutes, jobs, inventory: opts.inventory, ownRunId: opts.ownRunId, now: Date.now() });
         if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". The nightly main GUI run runs the ownerGui classes; a nightly failure alerts with the deferred PRs."); }
         else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
@@ -253,4 +256,11 @@ export async function main(env) {
   return result;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main(process.env);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  if (process.env.PREVIEW !== "true") await main(process.env);
+  else for (const LABEL of [GUI_LABEL, NONGUI_LABEL, COMPILE_LABEL]) {
+    const { GITHUB_OUTPUT, ...env } = process.env;
+    process.stdout.write(LABEL + ": ");
+    await main({ ...env, LABEL });
+  }
+}

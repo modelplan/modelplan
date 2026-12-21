@@ -13,7 +13,7 @@ const DOCS = new Set(['README.md', 'README.zh-CN.md', 'cli/README.md', 'docs/ins
 // Workflow and local action inputs of the train, including nested callers and proof publication.
 export const TRAIN_GITHUB_PATHS = new Set([
   ...['ci', 'desktop', 'mac-compile', 'mac-tail', 'macos-distribution', 'nongui-pool', 'official-dock',
-    'repo-checks', 'train', 'train-ok', 'trusted-mac', 'u10-candidate', 'u11-native', 'u14-engine-drive',
+    'repo-checks', 'runner-inventory', 'train', 'train-ok', 'trusted-mac', 'u10-candidate', 'u11-native', 'u14-engine-drive',
     'u4-swift-wire'].map((name) => '.github/workflows/' + name + '.yml'),
   ...['claude-code-macos', 'dock-contracts', 'engine-drive', 'fake-contract', 'notices-macos', 'pointer-helper',
     'reset-checkout', 'sequences', 'swift-decoder', 'transport', 'u10-candidate', 'u14-macos-skeleton',

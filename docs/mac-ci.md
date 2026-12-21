@@ -109,12 +109,30 @@ native-headless runs select the same non-GUI pool. A missing or stale owner
 selection uses hosted `macos-latest`; the train judge accepts headless evidence from either
 admitted pool. The merge-queue native-headless leg stays hosted.
 
-Every pool needs a host health snapshot before the selector places work on it (#2430). The coordinator supplies
-`MAC_NONGUI_POOL_STATE`, `MAC_GUI_POOL_STATE` and `MAC_COMPILE_POOL_STATE` as `<Unix seconds>:<0 or 1>`
-(offline or online). A missing, offline, malformed or future-dated snapshot, or one more than 90 seconds old,
-makes the pool unavailable and selects hosted: a pool without jobs may simply be off. Hosted GUI capacity being
-full does not change that, the run then waits for a hosted slot. A fresh online snapshot still needs a free slot,
-which the selector infers from active jobs using the read-only workflow token. Only a forced pool skips the snapshot.
+### Live runner inventory (#2430)
+
+The three selectors (GUI, non-GUI, compile) place work on an owner pool only when GitHub's own runner list shows it
+online. `runner-inventory.yml` reads the runner groups once per selection and returns counts per pool.
+
+| Inventory | Decision |
+| --- | --- |
+| A runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
+| Online but busy, or reserved by queued jobs | Occupied: hosted (a GUI run with hosted GUI capacity full waits for the owner pool) |
+| Offline, missing, wrong labels, unreadable, incomplete, or over 90 seconds old at the decision | Hosted, also when hosted capacity is full |
+
+An online runner proves only that it is connected. The existing admission and GUI session rules still apply. A pool
+without jobs is not evidence of anything.
+
+- **Credential.** The secret `RUNNER_INVENTORY_TOKEN` (fine-grained, organization permission "Self-hosted runners: read")
+  lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
+  `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
+  requests, merge groups and other branches skip the read, so their selectors pick hosted.
+- **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted.
+- **Proof before the switch.** Dispatch `runner inventory` on `main`. It reads the live list and prints what each selector
+  would pick, and routes nothing. `credential=invalid` proves the credential-failure fallback. Record one run each for
+  owner selection, busy fallback, offline fallback and credential failure.
+- **Maintenance overrides.** The `gui_pool=owner-mac` input of `desktop` and the `pool=owner` input of `mac-compile` skip
+  the check. No variable or automatic path does.
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
@@ -165,9 +183,9 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
 cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when its health snapshot is fresh and job counts show a free slot,
+answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when the live inventory shows it online with a free slot,
 and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
-dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the read-only Actions token and defaults to one owner GUI
+dispatch input can force `hosted`; only the input can force `owner-mac`. The selector uses the read-only Actions token and defaults to one owner GUI
 slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
 later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
 `MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
@@ -720,8 +738,8 @@ job posts `mac-compile` on the PR head. The plan job validates the PR against th
 PR code, with read-only permissions and no persisted credentials.
 
 - The PR trigger uses automatic routing. The selector uses the owner pool when it is known online with a free slot and
-  uses GitHub-hosted macOS otherwise. The sweep and owner dispatches default to the owner pool, and
-  manual PR dispatches supply the full current head SHA and can choose `pool=hosted`. The main seed
+  uses GitHub-hosted macOS otherwise. The sweep and a default dispatch use the same selection (`pool=auto`), and
+  manual PR dispatches supply the full current head SHA and can choose `pool=hosted` or `pool=owner`. The main seed
   always uses the owner runner. The hosted job starts cold and skips classes that need the owner runner.
 - **Two-minute overflow (D486, 2026-11-28; D736; threshold lowered by #2430).** The watcher checks a ready, open PR's
   current head and full compile status history, matching each result to its run title. After two minutes
