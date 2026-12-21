@@ -11,8 +11,9 @@
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head),
 // WAKE_HEAD (status, workflow_run and pull_request_target events: the head the event concerns; the run evaluates only PRs
 // at that head, plus the higher priorities that could hold them, and earlier P2/P3 merge requests that a ready P0/P1
-// withdraws), WAKE_PR, WAKE_ACTION and WAKE_LABEL (pull_request_target: the PR, action and label of the event),
-// WAKE_RUN_EVENT (workflow_run: the event of the completed run; pull_request_review is an approval signal),
+// withdraws; a PR that leaves that head during the run is not submitted), WAKE_PR, WAKE_ACTION and WAKE_LABEL (pull_request_target: the PR, action and label of the event),
+// WAKE_RUN_EVENT (workflow_run: the event of the completed run; pull_request_review is an approval signal).
+// A pull_request_target or approval wake submits only the PR it concerns, or the stack prefix that ends at it,
 // LANDER_READINESS_FILE (optional: not-ready evidence that the workflow carries between runs, evidence.mjs).
 // Each run logs its REST and GraphQL request counts (LANDER_API).
 import { appendFileSync } from "node:fs";
