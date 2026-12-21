@@ -68,7 +68,8 @@ private struct G1WaitTimedOut: Error {}
 
     func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
                        startsComposition: Bool = true, handshake: Bool = false,
-                       updateService: (any AppUpdateServing)? = nil, automaticUpdates: Bool? = nil) async throws -> EngineDockMenuApplication {
+                       updateService: (any AppUpdateServing)? = nil, automaticUpdates: Bool? = nil,
+                       captureSkin: SettingsSkin? = nil, captureRows: WireRowsSnapshot? = nil) async throws -> EngineDockMenuApplication {
         let profile = profileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("g1-settings-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -91,7 +92,7 @@ private struct G1WaitTimedOut: Error {}
             rows = discoveredMembers == 0 ? [] : [row]
             projection["rows"] = rows; root["projection"] = projection
         }
-        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        let rows = try captureRows ?? WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         var facts: WireConsentFacts?
         if handshake {
             // The captured facts with no tool scopes: the reader answered and found nothing to tick, so Done needs no choice.
@@ -102,7 +103,8 @@ private struct G1WaitTimedOut: Error {}
         }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
         if let automaticUpdates { try await store.update { $0.automaticUpdates = automaticUpdates } }
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
+        if let captureSkin { try await store.update { $0.skin = captureSkin; $0.theme = captureSkin == .teBlack ? .night : .day } }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), edition: captureSkin == nil ? .current : .official, makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
         app.updateService = updateService
         await app.prepare()
