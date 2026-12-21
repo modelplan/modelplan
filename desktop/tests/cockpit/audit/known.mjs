@@ -3,7 +3,9 @@
 // green today and goes red the day the bug is fixed (the entry must then be deleted: "flipped"). Product code is not fixed in the audit's PR.
 import { readFileSync } from 'node:fs';
 
-export const KNOWN = JSON.parse(readFileSync(new URL('./known-bugs.json', import.meta.url), 'utf8'));
+export const ALL_KNOWN = JSON.parse(readFileSync(new URL('./known-bugs.json', import.meta.url), 'utf8'));
+// Reader entries are exercised by TestProviderSurfaceReaderDiagnostics in Go.
+export const KNOWN = ALL_KNOWN.filter(entry => entry.harness !== 'reader');
 
 const matches = (entry, v) => entry.invariant === v.invariant && (entry.scenario === '*' || entry.scenario === v.scenario) &&
   (!entry.views || entry.views.includes(v.view.kind + ':' + v.view.page)) &&

@@ -66,8 +66,15 @@ async function fixture(t) {
     const requirements = TRAIN_REQUIRED.filter((e) => e.workflow === path);
     const outputs = requirements.filter((e) => e.gate.out).map((e) => e.gate.out);
     const steps = [...new Set(["run", ...outputs])].map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" }));
-    const jobs = requirements.map((e, i) => ({ id: id * 100 + i, name: e.label, status: "completed", conclusion: "success",
-      run_attempt: 1, labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions", steps }));
+    const jobNames = requirements.flatMap(({ key, label }) => {
+      if (key === "webkit-shard") return [1, 2, 3, 4].map((shard) => `${label} / ${shard}`);
+      if (key === "transport-linux") return [`${label} / transport`];
+      if (key === "sequences-linux") return [`${label} / sequences`];
+      return [label];
+    });
+    const jobs = jobNames.map((name, i) => ({ id: id * 100 + i, name, status: "completed", conclusion: "success",
+      head_sha: sha, run_id: id, run_attempt: 1, labels: [name === "native-smoke" ? "macos-latest" : "ubuntu-latest"],
+      runner_group_name: "GitHub Actions", steps: ["queue-scope", "queue-reuse"].includes(name) ? steps : [] }));
     const a = { record, jobs };
     actions.set(id, a);
     return a;
@@ -150,9 +157,10 @@ test("verified native stack passes per-head admission and joint queue landing wi
   const f = await fixture(t);
   assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
   assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"]);
-  assert.ok(f.requests.includes(`/commits/${f.lowerGroup}/check-runs`));
+  assert.ok(!f.requests.includes(`/commits/${f.lowerGroup}/check-runs`), "ALLGREEN checks the earlier entry on its own SHA");
   f.green.set(f.lowerGroup, false);
-  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["pending"], "a green final commit is insufficient without predecessor CI");
+  assert.deepEqual(states(await f.evaluate("--group", f.lowerGroup)), ["pending"], "the predecessor publishes its policy result on its own SHA");
+  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"], "GitHub enforces the predecessor separately");
 });
 
 test("bottom-only queue landing is independent of a failed child and supports GitHub retargeting the survivor", async (t) => {
