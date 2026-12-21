@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { observedModelName } from '../../../shared/runtime/model-display.js';
 import { modelNameHTML, nameHTML } from './label.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
@@ -219,7 +220,18 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     models.set(entry.model, count);
     if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
+  const names = publishedModelLookup(data?.details);
+  const unlisted = new Map<string, string>();
   if (selected && usage?.bindings) for (const entry of usage.subscriptionProjects?.find(scope => scope.subscriptionRef === selected.id)?.models ?? []) {
+    // A readable unpublished name keeps its own row. It has no list price or cost trend.
+    const observed = names.has(entry.model) ? undefined : observedModelName(null, entry.modelDisplay);
+    if (observed?.kind === 'unlisted') {
+      const id = 'unlisted:' + observed.name;
+      unlisted.set(id, observed.name + teWhereWords[locale].unlistedModel);
+      models.set(id, { ...zero(), tokens: entry.tokens + (models.get(id)?.tokens ?? 0) });
+      continue;
+    }
+    // Unreadable names have no row: the accepted #2113 assumption in rocket-display-rules.md.
     if (entry.model === 'unknown') continue;
     const owned = cost?.models[modelWindow].filter(model => model.model === entry.model &&
       usage.bindings!.some(binding => binding.source === model.source && binding.subscriptionRef === selected.id) &&
@@ -229,7 +241,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       usd: matching ? owned.reduce((sum, model) => sum + (model.estimatedUsd ?? 0), 0) : 0 });
     if (matching) for (const model of owned) if (model.trend?.length === trendSize) model.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
-  const names = publishedModelLookup(data?.details);
   const modelNames = [...models.keys()].flatMap(id => names.get(id)?.name ?? []);
   const efforts = new Map(keys.map(key => [key.model.id, key]));
   const amount = (value: UsageCount) => usageNumber(value.tokens).join('');
@@ -267,7 +278,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
-    line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
+    line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
     visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
 
   if (bindingRows && unboundBySource.size) {
