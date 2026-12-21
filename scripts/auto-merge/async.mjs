@@ -519,7 +519,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       if (decision.action === "none") out(`#${pr.number}: none (${clean(decision.why)})`);
       else if (held) out(`#${pr.number}: none (${clean(held)})`);
     }
-    const withdrawals = visible.filter(({ decision }) => decision.action === "disarm");
+    // A withdrawal touches only members that both switches cover and, in a dispatch, only the requested member.
+    const withdrawals = visible.filter(({ pr, decision }) => decision.action === "disarm" && inScope(stacks, pr.number)
+      && (only === null || pr.number === only));
     for (const entry of withdrawals) await withdrawMember(entry);
     if (entries.some(({ decision }) => decision.action === "disarm")) return;
     // A dispatch submits exactly the prefix that ends at the requested member: never a member above it, and never a

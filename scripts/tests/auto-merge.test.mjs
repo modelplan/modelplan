@@ -766,6 +766,23 @@ test("#2471 an armed P2 or P3 loses its earlier request while a higher priority 
   assert.deepEqual(writes((await lander([parent(), child({ ...p2, ...armed })], "on", stacked())).gh), []);
 });
 
+test("#2471 a stack withdrawal touches only members that both switches and the dispatch cover", async () => {
+  const disarmed = gh => gh.calls.filter(([kind]) => kind === "DISARM").map(([, v]) => v.id);
+  const set = [parent(), child({ labels: ["priority:P1", "hold"], ...armed })];
+  // Outside the dispatch, the stack switch or the lander switch the armed, held child keeps its request, and the
+  // pending request still stops a submission of the parent.
+  for (const [sw, more] of [["on", { PR: "20" }], ["on", { AUTO_MERGE_STACKS: "canary:20" }], ["canary:20", {}]]) {
+    const { gh, result } = await lander(set, sw, stacked(more));
+    assert.deepEqual(writes(gh), [], `${sw} ${JSON.stringify(more)}`);
+    assert.deepEqual(result, { acted: [], failed: 0 }, `${sw} ${JSON.stringify(more)}`);
+  }
+  for (const more of [{}, { PR: "21" }, { AUTO_MERGE_STACKS: "canary:20,21" }]) {
+    const { gh } = await lander(set, "on", stacked(more));
+    assert.deepEqual(disarmed(gh), ["PR_21"], JSON.stringify(more));
+    assert.deepEqual(submissions(gh), [], JSON.stringify(more));
+  }
+});
+
 test("#2471 an eligible P0 stack outside the lander canary holds a P2 inside it back", async () => {
   const p0 = { labels: ["priority:P0"] };
   const low = pr({ number: 7, id: "PR_7", labels: ["priority:P2"] });
