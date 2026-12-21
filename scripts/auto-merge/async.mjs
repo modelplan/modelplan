@@ -344,7 +344,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
   const pressing = () => candidates.filter(c => c.ready && c.included !== false);
-  const priorityLimit = Math.max(...pressing().filter(c => c.decision.action === "arm").map(c => priority(c.pr) <= 1 ? priority(c.pr) - 1 : 1));
+  // An earlier auto-merge request on a P2/P3 needs the global priorities too: it is withdrawn while a higher one waits.
+  const armedLow = c => c.ready && !!c.pr.autoMergeRequest && priority(c.pr) >= 2;
+  const priorityLimit = Math.max(...candidates.filter(c => armedLow(c) || (c.decision.action === "arm" && c.included !== false)).map(c => priority(c.pr) <= 1 ? priority(c.pr) - 1 : 1));
   if (priorityLimit >= -2) {
     try {
       // "on" already listed every open PR with its labels; a canary or a dispatch reads the global priority list.
@@ -403,6 +405,13 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     for (const [i, entry] of entries.entries()) entry.included = i <= last;
   }
   const pressure = pressureFrom(pressing());
+  // As before the single path, a ready P2/P3 loses its earlier auto-merge request while a higher priority waits. This
+  // changes only the requests that this run may touch; landOne and withdrawMember confirm it on a fresh read.
+  for (const c of candidates) {
+    if (!armedLow(c) || !inScope(sw, c.pr.number) || (only !== null && c.pr.number !== only)) continue;
+    const pressed = c.judge(pressure(c.unit, priority(c.pr)));
+    if (pressed.action !== "arm") c.decision = { action: "disarm", why: `armed but ${pressed.why}` };
+  }
   function accept(response, submission) {
     if (response?.status === "pending") {
       const uuid = response.details?.uuid;
@@ -484,7 +493,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         if (fresh) record(fresh);
         return;
       }
-      const next = await failures.withPr(pr.number, () => evaluate(asMember(fresh, unit.stack), { stackMember: true }));
+      const next = await failures.withPr(pr.number, () => evaluate(asMember(fresh, unit.stack),
+        { stackMember: true, ...pressure(unit, priority(fresh)) }));
       if (next.action !== "disarm") {
         out(`#${pr.number}: action dropped on fresh read (${clean(next.why)})`);
         return;

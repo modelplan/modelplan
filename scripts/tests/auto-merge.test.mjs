@@ -731,6 +731,41 @@ test("#2471 a ready PR with an earlier auto-merge request still holds lower prio
   }
 });
 
+test("#2471 an armed P2 or P3 loses its earlier request while a higher priority waits", async () => {
+  const disarmed = gh => gh.calls.filter(([kind]) => kind === "DISARM").map(([, v]) => v.id);
+  for (const label of ["priority:P2", "priority:P3"]) {
+    const low = pr({ number: 7, id: "PR_7", labels: [label], ...armed });
+    // The sweep submits the P1 and withdraws the lower request; a canary or a dispatch of the lower PR withdraws it too.
+    const sweep = await lander([low, pr({ number: 8 })], "on");
+    assert.deepEqual(disarmed(sweep.gh), ["PR_7"], label);
+    assert.deepEqual(submissions(sweep.gh), [["/pulls/8/merge-async", H]], label);
+    for (const [sw, more] of [["canary:7", {}], ["on", { PR: "7" }], ["on", { PR: "7", FORCE: "true" }]]) {
+      const { gh, result } = await lander([low, pr({ number: 8 })], sw, more);
+      assert.deepEqual(writes(gh).map(([kind, v]) => [kind, v.id]), [["DISARM", "PR_7"]], `${label} ${sw} ${JSON.stringify(more)}`);
+      assert.deepEqual(result.acted.map(a => a.why), ["armed but waits-for-higher-priority"]);
+    }
+    // Nothing ready above it, or the higher PR already queued: the request stays.
+    for (const higher of [pr({ number: 8, contexts: [gate("FAILURE")] }), pr({ number: 8, isInMergeQueue: true })])
+      assert.deepEqual(writes((await lander([low, higher], "on")).gh), [], label);
+    // A dispatch of the P1 does not touch the lower PR.
+    assert.deepEqual(disarmed((await lander([low, pr({ number: 8 })], "on", { PR: "8" })).gh), [], label);
+    // A request that is gone, or a head that moved, by the fresh read is left alone.
+    for (const later of [{ autoMergeRequest: null }, { headRefOid: "e".repeat(40) }]) {
+      const { gh } = await lander([low, pr({ number: 8 })], "canary:7", {}, { fresh: [pr({ number: 7, id: "PR_7", labels: [label], ...armed, ...later }), pr({ number: 8 })] });
+      assert.deepEqual(writes(gh), [], JSON.stringify(later));
+    }
+  }
+  // An armed P1 keeps its request under a waiting P0, as before.
+  const p1 = await lander([pr({ number: 7, id: "PR_7", ...armed }), pr({ number: 8, labels: ["priority:P0"] })], "on");
+  assert.deepEqual(disarmed(p1.gh), []);
+  // The same withdrawal applies to an armed stack member, under another unit's pressure only.
+  const p2 = { labels: ["priority:P2"] };
+  const member = await lander([parent({ ...p2, ...armed }), child(p2), pr({ number: 8 })], "on", stacked());
+  assert.deepEqual(disarmed(member.gh), ["PR_20"]);
+  assert.deepEqual(submissions(member.gh), [["/pulls/8/merge-async", H]]);
+  assert.deepEqual(writes((await lander([parent(), child({ ...p2, ...armed })], "on", stacked())).gh), []);
+});
+
 test("#2471 an eligible P0 stack outside the lander canary holds a P2 inside it back", async () => {
   const p0 = { labels: ["priority:P0"] };
   const low = pr({ number: 7, id: "PR_7", labels: ["priority:P2"] });
