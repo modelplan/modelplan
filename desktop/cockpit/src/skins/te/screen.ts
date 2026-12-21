@@ -237,6 +237,9 @@ function animateReadings(c: TE) {
 export function snapshotGlass(c: TE, keepTitle = false): HTMLElement[] {
   const snapshot = [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
   if (keepTitle) snapshot[0].querySelector<HTMLElement>('.te-screen-title')?.style.setProperty('visibility', 'hidden');
+  // A clone starts at the top of its list; wipePage puts it back where the reader had scrolled (#2044).
+  const offset = c.top.querySelector?.('.te-where-sessions')?.scrollTop;
+  if (offset) snapshot[0].querySelector<HTMLElement>('.te-where-sessions')!.dataset.whereOffset = String(offset);
   return snapshot;
 }
 
@@ -279,6 +282,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
     c.screen.append(wrapper);
+    const scrolled = old.querySelector<HTMLElement>('[data-where-offset]');
+    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.whereOffset);
     return [{ part, wrapper, old }];
   });
   const clear = () => {

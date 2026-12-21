@@ -230,7 +230,6 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   keepTape(c);
   const before = snapshotGlass(c, action === 'next');
-  const whereOffset = previousPage === 2 ? c.top.querySelector('.te-where-sessions')?.scrollTop : 0;
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
@@ -238,8 +237,6 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!c.glance && (action === 'next' || ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
     c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
-  const oldWhere = whereOffset ? c.screen.querySelector('.te-ghost .te-where-sessions') : null;
-  if (oldWhere) oldWhere.scrollTop = whereOffset!;
   if (action === 'alerts' && !c.alerts) {
     focusElement(c, c.get('te-alert'));
   } else if (action.startsWith('consent-review:')) {

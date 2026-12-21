@@ -845,6 +845,22 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expectInList(sessions, rows.last());
 });
 
+for (const how of ['number key', 'subscription key']) {
+  test(`#2044: the page under a subscription wipe stays where the Where list was scrolled: ${how}`, async ({ page }) => {
+    const { sessions } = await openWhere(page, manySessions(8));
+    await page.keyboard.press('End');
+    const offset = await scrolled(sessions);
+    expect(offset).toBeGreaterThan(0);
+    await page.locator('[data-role=te-screen]').evaluate(screen => new MutationObserver(() => {
+      const old = screen.querySelector('.te-ghost .te-where-sessions');
+      if (old) window.ghostOffset = old.scrollTop;
+    }).observe(screen, { childList: true }));
+    if (how === 'number key') await page.keyboard.press('1');
+    else await page.locator('[data-act="0"]').click();
+    await expect.poll(() => page.evaluate(() => window.ghostOffset)).toBe(offset);
+  });
+}
+
 // Every piece of text and every vendor mark of the rows in view, against the floating notice.
 const covered = list => list.evaluate(node => {
   const view = node.getBoundingClientRect(), notice = node.querySelector('[data-role=te-where-more]')
