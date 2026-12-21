@@ -117,6 +117,11 @@ func TestP2_48_WidgetRefillNeverFiresWithoutADisplayedCurrentReading(t *testing.
 		{"displayed window moved to the other one at the reset", after, func() rows.Projection {
 			return view("five-hour", window("week", after, weekly, 92), window("five-hour", after, weekly, 92))
 		}, false},
+		{"another account's retained reading marks the row stale", after, func() rows.Projection {
+			p := view("week", window("week", after, weekly, 92))
+			p.Rows[0].State, p.Rows[0].Reason.Code = rows.StateStale, rows.CodeStaleReading
+			return p
+		}, true},
 		{"reading is retained", after, func() rows.Projection {
 			p := view("week", window("week", after, weekly, 92))
 			p.Rows[0].Accounts[0].ValueState = rows.ValueStateRetained

@@ -58,10 +58,8 @@ func (r *widgetRefills) apply(projection *rows.Projection, stamp Stamp, now time
 				continue
 			}
 			previous := r.last[key]
-			var reading widgetRefillReading
-			if row.State == rows.StateFresh {
-				reading = widgetRefillObservation(account, now)
-			}
+			// A stale row can hold a current account beside a retained one; the observation checks this account's own age.
+			reading := widgetRefillObservation(account, now)
 			if reading.window == "" {
 				// Await a new reading through a brief clock-only gap at reset.
 				if previous.reset != nil && now.Before(previous.reset.Add(rows.StaleHintAfter)) {
