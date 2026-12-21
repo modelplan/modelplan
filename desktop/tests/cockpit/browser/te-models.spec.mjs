@@ -6,6 +6,7 @@ import { assertChartOrder } from '../chart-order.mjs';
 import { decodePng } from '../png-pixel.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { deckTools, teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
@@ -1889,6 +1890,117 @@ test('ruling-1216c-4: the hint reads "Turn to compare · Models again = 3D" on t
   await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
   await expect(hint).toHaveText('Turn to compare · Models again = flat');
 });
+
+// Keep these captures in the existing exact-head cockpit-te-visual job.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: edge cases ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      await mkdir(out, { recursive: true });
+      const receive = await openOwnerModels(page, teEdgeFixture('where-eight'), theme, '30d');
+      await page.clock.setFixedTime(new Date(edgeClock));
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+      const capture = async scenario => {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.allSettled(document.getAnimations().filter(animation =>
+            Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+        });
+        await expect(page.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+        await page.screenshot({ path: join(out, `${finish}-${locale}-${scenario}.png`), scale: 'css', animations: 'disabled' });
+      };
+      await page.locator('[data-act=page2]').click();
+      await expect(page.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
+      await capture('where-eight');
+      expect(await receive('display', { data: teEdgeFixture('where-notices') })).toBe(true);
+      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toBeVisible();
+      await capture('where-notices');
+      expect(await receive('display', { data: teEdgeFixture('where-other-sessions') })).toBe(true);
+      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toContainText(locale === 'en' ? 'More sessions fall outside this list' : '还有会话未列出');
+      await capture('where-other-sessions');
+      expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
+      await page.locator('[data-role=te-subscription]').first().click();
+      await page.locator('[data-act=page1]').click();
+      for (const name of unpublishedNames) await expect(page.locator('.te-usage-name').filter({ hasText: name })).toBeVisible();
+      await capture('usage-unpublished');
+      expect(await receive('display', { data: teEdgeFixture('alerts-unread') })).toBe(true);
+      const key = page.locator('[data-role=te-alert]');
+      await expect(key).toHaveAttribute('data-unread', '1');
+      await expect(key).toHaveAttribute('aria-pressed', 'false');
+      await capture('alerts-unread');
+      await key.press('Enter');
+      await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+      await key.press('Enter');
+      expect(await receive('display', { data: teEdgeFixture('alerts-acknowledged') })).toBe(true);
+      await expect(key).toHaveAttribute('data-unread', '0');
+      await expect(key).toHaveAttribute('aria-pressed', 'false');
+      await capture('alerts-acknowledged');
+    });
+  }
+}
+
+// The Deck pages and the pages that wait for consent (#2487, for the design round of #2416).
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Deck pages ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      await mkdir(out, { recursive: true });
+      const receive = await openOwnerModels(page, teEdgeFixture('deck'), theme, '30d');
+      await page.clock.setFixedTime(new Date(edgeClock));
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      const deck = page.locator('[data-role=te-deck]'), screen = deck.locator('[data-role=te-screen]');
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      const capture = async scenario => {
+        await page.mouse.move(0, 0);
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.allSettled(document.getAnimations().filter(animation =>
+            Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+        });
+        await expect(screen).toHaveCSS('opacity', '1');
+        await page.screenshot({ path: join(out, `${finish}-${locale}-${scenario}.png`), scale: 'css', animations: 'disabled' });
+      };
+      const pageKeys = deck.locator('[data-role=te-page-key]'), all = deck.locator('[data-role=te-all]');
+      const first = deck.locator('[data-role=te-subscription]').first();
+      await expect(screen.locator('[data-role=quota-value]').first()).toBeVisible();
+      await capture('deck-quota-overview');
+      await deck.locator('[data-role=te-subscription]').nth(1).click();
+      await expect(screen.locator('.te-screen-title')).toContainText(deckTools.second);
+      await capture('deck-quota-single');
+      await all.click();
+      await pageKeys.nth(1).click();
+      await expect(screen.locator('[data-role=te-usage-rows]')).toContainText(deckTools.second);
+      await capture('deck-usage');
+      await pageKeys.nth(2).click();
+      await expect(screen.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
+      await capture('deck-where');
+      await pageKeys.nth(3).click();
+      await expect(screen.locator('[data-role=te-effort-map]')).toBeVisible();
+      await capture('deck-models');
+      await pageKeys.nth(0).click();
+      await page.keyboard.press('?');
+      await expect(page.locator('dialog[open]')).toBeVisible();
+      await capture('deck-keyboard-help');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
+      expect(await receive('display', { data: teEdgeFixture('deck-waiting') })).toBe(true);
+      expect(await receive('detected', { tools: deckTools.waiting })).toBe(true);
+      for (const [index, name] of ['usage', 'where', 'models'].entries()) {
+        await pageKeys.nth(index + 1).click();
+        await first.click();
+        await expect(screen.locator('[data-role=consent-title]')).toContainText(deckTools.waiting[0].name);
+        await expect(pageKeys.nth(index + 1)).toHaveAttribute('aria-pressed', 'true');
+        await capture(`deck-waiting-${name}`);
+        await all.click();
+        await expect(screen.locator('[data-role=consent-title]')).toHaveCount(0);
+      }
+    });
+  }
+}
 
 // #2118 (D541): two unpublished names (one of them long), a long published name and a long subscription name.
 function unlistedScreens() {
