@@ -2209,12 +2209,43 @@ test('model comparison: five used and six unused fill three rings and keep the s
   await expect(chart.locator('g.focus .model-name')).toContainText(before[0]);
 });
 
+// Advance the real, element-scoped animations deterministically without waiting for WebKit frames.
+async function pauseComparisonDelays(page) {
+  await page.locator('.te-top').evaluate(node => {
+    const animate = node.animate;
+    node.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (keyframes.length === 0 && [350, 3000].includes(options.duration)) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+      return animation;
+    };
+  });
+}
+
+async function advanceComparisonDelay(page, duration, elapsed = duration) {
+  await page.locator('.te-top').evaluate((node, { duration, elapsed }) => {
+    const animation = node.getAnimations().find(entry =>
+      entry.playState !== 'finished' && entry.effect.getTiming().duration === duration);
+    if (!animation) throw Error(`Expected the ${duration} ms comparison delay`);
+    if (elapsed < duration) {
+      animation.currentTime = elapsed;
+    } else {
+      animation.finish();
+      // A paused WebKit page can defer the native finish event until it renders again.
+      animation.dispatchEvent(new Event('finish'));
+    }
+  }, { duration, elapsed });
+}
+
 test('model comparison: hover dwell and focus retain all bars and fade after leaving', async ({ page }) => {
   const receive = await openOwnerModels(page, comparisonFixture(5));
   await page.locator('[data-act=page3]').press('Enter');
   expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
   await page.clock.install({ time: now });
   await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await pauseComparisonDelays(page);
   const lower = page.locator('.te-lower');
   await lower.evaluate(node => {
     const animate = node.animate;
@@ -2232,18 +2263,20 @@ test('model comparison: hover dwell and focus retain all bars and fade after lea
   };
 
   await used.hover({ force: true });
-  await page.clock.runFor(300);
+  await advanceComparisonDelay(page, 350, 300);
   expect(await temporary.count()).toBe(0);
-  await page.clock.runFor(100);
+  await advanceComparisonDelay(page, 350);
   await expect(temporary).toBeVisible();
   await assertBars();
   await expect(temporary).not.toContainText('not used');
   await page.clock.runFor(5000);
+  expect(await page.locator('.te-top').evaluate(node => node.getAnimations().some(
+    animation => animation.effect.getTiming().duration === 3000))).toBe(false);
   await expect(temporary).toBeVisible();
   await page.mouse.move(0, 0);
-  await page.clock.runFor(2999);
+  await advanceComparisonDelay(page, 3000, 2999);
   await expect(temporary).toBeVisible();
-  await page.clock.runFor(1);
+  await advanceComparisonDelay(page, 3000);
   await expect(temporary).toHaveCount(0);
   await expect(lower).toHaveAttribute('data-test-fade', '90');
   await lower.evaluate(node => delete node.dataset.testFade);
@@ -2252,11 +2285,13 @@ test('model comparison: hover dwell and focus retain all bars and fade after lea
   await expect(temporary).toContainText('· not used');
   await assertBars();
   await page.clock.runFor(5000);
+  expect(await page.locator('.te-top').evaluate(node => node.getAnimations().some(
+    animation => animation.effect.getTiming().duration === 3000))).toBe(false);
   await expect(temporary).toBeVisible();
   await page.locator('[data-act=page3]').focus();
-  await page.clock.runFor(2999);
+  await advanceComparisonDelay(page, 3000, 2999);
   await expect(temporary).toBeVisible();
-  await page.clock.runFor(1);
+  await advanceComparisonDelay(page, 3000);
   await expect(temporary).toHaveCount(0);
   await expect(lower).toHaveAttribute('data-test-fade', '90');
 });
@@ -2288,6 +2323,7 @@ test('model comparison: repaint restores surviving focus and releases removed ta
   await page.locator('[data-act=page3]').press('Enter');
   await page.clock.install({ time: now });
   await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await pauseComparisonDelays(page);
   const ring = page.getByRole('button', { name: /^Model 11 · Unused/ });
   const name = page.locator('.te-compare-name');
   await ring.focus();
@@ -2306,13 +2342,13 @@ test('model comparison: repaint restores surviving focus and releases removed ta
   await expect(ring).toHaveCount(0);
   const used = page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle');
   await used.hover({ force: true });
-  await page.clock.runFor(350);
+  await advanceComparisonDelay(page, 350);
   await expect(name).toHaveText('Model 2');
 
   smaller.details.publishedModels.at(-1).efforts.find(effort => effort.star).ability += 1;
   expect(await receive('display', { data: smaller })).toBe(true);
   await page.mouse.move(0, 0);
-  await page.clock.runFor(3000);
+  await advanceComparisonDelay(page, 3000);
   await expect(name).toHaveText('Model 1');
 });
 
@@ -2327,6 +2363,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const receive = await openOwnerModels(page, nine, theme);
       await page.clock.install({ time: now });
       await page.clock.pauseAt(new Date(now.getTime() + 1000));
+      await pauseComparisonDelays(page);
       expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
       expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
       const models = page.locator('[data-act=page3]');
@@ -2355,7 +2392,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(chart.locator('.unused-model')).toHaveCount(3);
       await capture('models-five-used-rings');
       await used.hover({ force: true });
-      await page.clock.runFor(400);
+      await advanceComparisonDelay(page, 350);
       await expect(temporary).toBeVisible();
       await capture('models-compare-hover');
       await page.mouse.move(0, 0);
@@ -2375,7 +2412,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await models.press('Enter');
       expect(await receive('display', { data: close })).toBe(true);
       await used.hover({ force: true });
-      await page.clock.runFor(400);
+      await advanceComparisonDelay(page, 350);
       await expect(deck.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
       await capture('models-compare-close');
     });
@@ -2396,6 +2433,7 @@ for (const scale of [1, 3]) {
       expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
       await page.clock.install({ time: now });
       await page.clock.pauseAt(new Date(now.getTime() + 1000));
+      await pauseComparisonDelays(page);
       const lower = page.locator('.te-lower');
       await lower.evaluate(node => {
         const animate = node.animate;
@@ -2408,12 +2446,15 @@ for (const scale of [1, 3]) {
       const deck = page.locator('[data-role=te-deck]');
       const capture = frame => deck.screenshot({ path: join(out, `models-fade-${frame}-${scale}x.png`), scale: 'device' });
       await page.locator('[data-role=te-model-point] .used-model').first().hover({ force: true });
-      await page.clock.runFor(400);
+      await advanceComparisonDelay(page, 350);
+      const temporary = deck.locator('[data-role=te-model-comparison]');
+      await expect(temporary).toBeVisible();
       await page.mouse.move(0, 0);
-      await page.clock.runFor(2999);
+      await advanceComparisonDelay(page, 3000, 2999);
       await expect(deck.locator('[data-role=te-model-comparison]')).toBeVisible();
       await capture('2999ms');
-      await page.clock.runFor(1);
+      await advanceComparisonDelay(page, 3000);
+      await expect(temporary).toHaveCount(0);
       for (const frame of [0, 45, 90]) {
         await lower.evaluate((node, time) => {
           const fade = node.getAnimations().find(animation => animation.effect.getTiming().duration === 90);

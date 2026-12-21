@@ -479,12 +479,13 @@ export function wireInput(c: TE) {
   let hovered: SVGElement | null = null;
   let focused: SVGElement | null = null;
   let settledHover: SVGElement | null = null;
-  let dwell: number | undefined;
-  let restore: number | undefined;
+  let dwell: Animation | undefined;
+  let restore: Animation | undefined;
   let fade: Animation | undefined;
   c.clearModelComparison = () => {
-    window.clearTimeout(dwell);
-    window.clearTimeout(restore);
+    dwell?.cancel();
+    restore?.cancel();
+    dwell = undefined;
     restore = undefined;
     fade?.cancel();
     hovered = focused = settledHover = null;
@@ -496,26 +497,27 @@ export function wireInput(c: TE) {
     const key = point && allowsAction(c, point.dataset.act) ?
       c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
     if (key && key.model.id !== c.modelID) {
-      window.clearTimeout(restore);
+      restore?.cancel();
       restore = undefined;
       fade?.cancel();
       if (c.modelComparison === key.model.id) return;
       c.modelComparison = key.model.id;
       c.refresh();
     } else if (c.modelComparison && restore === undefined) {
-      restore = window.setTimeout(() => {
+      restore = after(c, c.top, 3000, () => {
         restore = undefined;
         c.modelComparison = undefined;
         c.refresh();
         if (!c.appearance.reduceMotion && !c.reduced.matches) {
           fade = c.lower.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
         }
-      }, 3000);
+      });
     }
   };
   c.modelChartRepainted = focusedModel => {
     if (hovered && !hovered.isConnected) {
-      window.clearTimeout(dwell);
+      dwell?.cancel();
+      dwell = undefined;
       hovered = settledHover = null;
     }
     if (focused && !focused.isConnected) focused = null;
@@ -529,16 +531,18 @@ export function wireInput(c: TE) {
     const point = chartPoint(event.target);
     if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;
     hovered = point;
-    window.clearTimeout(dwell);
-    dwell = window.setTimeout(() => {
+    dwell?.cancel();
+    dwell = after(c, c.top, 350, () => {
+      dwell = undefined;
       settledHover = point;
       updateComparison();
-    }, 350);
+    });
   }, { signal });
   c.top.addEventListener('pointerout', event => {
     const point = chartPoint(event.target);
     if (!point || point !== hovered || point === chartPoint(event.relatedTarget)) return;
-    window.clearTimeout(dwell);
+    dwell?.cancel();
+    dwell = undefined;
     hovered = settledHover = null;
     updateComparison();
   }, { signal });
