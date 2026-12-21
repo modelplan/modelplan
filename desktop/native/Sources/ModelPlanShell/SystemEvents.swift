@@ -14,10 +14,20 @@ public enum SystemSignal: Equatable, Sendable {
     case displaysSettled
 }
 
+/// Receives OS conditions from the single AppKit observer.
+@MainActor public protocol SystemEventsGate: AnyObject {
+    func start()
+    func set(_ reason: LifecycleCoordinator.PauseReason, blocked: Bool)
+    func displayRemoved()
+    func clockChanged()
+}
+
+extension LifecycleCoordinator: SystemEventsGate {}
+
 /// AppKit notifications feed the same lifecycle transaction exercised by contract checks.
 /// Screen-lock distributed notification names are best-effort OS conventions, not a security ACL.
 @MainActor public final class SystemEvents {
-    private let gate: LifecycleCoordinator
+    private let gate: any SystemEventsGate
     private let workspace: NotificationCenter
     private let local: NotificationCenter
     private let distributed: NotificationCenter
@@ -38,7 +48,7 @@ public enum SystemSignal: Equatable, Sendable {
     private var subscribers: [(id: UInt64, handler: @MainActor (SystemSignal) -> Void)] = []
     private var nextSubscriber: UInt64 = 0
     private var cancelSettle: (() -> Void)?
-    public init(gate: LifecycleCoordinator, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
+    public init(gate: any SystemEventsGate, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
                 local: NotificationCenter = .default, distributed: NotificationCenter = DistributedNotificationCenter.default(),
                 displayIDs: @escaping @MainActor () -> Set<UInt32> = { SystemEvents.currentDisplayIDs() },
                 onConsole: @escaping @MainActor () -> Bool? = {
