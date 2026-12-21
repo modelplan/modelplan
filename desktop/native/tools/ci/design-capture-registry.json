@@ -1,0 +1,25 @@
+{
+  "default": "settings-general",
+  "scenarios": {
+    "settings-general": {
+      "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral",
+      "harnessFiles": [],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": ["settings-general.png", "manifest.json"],
+      "verifier": null
+    },
+    "2417-settings-alerts": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2417",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift"
+      ],
+      "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+      "npmBuild": true,
+      "outputs": ["manifest.json", "contact-sheet.html"],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify.py"
+    }
+  }
+}
