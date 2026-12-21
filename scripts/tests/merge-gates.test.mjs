@@ -5414,6 +5414,36 @@ test("an incomplete Codex comment read keeps a fresh timeout fallback verdict fr
   }
 });
 
+test("a failed later Codex comment page holds fallback dispatch and admission", async (t) => {
+  const finding = cxFinding("P1");
+  const request = { ...comment(C.requestBody(H)), created_at: "2026-12-04T00:20:00Z" };
+  const comments = [
+    request,
+    { ...comment(C.fallbackBody("timeout", H)), created_at: "2026-12-04T01:00:00Z" },
+    { ...comment(v("merge", H, "ghglm")), created_at: "2026-12-04T01:10:00Z" },
+  ];
+  const next = "https://api.github.com/repos/modelplan/modelplan/pulls/7/comments?page=2";
+  let fail = true;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === next) return fail ? new Response("rate limit exceeded", { status: 429 }) : new Response("[]");
+    assert.match(url, /\/pulls\/7\/comments\?per_page=100$/);
+    return new Response(JSON.stringify([finding]), { headers: { link: `<${next}>; rel="next"` } });
+  });
+  const gh = client({ repo: "modelplan/modelplan" });
+  gh.graphql = async () => ({ repository: { pullRequest: { reviewThreads: {
+    totalCount: 1, nodes: [{ isResolved: false, comments: { nodes: [{ databaseId: finding.id }] } }],
+  } } } });
+  const read = () => C.readCodexForLoop({ gh, repo: "modelplan/modelplan", number: 7, comments, head: H });
+  const evaluate = (codex) => R.evaluatePr({ pr: pr(), files: NORMAL_T1, items: R.feed(comments),
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, codexDecides: true });
+  const partial = await read();
+  assert.equal(evaluate(partial).state, R.PENDING);
+  assert.equal(C.codexNext({ pr: pr(), comments: [request], routine: true, ciGreen: true,
+    codex: partial, now: Date.parse("2026-12-04T01:00:00Z") }).action, "none");
+  fail = false;
+  assert.equal((await read()).state, "block", "the complete read sees the open P1");
+});
+
 test("a malformed Codex findings list cannot be read as a clean review", async () => {
   const read = (reviewComments) => C.readCodex({
     gh: { pages: async () => ({ items: reviewComments, complete: true }), graphql: async () => { throw new Error("graphql down"); } },
