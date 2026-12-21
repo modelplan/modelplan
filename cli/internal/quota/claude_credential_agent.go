@@ -20,6 +20,8 @@ func claudeCredentialFailure(status string) readerOutcome {
 	next := "Allow in Settings"
 	switch status {
 	case "canceled", "denied", "not-found", "unavailable", "keychain-confirmation-needed", "consent-required", "busy":
+	case "login_expired":
+		next = "Open Claude Code to refresh"
 	case "not_found":
 		status = "not-found"
 	case "interaction_required", "confirmation-needed":
@@ -49,8 +51,10 @@ func WithClaudeCredential(p Paths, outcome, token string, expiresAt *time.Time) 
 		// Review 11-24 #8: the app passes the Keychain login's own expiry. A result without
 		// one fails closed; no synthetic expiry or scope may stand in for the vendor's
 		// metadata, so an expired login sends no provider request.
-		if expiresAt == nil || token == "" || len(token) > 16<<10 || strings.ContainsAny(token, "\r\n") || !expiresAt.After(claudeClock()) {
+		if expiresAt == nil || token == "" || len(token) > 16<<10 || strings.ContainsAny(token, "\r\n") {
 			status = "unavailable"
+		} else if !expiresAt.After(claudeClock()) {
+			status = "login_expired"
 		} else {
 			// The app admits only a login whose scopes include user:profile.
 			payload, _ = json.Marshal(map[string]any{"claudeAiOauth": map[string]any{"accessToken": token, "expiresAt": expiresAt.UnixMilli(), "scopes": []string{"user:profile"}}})

@@ -35,8 +35,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	}
 	// Publication is public but still comes from the verified local cache. The
 	// enclosing cockpit query rechecks the consent fence before delivery.
-	published, err := loadCockpitPublication(ctx, s.publicationStore)
-	if err != nil {
+	published := view.Publication
+	if appserver.CockpitPublicationStateEnabled(ctx) {
+		result.PublicationState = view.PublicationState
+	}
+	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 	result.Publication = selectCockpitPublication(published, view.Projection, nil)
@@ -174,7 +177,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		peaks := cockpitPeakCalendar(published, view, now)
 		result.Peaks = &peaks
 	} else if appserver.CockpitPeaksEnabled(ctx) {
-		peaks := cockpitPeaks(published, view, now)
+		base := published
+		if published != nil {
+			copy := *published
+			copy.CalendarIntervals = nil
+			copy.CalendarFrom, copy.CalendarTo = time.Time{}, time.Time{}
+			base = &copy
+		}
+		peaks := cockpitPeaks(base, view, now)
 		result.Peaks = &peaks
 	}
 	if appserver.CockpitForecastEnabled(ctx) {

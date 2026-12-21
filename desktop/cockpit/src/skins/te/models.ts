@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { displayEffort, shortModelName } from '../../../shared/runtime/model-display.js';
 import { fitName } from './label.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
@@ -6,7 +7,7 @@ import type { ModelKey } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teModelWords;
-type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null };
+type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null; provisional?: boolean };
 type Position = readonly [number, number];
 type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end'; leader?: Segment; forced?: true };
 type Bounds = { left: number; right: number; top: number; bottom: number };
@@ -68,12 +69,13 @@ function modelPoints(key: ModelKey): Point[] {
   return key.model.efforts.flatMap(effort => {
     if (effort.ability === null || effort.cost === null || effort.cost <= 0 || !tiers.includes(effort.effort)) return [];
     const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
-    return [{ effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed }];
+    return [{ effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed, provisional: effort.provisional }];
   }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
 }
 
 export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string) {
   const words = teModelWords[locale];
+  const peerNames = models.map(key => key.model.name);
   const ladders = models.map(key => {
     const points = modelPoints(key);
     const current = points.find(point => point.effort === key.current);
@@ -104,7 +106,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
 
   const points = wireframe ? withSpeed : available;
-  const base = focused?.current?.cost;
+  const base = focused?.current?.cost ?? (chosen && focused && !chosen.model.recommended ? displayEffort(focused.points, chosen.model.recommended).effort?.cost : undefined);
   const reference = base ?? Math.min(...points.map(point => point.cost));
   const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);
   const tickCost = costTicks.map(Math.log2);
@@ -155,7 +157,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const plotted = ladders.filter(group => group.points.length > 0).length;
   if (!wireframe && plotted > 1) {
     let best = -Infinity;
-    const boundary = [...points].sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
+    const boundary = points.filter(point => !point.provisional).sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
       if (point.ability <= best) return false;
       best = point.ability;
       return true;
@@ -284,7 +286,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Leave room on either side of a marker for the label gap.
   const labelWidth = (409 - 32) / 2 - 12;
   const labels = new Map(seriesData.map(({ key }) => [
-    key, fitName(key.model.name, tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
+    key, fitName(shortModelName(key.model.name, peerNames), tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
   ]));
   const names = new Map<ModelKey, Annotation>();
   for (const { key, tip } of seriesData) {
@@ -315,7 +317,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Ruling 1216 A4: the selected model's name is always on the flat chart. The line's tail first, then every other point from the back,
   // and when nothing is free a place that crosses a line but touches no text is taken (a grey line's name then gives way, because the place is reserved).
   let selectedName: Annotation | undefined;
-  let selectedLabel = chosen?.model.name ?? '';
+  let selectedLabel = chosen ? shortModelName(chosen.model.name, peerNames) : '';
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
     for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(selectedLabel, selectedShown[index], chosen, true);

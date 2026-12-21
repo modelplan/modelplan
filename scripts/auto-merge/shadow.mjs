@@ -5,7 +5,7 @@ import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
-import { all, bindQueueRemoval } from './queue-removals.mjs';
+import { all, bindQueueRemoval, removalHistory } from './queue-removals.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -97,7 +97,7 @@ export function report(records) {
 export async function queueEvidence(gh, pr, repo) {
   const failures = [];
   const nodes = [];
-  for (const removal of pr.timelineItems?.nodes ?? []) {
+  for (const removal of await removalHistory(gh, pr, repo)) {
     const { event, runs } = await bindQueueRemoval(gh, pr, removal, repo);
     nodes.push(event);
     const group = removal.beforeCommit?.oid;

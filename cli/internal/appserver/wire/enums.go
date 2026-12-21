@@ -37,6 +37,7 @@ const (
 	OutcomeInteractionRequired CredentialOutcome = "interaction_required"
 	OutcomeTimeout             CredentialOutcome = "timeout"
 	OutcomeError               CredentialOutcome = "error"
+	OutcomeLoginExpired        CredentialOutcome = "login_expired"
 )
 
 type HealthState string
@@ -326,6 +327,24 @@ const (
 	ProjectNone    CockpitProjectState = "none"
 )
 
+// CockpitBindingState identifies whether a session can be attributed to one account.
+type CockpitBindingState string
+
+const (
+	BindingStateBound     CockpitBindingState = "bound"
+	BindingStateUnbound   CockpitBindingState = "unbound"
+	BindingStateAmbiguous CockpitBindingState = "ambiguous"
+)
+
+type CockpitBindingReason string
+
+const (
+	BindingSignedOutAtRead        CockpitBindingReason = "signed_out_at_read"
+	BindingTwoAccounts            CockpitBindingReason = "two_accounts"
+	BindingBeforeCutoff           CockpitBindingReason = "before_cutoff"
+	BindingImportedWithoutSession CockpitBindingReason = "imported_without_session"
+)
+
 // SurfaceState names what a native form shows; its rows are drawn in every state.
 type SurfaceState string
 
@@ -370,4 +389,14 @@ type SurfaceBasis string
 const (
 	SurfaceBasisRemaining SurfaceBasis = "remaining"
 	SurfaceBasisUsed      SurfaceBasis = "used"
+)
+
+// PublicationCacheState describes the verification and freshness of a view's cache.
+type PublicationCacheState string
+
+const (
+	PublicationCacheAbsent   PublicationCacheState = "absent"
+	PublicationCacheStale    PublicationCacheState = "stale"
+	PublicationCacheRejected PublicationCacheState = "rejected"
+	PublicationCacheCurrent  PublicationCacheState = "current"
 )

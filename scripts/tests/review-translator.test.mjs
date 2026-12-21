@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appReviewSelected, connectorDecision } from "../pr-review/app.mjs";
 import { translate } from "../pr-review/translator.mjs";
-import { CODEX_BOT } from "../merge-gates/codex.mjs";
+import { CODEX_BOT, clearedBody, codexReview } from "../merge-gates/codex.mjs";
 import { REVIEWER_APP } from "../merge-gates/rules.mjs";
 import { reviewerCredentialProblems } from "../workflow-policy.mjs";
 import { readFileSync } from "node:fs";
@@ -36,13 +36,13 @@ test("unresolved summary requires readable current-head findings before approval
   assert.equal(decide({ comments, reviewComments: [finding("P1")], threads: [thread(true)] }).event, "APPROVE", "current-head finding resolved after the summary");
 });
 
-function world(comments = [summary()]) {
+function world(comments = [summary()], loopMode = "off") {
   const reviews = [], writes = [], reviewComments = [], threads = [];
   const pr = { state: "open", head: { sha: head, repo: { full_name: repo } }, base: { ref: "main", sha: old, repo: { full_name: repo } } };
   const gh = {
     get: async () => structuredClone(pr),
     pages: async (path) => ({ complete: true, items: path.includes("/issues/") ? comments : path.endsWith("/reviews") ? reviews : reviewComments }),
-    graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: threads.length, nodes: threads.map((t) => ({ isResolved: t.resolved, isOutdated: t.outdated, comments: { nodes: [{ databaseId: t.firstCommentId }] } })), pageInfo: { hasNextPage: false } } } } }),
+    graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: threads.length, nodes: threads.map((t) => ({ isResolved: t.resolved, isOutdated: t.outdated, resolvedBy: t.resolvedBy, comments: { nodes: [{ databaseId: t.firstCommentId }] } })), pageInfo: { hasNextPage: false } } } } }),
     post: async (path, body) => {
       writes.push({ path, body });
       assert.equal(path, "/pulls/1/reviews");
@@ -51,7 +51,7 @@ function world(comments = [summary()]) {
       return review;
     },
   };
-  return { gh, pr, writes, reviews, reviewComments, threads, run: () => translate({ gh, repo, number: 1 }) };
+  return { gh, pr, writes, reviews, reviewComments, threads, run: () => translate({ gh, repo, number: 1, loopMode }) };
 }
 
 test("native review publication is idempotent, even after dismissal, and never reuses a changed head", async () => {
@@ -101,6 +101,7 @@ test("translator pilot selection is opt-in independently of the existing App sel
   const workflow = readFileSync(new URL("../../.github/workflows/review-translator.yml", import.meta.url), "utf8");
   assert.match(workflow, /vars\.CODEX_TRANSLATOR_PRS != '' && vars\.CODEX_TRANSLATOR_PRS != 'off'/);
   assert.doesNotMatch(workflow, /vars\.REVIEWER_APP_PRS/);
+  assert.match(workflow, /CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}/);
 });
 
 test("translator credential boundary rejects added permissions and extra token consumers", () => {
@@ -108,5 +109,107 @@ test("translator credential boundary rejects added permissions and extra token c
   const workflow = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
   assert.deepEqual(reviewerCredentialProblems(workflow, path), []);
   assert.ok(reviewerCredentialProblems(workflow.replace("contents: read", "contents: write"), path).length);
+  assert.ok(reviewerCredentialProblems(workflow.replace("vars.CODEX_LOOP_MODE", "vars.CODEX_TRANSLATOR_PRS"), path).length);
   assert.ok(reviewerCredentialProblems(workflow.replace("ref: main", "ref: ${{ github.event.pull_request.head.sha }}"), path).length);
+});
+
+
+test("direct comment and requested review wakes share one serialized reconciliation job", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/review-translator.yml", import.meta.url), "utf8");
+  assert.match(workflow, /issue_comment:\n    types: \[created, edited, deleted\]/);
+  assert.match(workflow, /workflow_run:\n    workflows: \[merge-gates probe\]\n    types: \[requested, completed\]/);
+  assert.match(workflow, /schedule:\n    - cron: '\*\/10 \* \* \* \*'/);
+  assert.match(workflow, /jobs:\n  translate:\n    if: .*\n    concurrency:\n      group: review-translator\n      cancel-in-progress: false/);
+  assert.doesNotMatch(workflow, /^concurrency:/m, "skipped deliveries must not replace pending reconciliation");
+  const condition = /^    if: (.*)$/m.exec(workflow)[1];
+  const accepts = new Function("github", "vars", `return Boolean(${condition.replace(/==/g, "===").replace(/!=/g, "!==")});`);
+  const enabled = { CODEX_TRANSLATOR_PRS: "all" };
+  const dispatch = (event_name, event, overrides = {}, vars = enabled) => accepts({ repository: repo, ref: "refs/heads/main", event_name, event, ...overrides }, vars);
+  for (const action of ["created", "edited", "deleted"]) {
+    const event = { action, issue: { pull_request: {} }, comment: { user: CODEX_BOT } };
+    assert.equal(dispatch("issue_comment", event), true);
+    assert.equal(dispatch("issue_comment", { ...event, issue: {} }), false);
+    assert.equal(dispatch("issue_comment", { ...event, comment: { user: { ...CODEX_BOT, id: 1 } } }), false);
+    assert.equal(dispatch("issue_comment", event, { ref: "refs/heads/candidate" }), false);
+    assert.equal(dispatch("issue_comment", event, { repository: "fork/modelplan" }), false);
+    assert.equal(dispatch("issue_comment", event, {}, { CODEX_TRANSLATOR_PRS: "off" }), false);
+  }
+  for (const event of ["pull_request_review", "pull_request_review_comment"]) {
+    assert.equal(dispatch("workflow_run", { action: "requested", workflow_run: { event } }), true);
+    for (const conclusion of ["success", "failure", "cancelled", "skipped"]) {
+      assert.equal(dispatch("workflow_run", { action: "completed", workflow_run: { event, conclusion, run_attempt: 2 } }), true);
+    }
+  }
+  assert.equal(dispatch("workflow_run", { action: "requested", workflow_run: { event: "merge_group" } }), false);
+  assert.equal(dispatch("workflow_run", { action: "completed", workflow_run: { event: "pull_request", conclusion: "success" } }), true);
+  assert.equal(dispatch("schedule", {}), true, "recover a lost requested and completed delivery or a thread resolution");
+});
+
+test("early wake before authoritative evidence arrives is recovered by a later reconciliation", async () => {
+  const comments = [];
+  const w = world(comments);
+  assert.equal(await w.run(), "wait");
+  assert.equal(w.writes.length, 0);
+  comments.push({ ...summary(), user: { ...CODEX_BOT, id: 1 } });
+  assert.equal(await w.run(), "wait", "a spoofed API author cannot create a native review");
+  comments[0] = summary();
+  assert.equal(await w.run(), "APPROVE");
+  assert.equal(await w.run(), "duplicate", "completion or scheduled recovery is safe after the early delivery");
+  assert.equal(w.writes.length, 1);
+});
+
+
+test("a dismissed latest approval stays dismissed after an earlier change request", async () => {
+  const w = world([summary(head, "completed", true)]);
+  w.reviewComments.push(finding("P1"));
+  w.threads.push(thread());
+  assert.equal(await w.run(), "REQUEST_CHANGES");
+  w.threads[0].resolved = true;
+  assert.equal(await w.run(), "APPROVE");
+  w.reviews[1].state = "DISMISSED";
+  assert.equal(await w.run(), "duplicate");
+  assert.equal(w.writes.length, 2);
+  w.reviewComments[0].body += " changed evidence";
+  assert.equal(await w.run(), "APPROVE");
+});
+
+test("armed translator rejects unqualified clearance and accepts authenticated clearance", async () => {
+  const w = world([summary(head, "completed", true)], "on");
+  w.reviewComments.push(finding("P1"));
+  w.threads.push({ ...thread(true), resolvedBy: { login: "author", databaseId: 123 } });
+  assert.equal(await w.run(), "REQUEST_CHANGES");
+  w.threads[0].resolvedBy = { login: CODEX_BOT.login, databaseId: 123 };
+  assert.equal(await w.run(), "duplicate");
+  w.threads[0].resolvedBy.databaseId = CODEX_BOT.id;
+  assert.equal(await w.run(), "APPROVE");
+  w.threads[0].resolvedBy = null;
+  assert.equal(await w.run(), "REQUEST_CHANGES");
+  w.reviewComments.push({ user: { ...REVIEWER_APP, id: 1 }, in_reply_to_id: 123, body: clearedBody(123) });
+  assert.equal(await w.run(), "duplicate");
+  w.reviewComments.push({ user: REVIEWER_APP, in_reply_to_id: 123, body: clearedBody(123) });
+  assert.equal(await w.run(), "APPROVE");
+});
+
+test("clean current-head review supersedes only verified outdated findings before severity validation", () => {
+  const outdated = { ...finding("unknown"), original_commit_id: old };
+  const evidence = { reviewComments: [outdated], threads: [{ ...thread(), outdated: true }] };
+  assert.equal(decide(evidence)?.event, "APPROVE");
+  assert.equal(decide({ ...evidence, reviewComments: [finding("unknown")] }), null);
+  assert.equal(decide({ ...evidence, reviewComments: [{ ...outdated, original_commit_id: null }] }), null);
+  assert.equal(decide({ ...evidence, threads: [thread()] }), null);
+  assert.equal(decide({ ...evidence, comments: [summary(head, "completed", true)] }), null);
+});
+
+
+test("recorded connector review history preserves wait and approval outcomes", () => {
+  const { prs } = JSON.parse(readFileSync(new URL("../testdata/codex-loop/replay-1205.json", import.meta.url), "utf8"));
+  for (const [number, record] of Object.entries(prs)) {
+    const evidence = { head: record.headNow, comments: record.comments, reviewComments: record.reviewComments,
+      threads: record.threads.map((t) => ({ ...t, firstCommentId: t.comments[0].databaseId })) };
+    for (const loopMode of ["on", "off"]) {
+      const event = connectorDecision({ ...evidence, loopMode })?.event ?? "wait";
+      assert.equal(event, number === "1515" ? "APPROVE" : "wait", `PR ${number}, ${loopMode}`);
+      if (event === "APPROVE") assert.equal(codexReview({ ...evidence, strictSummary: true }).state, "pass");
+    }
+  }
 });

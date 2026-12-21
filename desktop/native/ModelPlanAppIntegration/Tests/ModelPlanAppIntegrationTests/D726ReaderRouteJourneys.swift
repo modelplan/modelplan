@@ -126,6 +126,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
         await application.prepare()
         application.allowDockPresentation()
         await application.composition.start()
+        let requestsBefore: Int
+        let credentialRequestsBefore: Int?
         do {
             let controller = application.scopeConsentEntry.controller
             try await wait(route, "consent controls") {
@@ -175,6 +177,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 XCTAssertGreaterThan(requests, 0, route.id + " must use the private credential channel")
             }
 
+            requestsBefore = try fixtureRequestCount(in: root)
+            credentialRequestsBefore = await agent?.count()
+            if route.id != "claude-statusline" {
+                XCTAssertGreaterThan(requestsBefore, 0, route.id + " must invoke the fixture reader")
+            }
             let confirmation = try XCTUnwrap(controller.requestRevoke(route.scope), route.id + " revoke control")
             let revoked = await controller.confirm(confirmation.id)
             XCTAssertEqual(revoked, .sent, route.id + " revoke was submitted")
@@ -182,6 +189,14 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 controller.facts?.scopes.first { $0.scope == route.scope }?.state == .denied
                     && !application.composition.accountMembers.members.contains { $0.rowID == route.tool && !$0.account.windows.isEmpty }
             }
+            let store = application.composition.store
+            var replies: [(WireRequestID, [WireRefreshScheduled])] = []
+            let observer = store.observeRefreshReplies { replies.append(($0, $1)) }
+            defer { store.removeRefreshReplyObserver(observer) }
+            let refresh = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+            let reply = try XCTUnwrap(replies.first { $0.0 == refresh.requestID }?.1.first)
+            XCTAssertEqual(reply.scope, route.scope)
+            XCTAssertEqual(reply.disabledReason, .readOnly, route.id + " revoked refresh must be refused")
         } catch {
             await application.composition.stop()
             application.composition.dock.close()
@@ -189,6 +204,19 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         await application.composition.stop()
         application.composition.dock.close()
+        XCTAssertEqual(try fixtureRequestCount(in: root), requestsBefore,
+                       route.id + " must make no reader requests after revocation")
+        let credentialRequestsAfter = await agent?.count()
+        XCTAssertEqual(credentialRequestsAfter, credentialRequestsBefore, route.id + " must make no credential requests after revocation")
+    }
+
+    private func fixtureRequestCount(in root: URL) throws -> Int {
+        let log = root.appendingPathComponent("journey-requests.log")
+        do {
+            return try String(contentsOf: log, encoding: .utf8).split(separator: "\n").count
+        } catch CocoaError.fileReadNoSuchFile {
+            return 0
+        }
     }
 
     private func wait(_ route: Route, _ stage: String, until predicate: () -> Bool) async throws {

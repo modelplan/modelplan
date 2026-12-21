@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { setTimeout as delay } from "node:timers/promises";
-import { completeRollup, errorCode, LIST, ONE, DISARM } from "./arm.mjs";
+import { completeRollup, ONE, DISARM } from "./arm.mjs";
 import { decide, inScope, priority } from "./decide.mjs";
 import { admission, fix, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
-import { TRUSTED } from "../merge-gates/rules.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
-  mergeQueueEntry { id enqueuer { login ... on User { databaseId } } headCommit { oid } }
   outcomes: timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
     nodes { __typename ... on AddedToMergeQueueEvent { createdAt }
       ... on RemovedFromMergeQueueEvent { createdAt } ... on ClosedEvent { createdAt }
@@ -15,9 +13,17 @@ const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
   }`;
 const withOutcomes = query => query.replace("id number state", `${OUTCOME_FIELDS} id number state`);
 const ASYNC_ONE = withOutcomes(ONE);
-const ASYNC_LIST = withOutcomes(LIST);
-const RECENT_CLOSED = ASYNC_LIST.replace('states: OPEN, baseRefName: "main"', 'states: [CLOSED, MERGED], baseRefName: "main", orderBy: {field: UPDATED_AT, direction: DESC}');
-export const DEQUEUE = `mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { clientMutationId } }`;
+const CANDIDATE = ASYNC_ONE.replace("query(", "query Candidate(");
+const SCOPE_PR = `query ScopedOutcome($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state baseRefName } }
+}`;
+const OPEN_PRIORITIES = `query OpenPriorities($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, baseRefName: "main", first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor } nodes { number labels(first: 50) { nodes { name } } }
+    }
+  }
+}`;
 
 // GitHub's timeline supplies the queue/close events even when no workflow ran at delivery time.
 function outcome(pr) {
@@ -64,7 +70,7 @@ async function reconcileRequests(gh, requests, acted, failures, out) {
     const pending = await Promise.all(requests.map(async ({ uuid, submission }) => {
       const { number } = submission;
       try {
-        const result = await gh.get(`/pulls/${number}/merge-async/${uuid}`);
+        const result = await failures.withPr(number, () => gh.get(`/pulls/${number}/merge-async/${uuid}`));
         if (result?.status === "pending") return { uuid, submission };
         if (result?.status === "failed") {
           const { type, message } = result.details ?? {};
@@ -79,10 +85,7 @@ async function reconcileRequests(gh, requests, acted, failures, out) {
           failures.record(number, "async merge result", new Error("unexpected asynchronous merge status"));
         }
       } catch (e) {
-        failures.record(number, "async merge result", {
-          type: "RESULT_UNREADABLE",
-          message: `Could not read the GitHub result (${errorCode(e)})`,
-        });
+        failures.record(number, "async merge result", e, submission.head);
       }
       return null;
     }));
@@ -102,22 +105,14 @@ function asyncDecision(pr, ctx) {
   if (ctx.releaseFreeze) return decide(pr, ctx);
   if (pr.stack || pr.stackEntry) return none("stacked PR waits for #2304");
   if (pr.stack !== null || pr.stackEntry !== null) return none("GitHub stack membership unavailable");
-  const { repo } = ctx;
-  const owner = pr.author;
-  const enqueuer = pr.mergeQueueEntry?.enqueuer;
-  const queuedHead = pr.mergeQueueEntry?.headCommit?.oid;
-  if (pr.baseRefName === "main" && pr.isInMergeQueue && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo
-      && owner?.login === TRUSTED.login && Number(owner.databaseId) === TRUSTED.id
-      && enqueuer?.login === TRUSTED.login && Number(enqueuer.databaseId) === TRUSTED.id
-      && /^[0-9a-f]{40}$/.test(pr.headRefOid) && /^[0-9a-f]{40}$/.test(queuedHead) && queuedHead !== pr.headRefOid)
-    return { action: "dequeue", why: "queued head changed" };
+  // GitHub owns queued entries, whose commits may be synthetic merge-group heads.
   if (pr.isInMergeQueue) return none("in the merge queue");
   const decision = admission(pr, ctx);
   if (decision.action === "arm" && pr.autoMergeRequest) return none("legacy auto-merge already active");
   return decision;
 }
 
-export async function runAsync({ gh, submit, now, out, repo, sw, required, only, force, owner, name, releaseFreeze, failures }) {
+export async function runAsync({ gh, submit, now, out, repo, sw, loadRequired, only, force, owner, name, releaseFreeze, failures }) {
   const readOne = async number => (await gh.graphql(ASYNC_ONE, { owner, name, number })).repository.pullRequest;
   const acted = [];
   const requests = [];
@@ -140,31 +135,23 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
     }
   }
 
-  if (only !== null) {
-    if (!inScope(sw, only)) return failures.finish(acted);
-    let selected;
+  const selected = [];
+  for (const number of only === null ? sw.prs : [only]) {
+    if (!inScope(sw, number)) continue;
     try {
-      selected = await readOne(only);
+      const pr = await failures.withPr(number, async () => (await gh.graphql(SCOPE_PR, { owner, name, number })).repository.pullRequest);
+      if (pr?.number !== number) throw new Error("scoped PR unavailable");
+      if (pr.state === "OPEN" && pr.baseRefName === "main") selected.push(number);
+      else if (!record(pr)) out(`#${number}: none (base is outside main)`);
     } catch (e) {
-      failures.record(only, "PR read", e);
-    }
-    if (!selected) return failures.finish(acted);
-    if (selected.state !== "OPEN" || selected.baseRefName !== "main") {
-      record(selected);
-      if (selected.state === "OPEN") out(`#${only}: none (${selected.stack ? "stacked PR waits for #2304" : "base is outside main"})`);
-      return failures.finish(acted);
-    }
-  } else if (!releaseFreeze) {
-    // The schedule runs every 15 minutes; overlap successive sweeps to recover missed runs.
-    const since = now - 24 * 60 * 60 * 1000;
-    for await (const page of pages(RECENT_CLOSED)) {
-      for (const pr of page) {
-        if (Date.parse(pr.updatedAt) >= since && inScope(sw, pr.number)) record(pr);
-      }
-      if (page.some(pr => Date.parse(pr.updatedAt) < since)) break;
+      failures.record(number, "scoped outcome read", e);
     }
   }
+  if (!selected.length) return failures.finish(acted);
 
+  let required;
+  try { required = await loadRequired(); }
+  catch (e) { failures.run("required-check read", e); return failures.finish(acted); }
   const ctx = { sw, repo, required, now, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
   async function evaluate(pr, extra = {}) {
     const scoped = { ...ctx, ...extra, force: force && pr.number === only };
@@ -182,16 +169,37 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
   }
 
   const candidates = [];
-  let unreadableHigher = false;
-  for await (const page of pages(ASYNC_LIST)) {
-    for (const pr of page) {
-      if (releaseFreeze && !inScope(sw, pr.number)) continue;
-      try {
+  let unreadableRank = Infinity;
+  async function collect(number, listedRank = -Infinity) {
+    let pr;
+    try {
+      await failures.withPr(number, async () => {
+        pr = (await gh.graphql(CANDIDATE, { owner, name, number })).repository.pullRequest;
+        if (pr?.number !== number) throw new Error("candidate PR unavailable");
+        if (pr.state !== "OPEN") { if (inScope(sw, number)) record(pr); return; }
         candidates.push({ pr, decision: await evaluate(pr) });
-      } catch (e) {
-        if (priority(pr) <= 1) unreadableHigher = true;
-        failures.record(pr.number, "readiness read", e);
+      });
+    } catch (e) {
+      // A failed scoped read may have no labels. It could hide any higher rank.
+      unreadableRank = Math.min(unreadableRank, pr?.number === number ? priority(pr) : listedRank);
+      failures.record(number, "readiness read", e, pr?.headRefOid);
+    }
+  }
+  for (const number of selected) await collect(number);
+  const priorityLimit = Math.max(...candidates.filter(c => c.decision.action === "arm")
+    .map(c => priority(c.pr) <= 1 ? priority(c.pr) - 1 : 1));
+  if (priorityLimit >= -2) {
+    try {
+      for await (const page of pages(OPEN_PRIORITIES)) {
+        for (const pr of page) {
+          const rank = priority(pr);
+          if (!selected.includes(pr.number) && rank <= priorityLimit) await collect(pr.number, rank);
+        }
       }
+    } catch (e) {
+      // An unreadable global priority list cannot establish that any arm is safe.
+      failures.run("open-PR priority read", e);
+      return failures.finish(acted);
     }
   }
   const eligible = candidates.filter(c => c.decision.action === "arm");
@@ -204,19 +212,26 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
       continue;
     }
     let action = decision.action;
+    let head = pr.headRefOid;
     try {
-      const fresh = await readOne(pr.number);
+      const fresh = await failures.withPr(pr.number, () => readOne(pr.number));
       if (!fresh) continue;
       if (fresh.headRefOid !== pr.headRefOid || fresh.state !== "OPEN") {
         out(`#${pr.number}: action dropped on changed head or closed PR`);
         record(fresh);
         // A pushed head supersedes the old submission. The API's sha prevents delayed admission,
-        // and a stale queue entry already visible on this read can still be withdrawn.
-        if (fresh.state !== "OPEN" || (!releaseFreeze && asyncDecision(fresh, ctx).action !== "dequeue")) continue;
+        // while the release freeze can still disarm an existing auto-merge request.
+        if (fresh.state !== "OPEN" || !releaseFreeze) continue;
       }
-      const higherPriority = eligible.some(c => priority(c.pr) < priority(fresh));
-      const higherWaiting = unreadableHigher || eligible.some(c => c.pr.number !== fresh.number && priority(c.pr) <= 1);
-      const next = await evaluate(fresh, { higherPriority, higherWaiting, fixFirst });
+      head = fresh.headRefOid;
+      if (priority(fresh) !== priority(pr) && !releaseFreeze) {
+        out(`#${pr.number}: action dropped on changed priority`);
+        continue;
+      }
+      const rank = priority(fresh);
+      const higherPriority = unreadableRank < rank || eligible.some(c => priority(c.pr) < rank);
+      const higherWaiting = unreadableRank <= 1 || eligible.some(c => c.pr.number !== fresh.number && priority(c.pr) <= 1);
+      const next = await failures.withPr(pr.number, () => evaluate(fresh, { higherPriority, higherWaiting, fixFirst }));
       action = next.action;
       if (next.action === "none") {
         out(`#${pr.number}: action dropped on fresh read (${next.why.replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120)})`);
@@ -227,7 +242,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
         action = "submit";
         // The evidence reads can take time. Reconfirm the exact GitHub snapshot, including stack membership,
         // and let the API reject any head change after the final read.
-        const confirmed = await readOne(pr.number);
+        const confirmed = await failures.withPr(pr.number, () => readOne(pr.number));
         if (JSON.stringify(confirmed) !== JSON.stringify(fresh)) {
           const reason = confirmed?.stack || confirmed?.stackEntry ? "stacked PR waits for #2304" : "GitHub snapshot changed";
           out(`#${pr.number}: submission dropped on final read (${reason})`);
@@ -248,17 +263,14 @@ export async function runAsync({ gh, submit, now, out, repo, sw, required, only,
           out(`#${pr.number}: merge request submitted at ${fresh.headRefOid}`);
         }
         action = "observe submission";
-        const after = await readOne(pr.number);
+        const after = await failures.withPr(pr.number, () => readOne(pr.number));
         if (after) record(after);
-      } else if (next.action === "dequeue") {
-        await gh.graphql(DEQUEUE, { id: fresh.id });
-        acted.push({ number: pr.number, action: "withdrawal requested", head: fresh.headRefOid, why: next.why });
       } else if (next.action === "disarm") {
-        await gh.graphql(DISARM, { id: fresh.id });
+        await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
         acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
       }
     } catch (e) {
-      failures.record(pr.number, action, e);
+      failures.record(pr.number, action, e, head);
     }
   }
   await reconcileRequests(gh, requests, acted, failures, out);
