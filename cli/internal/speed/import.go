@@ -1128,6 +1128,17 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		led.merge(r)
 	}
 	if !j.noProjects && (j.projectLabelsFile == "" || ProjectLabels(j.projectLabelsFile)) {
+		if j.projectRescan.lo.Before(j.projectRescan.hi) {
+			// A names rescan replaces what an earlier, partly failed one stored: merging would count a log twice.
+			lo, hi := day(j.projectRescan.lo), day(j.projectRescan.hi)
+			kept := led.Projects[:0]
+			for _, p := range led.Projects {
+				if p.Source != j.source || p.Day < lo || p.Day > hi {
+					kept = append(kept, p)
+				}
+			}
+			led.Projects = kept
+		}
 		for _, p := range j.projectRows() {
 			p.GrantEpoch = epoch
 			led.mergeProject(p)

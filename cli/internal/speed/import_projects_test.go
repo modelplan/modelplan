@@ -313,3 +313,51 @@ func TestFailedNamesOnlyRescanStaysOwed(t *testing.T) {
 		t.Fatalf("the retry did not recover the names: %+v", l)
 	}
 }
+
+// A rescan that read one log twice (once in a failed run, once in the retry) counts it once.
+func TestRepeatedNamesRescanDoesNotCountAReadableLogTwice(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions do not stop root")
+	}
+	f := newFixture(t)
+	f.claudeLogIn("a.jsonl", secretCwd, -3)
+	f.claudeLogIn("b.jsonl", secretCwd, -2)
+	adm := both()
+	f.run(30, adm)
+	l, _ := LoadImported(f.cache)
+	var tokens int64
+	var turns int
+	for _, p := range l.Projects {
+		tokens, turns = tokens+p.ObservedOutputTokens, turns+p.Turns
+	}
+	if tokens == 0 || turns == 0 {
+		t.Fatalf("the fixture recorded no project sums: %+v", l.Projects)
+	}
+	coverage := l.Coverage["claude-code"]
+	coverage.ProjectsVersion = 0
+	l.Coverage["claude-code"], l.Projects = coverage, nil
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(f.claude, "projects", canaryPath, "b.jsonl")
+	for i := 0; i < 2; i++ { // two failed retries must not inflate what the readable log gave
+		if err := os.Chmod(broken, 0); err != nil {
+			t.Fatal(err)
+		}
+		f.run(30, adm)
+	}
+	if err := os.Chmod(broken, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, adm)
+	l, _ = LoadImported(f.cache)
+	var gotTokens int64
+	var gotTurns int
+	for _, p := range l.Projects {
+		gotTokens, gotTurns = gotTokens+p.ObservedOutputTokens, gotTurns+p.Turns
+	}
+	if gotTokens != tokens || gotTurns != turns || l.Coverage["claude-code"].ProjectsVersion != 1 {
+		t.Fatalf("project sums %d tokens, %d turns, want %d, %d (version %d)", gotTokens, gotTurns, tokens, turns,
+			l.Coverage["claude-code"].ProjectsVersion)
+	}
+}
