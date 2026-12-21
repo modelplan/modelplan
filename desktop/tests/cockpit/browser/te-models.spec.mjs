@@ -777,6 +777,25 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await page.locator('[data-act=page2]').click();
       await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'Sessions can’t be linked to an account' : '会话无法归到账号');
       await capture('where-unlinked');
+
+      // #2044: more rows than the four in view, then the longest notice over three linked and three unassigned rows.
+      await page.getByRole('button', { name: locale === 'en' ? 'All' : '全部', exact: true }).click();
+      const listed = count => Array.from({ length: count }, (_, index) => ({ ...first, title: `Session ${index + 1}`,
+        sessionRef: `00000000000000d${index}` }));
+      const show = async (sessions, bindings) => {
+        data.history.usage.today = { ...today, sessions, sessionCount: sessions.length, ...(bindings && { bindings }) };
+        expect(await receive('display', { data })).toBe(true);
+        await expect(page.locator('.te-where-session')).toHaveCount(sessions.length);
+      };
+      await show(listed(8));
+      await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 8');
+      await capture('where-overflow');
+      const reasons = ['signed_out_at_read', 'two_accounts', 'imported_without_session'];
+      await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
+        reasons.map(reason => ({ source: first.source, state: 'unbound', subscriptionRef: null, sessions: 1, reason,
+          pricedTokens: 0, tokens: first.tokens, costUsd: null })));
+      await expect(page.locator('[data-role=te-where-more]')).toBeVisible();
+      await capture('where-overflow-notice');
     });
   }
 }
@@ -1671,6 +1690,30 @@ test('ruling-1216-A5: grid and axis colours of the line chart and the 3D view', 
   await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
   expect(await stroke('polyline.guide')).toBe('rgb(42, 42, 44)');
   expect(await stroke('polyline.axis')).toBe('rgb(90, 90, 87)');
+});
+
+test('#2051: at MAX the English comparison note starts in lower case and fits with the bar markers', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const badge = page.locator('.te-compare-head .te-badge');
+  await expect(dial).toBeEnabled();
+  for (let step = 0; step < 5 && await badge.textContent() !== 'Preview MAX'; step++) await dial.press('ArrowRight');
+  await expect(badge).toHaveText('Preview MAX');
+  const note = page.locator('.te-compare-head small');
+  const marks = page.locator('[data-role=comparison-now]');
+  await expect(note).toHaveText('compare only, nothing changes');
+  await expect(marks).toHaveText(['Now H', 'Now H', 'Now H']);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await note.evaluate(node => {
+    const line = node.closest('h2').getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth && own.left >= line.left && own.right <= line.right;
+  })).toBe(true);
+  expect(await marks.evaluateAll(nodes => nodes.every(node => {
+    const column = node.parentElement.getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth + 1 && own.left >= column.left - 1 && own.right <= column.right + 1;
+  }))).toBe(true);
 });
 
 test('ruling-1216-A7-A8: English says Best value and Now, a single model has no frontier, the third page key says Where', async ({ page }) => {

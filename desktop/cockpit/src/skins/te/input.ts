@@ -10,6 +10,7 @@ import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
+import { scrollWhere } from './where.js';
 import type { TE } from './state.js';
 import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
 import { tapeStep } from './tape.js';
@@ -317,6 +318,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   const key = event.key.toLowerCase();
   if (target.closest('[data-role=quota-home-window-scroll]') &&
     ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
+  if (!c.glance && !event.altKey && !event.ctrlKey && !target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
+    scrollWhere(c.top, key, target)) { event.preventDefault(); return; }
   if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
   const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
     { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };

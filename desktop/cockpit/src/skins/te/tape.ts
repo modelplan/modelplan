@@ -6,7 +6,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { planWide, readingCurrent, type QuotaRow, type QuotaWindow } from './quota.js';
+import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -195,7 +195,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const resetTimes = windows.filter(window => window.remaining !== null).map(window => window.reset).filter(at => at > now && at < end);
     const resets = !month && usable ? (compactMark ? [...new Set(resetTimes)] : spacedPins(resetTimes, span))
       .map(at => item(compactMark && !compactCurrent ? 'retained-reset' : 'reset',
-        label + ' · ' + (windows.some(window => window.reset === at && window.full && window.remaining === 0) ?
+        label + ' · ' + (at === returnsWithinQuota(row, now) ?
           teGlanceConclusion[locale].overage(eventStamp(at)) : review('tapeRecovery') + ' ' + eventStamp(at)), at)).join('') : '';
     const peakWindows = month ? windows.filter(window => (window.wire.durationSeconds ?? Infinity) >= DAY / 1000) : windows;
     const outages = monthOutages(peakWindows, now, end);

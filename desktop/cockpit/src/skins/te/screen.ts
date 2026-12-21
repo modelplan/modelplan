@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -120,7 +121,10 @@ export function refresh(c: TE, deliveredAt: number) {
     const scrollScope = windowScroll?.dataset.scope;
     const scrollTop = windowScroll?.scrollTop ?? 0;
     const scrollFocused = document.activeElement === windowScroll;
+    const restoreWhereScroll = keepWhereScroll(c.top);
     c.top.innerHTML = topHTML;
+    restoreWhereScroll();
+    updateWhereIndicator(c.top);
     const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
       nextWindowScroll.scrollTop = scrollTop;
@@ -233,6 +237,9 @@ function animateReadings(c: TE) {
 export function snapshotGlass(c: TE, keepTitle = false): HTMLElement[] {
   const snapshot = [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
   if (keepTitle) snapshot[0].querySelector<HTMLElement>('.te-screen-title')?.style.setProperty('visibility', 'hidden');
+  // A clone starts at the top of its list; wipePage puts it back where the reader had scrolled (#2044).
+  const offset = c.top.querySelector?.('.te-where-sessions')?.scrollTop;
+  if (offset) snapshot[0].querySelector<HTMLElement>('.te-where-sessions')!.dataset.whereOffset = String(offset);
   return snapshot;
 }
 
@@ -275,6 +282,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
     c.screen.append(wrapper);
+    const scrolled = old.querySelector<HTMLElement>('[data-where-offset]');
+    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.whereOffset);
     return [{ part, wrapper, old }];
   });
   const clear = () => {
