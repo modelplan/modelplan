@@ -118,6 +118,9 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const repaintTop = c.top.dataset.html !== topHTML;
+  const focusedChartModel = repaintTop && document.activeElement instanceof SVGElement &&
+    c.top.contains(document.activeElement) && document.activeElement.dataset.role === 'te-model-point' ?
+    document.activeElement.dataset.modelId : undefined;
   if (repaintTop) {
     const windowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     const scrollScope = windowScroll?.dataset.scope;
@@ -182,6 +185,7 @@ export function refresh(c: TE, deliveredAt: number) {
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
+  if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
 }
 
 export function fitQuotaConclusion(c: TE) {

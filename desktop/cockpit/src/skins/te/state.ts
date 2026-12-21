@@ -64,6 +64,7 @@ export interface TE extends TapeState {
   modelID: string;
   modelComparison?: string;
   clearModelComparison?: () => void;
+  modelChartRepainted?: (focusedModel?: string) => void;
   showAllModels: boolean;
   preview: string | null;
   holdingDial: boolean;

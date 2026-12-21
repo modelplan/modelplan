@@ -2282,6 +2282,40 @@ test('model comparison: one Tab stop walks every point in cost order and reverse
   }
 });
 
+test('model comparison: repaint restores surviving focus and releases removed targets', async ({ page }) => {
+  const data = comparisonFixture(5);
+  const receive = await openOwnerModels(page, data);
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  const ring = page.getByRole('button', { name: /^Model 11 · Unused/ });
+  const name = page.locator('.te-compare-name');
+  await ring.focus();
+  await expect(name).toHaveText('Model 11');
+  const original = await ring.elementHandle();
+
+  data.details.publishedModels.at(-1).efforts.find(effort => effort.star).ability += 1;
+  expect(await receive('display', { data })).toBe(true);
+  expect(await original.evaluate(node => node.isConnected)).toBe(false);
+  await expect(ring).toBeFocused();
+  await expect(ring).toHaveAttribute('tabindex', '0');
+  await expect(name).toHaveText('Model 11');
+
+  const smaller = comparisonFixture(2);
+  expect(await receive('display', { data: smaller })).toBe(true);
+  await expect(ring).toHaveCount(0);
+  const used = page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle');
+  await used.hover({ force: true });
+  await page.clock.runFor(350);
+  await expect(name).toHaveText('Model 2');
+
+  smaller.details.publishedModels.at(-1).efforts.find(effort => effort.star).ability += 1;
+  expect(await receive('display', { data: smaller })).toBe(true);
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(3000);
+  await expect(name).toHaveText('Model 1');
+});
+
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
     test(`TE display visual evidence: Models comparison ${finish} ${locale}`, async ({ page }) => {

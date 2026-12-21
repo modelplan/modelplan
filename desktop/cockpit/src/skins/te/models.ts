@@ -434,7 +434,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const name = layout ? leaderHTML(layout) + label(layout.x, layout.y, html(caption), 'class="model-name" aria-label="' + html(key.model.name) + '" ' + (layout.forced ? 'data-forced="true" ' : '') + anchorHTML(layout)) : '';
     const detail = key.model.name + ' · ' + (key.unused ? words.unused : words.used) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
     const interaction = key === chosen ? 'data-role="te-selected-model-ring"' :
-      `data-role="te-model-point" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${entry === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
+      `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${entry === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
     return `<g class="secondary" ${interaction}><g><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="2.5"/></g>${name}</g>`;
   }).join('');
   const selectedReference = focused?.points.find(point => point.effort === displayEffort(chosen!.model.efforts, chosen!.model.recommended).effort?.effort);

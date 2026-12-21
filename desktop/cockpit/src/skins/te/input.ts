@@ -492,13 +492,14 @@ export function wireInput(c: TE) {
   };
   signal.addEventListener('abort', c.clearModelComparison, { once: true });
   const updateComparison = () => {
-    const point = focused ?? settledHover;
-    const key = point?.isConnected && allowsAction(c, point.dataset.act) ?
+    const point = focused?.isConnected ? focused : settledHover?.isConnected ? settledHover : null;
+    const key = point && allowsAction(c, point.dataset.act) ?
       c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
     if (key && key.model.id !== c.modelID) {
       window.clearTimeout(restore);
       restore = undefined;
       fade?.cancel();
+      if (c.modelComparison === key.model.id) return;
       c.modelComparison = key.model.id;
       c.refresh();
     } else if (c.modelComparison && restore === undefined) {
@@ -511,6 +512,18 @@ export function wireInput(c: TE) {
         }
       }, 3000);
     }
+  };
+  c.modelChartRepainted = focusedModel => {
+    if (hovered && !hovered.isConnected) {
+      window.clearTimeout(dwell);
+      hovered = settledHover = null;
+    }
+    if (focused && !focused.isConnected) focused = null;
+    if (focusedModel !== undefined) {
+      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`);
+      if (point) point.focus({ preventScroll: true });
+    }
+    updateComparison();
   };
   c.top.addEventListener('pointerover', event => {
     const point = chartPoint(event.target);
