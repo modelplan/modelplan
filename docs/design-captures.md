@@ -20,7 +20,7 @@ registered ids. An empty line fails too.
 | id | runs | verifier |
 | --- | --- | --- |
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
-| `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (Settings About/Diagnostics and TE Alerts, light and dark) | `design-capture-pilot/verify.py` |
+| `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
 
 ## Trust boundary
 
