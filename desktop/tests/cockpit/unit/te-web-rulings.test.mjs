@@ -412,3 +412,23 @@ test('#2233: the next return within quota stays visible alongside an expired-rea
   assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\)"/);
   assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
 });
+
+test('#2013: returning within quota requires every exhausted plan window to reset', () => {
+  const metered = row('cursor', 'Cursor', [
+    win(five, { remaining: 0, full: true, reset: now + HOUR }),
+    win(week, { remaining: 0, full: true, reset: now + 3 * HOUR }),
+  ]);
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [metered, forecast];
+  const render = () => conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(render(), /Claude 5-hour runs out ~14:00/);
+  forecast.windows[0].runOut = now + 4 * HOUR;
+  assert.match(render(), /Cursor back within quota 15:00/);
+  for (const reset of [NaN, now]) {
+    metered.windows[1].reset = reset;
+    assert.doesNotMatch(render(), /back within quota/);
+  }
+  metered.windows[1].reset = now + 3 * HOUR;
+  metered.windows[1].stale = true;
+  assert.doesNotMatch(render(), /back within quota/);
+});
