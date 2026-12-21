@@ -85,8 +85,8 @@ type CockpitEffortComparisons struct {
 	// FallbackLadders has one scope-independent ladder per listed model with published efforts. Current is
 	// empty and Baseline, when present, is the publication's recommendation.
 	FallbackLadders []CockpitEffortLadder `json:"fallbackLadders,omitempty" schema:"maxItems=256" null:"forbidden"`
-	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
-	// scope has no comparison; the client shows none for it.
+	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is), or a scope's
+	// live models were cut to the per-scope cap. A missing scope has no comparison; the client shows none for it.
 	Truncated bool `json:"truncated"`
 }
 

@@ -81,6 +81,7 @@ func (b *SharedBackend) now() time.Time {
 
 type SharedBackend struct {
 	quotaHolds    rows.QuotaWindowHolds
+	widgetRefills widgetRefills
 	activityMu    sync.Mutex
 	activity      []rows.ActivityInput
 	activityStamp Stamp
@@ -149,7 +150,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -226,7 +227,9 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
+	// The held display object is settled first: the refill reads the window it names.
 	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
+	b.widgetRefills.apply(&result.Projection, result.Stamp, result.quotaProjectedAt)
 	result.quotaProjectedAt = time.Time{}
 	return result, nil
 }
