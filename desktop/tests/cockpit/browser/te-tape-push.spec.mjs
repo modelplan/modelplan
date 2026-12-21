@@ -534,6 +534,29 @@ test('P2-49 across both banks a fact wins only within fifteen minutes, and its n
   await expect(page.locator('[data-role=te-subscription]').first()).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('P2-49 a fact keeps priority over a forecast at the same instant in the preview', async ({ page }) => {
+  const configure = data => {
+    const instant = minutes => new Date(+now + minutes * 60_000).toISOString();
+    for (const [index, row] of data.projection.rows.entries()) {
+      const [account] = row.accounts;
+      for (const window of account.windows) window.resetsAt = instant(48 * 60);
+      if (index === 4) account.windows.find(window => window.id === 'week').resetsAt = instant(30);
+    }
+    const [codex] = data.projection.rows;
+    const [account] = codex.accounts;
+    data.details.forecasts = [{ source: codex.id, subscriptionRef: account.subscriptionRef,
+      windowId: 'week', runsOutAt: instant(30), pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+  };
+  const deck = await open(page, { locale: 'en' }, configure, 'multi-page');
+  const heading = page.locator('.te-quota-conclusion');
+  const name = deck.data.projection.rows[4].name.en;
+  await expect(heading.getByRole('button')).toHaveText(name);
+  await page.locator('[data-act=tape-next]').click();
+  await expect(page.locator('.te-tape-preview')).toBeVisible();
+  await expect(heading.getByRole('button')).toHaveText(name);
+  await expect(heading.locator('[data-estimate=false]')).toBeVisible();
+});
+
 test('P2-49 unused session reset is drawn and skipped by the event key and scrub snapping', async ({ page }) => {
   const deck = await open(page, { locale: 'en' }, data => {
     data.projection.rows = data.projection.rows.slice(0, 1);
