@@ -59,6 +59,16 @@ export function costView(data:WireCockpitData|null|undefined,now:number):CostVie
  const h=data?.history,c=h?.cost;if(!h||h.coverage!=='local-history'||!usable(c))return null;
  const owner=new Map<string,string>();
  for(const sub of h.subscriptions)if(data!.subscriptions.some(s=>s.subscriptionRef===sub.subscriptionRef))for(const s of sub.sources)owner.set(s.source,sub.subscriptionRef);
+ const explicit=h.usage?.recent30d.bindings;
+ if(explicit){
+  owner.clear();
+  for(const b of explicit){
+   if(!b.subscriptionRef||!explicit.every(other=>other.source!==b.source||other.subscriptionRef===b.subscriptionRef))continue;
+   const sourceTotal=c.daily.filter(bucket=>bucket.source===b.source&&bucket.at>=daysAgo(now,29)&&bucket.at<=daysAgo(now,0)).reduce((sum,bucket)=>sum+bucket.pricedTokens+bucket.unpricedTokens,0);
+   const attributed=explicit.filter(binding=>binding.source===b.source).reduce((sum,binding)=>sum+binding.tokens.total,0);
+   if(sourceTotal===attributed)owner.set(b.source,b.subscriptionRef);
+  }
+ }
  const from:Record<CostRange,string>={today:daysAgo(now,0),last7d:daysAgo(now,6),last30d:daysAgo(now,29)},today=from.today;
  const total={today:new Acc(),last7d:new Acc(),last30d:new Acc()},subs=new Map<string,Record<CostRange,Acc>>();
  const daily=new Map<string,number>();
@@ -83,6 +93,17 @@ export function costView(data:WireCockpitData|null|undefined,now:number):CostVie
   return [...by].map(([model,a])=>{const s=a.sum();return {model,cost:s.cost,tokens:s.tokens,share:s.cost&&usd>0?Math.min(1,s.cost.usd/usd):null,tokenShare:tokens>0?Math.min(1,s.tokens/tokens):0};})
    .sort((a,b)=>(b.cost?.usd??-1)-(a.cost?.usd??-1)||b.tokens-a.tokens||(a.model<b.model?-1:1));
  };
+ if(explicit){
+  subs.clear();
+  for(const [r,window] of [['today',h.usage!.today],['last7d',h.usage!.recent7d],['last30d',h.usage!.recent30d]] as const){
+   for(const binding of window.bindings??[]){
+    const ref=binding.subscriptionRef;if(!ref||!data!.subscriptions.some(sub=>sub.subscriptionRef===ref))continue;
+    const sum=subs.get(ref)??{today:new Acc(),last7d:new Acc(),last30d:new Acc()};
+    sum[r].add(binding.costUsd??0,binding.pricedTokens,Math.max(0,binding.tokens.total-binding.pricedTokens),binding.approximate);
+    subs.set(ref,sum);
+   }
+  }
+ }
  const bySubscription=new Map<string,Record<CostRange,CostSum>>();
  for(const [ref,s] of subs)bySubscription.set(ref,{today:s.today.sum(),last7d:s.last7d.sum(),last30d:s.last30d.sum()});
  return {pricesAsOf:c.pricesAsOf,total:{today:total.today.sum(),last7d:total.last7d.sum(),last30d:total.last30d.sum()},bySubscription,
@@ -137,7 +158,17 @@ export interface BandUsage {
 export function bandUsage(data:WireCockpitData,ref:string|null,range:CockpitRangeKey,now:number):BandUsage {
  const none:BandUsage={tokens:null,from:null,shared:null,unpricedShare:null,kinds:null};
  const h=data.history,sub=ref===null?undefined:h?.subscriptions.find(x=>x.subscriptionRef===ref);
- if(!h||!sub||sub.sources.length===0)return none;
+ if(!h||ref===null)return none;
+ const window=h.usage?.[range==='today'?'today':range==='7d'?'recent7d':'recent30d'];
+ if(window?.bindings){
+  if(range==='today'&&data.calculatedOn!==dayKey(now))return none;
+  const bound=window.bindings.filter(b=>b.subscriptionRef===ref);
+  if(!bound.length)return none;
+  const complete=bound.every(b=>b.tokens.complete);
+  const tokens=bound.reduce((sum,b)=>sum+(complete?b.tokens.total:b.tokens.output),0);
+  return {...none,tokens,from:'history'};
+ }
+ if(!sub||sub.sources.length===0)return none;
  const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef)),servers=new Map<string,Set<string>>();
  for(const s of h.subscriptions)if(verified.has(s.subscriptionRef))for(const x of s.sources){const set=servers.get(x.source)??new Set<string>();set.add(s.subscriptionRef);servers.set(x.source,set);}
  const mine=sub.sources.map(x=>x.source),exclusive=mine.length>0&&mine.every(s=>(servers.get(s)?.size??0)===1);

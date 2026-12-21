@@ -34,7 +34,6 @@ import XCTest
 
 import ModelPlanSettings
 import ModelPlanShellInterface
-import ScreenCaptureKit
 
 extension NativeDeckMountTests {
     #if MODELPLAN_TEST_ONLY_SPI
@@ -554,15 +553,7 @@ extension NativeDeckMountTests {
                 XCTAssertEqual(deck.metal.drawCount, settled)
             } else { XCTAssertNil(deck) }
             try await Task.sleep(for: .milliseconds(400))
-            let available = try await SCShareableContent.current
-            let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber })
-            let filter = SCContentFilter(desktopIndependentWindow: subject)
-            let config = SCStreamConfiguration()
-            config.width = Int(window.frame.width * 2)
-            config.height = Int(window.frame.height * 2)
-            config.showsCursor = false
-            config.ignoreShadowsSingleWindow = true
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let image = try await captureSingleWindow(window, scale: 2)
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: output.appendingPathComponent(name + "-native.png"))
             if let deck {
