@@ -153,7 +153,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const recommended = published && session.effort && session.effort === published.recommended;
     const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
-      nameHTML(words.unknownModel)) + (mark === '—' || !published ? '' :
+      nameHTML(words.unknownModel, 'span', 'te-muted')) + (mark === '—' || !published ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
       <small class="te-where-tool">${selected || !row ? '' : brand(row)}${nameHTML(tool)}</small></span>
