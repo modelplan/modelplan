@@ -70,6 +70,13 @@ jobs:
           # The body is read from the API at run time, never from the PR's checkout.
           PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
           export PR_BODY
+          if [ ! -f trusted/scripts/design-captures-plan.mjs ]; then
+            # Bootstrap only: main has no registry until the change that adds it merges; run the default scenario.
+            echo "::warning::main has no design-capture registry yet; running the default scenario"
+            echo 'plan={"scenarios":[{"id":"settings-general","filter":"G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral","harnessFiles":[],"swiftFlags":[],"npmBuild":false,"outputs":["settings-general.png","manifest.json"],"verifier":null}],"npm":false}' >> "$GITHUB_OUTPUT"
+            echo 'npm=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           node trusted/scripts/design-captures-plan.mjs trusted/desktop/native/tools/ci/design-capture-registry.json
       # The subject is the verified PR head.
       - uses: actions/checkout@v4
