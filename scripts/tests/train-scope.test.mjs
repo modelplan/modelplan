@@ -209,7 +209,7 @@ test('workflow gates retain the full job inventory off and choose the expected j
   assert.deepEqual(selected(executionScope(plan('README.md'), 'off')), ordinary);
   assert.deepEqual(selected(executionScope(plan('README.md'), 'on')), ['plan', 'hosted-repo-checks']);
   const claude = plan('claude-code/hooks/example.sh');
-  assert.deepEqual(selected(executionScope(claude, 'on'), claude.families), ['plan', 'native-headless', 'hosted-ci', 'hosted-desktop', 'hosted-repo-checks', 'hosted-mac-checks']);
+  assert.deepEqual(selected(executionScope(claude, 'on'), claude.families), ['plan', 'nongui-pool', 'native-headless', 'hosted-ci', 'hosted-desktop', 'hosted-repo-checks', 'hosted-mac-checks']);
   const go = plan('cli/cmd/modelplan/cockpit_comparison.go');
   assert.ok(selected(go.scope, go.families).includes('perf'));
   assert.ok(selected(go.scope, go.families).includes('hosted-u14-engine-drive'));

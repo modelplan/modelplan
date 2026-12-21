@@ -6,8 +6,9 @@ import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 import { affectedFamilies, selectedScope } from "./scope-policy.mjs";
 export { stem };
 
-import { capacityNotes, isCapacityMiss, unstarted } from "../merge-gates/hosted-retry.mjs";
-export { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
+import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
+export { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
+export { unstarted };
 
 // GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
 export const FALLBACK_LEGS = Object.freeze({
@@ -37,7 +38,8 @@ const hosted = [
 ];
 
 const matching = (jobs, leg) => jobs.filter(leg.match);
-export { capacityNotes, isCapacityMiss };
+export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
+export const isCapacityMiss = (job, notes) => confirmedMiss(job, notes, unstarted);
 
 export function fallbackPlan({ run, jobs, history, notes }) {
   const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
