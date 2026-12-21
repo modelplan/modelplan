@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEdgeWords, teGapSpan, teGlanceConclusion, teTapeWeekdayWidth, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
-import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
+import { firstQuotaEvent, glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
@@ -14,8 +14,8 @@ import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, quotaCells } fr
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
-import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML } from '../tape.js';
-import { eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
+import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeSpan } from '../tape.js';
+import { eventNeighbours, plateOffset, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
@@ -203,7 +203,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
-  const { current, next } = eventNeighbours(c);
+  const ordered = tapeEventList(c);
+  const { current, next } = eventNeighbours(c, ordered);
+  const inRange = firstQuotaEvent(ordered.filter(event => event.at <= now + tapeSpan(c.range)));
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
   const notice = !selected ? c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
@@ -211,11 +213,11 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
       (!best || candidate.priority > best.priority) ? candidate : best;
   }, undefined) : undefined;
   // Keep the engine's expiry notice ahead of routine resets. A run-out still shows the notice below it.
-  const event = c.tapeOffset ? current : notice && next?.kind !== 'forecast' && next?.kind !== 'overage' ? undefined : next;
+  const event = c.tapeOffset ? current : notice && inRange?.kind !== 'forecast' && inRange?.kind !== 'overage' ? undefined : inRange;
   const fallback = notice ? c.local(notice.heading) : c.rows.every(row => row.failed) ?
     (hasRetainedQuota(c.rows) ? words.failedAll : c.text('cannotRead')) :
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
-      events.none(teRangeNames[locale][c.range], c.range === 'today');
+      words.noKnownChange[c.range];
   const eventName = event && c.local(event.row.row.name);
   const eventText = event && (() => {
     const time = tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
