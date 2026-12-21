@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Existing automatic retry for required workflows and bounded retries for confirmed hosted Mac capacity misses.
+# Bounded retries for confirmed hosted Mac capacity misses.
 # The worker checks out main and reads the triggering run as data.
 name: rerun once
 on:
@@ -8,7 +8,7 @@ on:
     types: [completed]
 permissions:
   contents: read
-  actions: write   # rerun-failed-jobs and the merge-gates workflow_dispatch
+  actions: write   # rerun-failed-jobs
   checks: read
   pull-requests: read   # verify the current PR head and producer concurrency scope before retrying
   issues: write    # one coordinator incident when automatic hosted capacity retries stop
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   rerun:
-    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') && github.event.workflow_run.head_repository.full_name == github.repository
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.event.workflow_run.name != 'merge-gates' && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45   # the largest backoff is 32 minutes
     steps:

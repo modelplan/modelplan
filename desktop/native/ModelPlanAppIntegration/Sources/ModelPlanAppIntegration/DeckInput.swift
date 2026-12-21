@@ -7,7 +7,7 @@ import WebKit
 /// The printed tier and its lamp form a release target separate from the knob's rim.
 struct DeckTierTarget {
     let level: TEEffortLevel
-    private let bounds: CGRect
+    let bounds: CGRect
 
     init(level: TEEffortLevel, lamp: CGRect) {
         typealias Print = TEDesignParams.DeckPrint
@@ -51,11 +51,6 @@ struct DeckTierTarget {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if part.kind == .knob, enabled, !isHiddenOrHasHiddenAncestor, input.tier(at: point) != nil { return self }
-        return super.hitTest(point)
-    }
-
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -82,7 +77,14 @@ struct DeckTierTarget {
         hintTimer = nil
     }
 
-    private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+    private func location(_ event: NSEvent) -> CGPoint {
+        guard part.kind == .knob else { return convert(event.locationInWindow, from: nil) }
+        let deck = input.deck
+        let logical = deck.controls.layoutPoint(inParent: deck.convert(event.locationInWindow, from: nil))
+        let rect = part.rect
+        return CGPoint(x: bounds.midX + logical.x - (rect.x + rect.w / 2),
+                       y: bounds.midY + logical.y - (rect.y + rect.h / 2))
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         // The event number says nothing about the press: AppKit's counter is 16 bits wide, so it turns negative on a Mac
@@ -120,6 +122,7 @@ struct DeckTierTarget {
     private let feedback: TEFeedbackCenter
     var hapticsEnabled: () -> Bool = { false }
     private var forceTouchSequence = false
+    private var tapeContact = false
     private static let params: TEControlParameters = {
         typealias K = TEDesignParams.KnobAddendum.Values
         typealias L = TEDesignParams.Tok26.Slider
@@ -179,7 +182,8 @@ struct DeckTierTarget {
 
     func tier(at point: CGPoint) -> TEEffortLevel? {
         guard let knob = parts["knob"] else { return nil }
-        let center = CGPoint(x: knob.frame.midX, y: knob.frame.midY)
+        let rect = knob.part.rect
+        let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
         guard let level = targets.first(where: { $0.contains(point, center: center) })?.level,
               self.knob.offered.contains(level) else { return nil }
         return level
@@ -202,6 +206,7 @@ struct DeckTierTarget {
         guard suspended != value else { return }
         suspended = value
         if value {
+            tapeContact = false
             // Only termination messages may leave during teardown. Keep the picture for the fade.
             cancel(.lostCapture)
             timer?.invalidate()
@@ -244,6 +249,11 @@ struct DeckTierTarget {
             order.append(part.id)
             if part.kind == .lcd { continue }
             let view = DeckPartView(part, input: self)
+            if part.kind == .knob {
+                // The knob is the responder for the cap and the printed tiers. Its
+                // AppKit frame must contain both, even at a reduced Deck size.
+                view.frame = targets.reduce(view.frame) { $0.union($1.bounds) }
+            }
             parts[part.id] = view
             deck.controls.addSubview(view)
         }
@@ -280,6 +290,7 @@ struct DeckTierTarget {
     }
 
     func clear() {
+        tapeContact = false
         cancel(.formChanged)
         timer?.invalidate()
         timer = nil
@@ -476,6 +487,11 @@ struct DeckTierTarget {
     private func point(_ p: CGPoint, in view: NSView) -> TEPoint {
         TEPoint(p.x - view.bounds.midX, p.y - view.bounds.midY)
     }
+    private func tierPoint(_ p: CGPoint, in view: DeckPartView) -> CGPoint {
+        let rect = view.part.rect
+        return CGPoint(x: rect.x + rect.w / 2 + p.x - view.bounds.midX,
+                       y: rect.y + rect.h / 2 + p.y - view.bounds.midY)
+    }
     private func outside(_ p: CGPoint, in view: NSView) -> Double {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
@@ -490,7 +506,7 @@ struct DeckTierTarget {
         guard canUse(view) else { return }
         pointerPressed()
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
-            guard let level = tier(at: view.convert(p, to: deck.controls)) else { return }
+            guard let level = tier(at: tierPoint(p, in: view)) else { return }
             gen = deck.nextPointer()
             let batch = knob.labelDown(level, button: .primary, pointerId: gen)
             guard batch.isEmpty else { return }
@@ -551,7 +567,7 @@ struct DeckTierTarget {
         }
         if let level = heldTier {
             heldTier = nil
-            let same = tier(at: view.convert(p, to: deck.controls)) == level
+            let same = tier(at: tierPoint(p, in: view)) == level
             turn(knob.labelUp(pointerId: gen, insideSameLabel: same))
             refresh()
             return
@@ -633,6 +649,33 @@ struct DeckTierTarget {
         }
         refresh()
         return true
+    }
+
+    func routeScroll(_ event: NSEvent) {
+        guard !suspended, deck.lastFrame != nil, let page, page.pageZoom > 0 else { return }
+        let point = deck.lcd.convert(event.locationInWindow, from: nil)
+        let dx = event.scrollingDeltaX / page.pageZoom
+        let dy = event.scrollingDeltaY / page.pageZoom
+        let delta = abs(dx) > abs(dy) ? dx : dy
+        let onLCD = deck.lcd.bounds.contains(point)
+        let phase: HardwareTapeScrollPhase
+        if !event.momentumPhase.isEmpty {
+            guard onLCD else { return }
+            phase = .momentum
+        } else if !event.hasPreciseScrollingDeltas {
+            guard onLCD else { return }
+            phase = .wheel
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            guard tapeContact else { return }
+            tapeContact = false
+            phase = .ended
+        } else {
+            guard onLCD else { return }
+            phase = tapeContact ? .changed : .began
+            tapeContact = true
+        }
+        send(.tapeScroll(.init(phase: phase, x: Int(point.x / page.pageZoom), y: Int(point.y / page.pageZoom),
+                              delta: Int((delta * 1000).rounded()))))
     }
 
     func route(_ event: NSEvent) -> Bool {

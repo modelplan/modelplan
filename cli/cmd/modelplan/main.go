@@ -120,6 +120,8 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        imported.json, marked as imported; needs each tool's history consent
   modelplan history --remove-imported
                                        delete exactly the imported history
+  modelplan history --repair-dry-run   count saved OpenCode and ZCode rows that can be verified
+  modelplan history --repair-usage     report the same counts, then correct verified saved usage
   modelplan declare <planId> [generation] [--region ID]
                                        record which plan pays for another vendor's model (GLM through
                                        Z.ai in Claude Code) in ~/.config/modelplan/local.json, so
@@ -237,7 +239,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
-	if len(args) == 0 || args[0] != "doctor" {
+	if len(args) == 0 || (args[0] != "doctor" && args[0] != "history") {
 		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	if len(args) > 0 && args[0] == "app-server" {
@@ -286,6 +288,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	importDays := fs.Int("days", 0, "history --import: how many days back (7, 30 or 90; default 30, at most 371)")
 	importFirstRun := fs.Bool("first-run", false, "history --import: only if the first-run import has not run yet")
 	removeImported := fs.Bool("remove-imported", false, "history: delete the imported history")
+	repairDryRun := fs.Bool("repair-dry-run", false, "history: report usage repair counts without changing saved history")
+	repairUsage := fs.Bool("repair-usage", false, "history: report and apply verified usage repairs")
 	readOnly := fs.Bool("read-only", false, "desktop: read what is on disk without writing, refreshing or starting anything")
 	withHistory := fs.Bool("history", false, "desktop: include the 7/30-day performance history and rankings in the snapshot")
 	showIDs := fs.Bool("show-ids", false, "doctor usage: explicitly show unpublished model IDs")
@@ -395,6 +399,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	if *repairDryRun || *repairUsage {
+		if cmd != "history" || fs.NArg() != 0 || *repairDryRun == *repairUsage || *importHistory || *removeImported || *effortSuggestion != "" {
+			fmt.Fprintln(stderr, "usage: modelplan history --repair-dry-run | --repair-usage")
+			return exitUsage
+		}
+		return historyRepairCmd(stdout, stderr, *repairUsage)
+	}
+	if cmd == "history" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	}
 	open := store.Open
 	if cmd == "windows" || cmd == "detect" || cmd == "consent" || cmd == "connect" || cmd == "disconnect" || (cmd == "desktop" && *readOnly) || (cmd == "publication" && c.offline) {
 		open = store.Locate // creates nothing

@@ -3,8 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
-import { KNOWN, classify } from '../audit/known.mjs';
+import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+linkCompiledStudy();
 
 const clean = () => ({ dupIds: [], unresolved: [], clipped: [], images: [], backgrounds: [], lanes: [], readings: 0, modelKeys: [], usageBars: 0, gaps: 0, text: 'ok', attrText: '', legend: [], points: 0 });
 const who = (over = {}) => ({ rows: ['A', 'B'], failed: [], consent: [], unknownReset: [], api: [], peak: [], ...over });
@@ -86,7 +89,13 @@ test('D863: a known bug is expected while it reproduces and flips when it stops,
 test('D863: every known bug names an invariant that exists and an issue to flip it with', () => {
   const ids = new Set(INVARIANTS.map(i => i.id));
   for (const e of KNOWN) { assert.ok(ids.has(e.invariant), e.id); assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id); assert.ok(e.scenario === '*' || SCENARIOS[e.scenario], e.id); }
-  assert.equal(new Set(KNOWN.map(e => e.id)).size, KNOWN.length);
+  for (const e of ALL_KNOWN) {
+    assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id);
+    if (e.harness === 'reader') {
+      assert.ok(e.scenario && e.actual && e.expected && e.actual !== e.expected, e.id);
+    } else assert.ok(KNOWN.includes(e), e.id);
+  }
+  assert.equal(new Set(ALL_KNOWN.map(e => e.id)).size, ALL_KNOWN.length);
 });
 test('D863: every audited scenario names its scene and a label', () => {
   for (const [id, s] of Object.entries(SCENARIOS)) assert.ok(s.scene && s.label, id);
@@ -141,7 +150,7 @@ test('provider comparison keeps cache-inclusive ranking and the ninth selected m
 
 test('ZCode saved-login payload keeps the original reading and never makes a failed refresh current', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
-  const { quotaRows, glanceReadingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const fixtures = engineProviders();
   const now = Date.parse('2026-11-04T12:00:00Z');
   const [fresh] = quotaRows(fixtures['zcode-login-fresh'].display, now);
@@ -151,8 +160,8 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(retained.observed, fresh.observed);
   assert.equal(fresh.windows[0].remaining, 60);
   assert.equal(retained.windows[0].remaining, 60);
-  assert.equal(glanceReadingCurrent(fresh, now), true);
-  assert.equal(glanceReadingCurrent(retained, now + 5 * 60_000), false);
+  assert.equal(readingCurrent(fresh), true);
+  assert.equal(readingCurrent(retained), false);
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.
@@ -175,26 +184,37 @@ for (const [scenario, fixture, variant, model] of [
     const before = usage('7d', []);
     assert.ok(!before.includes('data-reading-value="9300"'));
     const violations = [];
-    const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope: 0, range: '30d' } });
+    const scope = 0;
+    const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope, range: '30d' } });
     const keys = modelKeys(data, rows, '30d', now, false);
     const renderedUsage = usage('30d', keys);
     if (variant === 'older-session' && engineProviders()[fixture].readerModel !== model) finding(1, 'Antigravity reader model attribution');
-    if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
+    const explicitImport = variant === 'imported' && !!data.history.usage.recent30d.bindings;
+    if (explicitImport) {
+      assert.doesNotMatch(renderedUsage, /data-reading-value="9300"/);
+      assert.match(renderedUsage, /can’t be linked to an account/);
+      const allKeys = modelKeys(data, rows, '30d', now, true);
+      const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, '30d', 'en', blank, blank, blank).top;
+      assert.match(allUsage, /usage:30d:unbound:zcode/);
+      assert.match(allUsage, /data-reading-value="9300"/);
+      assert.ok(allKeys.some(key => key.model.id === model));
+    } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
     if (variant === 'imported') {
       assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
       if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     }
-    if (!keys.some(key => key.model.id === model)) finding(3, 'Historic Model keys');
+    if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
     try {
       const chart = modelMap(keys, keys[0], null, false, 'en').html;
       const name = data.details.publication.models[0].name;
-      if (!chart.includes(name + ' · ')) finding(3, 'Historic Models chart');
+      if (chart.includes(name + ' · ') === explicitImport) finding(3, 'Historic Models chart');
     } finally { globalThis.document = originalDocument; }
-    const result = classify(violations, new Set([scenario]), { full: true });
+    const known = KNOWN.filter(entry => !entry.scopes || entry.scopes.includes(scope));
+    const result = classify(violations, new Set([scenario]), { full: true, known });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired historic provider defects');
   });
@@ -259,17 +279,146 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     assert.ok(keys.length > 0);
     const blank = () => '';
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, 'today', 'en', blank, blank, blank).top;
-    const button = { setAttribute() {}, removeAttribute() {} };
+    const attributes = new Map();
+    const button = { setAttribute(name, value) { attributes.set(name, value); }, removeAttribute(name) { attributes.delete(name); } };
     const legends = new Map();
-    paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
-      buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
-      range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
+        buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
+        range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    } finally { globalThis.document = originalDocument; }
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-name-fits', scenario, detail, view: { kind: 'deck', page: 1, scope: 0 } });
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
     if (button.title !== modelName || legends.get(button)?.text?.replace(/\s+/g, ' ') !== shortModelName) finding('Model key name');
+    assert.ok(usage.includes('aria-label="' + modelName + '"'));
+    assert.equal(attributes.get('aria-label'), modelName);
+    const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+    const where = whereHTML(data, rows, rows, selected, 'today', { locale: 'en', showProjectNames: true }, now, now, blank).top;
+    assert.ok(where.includes('title="' + modelName + '" aria-label="' + modelName + '">' + shortModelName + '<'));
     const result = classify(violations, new Set([scenario]), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired short-name defects');
   });
 }
+
+// Replay the Go mixed-account classification through the TE rendering path.
+test('mixed Codex accounts preserve current and retained quota independently', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRowsHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+  const data = engineProviders()['codex-mixed-accounts'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now);
+  assert.equal(rows.length, 2);
+  const [current, retained] = rows;
+  assert.equal(current.row.state, 'stale');
+  assert.equal(current.account.valueState, 'current');
+  assert.equal(retained.account.valueState, 'retained');
+  const c = { appearance: { locale: 'en' }, range: 'today', shortTime: () => '', rows, local: value => value.en, tapeOffset: 0, since: () => '', text: () => '', glance: false };
+  const html = quotaRowsHTML(c, undefined, rows, now, true);
+  assert.match(html, /data-reading-value="75"/);
+  assert.match(html, /data-remaining="35"/);
+  assert.doesNotMatch(html, /data-reading-value="35"/);
+  assert.equal(readingCurrent(current), true);
+  assert.equal(readingCurrent(retained), false);
+  assert.match(quotaRowsHTML(c, current, rows, now, true), /data-reading-value="75"/);
+  const legacy = structuredClone(data);
+  for (const account of legacy.projection.rows[0].accounts) delete account.quotaDisplay;
+  const legacyRows = quotaRows(legacy, now);
+  assert.equal(legacyRows[0].windows[0].remaining, 75);
+  assert.equal(legacyRows[1].windows[0].remaining, 35);
+  assert.equal(readingCurrent(legacyRows[0]), false, 'legacy values are displayed without a current quota verdict');
+  const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
+  const afterRetained = quotaRows(data, retainedExpiry);
+  assert.equal(afterRetained[0].windows[0].remaining, 75);
+  assert.equal(afterRetained[1].windows[0].remaining, null);
+  assert.match(quotaRowsHTML({ ...c, rows: afterRetained }, undefined, afterRetained, retainedExpiry, true), /data-reading-value="75"/);
+  const staleAt = Date.parse(current.account.quotaDisplay.find(entry => entry.state === 'stale').from);
+  const aged = quotaRows(data, staleAt);
+  assert.equal(aged[0].stale, true);
+  assert.equal(readingCurrent(aged[0]), false);
+  const agedHTML = quotaRowsHTML({ ...c, rows: aged }, undefined, aged, staleAt, true);
+  assert.match(agedHTML, /data-remaining="75"/);
+  assert.doesNotMatch(agedHTML, /data-reading-value="75"/);
+  const expiry = Date.parse(current.windows[0].wire.displayUntil);
+  const expired = quotaRows(data, expiry);
+  assert.equal(expired[0].windows[0].remaining, null);
+  assert.equal(expired[1].windows[0].remaining, null);
+  assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
+});
+
+test('shared short GPT names retain family, version, and required snapshot dates', async () => {
+  const { shortModelName } = await import('../../../cockpit/shared/runtime/model-display.js');
+  for (const [full, compact] of [
+    ['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.2 Sol', 'Sol 6.2'], ['GPT-6.3 Astra', 'Astra 6.3'],
+    ['GPT-6 Luna', 'Luna 6'], ['GPT-5.5', 'GPT-5.5'], ['GLM-5.3-Flash', 'GLM-5.3-Flash'],
+    ['GPT-5.5 Pro', 'GPT-5.5 Pro'], ['GPT-5 Mini', 'GPT-5 Mini'], ['GPT-5 nano', 'GPT-5 nano'],
+  ]) assert.equal(shortModelName(full, [full]), compact);
+  const snapshot = 'GPT-6 Luna 1104';
+  assert.equal(shortModelName(snapshot, [snapshot, 'GPT-6.2 Sol']), 'Luna 6');
+  assert.equal(shortModelName(snapshot, [snapshot, 'GPT-6 Luna']), 'Luna 6 1104');
+});
+
+// Both sessions count toward the source-wide model totals. Only the explicitly
+// bound session may appear under the verified account in Destination.
+test('mixed ZCode reader sessions retain usage without attributing the unbound session', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML, subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const data = engineProviders()['zcode-mixed'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now), selected = rows[0];
+  const blank = () => '';
+  for (const range of ['today', '7d', '30d']) {
+    const keys = modelKeys(data, rows, range, now, false);
+    assert.ok(keys.some(key => key.model.id === 'glm-5.4'));
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      assert.ok(modelMap(keys, keys[0], null, false, 'en').html.includes('GLM-5.4 · '));
+    } finally { globalThis.document = originalDocument; }
+    const usage = usageHTML(data, rows, rows, selected, keys, now, now, range, 'en', blank, blank, blank).top;
+    assert.ok(usage.includes(`usage:${range}:${selected.id}:glm-5.4`));
+    assert.ok(usage.includes('data-reading-value="9300"'));
+    const allKeys = modelKeys(data, rows, range, now, true);
+    const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, range, 'en', blank, blank, blank).top;
+    assert.ok(allUsage.includes(`usage:${range}:unbound:zcode`));
+    assert.ok(allUsage.includes('data-reading-value="9300"'));
+    assert.equal(subscriptionUsageTotals(data, rows, range, now, 'en', true).get(selected.id)?.tokens, 9300);
+    const destination = whereHTML(data, rows, rows, selected, range, { locale: 'en', showProjectNames: true }, now, now, blank).top;
+    assert.ok(destination.includes(`where:${range}:1234567890abcdef`));
+    assert.ok(!destination.includes('1234567890abcdee'));
+    assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 1);
+  }
+});
+
+// Missing and provisional recommendations come from the publication producer.
+// A missing recommendation cannot gain a star; a provisional tier retains its
+// flag and remains visible within its own model's ladder.
+test('comparison roster preserves missing and provisional recommendations', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const data = engineProviders()['codex-comparison'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const keys = modelKeys(data, quotaRows(data, now), 'today', now, true);
+  const missing = keys.find(key => key.model.id === 'gpt-contract-05');
+  const provisional = keys.find(key => key.model.id === 'gpt-contract-06');
+  assert.ok(missing && provisional);
+  assert.equal(missing.model.recommended, '');
+  assert.ok(missing.model.efforts.every(effort => !effort.star));
+  const star = provisional.model.efforts.find(effort => effort.star);
+  assert.equal(star?.effort, provisional.model.recommended);
+  assert.equal(star.provisional, true);
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  try {
+    assert.ok(!modelMap(keys, missing, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+    assert.ok(modelMap([provisional], provisional, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+  } finally { globalThis.document = originalDocument; }
+});
