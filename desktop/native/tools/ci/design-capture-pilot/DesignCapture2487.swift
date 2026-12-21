@@ -12,7 +12,7 @@ import XCTest
 
 @MainActor
 private final class EdgeCaptureUpdater: AppUpdateServing {
-    var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     func start(automaticChecks: Bool, channel: UpdateChannel) {}
     func apply(automaticChecks: Bool, channel: UpdateChannel) {}
     func checkNow() {}
@@ -59,6 +59,18 @@ extension G1SettingsJourneys {
         ])
     }
 
+    /// The Settings window with the content of the TE build (`SettingsStructure.te`). `entry` returns before the factory
+    /// installs `makeTEWindow`, and without it the window shows the other structure whatever the skin is.
+    private func teSettings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
+        app.settingsHost.makeTEWindow = { nil }
+        let window = try await settings(app, pane: pane)
+        let controller = try XCTUnwrap(window.windowController as? SettingsWindowController)
+        XCTAssertTrue(controller.usesTESettingsContent, "\(pane) shows the TE Settings content")
+        window.appearance = NSApplication.shared.appearance
+        window.center()
+        return window
+    }
+
     private func edgeSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let skin: SettingsSkin = dark ? .teBlack : .teSilver
         let cases: [(String, SettingsUpdateState, Bool)] = [
@@ -72,11 +84,9 @@ extension G1SettingsJourneys {
             let app = try await entry(locale: locale, updateService: updater, automaticUpdates: automatic, captureSkin: skin)
             let preferences = await app.foundationStore.snapshot().preferences
             XCTAssertEqual(preferences.skin, skin)
-            updater?.onStateChange?(state, state == .available ? "9.8.7" : nil)
-            let window = try await settings(app, pane: "about")
+            updater?.onStateChange?(state, state == .available ? AppUpdateOffer(buildVersion: "980", displayVersion: "9.8.7") : nil)
+            let window = try await teSettings(app, pane: "about")
             defer { window.orderOut(nil) }
-            window.appearance = NSApplication.shared.appearance
-            window.center()
             let button = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSButton }.first {
                 $0.accessibilityIdentifier() == "settings.updateStatus" && !$0.isHiddenOrHasHiddenAncestor
             })
@@ -92,12 +102,15 @@ extension G1SettingsJourneys {
             .init(name: .init("Hidden reader", "隐藏读取器"), source: nil, lastRead: nil, nextRefresh: nil,
                   state: .init("Hidden · not read", "隐藏 · 不读"))
         ]
-        context.refreshHistory = [.init(relativeTime: "2 minutes ago", scope: "All", outcome: "1 scheduled, 0 deferred", reason: "")]
+        let refreshed = SettingsText("Refresh started: 1", "开始刷新 1 项")
+        context.refreshHistory = [.init(at: Date(timeIntervalSince1970: 1_797_768_000), result: refreshed)]
         editor.update(context: context)
-        let window = try await settings(app, pane: "diagnostics")
+        let window = try await teSettings(app, pane: "diagnostics")
         defer { window.orderOut(nil) }
-        window.appearance = NSApplication.shared.appearance
-        window.center()
+        let labels = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
+            .compactMap { ($0 as? NSTextField)?.stringValue }
+        let shown = locale == "zh-CN" ? "开始刷新 1 项" : "Refresh started: 1"
+        XCTAssertTrue(labels.contains { $0.contains(shown) }, "Diagnostics lists the refresh")
         images.append(try await capture.capture(window, scenario: "diagnostics-\(suffix)", locale: locale, scale: 1))
         return images
     }
