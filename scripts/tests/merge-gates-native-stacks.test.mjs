@@ -82,7 +82,10 @@ async function fixture(t) {
   const bySha = new Map(prs.map((pr) => [pr.head.sha, [action(ANCHOR_WORKFLOW, pr.head.sha, pr, false)]]));
   for (const [sha, pr] of groups) bySha.set(sha, QUEUE_WORKFLOWS.map((path) => action(path, sha, pr, true)));
 
-  const state = { membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null };
+  // GitHub reports the stack of a member on the PR itself and omits the field on any other PR.
+  const departed = new Set();
+  const live = (pr) => (stacks.some((p) => p.number === pr?.number) && !departed.has(pr.number) ? { ...pr, stack: { number: 1 } } : pr);
+  const state = { departed, membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(`/repos/${repo}`, "");
@@ -92,7 +95,7 @@ async function fixture(t) {
       if (state.listIncomplete) {
         res.setHeader("Link", `<http://127.0.0.1:${server.address().port}/repos/${repo}/unreadable>; rel="next"`);
       }
-      return send(prs.filter((pr) => pr.state === "open"));
+      return send(prs.filter((pr) => pr.state === "open").map(live));
     }
     if (path === "/unreadable") return send({}, 404);
     if (path === "/stacks") {
@@ -105,7 +108,7 @@ async function fixture(t) {
     if (path === "/git/matching-refs/heads/" + queue) return send([...groups].filter(([sha]) => !ejected.has(sha))
       .map(([sha, pr]) => ({ ref: `refs/heads/${queue}pr-${pr.number}-${main}`, object: { sha } })));
     const m = /^\/pulls\/(\d+)$/.exec(path);
-    if (m) return send(prs.find((p) => p.number === Number(m[1])));
+    if (m) return send(live(prs.find((p) => p.number === Number(m[1]))));
     if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) {
       if (path.endsWith("/reviews")) state.onPrReviews?.(path);
       return send([]);
@@ -285,6 +288,10 @@ test("a parent branch alone grants no admission, and three native layers exceed 
   const tooDeep = await f.evaluate("--pr", 12);
   assert.deepEqual(states(tooDeep), ["failure"]);
   assert.match(tooDeep[0].description, /exceeds 2 open layers/);
+  // The third PR leaves with the same head and base while the stack read is older: contradictory, not a violation.
+  f.state.departed.add(12);
+  const departed = await f.evaluate("--pr", 11);
+  assert.deepEqual(states(departed), ["pending"]);
 });
 
 test("native stack design evidence stays bound to its own head across a verified code-review carry", () => {

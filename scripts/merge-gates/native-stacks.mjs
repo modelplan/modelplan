@@ -72,13 +72,14 @@ function resolve(pr, repo, stacks, pulls) {
   }
   if (active.some((p) => !live.has(p.number))) return pending("GitHub stack and open PR list disagree");
   // The stack snapshot can be older than the open PR list: every member must match its live PR before a policy verdict.
+  // GitHub lists a stacked PR with its stack number and omits the field on any other PR, so a missing number means it left.
   const members = [];
   for (const e of active) {
     const p = live.get(e.number);
     const parent = members.at(-1);
     if (!p || p.head.ref !== e.head.ref || p.head.sha !== e.head.sha || p.head.repo?.full_name !== repo
       || p.base?.repo?.full_name !== repo || p.base.ref !== (parent?.ref ?? stack.base.ref)
-      || (p.stack != null && p.stack.number !== stack.number)
+      || p.stack?.number !== stack.number
       || !SHA.test(p.base.sha ?? "") || (parent && p.base.sha !== parent.sha)
       || members.some((m) => m.ref === p.head.ref || m.sha === p.head.sha)) {
       return pending(`#${e.number} head or immediate base disagrees with its GitHub stack`);

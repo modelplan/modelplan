@@ -159,13 +159,14 @@ function restPull(p, list) {
     head: { sha: p.headRefOid, ref: branch(p), repo: { full_name: REPO } },
     base: { ref: p.baseRefName, sha: ["main", "release"].includes(p.baseRefName) ? MAIN_SHA : list.find(q => branch(q) === p.baseRefName)?.headRefOid,
       repo: { full_name: REPO } },
-    labels: p.labels.nodes, stack: p.stack ? { number: stackNumber(p) } : null,
+    // GitHub omits the field on a PR outside a stack.
+    labels: p.labels.nodes, ...(p.stack ? { stack: { number: stackNumber(p) } } : {}),
   };
 }
 // prs: the PRs as the first reads see them. fresh: what every read sees from the first fresh read on (a push or a
 // label in between). afterPut: what GitHub reports once a merge request was accepted. statuses: REST statuses by head.
 function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup, rollupOid, statuses = {}, commits = {}, runs = {},
-  stacks = null, putError = null, response = { status: "enqueued" }, before = null, compare = {} } = {}) {
+  stacks = null, putError = null, response = { status: "enqueued" }, before = null, compare = {}, listing = p => p } = {}) {
   const calls = [];
   let world = prs;
   const find = (list, number) => list.find(p => p.number === number) ?? null;
@@ -188,7 +189,7 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       const status = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path);
       if (status) return { complete: true, items: statuses[status[1]] ?? [TRUSTED_GATE] };
       if (runs[path]) return { complete: true, items: runs[path] };
-      if (path === "/pulls?state=open") return { complete: true, items: open(world).map(p => restPull(p, world)) };
+      if (path === "/pulls?state=open") return { complete: true, items: open(world).map(p => listing(restPull(p, world))) };
       const stack = /^\/stacks\?pull_request=(\d+)$/.exec(path);
       if (stack) {
         const own = find(world, Number(stack[1]))?.stack;
@@ -1199,6 +1200,12 @@ test("#2517 a stack over the layer limit releases lower priorities only when eve
     for (const over of [{ ...left, baseRefName: "main" }, { ...left, baseRefName: "feat-a" }, { stack: { id: "ST_2" }, isDraft: true }, { headRefOid: C2 }]) {
       const { gh, lines } = await lander(world(top(over)), sw, stacked(), { stacks: snapshot });
       assert.deepEqual(writes(gh), [], `${sw} ${JSON.stringify(over)}`);
+      assert.ok(lines.includes("::warning::#20: stack membership is unresolved; lower priorities wait"), lines.join("\n"));
+    }
+    // It left with the same head and base: only the stack field of the open PR list shows it, absent or null.
+    for (const listing of [p => p, p => p.number === 22 ? { ...p, stack: null } : p]) {
+      const { gh, lines } = await lander(world(top(left)), sw, stacked(), { stacks: snapshot, listing });
+      assert.deepEqual(writes(gh), [], sw);
       assert.ok(lines.includes("::warning::#20: stack membership is unresolved; lower priorities wait"), lines.join("\n"));
     }
     // Consistent reads establish the violation, so it holds nobody back.
