@@ -177,6 +177,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (!pendingTools(c).some(tool => tool.id === id)) return;
     if (c.managedSubscriptions && !disclosure) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
+    c.consentFromKey = disclosure;
     // Entering a disclosure puts focus on its heading below.
     c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
@@ -240,7 +241,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   } else if (dismissed) {
     const id = CSS.escape(dismissed.id);
     const link = `[data-act="consent-review:${id}"], [data-act="consent-disclosure:${id}"]`;
-    focusElement(c, c.top.querySelector<HTMLElement>(link) ?? c.get('te-all'));
+    // Back to the control that opened it: a row link opens Settings for managed subscriptions, so it must not inherit a key's focus.
+    const key = c.consentFromKey ? c.lower.querySelector<HTMLElement>('[data-act^="consent-disclosure:"]') : null;
+    focusElement(c, key ?? c.top.querySelector<HTMLElement>(link) ?? c.get('te-all'));
   }
 }
 

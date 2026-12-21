@@ -217,8 +217,10 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today');
   const eventName = event && c.local(event.row.row.name);
+  // #2086: the Deck conclusion line writes the Chinese weekday as one character; row notes and Glance keep two.
+  const weekday = teTapeWeekdayWidth[locale];
   const eventText = event && (() => {
-    const time = tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
+    const time = tapeEventTime(locale, event.at, now, event.kind === 'forecast', weekday).text;
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
     const detail = event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) : events[event.kind](time);
     const bank = Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE);
@@ -226,7 +228,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   })();
   const basisAt = event?.kind === 'forecast' ? eventText?.search(/ ?[（(]/) ?? -1 : -1;
   const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
-  const compact = event?.kind === 'forecast' ? events.forecast('', tapeEventTime(locale, event.at, now, true).text).split(/ ?[（(]/)[0] : '';
+  const compact = event?.kind === 'forecast' ? events.forecast('', tapeEventTime(locale, event.at, now, true, weekday).text).split(/ ?[（(]/)[0] : '';
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
   }<span${compact ? ` data-role="deck-run-out" data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${

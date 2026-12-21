@@ -2362,7 +2362,7 @@ test.describe('#2086 Deck Quota layout', () => {
     if (process.env.DECK_LAYOUT_CAPTURE_DIR) await glass.screenshot({ path: process.env.DECK_LAYOUT_CAPTURE_DIR + '/quota-single.png' });
     const title = glass.locator('.te-screen-title b');
     const rows = glass.getByRole('row');
-    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '5时', '今天', '7天']);
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '5 小时', '今天', '7天']);
     const grid = await rows.evaluateAll(nodes => nodes.map(row => {
       const glass = row.closest('.te-top').getBoundingClientRect();
       return Array.from(row.children, cell => [cell.getBoundingClientRect().x - glass.x, cell.getBoundingClientRect().y - glass.y]);
