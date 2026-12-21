@@ -6,7 +6,9 @@ import { withQuotaDisplay } from './quota-display-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
-export const deckWaitingTools = [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }];
+// What the native capture needs beside the display data. Its Swift file names no provider itself.
+export const deckTools = { second: 'Claude Code',
+  waiting: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] };
 const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
 
 export function teEdgeFixture(scenario, clock = edgeClock) {
@@ -97,7 +99,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
   } else if (scenario === 'deck-waiting') {
-    // No subscription yet. The host separately reports the detected tool that waits for consent (deckWaitingTools).
+    // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).
     data.projection.rows = [];
     data.subscriptions = [];
     delete data.history.usage.today.bindings;
@@ -111,5 +113,5 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.stdout.write(JSON.stringify(teEdgeFixture(process.argv[2], process.argv[3])));
+  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : teEdgeFixture(process.argv[2], process.argv[3])));
 }

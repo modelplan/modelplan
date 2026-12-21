@@ -6,7 +6,7 @@ import { assertChartOrder } from '../chart-order.mjs';
 import { decodePng } from '../png-pixel.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { deckWaitingTools, teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
+import { deckTools, teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
@@ -1914,11 +1914,11 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(screen.locator('[data-role=quota-value]').first()).toBeVisible();
       await capture('deck-quota-overview');
       await deck.locator('[data-role=te-subscription]').nth(1).click();
-      await expect(screen.locator('.te-screen-title')).toContainText('Claude');
+      await expect(screen.locator('.te-screen-title')).toContainText(deckTools.second);
       await capture('deck-quota-single');
       await all.click();
       await pageKeys.nth(1).click();
-      await expect(screen.locator('[data-role=te-usage-rows]')).toContainText('Claude');
+      await expect(screen.locator('[data-role=te-usage-rows]')).toContainText(deckTools.second);
       await capture('deck-usage');
       await pageKeys.nth(2).click();
       await expect(screen.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
@@ -1933,11 +1933,11 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await page.keyboard.press('Escape');
       await expect(page.locator('dialog[open]')).toHaveCount(0);
       expect(await receive('display', { data: teEdgeFixture('deck-waiting') })).toBe(true);
-      expect(await receive('detected', { tools: deckWaitingTools })).toBe(true);
+      expect(await receive('detected', { tools: deckTools.waiting })).toBe(true);
       for (const [index, name] of ['usage', 'where', 'models'].entries()) {
         await pageKeys.nth(index + 1).click();
         await first.click();
-        await expect(screen.locator('[data-role=consent-title]')).toContainText('Codex');
+        await expect(screen.locator('[data-role=consent-title]')).toContainText(deckTools.waiting[0].name);
         await expect(pageKeys.nth(index + 1)).toHaveAttribute('aria-pressed', 'true');
         await capture(`deck-waiting-${name}`);
         await all.click();

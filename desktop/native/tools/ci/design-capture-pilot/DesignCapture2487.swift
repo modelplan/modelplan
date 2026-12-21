@@ -18,6 +18,13 @@ private final class EdgeCaptureUpdater: AppUpdateServing {
     func checkNow() {}
 }
 
+/// The tool names of the Deck fixture (`deckTools` in te-edge-fixture.mjs).
+private struct EdgeDeckTools: Decodable {
+    struct Tool: Decodable { let id: String, name: String, detected: Bool, quotaSources: [String] }
+    let second: String
+    let waiting: [Tool]
+}
+
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
@@ -95,16 +102,21 @@ extension G1SettingsJourneys {
         return images
     }
 
-    private func edgeData(_ name: String, clock: String) throws -> WireCockpitData {
+    private func edgeOutput(_ arguments: [String]) throws -> Data {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["node", CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs").path, name, clock]
+        process.arguments = ["node", CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs").path] + arguments
         process.standardOutput = pipe
         try process.run()
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
+        return bytes
+    }
+
+    private func edgeData(_ name: String, clock: String) throws -> WireCockpitData {
+        let bytes = try edgeOutput([name, clock])
         let data = try WireDecoder.decode(WireCockpitData.self, from: bytes)
         XCTAssertNotNil(data.history?.usage)
         XCTAssertEqual(data.projection.invalidRowCount, 0)
@@ -199,15 +211,16 @@ extension G1SettingsJourneys {
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
         case "deck":
+            let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
             try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
             images.append(try await image("deck-quota-overview"))
             try await press("key-sub-2")
-            try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('Claude')")
+            try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('\(tools.second)')")
             images.append(try await image("deck-quota-single"))
             try await press("key-all")
             try await press("key-page-usage")
-            try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Claude')")
+            try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('\(tools.second)')")
             images.append(try await image("deck-usage"))
             try await press("key-page-where")
             try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1')")
@@ -225,11 +238,15 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-keyboard-help"))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
-            coordinator.detectedTools = [.init(id: "codex", name: "Codex", detected: true, quotaSources: ["runtime"])]
+            let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
+            let waiting = try XCTUnwrap(tools.waiting.first)
+            coordinator.detectedTools = tools.waiting.map {
+                .init(id: $0.id, name: $0.name, detected: $0.detected, quotaSources: $0.quotaSources)
+            }
             for name in ["usage", "where", "models"] {
                 try await press("key-page-\(name)")
                 try await press("key-sub-1")
-                try await waitDOM("document.querySelector('[data-role=consent-title]')?.textContent.includes('Codex')")
+                try await waitDOM("document.querySelector('[data-role=consent-title]')?.textContent.includes('\(waiting.name)')")
                 images.append(try await image("deck-waiting-\(name)"))
                 try await press("key-all")
                 try await waitDOM("!document.querySelector('[data-role=consent-title]')")
