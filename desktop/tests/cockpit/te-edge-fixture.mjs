@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+// Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
+import { pathToFileURL } from 'node:url';
+import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { withQuotaDisplay } from './quota-display-fixture.mjs';
+
+export const edgeClock = '2026-11-04T12:00:00Z';
+export const unpublishedNames = ['Aurora Preview', 'Aurora Frontier Research Preview Extended 2026'];
+const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+
+export function teEdgeFixture(scenario, clock = edgeClock) {
+  const data = mutators.rich(scenes.default().data);
+  const now = Date.parse(clock);
+  const at = minutes => new Date(now + minutes * 60_000).toISOString();
+  data.calculatedOn = new Date(now).toISOString().slice(0, 10);
+  const [row] = data.projection.rows;
+  const ref = row.accounts[0].subscriptionRef;
+  const today = data.history.usage.today;
+  const seed = today.sessions[0];
+  const makeSession = (index, subscriptionRef = ref) => ({ ...seed,
+    title: `Workshop session ${index + 1}`, sessionRef: (100 + index).toString(16).padStart(16, '0'),
+    subscriptionRef, source: 'codex', firstObservedAt: at(-50 - index), lastObservedAt: at(index < 2 ? -1 : -20 - index),
+    running: index < 2, tokens: tokens((8 - index) * 1000), share: (8 - index) / 36,
+  });
+  for (const tool of data.projection.rows) {
+    const account = tool.accounts[0];
+    account.observedAt = at(-2); account.freshUntil = at(60);
+    for (const window of account.windows) {
+      window.validUntil = at(60); window.resetsAt = at(120); window.observedAt = at(-2);
+    }
+  }
+  data.subscriptions = data.projection.rows.map(tool => ({ subscriptionRef: tool.accounts[0].subscriptionRef,
+    accounts: [{ tool: tool.id, account: structuredClone(tool.accounts[0]) }] }));
+  data.details.recentSessions = [];
+  data.details.sessions = [];
+  data.projection.unread = { records: [] };
+  if (scenario === 'where-eight' || scenario === 'where-notices') {
+    const notices = scenario === 'where-notices';
+    today.sessions = Array.from({ length: notices ? 6 : 8 }, (_, index) => makeSession(index, notices && index >= 3 ? null : ref));
+    if (!notices) today.sessions.reverse(); // Input order is deliberately different from the desired running-first order.
+    today.sessionCount = 8;
+    today.otherSessions = { ...today.otherSessions, count: notices ? 2 : 0, tokens: tokens(notices ? 3000 : 0), share: notices ? 3 / 36 : 0 };
+    today.tokens = tokens(36_000);
+    today.projects = [{ ...today.projects[0], tokens: today.tokens, sessions: 8, sources: ['codex'], subscriptionRefs: [ref],
+      firstObservedAt: at(-58), lastObservedAt: at(-1) }];
+    if (notices) {
+      today.bindings = [
+        { source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 3, tokens: tokens(21_000), pricedTokens: 0, costUsd: null },
+        ...['signed_out_at_read', 'two_accounts', 'before_cutoff'].map((reason, index) => ({ source: 'codex', subscriptionRef: null,
+          state: 'unbound', reason, sessions: 1, tokens: tokens((5 - index) * 1000), pricedTokens: 0, costUsd: null })),
+      ];
+    }
+  } else if (scenario === 'usage-unpublished') {
+    const names = ['model-a', ...unpublishedNames];
+    today.sessions = names.map((model, index) => ({ ...makeSession(index), model, tokens: tokens((3 - index) * 1000), share: (3 - index) / 6 }));
+    today.sessionCount = 3;
+    today.tokens = tokens(6000);
+    today.projects = [{ ...today.projects[0], tokens: today.tokens, sessions: 3, sources: ['codex'], subscriptionRefs: [ref] }];
+    const models = names.map((model, index) => ({ model, source: 'codex', pricedTokens: index ? 0 : 3000,
+      unpricedTokens: index ? (3 - index) * 1000 : 0, estimatedUsd: index ? null : 0.003 }));
+    data.history.cost.models = { today: models, recent7d: models, recent30d: models };
+    data.history.cost.hourly = [{ at: at(-30), source: 'codex', pricedTokens: 3000, unpricedTokens: 3000, estimatedUsd: 0.003 }];
+    data.history.cost.daily = [{ at: data.calculatedOn, source: 'codex', pricedTokens: 3000, unpricedTokens: 3000, estimatedUsd: 0.003 }];
+  } else if (scenario === 'alerts-unread' || scenario === 'alerts-acknowledged') {
+    const account = row.accounts[0];
+    const weekly = account.windows.find(window => window.role === 'weekly');
+    weekly.remainingPercent = 8;
+    data.subscriptions[0].accounts[0].account = structuredClone(account);
+    if (scenario === 'alerts-unread') data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id,
+      subscriptionRef: ref, windowId: weekly.id, severity: 'critical', expiresAt: weekly.validUntil });
+  } else throw new Error(`Unknown TE edge fixture: ${scenario}`);
+  data.history.usage.recent7d = data.history.usage.recent30d = today;
+  return withQuotaDisplay(data);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.stdout.write(JSON.stringify(teEdgeFixture(process.argv[2], process.argv[3])));
+}

@@ -9,7 +9,10 @@
       ],
       "swiftFlags": [],
       "npmBuild": false,
-      "outputs": ["settings-general.png", "manifest.json"],
+      "outputs": [
+        "settings-general.png",
+        "manifest.json"
+      ],
       "verifier": null
     },
     "2417-settings-alerts": {
@@ -19,10 +22,135 @@
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift"
       ],
-      "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
       "npmBuild": true,
-      "outputs": ["manifest.json", "contact-sheet.html"],
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html"
+      ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify.py"
+    },
+    "2487-te-where": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2487Where",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "where-eight-silver-en-US.png",
+        "where-eight-silver-zh-CN.png",
+        "where-eight-black-en-US.png",
+        "where-eight-black-zh-CN.png",
+        "where-notices-silver-en-US.png",
+        "where-notices-silver-zh-CN.png",
+        "where-notices-black-en-US.png",
+        "where-notices-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2487-te-usage": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2487Usage",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "usage-unpublished-silver-en-US.png",
+        "usage-unpublished-silver-zh-CN.png",
+        "usage-unpublished-black-en-US.png",
+        "usage-unpublished-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2487-te-settings": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2487Settings",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "about-current-silver-en-US.png",
+        "about-current-silver-zh-CN.png",
+        "about-current-black-en-US.png",
+        "about-current-black-zh-CN.png",
+        "about-checking-silver-en-US.png",
+        "about-checking-silver-zh-CN.png",
+        "about-checking-black-en-US.png",
+        "about-checking-black-zh-CN.png",
+        "about-available-silver-en-US.png",
+        "about-available-silver-zh-CN.png",
+        "about-available-black-en-US.png",
+        "about-available-black-zh-CN.png",
+        "about-automatic-off-silver-en-US.png",
+        "about-automatic-off-silver-zh-CN.png",
+        "about-automatic-off-black-en-US.png",
+        "about-automatic-off-black-zh-CN.png",
+        "about-updater-unavailable-silver-en-US.png",
+        "about-updater-unavailable-silver-zh-CN.png",
+        "about-updater-unavailable-black-en-US.png",
+        "about-updater-unavailable-black-zh-CN.png",
+        "diagnostics-silver-en-US.png",
+        "diagnostics-silver-zh-CN.png",
+        "diagnostics-black-en-US.png",
+        "diagnostics-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2487-te-alerts": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2487Alerts",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "alerts-unread-silver-en-US.png",
+        "alerts-unread-silver-zh-CN.png",
+        "alerts-unread-black-en-US.png",
+        "alerts-unread-black-zh-CN.png",
+        "alerts-acknowledged-silver-en-US.png",
+        "alerts-acknowledged-silver-zh-CN.png",
+        "alerts-acknowledged-black-en-US.png",
+        "alerts-acknowledged-black-zh-CN.png",
+        "menu-unread-silver-en-US.png",
+        "menu-unread-silver-zh-CN.png",
+        "menu-unread-black-en-US.png",
+        "menu-unread-black-zh-CN.png",
+        "menu-acknowledged-silver-en-US.png",
+        "menu-acknowledged-silver-zh-CN.png",
+        "menu-acknowledged-black-en-US.png",
+        "menu-acknowledged-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     }
   }
 }

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MIT
+"""Verify the edge-case native captures against the registered inventory."""
+import hashlib
+import json
+import os
+from pathlib import Path
+
+output = Path(os.environ["MODELPLAN_DESIGN_CAPTURE_OUT"])
+manifest = json.loads((output / "manifest.json").read_text())
+registry = json.loads((Path(__file__).parent.parent / "design-capture-registry.json").read_text())
+expected = {name for name in registry["scenarios"][output.name]["outputs"] if name.endswith(".png")}
+head = os.environ["MODELPLAN_DESIGN_CAPTURE_SHA"]
+pr = int(os.environ["MODELPLAN_DESIGN_CAPTURE_PR"])
+attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+if (manifest["subjectPR"], manifest["headSHA"], manifest["harnessSHA"], manifest["runAttempt"]) != (
+    pr, head, os.environ["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"], attempt
+):
+    raise SystemExit("Capture manifest does not match the verified run")
+captures = manifest["captures"]
+if len(captures) != len(expected) or {item["scenarioID"] + ".png" for item in captures} != expected:
+    raise SystemExit("Capture manifest does not cover every edge-case scenario exactly once")
+if {path.name for path in output.glob("*.png")} != expected:
+    raise SystemExit("Capture directory does not match the registered inventory")
+for item in captures:
+    name = item["scenarioID"] + ".png"
+    locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
+    if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, 1):
+        raise SystemExit(f"{name}: capture metadata does not match the scenario")
+    if item["imageSizePixels"] != {key: int(value) for key, value in item["windowSizePoints"].items()}:
+        raise SystemExit(f"{name}: capture is not 1x")
+    if item["sha256"] != {name: hashlib.sha256((output / name).read_bytes()).hexdigest()}:
+        raise SystemExit(f"{name}: PNG digest does not match its manifest")
+
+tiles = "\n".join(f'<figure><a href="{name}"><img src="{name}" alt="{name}"></a><figcaption>{name}</figcaption></figure>'
+                  for name in sorted(expected))
+(output / "contact-sheet.html").write_text(f"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>TE edge cases for PR #{pr}</title>
+<style>body {{ margin: 2rem; font: 16px system-ui; color: #eee; background: #222; }}
+main {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }}
+figure {{ margin: 0; }} img {{ display: block; max-width: 100%; }} figcaption {{ padding: .5rem 0; }}</style>
+<h1>TE edge cases for PR #{pr}</h1><main>{tiles}</main></html>""", encoding="utf-8")

@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: MIT
+// Shared edge-case evidence. Staged by the Design-captures registry into the integration target.
+import AppKit
+import ModelPlanEngineClient
+import ModelPlanWire
+import ModelPlanSettings
+import WebKit
+import XCTest
+@testable import ModelPlanAppIntegration
+@testable import ModelPlanCockpitWeb
+
+@MainActor
+private final class EdgeCaptureUpdater: AppUpdateServing {
+    var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    func start(automaticChecks: Bool, channel: UpdateChannel) {}
+    func apply(automaticChecks: Bool, channel: UpdateChannel) {}
+    func checkNow() {}
+}
+
+extension G1SettingsJourneys {
+    func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
+    func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
+    func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
+    func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
+
+    private func edgeCaptures(_ area: String) async throws {
+        let capture = try XCTUnwrap(try HostedDesignCapture())
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let saved = app.appearance
+        defer { app.appearance = saved }
+        var images: [[String: Any]] = []
+        for (finish, dark) in [("silver", false), ("black", true)] {
+            app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            for locale in ["en-US", "zh-CN"] {
+                let suffix = "\(finish)-\(locale)"
+                if area == "settings" {
+                    images += try await edgeSettings(capture, suffix: suffix, locale: locale, dark: dark)
+                } else {
+                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                }
+            }
+        }
+        try capture.writeManifest([
+            "subjectPR": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
+            "headSHA": capture.headSHA,
+            "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
+            "runAttempt": capture.attempt, "area": area, "captures": images
+        ])
+    }
+
+    private func edgeSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+        let skin: SettingsSkin = dark ? .teBlack : .teSilver
+        let cases: [(String, SettingsUpdateState, Bool)] = [
+            ("about-current", .current, true), ("about-checking", .checking, true),
+            ("about-available", .available, true), ("about-automatic-off", .notChecked, false),
+            ("about-updater-unavailable", .unavailable, false)
+        ]
+        var images: [[String: Any]] = []
+        for (name, state, automatic) in cases {
+            let updater = state == .unavailable ? nil : EdgeCaptureUpdater()
+            let app = try await entry(locale: locale, updateService: updater, automaticUpdates: automatic, captureSkin: skin)
+            updater?.onStateChange?(state, state == .available ? "9.8.7" : nil)
+            let window = try await settings(app, pane: "about")
+            defer { window.orderOut(nil) }
+            window.appearance = NSApplication.shared.appearance
+            window.center()
+            let button = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSButton }.first {
+                $0.accessibilityIdentifier() == "settings.updateStatus" && !$0.isHiddenOrHasHiddenAncestor
+            })
+            XCTAssertEqual(button.isEnabled, state != .checking && state != .unavailable)
+            images.append(try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1))
+        }
+        let app = try await entry(locale: locale, captureSkin: skin)
+        let editor = app.settingsHost.application.editor
+        var context = editor.context
+        context.readerDiagnostics = [
+            .init(name: .init("Synthetic reader", "合成读取器"), source: .init("Local runtime", "本地运行时"),
+                  lastRead: Date(timeIntervalSince1970: 1_797_768_000), nextRefresh: nil, state: .init("OK", "正常")),
+            .init(name: .init("Hidden reader", "隐藏读取器"), source: nil, lastRead: nil, nextRefresh: nil,
+                  state: .init("Hidden · not read", "隐藏 · 不读"))
+        ]
+        context.refreshHistory = [.init(relativeTime: "2 minutes ago", scope: "All", outcome: "1 scheduled, 0 deferred", reason: "")]
+        editor.update(context: context)
+        let window = try await settings(app, pane: "diagnostics")
+        defer { window.orderOut(nil) }
+        window.appearance = NSApplication.shared.appearance
+        window.center()
+        images.append(try await capture.capture(window, scenario: "diagnostics-\(suffix)", locale: locale, scale: 1))
+        return images
+    }
+
+    private func edgeData(_ name: String, clock: String) throws -> WireCockpitData {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs").path, name, clock]
+        process.standardOutput = pipe
+        try process.run()
+        let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        let data = try WireDecoder.decode(WireCockpitData.self, from: bytes)
+        XCTAssertNotNil(data.history?.usage)
+        XCTAssertEqual(data.projection.invalidRowCount, 0)
+        return data
+    }
+
+    private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+        let clock = ISO8601DateFormatter().string(from: Date())
+        let first = area == "where" ? "where-eight" : area == "usage" ? "usage-unpublished" : "alerts-unread"
+        var fixture = try edgeData(first, clock: clock)
+        let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
+        let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
+        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
+        owner.verifiedBundle = bundle
+        owner.systemIsDark = { dark }
+        owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
+                                 profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver)
+        owner.hasSubscriptions = { true }
+        let coordinator = EngineCockpitCoordinator { [weak owner] context in
+            guard let owner else { throw CockpitBridgeError.unavailable }
+            let page = owner.makePage(context: context, verified: bundle)
+            page.verificationIgnoreDesktopOcclusion = true
+            page.verificationApplicationActive = { true }
+            return page
+        }
+        owner.coordinator = coordinator
+        coordinator.updateAppearance(owner.appearance)
+        let client = EdgeRouteClient()
+        coordinator.bind(client: client)
+        let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
+            floor: .init(storeEpoch: "design-capture", generation: 1), revision: 1)
+        await coordinator.consume(.context(delivery))
+        let reader = Task { @MainActor in
+            while !Task.isCancelled {
+                if await client.cockpitPending, let reply = try? WireEnvelope(sessionId: delivery.sessionID,
+                    storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation, data: fixture) {
+                    await coordinator.consume(.response(requestID: .string("design-capture"), .cockpit(.init(envelope: reply, delivery: delivery))))
+                    await client.finishCaptureQuery()
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        defer { reader.cancel(); coordinator.close(); app.removeStatusItem() }
+        addTeardownBlock { @MainActor in await coordinator.shutdown(); await client.finishCaptureQuery() }
+        coordinator.open()
+        let deck = try XCTUnwrap(owner.currentPage)
+        let window = try XCTUnwrap(deck.window)
+        let web = try XCTUnwrap(deck.verificationWebView)
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        try await g1Wait("official Deck render", seconds: 30) { coordinator.presentedPageRendered }
+        let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+        func press(_ id: String) async throws {
+            let part = try XCTUnwrap(mount.input.parts[id])
+            try await g1Wait("\(id) ready") { mount.input.canUse(part) && !deck.engineBusy }
+            XCTAssertTrue(part.accessibilityPerformPress())
+        }
+        func waitDOM(_ expression: String) async throws {
+            try await g1Wait(expression, seconds: 20) {
+                (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
+            }
+        }
+        func image(_ name: String) async throws -> [String: Any] {
+            try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
+            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+            return try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1)
+        }
+        var images: [[String: Any]] = []
+        switch area {
+        case "where":
+            try await press("key-page-where")
+            try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Workshop session 1')")
+            images.append(try await image(first))
+            fixture = try edgeData("where-notices", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("!!document.querySelector('[data-role=te-where-sessions] .te-muted')")
+            images.append(try await image("where-notices"))
+        case "usage":
+            try await press("key-sub-1")
+            try await press("key-page-usage")
+            try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
+            images.append(try await image(first))
+        default:
+            app.usesPackagedTEDeck = true
+            app.installStatusItem()
+            app.renderMenu()
+            let key = "document.querySelector('[data-role=te-alert]')"
+            try await waitDOM("\(key)?.dataset.unread === '1' && \(key)?.getAttribute('aria-pressed') === 'false'")
+            images.append(try await image(first))
+            let statusWindow = try XCTUnwrap(app.statusButtonForTesting?.window)
+            images.append(try await capture.capture(statusWindow, scenario: "menu-unread-\(suffix)", locale: locale, scale: 1, activate: false))
+            try await press("key-alert")
+            try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
+            try await press("key-alert")
+            try await g1Wait("unread acknowledgement") { await client.acknowledged == [String(repeating: "a", count: 32)] }
+            fixture = try edgeData("alerts-acknowledged", clock: clock)
+            let updated = try WireRowsSnapshot(sequence: 2, projection: fixture.projection)
+            let settingsDelivery = EngineDeliveryContext(sessionID: "g1-settings", floor: .init(storeEpoch: "g1-settings", generation: 1), revision: 1)
+            await app.composition.store.consume(.rowsChanged(.init(envelope: try .init(sessionId: settingsDelivery.sessionID,
+                storeEpoch: settingsDelivery.floor.storeEpoch, consentGeneration: 1, data: updated), delivery: settingsDelivery), invalidRowCount: 0))
+            coordinator.refresh()
+            try await waitDOM("\(key)?.dataset.unread === '0' && \(key)?.getAttribute('aria-pressed') === 'false'")
+            app.renderMenu()
+            images.append(try await image("alerts-acknowledged"))
+            images.append(try await capture.capture(statusWindow, scenario: "menu-acknowledged-\(suffix)", locale: locale, scale: 1, activate: false))
+        }
+        return images
+    }
+}
+
+private actor EdgeRouteClient: EngineClient {
+    nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
+    var stops=0
+    var holdCockpit=true
+    var acknowledged: [String] = []
+    func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext, timeout: Duration?) -> EngineRequestCompletion {
+        acknowledged = request.ids
+        return .init(requestID: .string("edge-ack"))
+    }
+    func finishCaptureQuery() { cockpitWaiter?.resume(returning: .init(requestID: .string("design-capture"))); cockpitWaiter = nil }
+    var cockpitWaiter:CheckedContinuation<EngineRequestCompletion,Error>?
+    var cockpitPending:Bool { cockpitWaiter != nil }
+    func suspendCockpit(){holdCockpit=true}
+    func failCockpit(){cockpitWaiter?.resume(throwing:EngineClientError.featureDecode(.cockpit));cockpitWaiter=nil}
+    func start() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
+    func retry() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
+    func stop() { stops += 1 }
+    func cockpit(timeout:Duration?) async throws -> EngineRequestCompletion {
+        if holdCockpit { return try await withCheckedThrowingContinuation { cockpitWaiter=$0 } }
+        throw EngineClientError.unsupportedCapability
+    }
+    func subscribeRows(timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func consent(timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func grant(_ request:WireConsentGrantParams,userAction:EngineUserAction?,timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func refresh(_ request:WireRefreshRequestParams,timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func history(_ query:WireHistoryQueryParams,timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func pluginInstall(_ request:WirePluginInstallParams,timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func publication(timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func diagnostics(timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+}
