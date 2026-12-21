@@ -68,7 +68,7 @@ export function buildControls(c: TE) {
   c.root.innerHTML = `<div class="te-chassis" aria-hidden="true"></div><div class="te-face" aria-hidden="true"></div>
     <i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
-    <div class="te-range" data-grid role="group"><i class="te-range-thumb" aria-hidden="true"></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
+    <div class="te-range" data-grid role="group"><i class="te-range-thumb" aria-hidden="true"></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}<i class="te-range-ghost" aria-hidden="true"></i></div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
     ${c.glance ? '' : Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
@@ -160,13 +160,13 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
   // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop.
-  c.root.querySelector<HTMLElement>('.te-range-thumb')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
+  c.root.querySelector<HTMLElement>('.te-range')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.tapeHome ?? c.range)));
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
     writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
-    button.setAttribute('aria-pressed', String(value === c.range));
+    button.setAttribute('aria-pressed', String(value === (c.tapeHome ?? c.range)));
   });
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];
@@ -187,11 +187,12 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
+  const peers = c.models.map(key => key.model.name);
+  const measure = document.createElement('canvas').getContext('2d');
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
-
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);
@@ -202,8 +203,12 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       }
     } else if (entry) {
       const effort = keyEffort(entry.model, entry.current);
+      const short = entry.unlisted ? entry.model.name : shortModelName(entry.model.name, peers);
+      if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
+      // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
+      const parts = entry.unlisted ? null : short.match(/^(.*) (\d+(?:\.\d+)*)$/) ?? short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
       const { text, detail, recommended } = print<TELegend>(c, button, {
-        text: entry.unlisted ? entry.model.name : shortModelName(entry.model.name, c.models.map(key => key.model.name)),
+        text: parts && measure && measure.measureText(short).width > 50 ? parts[1].trimEnd() + '\n' + parts[2] : short,
         detail: entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : effort ? effortMark(effort) : '',
         ...(effort && effort === entry.model.recommended ? { recommended: true } : {}),
       });
@@ -240,7 +245,8 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const caption = showingPreview ? words.previewDisplay : key ?
     (key.unlisted ? key.model.name : shortModelName(key.model.name, c.models.map(entry => entry.model.name))) : words.emptyModelDisplay;
   const baseCaption = showingPreview && key?.base ? `${recommendedBase ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
-  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
+  const marker = key?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
+  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name}${marker} ${
     recommended && !showingPreview ? words.recommended : ''}${effort ? effortMark(effort) : ''}`.trimEnd() : words.emptyModelDisplay;
   const accessibleLabel = baseCaption ? `${label} · ${recommendedBase ? words.recommended + effortMark(key.base) : baseCaption}` : label;
   const labelChanged = dot.getAttribute('aria-label') !== accessibleLabel;
@@ -253,7 +259,13 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   } else if (labelChanged || dot.dataset.caption !== caption) {
     if (labelChanged) dot.setAttribute('aria-label', accessibleLabel);
     dot.dataset.caption = caption;
-    dot.innerHTML = dotMatrix(key, effort, showingPreview, caption, key?.current ? baseCaption : '');
+    dot.innerHTML = dotMatrix(key, effort, showingPreview, caption, key?.current ? baseCaption : '', marker.trim());
+  }
+  // D691: the dot matrix prints the full name when it fits, and the short name otherwise.
+  const name = dot.querySelector<SVGTextElement>('text.name');
+  if (key && !key.unlisted && !showingPreview && name) {
+    name.textContent = key.model.name;
+    if (name.getComputedTextLength() > 58) name.textContent = caption;
   }
   return showingPreview;
 }

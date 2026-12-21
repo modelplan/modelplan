@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -1132,17 +1133,17 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if checking {
 					session = rel
 					switch tool {
-					case "cursor":
+					case toolid.Cursor:
 						session, _, _ = strings.Cut(row.ID, "\x00")
-					case "grok":
+					case toolid.Grok:
 						session = filepath.Dir(rel)
-					case "kimi":
+					case toolid.Kimi:
 						if historyKimiCode(rel) {
 							session = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(rel))))
 						} else {
 							session = filepath.Base(filepath.Dir(rel))
 						}
-					case "copilot":
+					case toolid.Copilot:
 						if copilot != nil && copilot.Session != "" {
 							session = copilot.Session
 						}
