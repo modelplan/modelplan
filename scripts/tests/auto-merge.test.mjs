@@ -708,6 +708,49 @@ test("#2471 a manually dispatched P2 does not pass an eligible independent P0 st
   assert.deepEqual(submissions(alone.gh), [["/pulls/20/merge-async", P]]);
 });
 
+// ---- automatic review at 162c2f669 ----
+test("#2471 a ready PR with an earlier auto-merge request still holds lower priorities back", async () => {
+  const low = pr({ number: 7, id: "PR_7", labels: ["priority:P2"] });
+  const held = "#7: action dropped on fresh read (waits-for-higher-priority)";
+  // Listed by "on", outside a canary, and outside a dispatch: the armed P1 is neither resubmitted nor passed.
+  for (const [sw, more] of [["on", {}], ["canary:7", {}], ["on", { PR: "7" }], ["on", { PR: "7", FORCE: "true" }]]) {
+    const { gh, lines, result } = await lander([low, pr({ number: 8, ...armed })], sw, more);
+    assert.deepEqual(writes(gh), [], `${sw} ${JSON.stringify(more)}`);
+    assert.deepEqual(result, { acted: [], failed: 0 }, `${sw} ${JSON.stringify(more)}`);
+    assert.ok(lines.includes(held), `${sw} ${JSON.stringify(more)}`);
+  }
+  // An armed ready stack parent presses the same way.
+  const stack = await lander([low, parent(armed), child()], "on", stacked());
+  assert.deepEqual(writes(stack.gh), []);
+  assert.ok(stack.lines.includes(held));
+  // An armed PR that is not ready, was removed from the queue by hand, conflicts, or is queued already holds nobody back.
+  const manual = [{ createdAt: new Date(NOW - 60_000).toISOString(), reason: "manual", beforeCommit: { oid: H } }];
+  for (const over of [{ contexts: [gate("FAILURE")] }, { labels: ["priority:P1", "hold"] }, { removals: manual }, { mergeable: "CONFLICTING" }, { isInMergeQueue: true }]) {
+    const { gh } = await lander([low, pr({ number: 8, ...armed, ...over })], "canary:7");
+    assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]], JSON.stringify(over));
+  }
+});
+
+test("#2471 an eligible P0 stack outside the lander canary holds a P2 inside it back", async () => {
+  const p0 = { labels: ["priority:P0"] };
+  const low = pr({ number: 7, id: "PR_7", labels: ["priority:P2"] });
+  // The canary covers no member, or only the child, which can never be submitted without its parent.
+  for (const sw of ["canary:7", "canary:7,21"]) {
+    const { gh, lines, result } = await lander([low, parent(p0), child(p0)], sw, stacked());
+    assert.deepEqual(writes(gh), [], sw);
+    assert.deepEqual(result, { acted: [], failed: 0 }, sw);
+    assert.ok(lines.includes("#7: action dropped on fresh read (waits-for-higher-priority)"), sw);
+  }
+  // The selector still limits the write: with only the parent in the canary, the parent lands alone.
+  const bottom = await lander([low, parent(p0), child(p0)], "canary:7,20", stacked());
+  assert.deepEqual(submissions(bottom.gh), [["/pulls/20/merge-async", P]]);
+  // A stack that cannot land (held parent), or that the stack switch does not cover, holds nobody back.
+  for (const [bottomPr, more] of [[parent({ labels: ["priority:P0", "hold"] }), {}], [parent(p0), { AUTO_MERGE_STACKS: "off" }]]) {
+    const { gh } = await lander([low, bottomPr, child(p0)], "canary:7", stacked(more));
+    assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]], JSON.stringify(more));
+  }
+});
+
 test("#2471 a child approval counts for its parent only when GitHub's compare API verifies the exact SHA pair", async () => {
   const diverged = { status: "diverged", ahead_by: 1, behind_by: 1 };
   const compares = gh => gh.calls.filter(([kind, path]) => kind === "GET" && path.startsWith("/compare/")).map(([, path]) => path);

@@ -230,14 +230,15 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   catch (e) { failures.run("required-check read", e); return failures.finish(acted); }
   const ctx = { sw, repo, required, now, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
   let evaluations = 0;
-  // decision: the verdict on this read; judge: the same evidence judged again under priority pressure; statuses: the
-  // commit statuses at the head (null when no evidence was read).
+  // decision: the verdict on this read, for writes; ready: whether the PR presses lower priorities. An earlier auto-merge
+  // request stops a second submission but does not make a ready PR less ready, so judge ignores it and judges the same
+  // evidence again under priority pressure; statuses: the commit statuses at the head (null when no evidence was read).
   async function assess(pr, extra = {}) {
     const scoped = { ...ctx, ...extra, force: force && pr.number === only };
     // No expensive evidence reads for unverified stack state, closed or queued entries, or unarmed drafts.
     const unverifiedStack = !scoped.stackMember && (pr.stack !== null || pr.stackEntry !== null);
     if (releaseFreeze || pr.state !== "OPEN" || cheapNone(pr) || unverifiedStack || !SHA.test(pr.headRefOid))
-      return { decision: asyncDecision(pr, scoped), judge: more => asyncDecision(pr, { ...scoped, ...more }), statuses: null };
+      return { decision: asyncDecision(pr, scoped), ready: false, judge: null, statuses: null };
     evaluations++;
     const commit = pr.commits?.nodes?.[0]?.commit;
     if (commit?.oid === pr.headRefOid && commit.statusCheckRollup) {
@@ -247,7 +248,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const { pr: current, failures } = scoped.force ? { pr, failures: [] } : await queueEvidence(gh, pr, repo);
     const statuses = await all(gh, `/commits/${pr.headRefOid}/statuses`);
     const judged = { ...scoped, failures, statuses };
-    return { decision: asyncDecision(current, judged), judge: more => asyncDecision(current, { ...judged, ...more }), statuses };
+    const judge = more => asyncDecision({ ...current, autoMergeRequest: null }, { ...judged, ...more });
+    return { decision: asyncDecision(current, judged), ready: judge().action === "arm", judge, statuses };
   }
   const evaluate = async (pr, extra) => (await assess(pr, extra)).decision;
 
@@ -282,11 +284,14 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
     for (const [i, entry] of entries.entries()) {
       const up = entries[i - 1]?.pr;
-      if (i && entry.decision.action === "arm" && !await verifiedAncestry(gh, entry.statuses, up.headRefOid, entry.pr.headRefOid)) entry.decision = stale(up);
+      if (i && entry.ready && !await verifiedAncestry(gh, entry.statuses, up.headRefOid, entry.pr.headRefOid)) {
+        entry.ready = false;
+        if (entry.decision.action === "arm") entry.decision = stale(up);
+      }
     }
-    // Only the consecutive eligible prefix from the bottom can land; members above it hold nobody back.
+    // Only the consecutive ready prefix from the bottom can land; members above it hold nobody back.
     let below = true;
-    for (const entry of entries) entry.included = below &&= entry.decision.action === "arm";
+    for (const entry of entries) entry.included = below &&= entry.ready;
     for (const number of unit.numbers) collected.add(number);
     candidates.push(...entries);
   }
@@ -338,8 +343,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       await collect(pr.number, rank);
     }
   }
-  const eligibleNow = () => candidates.filter(c => c.decision.action === "arm" && c.included !== false);
-  const priorityLimit = Math.max(...eligibleNow().map(c => priority(c.pr) <= 1 ? priority(c.pr) - 1 : 1));
+  const pressing = () => candidates.filter(c => c.ready && c.included !== false);
+  const priorityLimit = Math.max(...pressing().filter(c => c.decision.action === "arm").map(c => priority(c.pr) <= 1 ? priority(c.pr) - 1 : 1));
   if (priorityLimit >= -2) {
     try {
       // "on" already listed every open PR with its labels; a canary or a dispatch reads the global priority list.
@@ -374,25 +379,30 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (!units.has(candidate.unit.key)) units.set(candidate.unit.key, []);
     units.get(candidate.unit.key).push(candidate);
   }
-  // The submitted prefix of each stack is chosen under priority pressure from every other unit, so a higher-priority
-  // parent lands alone while its lower-priority child waits. This eligible prefix is computed for every stack, a manual
-  // dispatch included, so an unrelated eligible stack keeps pressing the dispatched PR; the dispatch restricts only the
-  // mutation target (landStack) to the prefix ending at the requested member.
-  const early = pressureFrom(eligibleNow());
+  // The prefix of each stack is chosen under priority pressure from every other unit, so a higher-priority parent lands
+  // alone while its lower-priority child waits. The ready prefix presses the other units and is computed for every stack
+  // the stack switch covers, also outside the lander canary or a manual dispatch, like any standalone PR. unit.top ends
+  // the part of it that may be submitted: consecutive members in the lander scope without an earlier merge request. A
+  // dispatch restricts the mutation target further (landStack), to the prefix ending at the requested member.
+  const early = pressureFrom(pressing());
   for (const entries of units.values()) {
     const { unit } = entries[0];
     if (!unit.stack) continue;
     unit.top = -1;
+    let last = -1;
+    let submittable = true;
     for (const [i, entry] of entries.entries()) {
       const { pr, decision } = entry;
-      if (decision.action !== "arm" || !inScope(sw, pr.number) || !inScope(stacks, pr.number)) break;
+      if (!entry.ready || !inScope(stacks, pr.number)) break;
       const pressed = entry.judge(early(unit, priority(pr)));
       if (pressed.action !== "arm") { entry.held = pressed.why; break; }
-      unit.top = i;
+      last = i;
+      submittable &&= decision.action === "arm" && inScope(sw, pr.number);
+      if (submittable) unit.top = i;
     }
-    for (const [i, entry] of entries.entries()) entry.included = i <= unit.top;
+    for (const [i, entry] of entries.entries()) entry.included = i <= last;
   }
-  const pressure = pressureFrom(eligibleNow());
+  const pressure = pressureFrom(pressing());
   function accept(response, submission) {
     if (response?.status === "pending") {
       const uuid = response.details?.uuid;
