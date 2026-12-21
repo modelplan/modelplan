@@ -8,16 +8,17 @@ from pathlib import Path
 
 output = Path(os.environ["MODELPLAN_DESIGN_CAPTURE_OUT"])
 manifest = json.loads((output / "manifest.json").read_text())
-expected = {
-    f"{scenario}-{appearance}"
-    for appearance in ("light", "dark")
-    for scenario in (
-        "about-current", "about-checking", "about-available", "about-automatic-off",
-        "about-updater-unavailable", "diagnostics",
-        "te-deck-alerts-before", "te-deck-alerts-after",
-        "te-glance-alerts-before", "te-glance-alerts-after",
-    )
-}
+variants = [f"{finish}-{locale}" for finish in ("silver", "black") for locale in ("en-US", "zh-CN")]
+scenarios = [
+    "about-current", "about-checking", "about-available", "about-automatic-off",
+    "about-updater-unavailable", "about-after-read", "diagnostics",
+    "menubar-unread", "menubar-read",
+] + [
+    f"te-{surface}-{state}"
+    for surface in ("deck", "glance")
+    for state in ("closed-unread", "alerts-unread", "closed-read", "alerts-read")
+]
+expected = {f"{scenario}-{variant}" for scenario in scenarios for variant in variants}
 head = os.environ["MODELPLAN_DESIGN_CAPTURE_SHA"]
 pr = int(os.environ["MODELPLAN_DESIGN_CAPTURE_PR"])
 attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
@@ -32,31 +33,34 @@ if {path.name for path in output.glob("*.png")} != {f"{scenario}.png" for scenar
     raise SystemExit("Capture directory does not match the pilot inventory")
 for item in captures:
     scenario = item["scenarioID"]
-    dark = scenario.endswith("-dark")
+    finish = "black" if "-black-" in scenario else "silver"
+    locale = "zh-CN" if scenario.endswith("-zh-CN") else "en-US"
+    dark = finish == "black"
     # The Deck's production host always uses Dark Aqua. Its independent finish
     # is chosen by the cockpit theme and read from the rendered page.
     appearance = "NSAppearanceNameDarkAqua" if dark or scenario.startswith("te-deck-") else "NSAppearanceNameAqua"
-    if (item["headSHA"], item["runAttempt"], item["appearance"], item["locale"]) != (head, attempt, appearance, "en-US"):
+    if (item["headSHA"], item["runAttempt"], item["appearance"], item["locale"]) != (head, attempt, appearance, locale):
         raise SystemExit(f"{scenario}: capture metadata does not match its scenario (AppKit appearance: {item['appearance']})")
-    if scenario.startswith("te-") and item.get("teFinish") != ("black" if dark else "silver"):
+    if scenario.startswith("te-") and item.get("teFinish") != finish:
         raise SystemExit(f"{scenario}: rendered TE finish does not match its scenario")
     name = f"{scenario}.png"
     digest = hashlib.sha256((output / name).read_bytes()).hexdigest()
     if item["sha256"] != {name: digest}:
         raise SystemExit(f"{scenario}: PNG digest does not match its manifest")
 
-# The two appearances for each scenario are adjacent when the artifact is unzipped.
+# The four variants of each scenario share a row when the artifact is unzipped.
 tiles = "\n".join(
-    f'<figure><a href="{scenario}.png"><img src="{scenario}.png" alt="{scenario}"></a>'
-    f'<figcaption>{scenario}</figcaption></figure>'
-    for scenario in sorted(expected, key=lambda name: (name.rsplit("-", 1)[0], name.endswith("-dark")))
+    f'<figure><a href="{scenario}-{variant}.png"><img src="{scenario}-{variant}.png" alt="{scenario}-{variant}"></a>'
+    f'<figcaption>{scenario}-{variant}</figcaption></figure>'
+    for scenario in scenarios
+    for variant in variants
 )
 (output / "contact-sheet.html").write_text(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Design captures for PR #{pr}</title>
 <style>
 body {{ margin: 2rem; font: 16px system-ui; color: #e5e5e5; background: #222; }}
-main {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }}
-figure {{ margin: 0; }} img {{ display: block; width: 100%; max-height: 650px; object-fit: contain; }}
+main {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem; }}
+figure {{ margin: 0; }} img {{ display: block; max-width: 100%; height: auto; }}
 figcaption {{ padding: .5rem 0; }}
 </style><h1>Design captures for PR #{pr}</h1><main>{tiles}</main></html>
 """, encoding="utf-8")

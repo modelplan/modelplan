@@ -651,3 +651,11 @@ test('D667: one update offer is included once in the shared unread report and ac
   assert.equal(f.events.at(-1).action, 'teAcknowledgeUpdate');
   assert.deepEqual(reminderUnreadIDs([ordinary]), [ordinary]);
 });
+
+test('D831: the read flag of an offered update is a boolean on the appearance message', () => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const f = fixture();
+  assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: true}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: 'yes'}), source), false);
+});

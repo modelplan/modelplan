@@ -42,8 +42,14 @@ public struct SettingsReaderDiagnostic: Equatable, Sendable {
 /// Sanitized producer-supplied entries; no raw logs or credentials belong here.
 public struct SettingsRefreshAttempt: Equatable, Sendable {
     public let relativeTime: String, scope: String, outcome: String, reason: String
+    /// The app's own entries: a moment and both wordings, formatted when the page is drawn.
+    public let at: Date?, result: SettingsText?
+    public init(at: Date, result: SettingsText) {
+        relativeTime = ""; scope = ""; outcome = ""; reason = ""; self.at = at; self.result = result
+    }
     public init(relativeTime: String, scope: String, outcome: String, reason: String) {
         self.relativeTime = relativeTime; self.scope = scope; self.outcome = outcome; self.reason = reason
+        at = nil; result = nil
     }
 }
 public struct SettingsSubscription: Sendable {
@@ -213,6 +219,8 @@ public struct SettingsPageContext: Sendable {
     public var readerDiagnostics: [SettingsReaderDiagnostic] = []
     /// Nil until the engine provides its admitted bounded history.
     public var refreshHistory: [SettingsRefreshAttempt]?
+    /// Diagnostics times are local to the reader; tests pin a zone.
+    public var timeZone: TimeZone = .autoupdatingCurrent
     public var capabilities = SettingsCapabilities()
     public var shortcutObservations: [SettingsShortcutObservation] = []
     public var about = SettingsAbout()
@@ -508,7 +516,7 @@ public enum SettingsCatalogue {
         case .architecture: return .text(c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : c.about.architecture.rawValue)
         case .diagnostics: return .text(c.about.diagnosticText)
         case .readerDetails:
-            let formatter = ISO8601DateFormatter()
+            let formatter = localTimeFormatter(p.language, c.timeZone)
             let lines = c.readerDiagnostics.map { value -> String in
                 let source = value.source.map { $0.value(p.language) }.flatMap { $0.isEmpty ? nil : $0 } ?? "--"
                 let read = value.lastRead.map(formatter.string(from:)) ?? "--"
@@ -525,7 +533,11 @@ public enum SettingsCatalogue {
                 guard value.utf8.count <= 128, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return "--" }
                 return value
             }
-            return .text(history.suffix(20).map { [$0.relativeTime, $0.scope, $0.outcome, $0.reason].filter { !$0.isEmpty }.map(safe).joined(separator: " · ") }.joined(separator: "\n"))
+            let times = localTimeFormatter(p.language, c.timeZone)
+            return .text(history.suffix(20).map { entry -> String in
+                if let at = entry.at, let result = entry.result { return times.string(from: at) + " · " + result.value(p.language) }
+                return [entry.relativeTime, entry.scope, entry.outcome, entry.reason].filter { !$0.isEmpty }.map(safe).joined(separator: " · ")
+            }.joined(separator: "\n"))
         case .feedback: return .link(SettingsAbout.feedbackURL)
         case .licenses: return .notices(c.licenseNotices)
         case .websiteLink: return .link(SettingsPublicLink.website.url)
@@ -538,6 +550,13 @@ public enum SettingsCatalogue {
         case .exportDiagnostics: return .text(SettingsText("About › Export diagnostics…", "关于 › 导出诊断包…").value(p.language))
         case .exportDiagnosticsAbout: return .action(nil)
         }
+    }
+    private static func localTimeFormatter(_ language: SettingsLanguage, _ zone: TimeZone) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        formatter.dateFormat = language == .english ? "MMM d, HH:mm" : "M月d日 HH:mm"
+        return formatter
     }
     private static func shortcut(_ chord: ShortcutChord) -> String {
         guard !chord.isUnassigned else { return "--" }

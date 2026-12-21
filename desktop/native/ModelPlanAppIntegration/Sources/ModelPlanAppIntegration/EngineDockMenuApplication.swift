@@ -393,13 +393,38 @@ struct StatusNoticePresentation {
     var currentCockpitPage: (() -> CockpitWindowController?)?
     /// D532 option B: the update service sets this when a newer version waits; the cockpit gear shows a small blue lamp.
     private var updateReminder = AppUpdateReminder()
+    private var updateReadMemory: AppUpdateReadMemory?
+    /// The unread offer (lamps and menu-bar dot); `teUpdateAlert` is the listed row, read or not.
     var teUpdateReminder: UUID? { updateReminder.unreadID }
+    var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
     var onTEReminderChange: (() -> Void)?
 
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
+        if let build = updateReminder.acknowledgedBuild { updateReadMemory?.save(build) }
         onTEReminderChange?()
         if usesTEMenuBar { renderMenu() }
+    }
+
+    static func refreshResult(_ scheduled: [WireRefreshScheduled]) -> SettingsText {
+        guard !scheduled.isEmpty else { return .init("Nothing to refresh", "没有可刷新的项目") }
+        var english: [String] = [], chinese: [String] = []
+        let started = scheduled.filter { $0.disabledReason == nil }.count
+        if started > 0 { english.append("Refresh started: \(started)"); chinese.append("开始刷新 \(started) 项") }
+        let skipped = Dictionary(grouping: scheduled.compactMap(\.disabledReason), by: \.rawValue)
+        for key in skipped.keys.sorted() {
+            guard let reasons = skipped[key], let reason = reasons.first else { continue }
+            let why: (String, String)
+            switch reason {
+            case .cooldown: why = ("just refreshed", "刚刷新过")
+            case .readOnly: why = ("read-only mode", "只读模式")
+            case .offline: why = ("offline", "离线")
+            case .policyPending: why = ("waiting for update rules", "等待更新规则")
+            case .unknown: why = ("not available", "暂不可用")
+            }
+            english.append("Skipped (\(why.0)): \(reasons.count)"); chinese.append("\(why.1)，跳过 \(reasons.count) 项")
+        }
+        return .init(english.joined(separator: "; "), chinese.joined(separator: "；"))
     }
 
     public private(set) var appUpdateAvailable = false
@@ -432,6 +457,9 @@ struct StatusNoticePresentation {
         var environment = SettingsEnvironment(); environment.v1NormalEntry = true
         settings = SettingsApplicationCoordinator(store: settingsStore, context: contextSource.make(engineReady: false), environment: environment) { composition.applySettings($0) }
         super.init()
+        let readMemory = AppUpdateReadMemory(url: settingsStore.directory.appendingPathComponent("app-update-read.json"))
+        updateReadMemory = readMemory
+        updateReminder.acknowledgedBuild = readMemory.load()
         showSettingsObserver = settings.editor.observeChanges { [weak self] in
             guard let self, !self.terminating, self.liveStatusMenu != nil else { return }
             self.renderMenu()
@@ -439,11 +467,8 @@ struct StatusNoticePresentation {
         _ = composition.store.observeRefreshReplies { [weak self] _, scheduled in
             guard let self, !self.terminating else { return }
             var context = self.settings.editor.context
-            let language = self.settings.editor.snapshot?.preferences.language ?? .fallback
-            let admitted = scheduled.filter { $0.disabledReason == nil }.count
-            let deferred = scheduled.count - admitted
-            let outcome = SettingsText("\(admitted) scheduled, \(deferred) deferred", "已安排 \(admitted) 项，延后 \(deferred) 项").value(language)
-            let attempt = SettingsRefreshAttempt(relativeTime: ISO8601DateFormatter().string(from: Date()), scope: "", outcome: outcome, reason: "")
+            // The time and both wordings are stored, so the page formats them in its current language.
+            let attempt = SettingsRefreshAttempt(at: deadlineNow(), result: Self.refreshResult(scheduled))
             context.refreshHistory = Array(((context.refreshHistory ?? []) + [attempt]).suffix(20))
             self.settings.update(context: context)
         }
@@ -586,7 +611,7 @@ struct StatusNoticePresentation {
             let name = SettingsText(member.name(english: true), member.name(english: false))
             if hidden.contains(member.id) {
                 return .init(name: name, source: nil, lastRead: nil, nextRefresh: nil,
-                             state: .init("Hidden · not read", "隐藏 · 不读"))
+                             state: .init("Hidden", "已隐藏"))
             }
             guard let row = admitted[member.id] else { return nil }
             let state: SettingsText
@@ -603,7 +628,7 @@ struct StatusNoticePresentation {
         let presentIDs = Set(composition.accountMembers.members.map(\.id))
         let hiddenReaders: [SettingsReaderDiagnostic] = settings.editor.context.subscriptions
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
-            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · not read", "隐藏 · 不读")) }
+            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden", "已隐藏")) }
         let allReaders = readers + hiddenReaders
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
@@ -1101,7 +1126,7 @@ struct StatusNoticePresentation {
         // before the reload) still starts it, once, with the saved choices. If the store could not be read, it starts
         // without scheduled checks on the packaged channel, so "Check for updates" still works.
         if let updateService {
-            updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
+            updateService.onStateChange = { [weak self] state, offer in self?.observeUpdate(state, offer: offer) }
             if let preferences = settings.editor.snapshot?.preferences {
                 updateReminder.automaticChecks = preferences.automaticUpdates
                 updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
@@ -1315,26 +1340,30 @@ struct StatusNoticePresentation {
     }
     var hasReadings: Bool { composition.provider.dockContent.dockRows.contains { !$0.accounts.isEmpty } }
     /// D531: the updater's outcome reaches Settings > About and the cockpit gear's update lamp (D532 option B).
-    private func observeUpdate(_ state: SettingsUpdateState, version: String?) {
+    private func observeUpdate(_ state: SettingsUpdateState, offer: AppUpdateOffer?) {
         guard !terminating else { return }
         let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
         if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
-        let previousReminder = teUpdateReminder
-        updateReminder.observe(state, version: version)
-        let offeredVersion = updateReminder.offeredVersion
-        guard context.updateState != state || context.availableUpdateVersion != offeredVersion else { return }
-        context.updateState = state; context.availableUpdateVersion = offeredVersion
-        settings.update(context: context)
-        if previousReminder != teUpdateReminder { onTEReminderChange?() }
+        let previousAlert = teUpdateAlert
+        updateReminder.observe(state, offer: offer)
+        let offeredVersion = updateReminder.offer?.displayVersion
+        let settingsChanged = context.updateState != state || context.availableUpdateVersion != offeredVersion
+        if settingsChanged {
+            context.updateState = state; context.availableUpdateVersion = offeredVersion
+            settings.update(context: context)
+        }
+        let reminderChanged = previousAlert != teUpdateAlert
+        if reminderChanged { onTEReminderChange?() }
+        guard settingsChanged || reminderChanged else { return }
         if usesTEMenuBar { renderMenu() }
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
-        let previous = teUpdateReminder
+        let previous = teUpdateAlert
         updateReminder.automaticChecks = preferences.automaticUpdates
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
-        if previous != teUpdateReminder { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
+        if previous != teUpdateAlert { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
     }
     private func revealFirstWidget(find: Bool) {
         pendingFirstWidget = nil
