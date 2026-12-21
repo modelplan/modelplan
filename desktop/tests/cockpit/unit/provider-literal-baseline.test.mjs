@@ -28,7 +28,9 @@ const writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value, nul
 // Not provider ids: Go struct tags (json:"cursor") and the pagination key "cursor" used as a map or
 // query key (params["cursor"], query.Get("cursor")). A comparison such as provider == "cursor" still counts.
 const structTag = /`[^`\n]*\b[A-Za-z_]\w*:"[^"\n]*"[^`\n]*`/g;
-const paginationKey = /\[\s*["'`]cursor["'`]\s*\]|\.(?:Get|Set|Add|Del|Has)\(\s*["'`]cursor["'`]\s*[,)]/gi;
+const paginationReceiver = '(?:params|query|queries|values|args|body|payload|request|req|opts|options|form|filters|q|v|[\\w.]*Query\\(\\))';
+const paginationKey = new RegExp(
+  `\\b${paginationReceiver}\\s*\\[\\s*["'\`]cursor["'\`]\\s*\\]|\\b${paginationReceiver}\\.(?:Get|Set|Add|Del|Has)\\(\\s*["'\`]cursor["'\`]\\s*[,)]`, 'gi');
 export const stripNonProviderKeys = (source, go) => (go ? source.replace(structTag, '``') : source).replace(paginationKey, '[]');
 
 function scan(root, ids) {
@@ -146,6 +148,11 @@ test('pagination keys and struct tags are not provider debt; a real comparison i
   const file = 'cli/internal/quota/example.go';
   f.write(file, 'type r struct { Next string `json:"zai"` }\nx := params["cursor"]\ny := q.Get("cursor")\n');
   f.checkIds(['zai', 'cursor']);
+  for (const source of ['const providers = ["cursor"]', 'providerEnabled["cursor"]', 'enabled.Get("cursor")']) {
+    f.write(file, source);
+    assert.throws(() => f.checkIds(['zai', 'cursor']), error => error.actual.includes(`${file}: 1 provider-id literal(s), baseline 0`), source);
+  }
+  f.write(file, 'type r struct { Next string `json:"zai"` }\nx := params["cursor"]\ny := q.Get("cursor")\n');
   f.write(file, 'type r struct { Next string `json:"zai"` }\nif provider == "cursor" {}\n');
   assert.throws(() => f.checkIds(['zai', 'cursor']), error => error.actual.includes(`${file}: 1 provider-id literal(s), baseline 0`));
 });

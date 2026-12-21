@@ -113,7 +113,7 @@
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift": 1,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/ScopeConsentMarks.swift": 1,
  "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/BridgeState.swift": 1,
- "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FirstRunPresence.swift": 1,
+ "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FirstRunPresence.swift": 2,
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentController.swift": 2,
  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift": 2
 }
