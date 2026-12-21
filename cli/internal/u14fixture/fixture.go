@@ -21,6 +21,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 const scope = "codex.local_history"
@@ -192,7 +193,7 @@ func (r *recordingTransport) RoundTrip(request *http.Request) (*http.Response, e
 // PendingResetPublication commits one scoped deny during each of BuildStable's
 // two normal view attempts. The fallback skips publication, so its fence can
 // settle. Detection and token sampling remain read-only.
-func PendingResetPublication(base func() (*digest.Digest, error)) func() (*digest.Digest, error) {
+func PendingResetPublication(base func() (*digest.Digest, store.State, error)) func() (*digest.Digest, store.State, error) {
 	home := os.Getenv("HOME")
 	var input Input
 	raw, err := os.ReadFile(filepath.Join(home, ConfigFile))
@@ -201,7 +202,7 @@ func PendingResetPublication(base func() (*digest.Digest, error)) func() (*diges
 	}
 	var mu sync.Mutex
 	scopes := []string{consent.ScopeQwenLocalHistory, consent.ScopeDroidLocalHistory}
-	return func() (*digest.Digest, error) {
+	return func() (*digest.Digest, store.State, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if len(scopes) == 0 {
@@ -215,7 +216,7 @@ func PendingResetPublication(base func() (*digest.Digest, error)) func() (*diges
 		scopes = scopes[1:]
 		state, err := consent.Load(consent.Path())
 		if err != nil {
-			return nil, err
+			return nil, store.State{}, err
 		}
 		_, err = consent.ApplyGrant(consent.Path(), consent.Grant{
 			RequestID: "u14-pending-deny-" + scope, ExpectStoreEpoch: state.StoreEpoch,
@@ -225,7 +226,7 @@ func PendingResetPublication(base func() (*digest.Digest, error)) func() (*diges
 			Cleanup: func(string, bool) error { return nil },
 		})
 		if err != nil {
-			return nil, err
+			return nil, store.State{}, err
 		}
 		return base()
 	}

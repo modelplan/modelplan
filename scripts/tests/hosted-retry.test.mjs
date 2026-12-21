@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import fixtures from "./fixtures/hosted-not-acquired.json" with { type: "json" };
 import { client } from "../merge-gates/github.mjs";
@@ -8,6 +11,44 @@ import { NOT_ACQUIRED, capacityNotes, readCapacityOnly, isCapacityMiss, readHost
 import { ciState, queueCommitState, QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 import { main } from "../rerun-once.mjs";
 import { judgeTrain, POLICY } from "../train/train.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
+
+for (const [workflow, job, entry] of [
+  ["merge-gates", "gates", "evaluate"],
+  ["desktop", "gui-defer", "gui-defer"],
+]) {
+  test(`${workflow}: ${entry} loads from the production sparse checkout`, (t) => {
+    const root = new URL("../../", import.meta.url);
+    const source = readFileSync(new URL(`.github/workflows/${workflow}.yml`, root), "utf8");
+    const { doc, error } = parseWorkflowYaml(source);
+    assert.ok(doc, error ?? "workflow YAML parser unavailable");
+    const paths = doc.jobs[job].steps.find((step) => step.with?.["sparse-checkout"])
+      .with["sparse-checkout"].trim().split(/\s+/);
+    const dir = mkdtempSync(join(tmpdir(), "hosted-retry-sparse-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    // Cone mode includes descendants of selected directories and files in their ancestors.
+    const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+    for (const file of files) {
+      const parent = dirname(file);
+      if (parent !== "." && !paths.some((path) => file.startsWith(path + "/") || path.startsWith(parent + "/"))) continue;
+      mkdirSync(join(dir, parent), { recursive: true });
+      cpSync(new URL(file, root), join(dir, file));
+    }
+    assert.equal(existsSync(join(dir, "scripts/train")), false);
+
+    // The evaluator's invalid-group path ends before any API calls.
+    const event = join(dir, "event.json");
+    writeFileSync(event, JSON.stringify({ inputs: { group_sha: "invalid" } }));
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval",
+      `await import("./scripts/merge-gates/${entry}.mjs")`], {
+      cwd: dir, env: { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_PATH: event },
+      encoding: "utf8", timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    if (entry === "evaluate") assert.match(result.stdout, /invalid group SHA/);
+  });
+}
 
 const REPO = "modelplan/modelplan";
 const prHead = { event: "pull_request", head_branch: "fixture/branch", pull_requests: [],
@@ -98,15 +139,25 @@ test("the existing worker retries the PR-only compile smoke when its hosted Mac 
   assert.deepEqual(posts, [`/actions/runs/${job.run_id}/rerun-failed-jobs`]);
 });
 
-test("#2247: the retry worker retries a cancelled updater compile despite an older green run", async () => {
+test("#2293: the retry worker finds a cancelled updater compile beneath a duplicate", async () => {
   const { job } = fixtures.smoke;
   const run = desktopRun({ ...prHead, id: job.run_id, path: ".github/workflows/macos-updater-compile.yml",
     head_sha: job.head_sha, conclusion: "cancelled" });
   const green = { ...run, id: run.id - 1, conclusion: "success" };
+  const duplicate = { ...run, id: run.id + 1 };
   const live = [{ number: 12, draft: false, head: { sha: run.head_sha } }];
-  const { io, posts } = worker(run, { 1: [job] }, live, [green]);
+  const { io, posts } = worker(run, { 1: [job] }, live, [duplicate, green]);
   await main({ ...env, RUN_ID: String(run.id) }, io);
   assert.deepEqual(posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
+});
+
+test("#2451: the retry worker allows only one attempt after a native smoke acquisition miss", async () => {
+  for (const attempt of [1, 2]) {
+    const run = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture", run_attempt: attempt });
+    const { io, posts } = worker(run, { [attempt]: [{ ...fixtures.desktop.job, name: "native-smoke" }] });
+    await main(env, io);
+    assert.deepEqual(posts, [attempt === 1 ? `/actions/runs/${run.id}/rerun-failed-jobs` : "/issues"]);
+  }
 });
 
 test("six misses terminate the gate and emit one coordinator incident across replays", async () => {
@@ -350,6 +401,36 @@ test("a second train acquisition miss is final, and a successful retry is publis
     const plan = { name: policy.planJob, status: "completed", conclusion: "success", run_attempt: 1, head_sha: w.run.head_sha };
     const verdict = await judgeTrain(w.gh, { run: w.run, jobs: [retry], sha: w.run.head_sha, policy, carried: [plan, ...prior] });
     assert.equal(verdict.state, conclusion === "success" ? "pass" : "unverified");
+  }
+});
+
+test("#2454: shared Mac receives a third acquisition attempt, then stops", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  for (const name of ["hosted-mac-checks", "hosted-mac-evidence"]) {
+    const first = trainMiss({ name });
+    const second = { ...first, id: 8102, run_attempt: 2, conclusion: "failure" };
+    const w = trainRetryFixture([second], { attempt: 2, prior: [first] });
+    assert.equal((await retryTrainAcquisition(w)).pending, true);
+    assert.deepEqual(w.posts, [`/actions/runs/${w.run.id}/rerun-failed-jobs`]);
+    const third = { ...second, id: 8103, run_attempt: 3 };
+    const final = trainRetryFixture([third], { attempt: 3, prior: [first, second] });
+    assert.equal((await retryTrainAcquisition(final)).pending, false);
+    assert.deepEqual(final.posts, []);
+  }
+});
+
+test("#2454: skipped, successful and unconfirmed jobs never spend acquisition retries", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  for (const prior of [
+    trainMiss({ conclusion: "skipped" }),
+    trainMiss({ conclusion: "success" }),
+    trainMiss({ annotations: [{ message: NOT_ACQUIRED + "." }] }),
+    trainMiss({ runner_id: 42 }),
+  ]) {
+    const miss = trainMiss({ id: 8102, run_attempt: 2, conclusion: "failure" });
+    const w = trainRetryFixture([miss], { attempt: 2, prior: [prior] });
+    assert.equal((await retryTrainAcquisition(w)).pending, true);
+    assert.deepEqual(w.posts, [`/actions/runs/${w.run.id}/rerun-failed-jobs`]);
   }
 });
 

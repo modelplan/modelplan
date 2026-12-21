@@ -19,6 +19,9 @@ on:
   merge_group:
     types: [checks_requested]
 permissions: {}
+concurrency:
+  group: merge-gates-probe-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   probe:
     # A review changes a gate only through a VERDICT or DESIGN line from the trusted account, or a native review from
