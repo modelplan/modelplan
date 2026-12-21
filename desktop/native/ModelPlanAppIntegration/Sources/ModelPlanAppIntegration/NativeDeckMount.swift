@@ -359,8 +359,6 @@ import WebKit
         tierTracking = tracking
     }
 
-    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
-
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseMoved(with event: NSEvent) {
         guard let parent = superview else { return }
