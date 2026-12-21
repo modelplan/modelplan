@@ -186,6 +186,22 @@ test('queue removals name combined commits, which must bind to the exact PR head
   assert.equal(admission(evidence.pr, { ...ctx, failures: evidence.failures }).failure.step, 'native-partition');
 });
 
+test('manual removal evidence requires the matching queue branch when the group contains the current head', async () => {
+  const group = 'b'.repeat(40);
+  const base = 'f'.repeat(40);
+  const candidate = { ...pr, timelineItems: { nodes: [{ reason: 'manual', beforeCommit: { oid: group } }] } };
+  const gh = {
+    get: async () => ({ parents: [{ sha: base }, { sha: head }] }),
+    pages: async () => ({ complete: true, items: [{
+      event: 'merge_group', head_repository: { full_name: repo }, head_sha: group,
+      head_branch: `gh-readonly-queue/main/pr-${pr.number + 1}-${base}`,
+    }] }),
+  };
+  await assert.rejects(queueEvidence(gh, candidate, repo), /no matching merge-group evidence/);
+  const changed = await queueEvidence(gh, { ...candidate, headRefOid: 'e'.repeat(40) }, repo);
+  assert.equal(changed.pr.timelineItems.nodes[0].beforeCommit.oid, group);
+});
+
 test('aggregate result jobs cannot supply repeated product-failure evidence', async () => {
   const groups = ['b', 'c'].map(value => value.repeat(40));
   const candidate = { ...pr, timelineItems: { nodes: groups.map(oid => ({ reason: 'failed_checks', beforeCommit: { oid } })) } };

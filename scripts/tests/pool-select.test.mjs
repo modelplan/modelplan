@@ -9,6 +9,7 @@ import { decide, hostedGuiDisabled, hostedSlot, main, ownerDeferral, ownerGuiNee
 import { alertText, collectDeferrals, lastGreenNightly, prOfQueueBranch } from "../ci-pool/deferrals.mjs";
 
 const L = "modelplan-mac-gui", now = Date.parse("2026-12-02T12:00:00Z");
+const onlineNongui = `${now / 1000}:1`;
 const job = (status, minutesAgo = 1, extra = {}) => ({ status, labels: ["self-hosted", L], created_at: new Date(now - minutesAgo * 60000).toISOString(), run_id: 1, ...extra });
 const base = { label: L, ownerValue: "owner-mac", capacity: 2, fallbackMinutes: 15, now, ownRunId: 99 };
 const runner = (status, busy) => ({ status, busy, labels: [{ name: "self-hosted" }, { name: L }] });
@@ -401,6 +402,7 @@ test("non-GUI pool defaults to one slot and counts waiting work", () => {
 });
 
 test("non-GUI selector counts active jobs across workflows", async (t) => {
+  t.mock.method(Date, "now", () => now);
   const label = "modelplan-mac-nongui";
   const fetch = t.mock.method(globalThis, "fetch", async (url) => {
     const u = new URL(url);
@@ -410,7 +412,7 @@ test("non-GUI selector counts active jobs across workflows", async (t) => {
       : { workflow_runs: u.searchParams.get("status") === "in_progress" ? [{ id: 123 }] : [], total_count: u.searchParams.get("status") === "in_progress" ? 1 : 0 };
     return { ok: true, json: async () => data };
   });
-  const result = await main({ LABEL: label, OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" });
+  const result = await main({ LABEL: label, MAC_NONGUI_POOL_STATE: onlineNongui, OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" });
   assert.equal(result.pool, "hosted");
   assert.ok(fetch.mock.callCount() > 1);
 });
@@ -424,10 +426,11 @@ const pooledMacFamilies = [
 
 for (const [workflow, key, event] of pooledMacFamilies) {
   test(`#2130: ${workflow} ${key} uses the non-GUI pool on ${event}`, async (t) => {
+    t.mock.method(Date, "now", () => now);
     const fetch = t.mock.method(globalThis, "fetch", async () => ({
       ok: true, json: async () => ({ workflow_runs: [] }),
     }));
-    const env = { LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "hosted", EVENT_NAME: event };
+    const env = { LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "hosted", MAC_NONGUI_POOL_STATE: onlineNongui, EVENT_NAME: event };
     assert.equal((await main(env)).pool, "hosted", "a disabled owner pool uses the hosted fallback");
     assert.equal(fetch.mock.callCount(), 0, "no occupancy read when the switch disables the owner route");
     assert.equal((await main({ ...env, OWNER_NONGUI_RUNNER_MODE: "self-hosted" })).pool, "owner");
@@ -446,3 +449,45 @@ for (const [workflow, key, event] of pooledMacFamilies) {
     assert.doesNotMatch(caller, /modelplan-mac|self-hosted/);
   });
 }
+
+test("#2459: train native-headless selects idle owner capacity and falls back on offline or saturated evidence", async (t) => {
+  t.mock.method(Date, "now", () => now);
+  let activeJob;
+  const fetch = t.mock.method(globalThis, "fetch", async (url) => {
+    const endpoint = new URL(url);
+    const body = endpoint.pathname.endsWith("/jobs")
+      ? { jobs: [activeJob] }
+      : { workflow_runs: activeJob && endpoint.searchParams.get("status") === activeJob.status ? [{ id: 1 }] : [] };
+    return { ok: true, json: async () => body };
+  });
+  const env = { LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "self-hosted", GITHUB_REPOSITORY: "modelplan/modelplan" };
+  for (const [state, description] of [
+    [`${now / 1000}:0`, "offline with no jobs"],
+    [`${now / 1000 - 901}:1`, "stale online state"],
+    [undefined, "missing state"],
+    ["invalid", "malformed state"],
+    [`${now / 1000 + 1}:1`, "future state"],
+  ]) {
+    assert.equal((await main({ ...env, MAC_NONGUI_POOL_STATE: state })).pool, "hosted", description);
+  }
+  assert.equal(fetch.mock.callCount(), 0, "unavailable pools do not need an occupancy read");
+  const online = { ...env, MAC_NONGUI_POOL_STATE: onlineNongui };
+  assert.equal((await main(online)).pool, "owner", "online and idle");
+  activeJob = job("in_progress", 1, { labels: [macPoolLabel] });
+  assert.equal((await main(online)).pool, "hosted", "online but saturated");
+  activeJob = job("waiting", 16, { labels: [macPoolLabel] });
+  const waiting = await main(online);
+  assert.equal(waiting.pool, "hosted");
+  assert.equal(waiting.down, true, "online but a job exceeded the fallback window");
+
+  const reusable = read(".github/workflows/nongui-pool.yml");
+  assert.match(reusable, /MAC_NONGUI_POOL_STATE: \$\{\{ vars\.MAC_NONGUI_POOL_STATE \}\}/);
+  assert.match(reusable, /run: node scripts\/ci-pool\/select\.mjs/);
+  const workflow = read(".github/workflows/train.yml");
+  const picker = job_(workflow, "nongui-pool");
+  const headless = job_(workflow, "native-headless");
+  assert.match(picker, /uses: \.\/.github\/workflows\/nongui-pool\.yml/);
+  assert.match(headless, /needs: \[plan, nongui-pool\]/);
+  assert.match(headless, /!cancelled\(\) && needs\.plan\.result == 'success'/);
+  assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
+});

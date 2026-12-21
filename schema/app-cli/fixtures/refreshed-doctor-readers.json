@@ -245,12 +245,38 @@
     {
       "admitted": "no",
       "beta": false,
-      "cause": "not_admitted",
+      "cause": "consent_required",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
       "provider": "opencodego",
-      "state": "unavailable:not_admitted",
+      "routes": [
+        {
+          "admitted": false,
+          "consent": "unset",
+          "presence": "absent",
+          "reason": "consent_required",
+          "route": "api-key",
+          "scope": "opencodego.account_usage.api_key"
+        },
+        {
+          "admitted": false,
+          "consent": "unset",
+          "presence": "absent",
+          "reason": "consent_required",
+          "route": "stored-key",
+          "scope": "opencodego.account_usage.opencode_store"
+        },
+        {
+          "admitted": false,
+          "consent": "unset",
+          "presence": "absent",
+          "reason": "not_detected",
+          "route": "history",
+          "scope": "opencodego.local_history"
+        }
+      ],
+      "state": "unavailable:consent_required",
       "windows": 0
     },
     {
@@ -277,6 +303,32 @@
         "result": "not_admitted",
         "source": "detected-key"
       },
+      "routes": [
+        {
+          "admitted": false,
+          "consent": "unset",
+          "presence": "absent",
+          "reason": "not_detected",
+          "route": "pasted-key",
+          "scope": "zai.account_usage.api_key"
+        },
+        {
+          "admitted": false,
+          "consent": "unset",
+          "presence": "absent",
+          "reason": "consent_required",
+          "route": "saved-login",
+          "scope": "zai.account_usage.saved_login"
+        },
+        {
+          "admitted": false,
+          "consent": "unset",
+          "presence": "absent",
+          "reason": "not_detected",
+          "route": "history",
+          "scope": "zai.local_history"
+        }
+      ],
       "state": "unavailable:not_admitted",
       "windows": 0,
       "zcodeLogin": "no_login"

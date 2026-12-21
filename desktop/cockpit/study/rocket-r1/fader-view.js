@@ -129,11 +129,12 @@ export const fitsCells = s => cellsOf(s) <= CARD_LINE;
 const USE_FIT = 7;
 // macrevb-1052-1: a visible line is never longer than the limit; the full text stays in the accessible name (stripAria).
 const clip = s => fits(s) ? s : [...s].slice(0, CARD_LINE - 1).join('') + '…';
-// The model name in at most 9 characters ("Sonnet 5.5" → "Sonnet5.5"); a name no alias shortens keeps its full text and
-// is set tighter (class "long") rather than turned into a generic word.
+// Keep the shared short name when it fits. The card can close the space before a version to keep it visible.
 function cardLabel(name) {
-  const short = shortLabel(name, 'model', fits);
-  return clip(short === 'Model' && name !== 'Model' ? shortLabel(name) : short);
+  const short = shortLabel(name);
+  if (fits(short)) return short;
+  const compactVersion = short.replace(/([A-Za-z]) (\d+(?:\.\d+)*)$/, '$1$2');
+  return fits(compactVersion) ? compactVersion : clip(short);
 }
 // The effort line: "High ★Med"; current = ★ → "★Med"; "XHigh ★High" does not fit → the current effort alone.
 // b10-owner-166: current = ★ and "not reported" are told apart by a tag ("当前 ★Med" / "未报告 ★Med"); the tag is dropped when it does not fit.
