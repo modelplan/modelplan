@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Staged into the integration test target of the verified #2417 product checkout.
+// Staged into the integration test target of the verified PR head checkout.
 import AppKit
 import ModelPlanEngineClient
 import ModelPlanWire
@@ -28,6 +28,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2417() async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let harnessSHA = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"])
+        let subjectPR = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init))
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
         let savedAppearance = application.appearance
@@ -40,7 +41,7 @@ extension G1SettingsJourneys {
             images += settings + alerts
         }
         try capture.writeManifest([
-            "subjectPR": 2417, "headSHA": capture.headSHA, "harnessSHA": harnessSHA,
+            "subjectPR": subjectPR, "headSHA": capture.headSHA, "harnessSHA": harnessSHA,
             "runAttempt": capture.attempt, "captures": images
         ])
     }

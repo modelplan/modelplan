@@ -93,6 +93,7 @@ jobs:
         env:
           PLAN: ${{ steps.plan.outputs.plan }}
           MODELPLAN_DESIGN_CAPTURE_SHA: ${{ steps.head.outputs.sha }}
+          MODELPLAN_DESIGN_CAPTURE_PR: ${{ steps.head.outputs.pr }}
         run: |
           test "$(git -C capture-subject rev-parse HEAD)" = "$MODELPLAN_DESIGN_CAPTURE_SHA"
           export MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$(git -C trusted rev-parse HEAD)
@@ -105,8 +106,12 @@ jobs:
             echo "::group::$id"
             export MODELPLAN_DESIGN_CAPTURE_OUT="$RUNNER_TEMP/design-captures/$id"
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT"
+            # Every scenario starts from the PR's own test target, then gets its trusted harness files.
+            tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
+            git -C capture-subject checkout -q -- "$tests"
+            git -C capture-subject clean -fdq -- "$tests"
             while IFS= read -r file; do
-              cp "trusted/$file" "capture-subject/desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/$(basename "$file")"
+              cp "trusted/$file" "capture-subject/$tests/$(basename "$file")"
             done < <(jq -r '.harnessFiles[]' <<< "$s")
             if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
               npm ci --prefix capture-subject/desktop/cockpit --ignore-scripts

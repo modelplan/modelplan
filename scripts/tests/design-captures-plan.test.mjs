@@ -48,3 +48,66 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   assert.equal(p.scenarios[0].filter, "G1SettingsJourneys/testHostedDesignCapture2417");
   assert.equal(plan("", registry).npm, false);
 });
+
+// Runs the workflow's capture step with stubbed tools for a non-2417 PR that lists both scenarios.
+import { spawnSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
+
+const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
+const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
+
+for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
+  test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/design-captures.yml", import.meta.url), "utf8"));
+    const step = workflow.doc.jobs["design-captures"].steps.find((item) => item.name === "Capture the declared scenarios");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-step-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const tests = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests";
+    const git = (cwd, ...args) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd }).status, 0, args.join(" "));
+    for (const [repo, tag] of [["trusted", "trusted"], ["capture-subject", "pr"]]) {
+      const root = path.join(dir, repo);
+      fs.mkdirSync(path.join(root, tests), { recursive: true });
+      for (const name of ["HostedDesignCapture.swift", "G1SettingsJourneys.swift"]) fs.writeFileSync(path.join(root, tests, name), tag);
+      fs.writeFileSync(path.join(root, tests, "PRTest.swift"), tag);
+      if (repo === "trusted") {
+        fs.mkdirSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot"), { recursive: true });
+        fs.writeFileSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift"), "trusted");
+      }
+      git(root, "init", "-q");
+      git(root, "add", "-A");
+      git(root, "commit", "-q", "-m", "x");
+    }
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    for (const name of ["sw_vers", "xcodebuild", "launchctl", "npm"]) stub(name, "true");
+    stub("swift", String.raw`
+d=capture-subject/${tests}
+{ echo "ARGS $*"; for f in $(ls $d); do echo "FILE $f=$(cat $d/$f)"; done; } >> "$LOG"
+for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
+    stub("python3", 'echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"');
+    const head = spawnSync("git", ["-C", path.join(dir, "capture-subject"), "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+    const p = plan(`Design-captures: ${order.join(", ")}`, registry);
+    const log = path.join(dir, "log");
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, LOG: log, PLAN: JSON.stringify(p),
+        MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const runs = fs.readFileSync(log, "utf8").split(/^(?=ARGS )/m).filter((r) => r.startsWith("ARGS"));
+    assert.equal(runs.length, 2);
+    order.forEach((id, i) => {
+      const run = runs[i];
+      const alerts = id === "2417-settings-alerts";
+      assert.equal(run.includes("DesignCapture2417.swift"), alerts, run);
+      assert.equal(run.includes("-DMODELPLAN_TEST_ONLY_SPI"), alerts, run);
+      assert.ok(run.includes("HostedDesignCapture.swift=trusted") && run.includes("G1SettingsJourneys.swift=trusted"), run);
+      assert.ok(run.includes("PRTest.swift=pr"), run);
+      assert.equal(run.includes("VERIFY"), alerts);
+    });
+    assert.match(fs.readFileSync(log, "utf8"), /VERIFY trusted\/desktop\/native\/tools\/ci\/design-capture-pilot\/verify\.py PR=4242/);
+  });
+}

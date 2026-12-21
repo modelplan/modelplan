@@ -3,7 +3,10 @@
   "scenarios": {
     "settings-general": {
       "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral",
-      "harnessFiles": [],
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift"
+      ],
       "swiftFlags": [],
       "npmBuild": false,
       "outputs": ["settings-general.png", "manifest.json"],
