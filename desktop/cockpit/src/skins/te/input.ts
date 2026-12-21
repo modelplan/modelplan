@@ -503,7 +503,7 @@ export function wireInput(c: TE) {
       if (c.modelComparison === key.model.id) return;
       c.modelComparison = key.model.id;
       c.refresh();
-    } else if (c.modelComparison && restore === undefined) {
+    } else if (c.modelComparison && !hovered?.isConnected && restore === undefined) {
       restore = after(c, c.top, 3000, () => {
         restore = undefined;
         c.modelComparison = undefined;
@@ -531,6 +531,8 @@ export function wireInput(c: TE) {
     const point = chartPoint(event.target);
     if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;
     hovered = point;
+    restore?.cancel();
+    restore = undefined;
     dwell?.cancel();
     dwell = after(c, c.top, 350, () => {
       dwell = undefined;

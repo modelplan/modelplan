@@ -2296,6 +2296,44 @@ test('model comparison: hover dwell and focus retain all bars and fade after lea
   await expect(lower).toHaveAttribute('data-test-fade', '90');
 });
 
+test('model comparison: pointer re-entry cancels restore and the next leave starts a fresh delay', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  await page.locator('[data-act=page3]').press('Enter');
+  await pauseComparisonDelays(page);
+  const name = page.locator('.te-compare-name');
+  const first = page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle');
+  const second = page.getByRole('button', { name: /^Model 3 · Used/ }).locator('circle');
+  const delays = () => page.locator('.te-top').evaluate(node => node.getAnimations().filter(animation =>
+    animation.playState !== 'finished').map(animation => [animation.effect.getTiming().duration, animation.currentTime]));
+
+  await first.hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await expect(name).toHaveText('Model 2');
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000, 2900);
+  await first.hover({ force: true });
+  expect(await delays()).toEqual([[350, 0]]);
+  await advanceComparisonDelay(page, 350, 100);
+  await expect(name).toHaveText('Model 2');
+  await page.mouse.move(0, 0);
+  expect(await delays()).toEqual([[3000, 0]]);
+  await advanceComparisonDelay(page, 3000, 2999);
+  await expect(name).toHaveText('Model 2');
+  await advanceComparisonDelay(page, 3000);
+  await expect(name).toHaveText('Model 1');
+
+  await first.hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000, 2900);
+  await second.hover({ force: true });
+  expect(await delays()).toEqual([[350, 0]]);
+  await advanceComparisonDelay(page, 350, 349);
+  await expect(name).toHaveText('Model 2');
+  await advanceComparisonDelay(page, 350);
+  await expect(name).toHaveText('Model 3');
+});
+
 test('model comparison: one Tab stop walks every point in cost order and reverses', async ({ page }) => {
   await openOwnerModels(page, comparisonFixture(5));
   await page.locator('[data-act=page3]').press('Enter');
