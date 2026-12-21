@@ -78,7 +78,7 @@ export function allLegs(policy = POLICY, shared = false) {
 }
 
 // Jobs that only choose a runner. When one fails, its leg runs hosted (#2430) and is judged on its own record.
-const SELECTOR_JOB = /^nongui-pool(?: \/ .+)?$/;
+const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool)(?: \/ .+)?$/;
 const OK = new Set(["success", "skipped", "neutral"]);
 
 // --- one train run ---------------------------------------------------------------------------------------------------
@@ -332,7 +332,7 @@ export function deferredEvidence(e, git, policy = POLICY) {
   const lines = keys.flatMap((key) => policy.legs.find((l) => l.key === key).hostedFallback.deferred.map((item) => "- " + key + ": " + item));
   const classes = keys.includes("native") ? git.guiClasses?.(e.sha) : null;
   if (classes) lines.push("- native, GUI classes not run at this commit (" + classes.length + "): " + classes.join(", "));
-  return "\n\nDeferred owner evidence (these legs ran on GitHub-hosted Macs; the owner verification is outstanding):\n" + lines.join("\n");
+  return "\n\nNot measured on owner hardware (these legs ran on GitHub-hosted Macs; the owner verification is outstanding):\n" + lines.join("\n");
 }
 
 export async function readGreen(gh, policy = POLICY) {

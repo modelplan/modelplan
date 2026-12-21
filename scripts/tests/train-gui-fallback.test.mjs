@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { selectGuiPool, WAIT_MS } from "../train/gui-pool.mjs";
+import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
+import { decide } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence } from "../train/owner-evidence.mjs";
 import { classifyOutcome } from "../train/outcomes.mjs";
 import { reservationPlan } from "../train/requeue.mjs";
@@ -12,61 +13,54 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const NOW = Date.parse("2026-12-21T12:00:00Z");
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), G = "0".repeat(40);
-const snapshot = (ms, state = 1) => Math.floor(ms / 1000) + ":" + state;
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 
 // --- selection ---------------------------------------------------------------------------------------------------------
-// events: [{at: ms after the start, job}] replaces the holder's record once the clock reaches `at`.
-function pool(options = {}) {
-  const { health, holders, done, extra, admitted } = { health: snapshot(NOW), holders: [], done: {}, extra: [], admitted: true, ...options };
-  let clock = NOW;
-  const calls = { active: 0, job: 0 };
-  const record = (j) => (done[j.id] && clock - NOW >= done[j.id].at ? { ...j, status: "completed", conclusion: "success", runner_name: "gui", completed_at: new Date(NOW + done[j.id].at).toISOString(), ...done[j.id].over } : j);
-  return selectGuiPool({ admitted, health, ownRunId: "9", now: () => clock, pause: async (ms) => { clock += ms; },
-    readActive: async () => { calls.active++; return [...holders.map(record).filter((j) => j.status !== "completed"), ...extra]; },
-    readJob: async (id) => { calls.job++; return record(holders.find((j) => j.id === id)); },
-  }).then((r) => ({ ...r, waited: clock - NOW, calls }));
+const GUI = "modelplan-mac-gui";
+const stock = (online, idle, at = NOW) => ({ at, pools: { [GUI]: { online, idle } } });
+// states: [ms after the start, inventory]; the last one reached is what a read returns.
+async function waited(states) {
+  let clock = NOW, reads = 0;
+  const result = await waitForIdle(GUI, { now: () => clock, pause: async (ms) => { clock += ms; },
+    read: async () => { reads++; const value = states.findLast(([at]) => clock - NOW >= at)[1]; return value.pools ? { ...value, at: clock } : value; } });
+  return { result, ms: clock - NOW, reads };
 }
-const holder = (over = {}) => ({ id: 1, run_id: 5, status: "in_progress", labels: ["self-hosted", "modelplan-mac-gui"], created_at: new Date(NOW - 60_000).toISOString(), ...over });
-const hostedGui = (id) => ({ id, run_id: id, status: "in_progress", name: "native-hosted-gui (macos-15)", labels: ["macos-15"], created_at: new Date(NOW).toISOString() });
+const pick = (inventory, jobs = [], over = {}) => decide({ label: GUI, inventory, jobs, now: inventory?.at ?? NOW, ownRunId: "9", waitHosted: true, ...over });
 
-test("#2507: an unavailable GUI pool goes hosted at once, without waiting or reading jobs", async () => {
-  for (const health of [undefined, "", "bad", snapshot(NOW, 0), snapshot(NOW - 91_000), snapshot(NOW + 5000)]) {
-    const r = await pool({ health });
-    assert.deepEqual([r.pool, r.waited, r.calls.active], ["hosted", 0, 0], String(health));
+test("#2507: an unavailable GUI pool goes hosted at once, without a wait", async () => {
+  for (const value of [stock(0, 0), { at: NOW, error: "runner group 3: HTTP 401" }]) {
+    const r = await waited([[0, value]]);
+    assert.deepEqual([r.ms, r.reads, pick(r.result).pool], [0, 1, "hosted"]);
   }
-  assert.equal((await pool({ admitted: false })).pool, "hosted");
+  assert.equal(pick(null).pool, "hosted", "no inventory: the switch is off or the read failed");
+  assert.equal(pick(stock(1, 1), [], { now: NOW + 91_000 }).pool, "hosted", "older than 90 seconds");
 });
 
-test("#2507: a healthy idle pool is used; this run's own jobs do not occupy it", async () => {
-  assert.deepEqual([(await pool()).pool, (await pool()).waited], ["owner", 0]);
-  assert.equal((await pool({ holders: [holder({ run_id: 9 })] })).pool, "owner");
-});
-
-test("#2507: a healthy occupied pool goes hosted after exactly five minutes", async () => {
+test("#2507: a healthy idle pool is used at once; an occupied one goes hosted after exactly five minutes", async () => {
+  const idle = await waited([[0, stock(2, 1)]]);
+  assert.deepEqual([idle.ms, pick(idle.result).pool], [0, "owner"]);
   assert.equal(WAIT_MS, 5 * 60_000);
-  const r = await pool({ holders: [holder()] });
-  assert.deepEqual([r.pool, r.waited], ["hosted", WAIT_MS]);
-  assert.equal(r.calls.active, 1, "the wait polls only the job that holds the Mac");
+  const busy = await waited([[0, stock(1, 0)]]);
+  assert.deepEqual([busy.ms, pick(busy.result).pool], [WAIT_MS, "hosted"]);
+  assert.equal(busy.result.at, NOW + WAIT_MS, "the decision rests on the last read, not the first");
 });
 
-test("#2507: a Mac that frees up is used only on evidence from the last 90 seconds", async () => {
-  const r = await pool({ holders: [holder()], done: { 1: { at: 200_000 } } });
-  assert.equal(r.pool, "owner", "the snapshot has expired, and the GUI job just succeeded on that Mac");
-  assert.ok(r.waited >= 200_000 && r.waited < 230_000);
-  for (const over of [{ conclusion: "failure" }, { conclusion: "cancelled" }, { runner_name: "" }]) {
-    assert.equal((await pool({ holders: [holder()], done: { 1: { at: 200_000, over } } })).pool, "hosted", JSON.stringify(over) + " may mean that the Mac went away");
+test("#2507: the wait ends early when a Mac frees up or the pool goes away", async () => {
+  const freed = await waited([[0, stock(1, 0)], [100_000, stock(1, 1)]]);
+  assert.equal(pick(freed.result).pool, "owner");
+  assert.ok(freed.ms >= 100_000 && freed.ms <= 130_000);
+  for (const lost of [stock(0, 0), { at: NOW, error: "runner inventory request failed" }]) {
+    const r = await waited([[0, stock(1, 0)], [100_000, lost]]);
+    assert.equal(pick(r.result).pool, "hosted");
+    assert.ok(r.ms <= 130_000);
   }
-  assert.equal((await pool({ holders: [holder()], done: { 1: { at: 30_000, over: { conclusion: "cancelled" } } } })).pool, "owner", "the snapshot itself is still fresh");
-  const taken = await pool({ holders: [holder()], done: { 1: { at: 30_000 } }, extra: [holder({ id: 1, run_id: 6 })] });
-  assert.equal(taken.pool, "hosted", "another job took the Mac first");
+  assert.equal(pick(freed.result, [{ status: "queued", labels: [GUI], run_id: 5, created_at: new Date(freed.result.at).toISOString() }]).pool, "hosted", "another queued job has the Mac");
 });
 
-test("#2507: full hosted capacity never sends a train to the owner pool", async () => {
-  const full = [hostedGui(21), hostedGui(22)];
-  assert.equal((await pool({ health: snapshot(NOW, 0), extra: full })).pool, "hosted");
-  assert.equal((await pool({ holders: [holder()], extra: full })).pool, "hosted", "busy owner pool: still hosted after the wait");
-  assert.equal((await pool({ holders: [holder({ status: "queued", created_at: new Date(NOW - 16 * 60_000).toISOString() })] })).waited, 0, "a stalled owner queue is not waited for");
+test("#2507: full hosted capacity never sends a train to the owner pool", () => {
+  const full = [21, 22].map((run_id) => ({ run_id, status: "in_progress", name: "native-hosted-gui (macos-15)", labels: ["macos-15"], created_at: new Date(NOW).toISOString() }));
+  for (const value of [stock(1, 0), stock(0, 0)]) assert.equal(pick(value, full).pool, "hosted");
+  assert.equal(pick(stock(1, 0), full, { waitHosted: false }).pool, "owner", "other GUI runs keep their preference");
 });
 
 // --- proof -------------------------------------------------------------------------------------------------------------
@@ -196,10 +190,10 @@ test("#2507: a candidate with deferred evidence can be reserved again, for full 
 // --- obligation and recovery -------------------------------------------------------------------------------------------
 const ago = (ms) => ({ updated_at: new Date(NOW - ms).toISOString() });
 const issueBy = (body = "", user = 41898282) => ({ number: 7, body, user: { id: user } });
-async function sweep(list, { health = undefined, ...rest } = {}) {
+async function sweep(list, { inventory = null, ...rest } = {}) {
   const jobs = Object.fromEntries(list.map(([r, mode, over]) => [r.id, jobsOf(r, mode, over)]));
   const gh = github({ trains: list.map(([r]) => r), jobs, ...rest });
-  const out = await runOwnerEvidence({ gh, git: line(...new Set(list.map(([r]) => r.head_sha)), G), health, repo: "o/r", now: () => NOW });
+  const out = await runOwnerEvidence({ gh, git: line(...new Set(list.map(([r]) => r.head_sha)), G), inventory, repo: "o/r", now: () => NOW });
   return { ...out, writes: gh.writes.map(([path]) => path), bodies: gh.writes.map(([, body]) => body) };
 }
 
@@ -243,19 +237,19 @@ test("#2507: only a full train with passing GUI legs on owner hardware resolves 
 });
 
 test("#2507: recovery starts one full train on main's head, only with a fresh online pool and an idle train", async () => {
-  const D = "/actions/workflows/train.yml/dispatches", health = snapshot(NOW);
+  const D = "/actions/workflows/train.yml/dispatches", inventory = stock(1, 1);
   const r = trainRun(A, ago(1000));
-  const ok = await sweep([[r, "hosted"]], { health });
+  const ok = await sweep([[r, "hosted"]], { inventory });
   assert.deepEqual([ok.writes, ok.bodies], [[D], [{ ref: "main" }]]);
-  for (const bad of [undefined, snapshot(NOW, 0), snapshot(NOW - 91_000)]) assert.deepEqual((await sweep([[r, "hosted"]], { health: bad })).writes, [], String(bad));
-  assert.deepEqual((await sweep([[r, "owner"]], { health })).writes, [], "nothing outstanding");
-  assert.deepEqual((await sweep([[r, "hosted"]], { health, head: B })).writes, [], "main moved");
+  for (const bad of [null, stock(0, 0), stock(1, 1, NOW - 91_000), { at: NOW, error: "HTTP 401" }]) assert.deepEqual((await sweep([[r, "hosted"]], { inventory: bad })).writes, [], JSON.stringify(bad));
+  assert.deepEqual((await sweep([[r, "owner"]], { inventory })).writes, [], "nothing outstanding");
+  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, head: B })).writes, [], "main moved");
   const active = trainRun(B, { status: "queued", conclusion: null });
-  assert.deepEqual((await sweep([[active, "hosted"], [r, "hosted"]], { health })).writes, [], "a train is waiting");
-  assert.deepEqual((await sweep([[r, "hosted"]], { health, onList: (n) => (n === 2 ? [active, r] : undefined) })).writes, [], "a train appeared before the write");
-  assert.deepEqual((await sweep([[trainRun(B), "owner", { native: { conclusion: "failure" } }], [r, "hosted"]], { health })).writes, [], "a red train belongs to the red path");
-  assert.deepEqual((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(1000) }), "hosted"]], { health })).writes, [], "no loop when the recovery train falls back too");
-  assert.ok((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) }), "hosted"]], { health })).writes.includes(D), "one more try after the hold");
+  assert.deepEqual((await sweep([[active, "hosted"], [r, "hosted"]], { inventory })).writes, [], "a train is waiting");
+  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, onList: (n) => (n === 2 ? [active, r] : undefined) })).writes, [], "a train appeared before the write");
+  assert.deepEqual((await sweep([[trainRun(B), "owner", { native: { conclusion: "failure" } }], [r, "hosted"]], { inventory })).writes, [], "a red train belongs to the red path");
+  assert.deepEqual((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(1000) }), "hosted"]], { inventory })).writes, [], "no loop when the recovery train falls back too");
+  assert.ok((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) }), "hosted"]], { inventory })).writes.includes(D), "one more try after the hold");
 });
 
 // --- workflow wiring ---------------------------------------------------------------------------------------------------
@@ -263,15 +257,18 @@ test("#2507: train.yml decides before runs-on, and exactly one job serves each G
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
   const own = "needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt";
   assert.equal(jobs["gui-pool"]["runs-on"], "ubuntu-latest");
-  assert.ok(jobs["gui-pool"]["timeout-minutes"] * 60_000 > WAIT_MS + 60_000);
+  assert.equal(jobs["gui-inventory"].uses, "./.github/workflows/runner-inventory.yml");
+  assert.equal(jobs["gui-inventory"].with.wait_label, GUI);
+  assert.ok(parseWorkflowYaml(read(".github/workflows/runner-inventory.yml")).doc.jobs.read["timeout-minutes"] * 60_000 > WAIT_MS + 60_000);
   assert.deepEqual(jobs["gui-pool"].permissions, { contents: "read", actions: "read" });
-  assert.equal(jobs["gui-pool"].steps.at(-1).env.POOL_STATE, "${{ vars.MAC_GUI_POOL_STATE }}");
+  const { env, run } = jobs["gui-pool"].steps.at(-1);
+  assert.deepEqual([env.RUNNER_INVENTORY, env.WAIT_HOSTED, run], ["${{ needs.gui-inventory.outputs.inventory }}", "true", "node scripts/ci-pool/select.mjs"], "the #2430 selector, no second one");
   assert.equal(jobs.native.with.task, "${{ " + own + " && 'native' || 'native-hosted-gui' }}");
   assert.equal(jobs.native.with.os, "${{ " + own + " && 'macos-latest' || 'macos-15' }}");
   assert.ok(jobs.perf.if.includes("&& " + own + " &&"));
   assert.ok(jobs["perf-hosted"].if.includes("&& !(" + own + ") &&"));
   assert.ok(jobs["perf-hosted"].needs.includes("perf"), "a failed-jobs rerun evaluates the hosted job again");
-  for (const name of ["native", "perf", "perf-hosted"]) assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success' &&"), name + ": a failed selector still runs it");
+  for (const name of ["gui-pool", "native", "perf", "perf-hosted"]) assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success' &&"), name + ": a failed selector still runs it");
   assert.equal(jobs["perf-hosted"].name, POLICY.legs.find((l) => l.key === "perf").hostedFallback.job);
   assert.equal(jobs["perf-hosted"]["runs-on"], "macos-15");
 });
@@ -287,6 +284,6 @@ test("#2507: the sweep runs the obligation check with the workflow token only", 
   const job = jobs["owner-evidence"];
   assert.deepEqual(job.permissions, { contents: "read", checks: "read", actions: "write", issues: "write" });
   assert.equal(job.environment, undefined);
-  assert.deepEqual(job.steps.at(-1).env, { POOL_STATE: "${{ vars.MAC_GUI_POOL_STATE }}", GITHUB_TOKEN: "${{ github.token }}" });
-  assert.match(job.if, /github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on'/);
+  assert.deepEqual(job.steps.at(-1).env, { RUNNER_INVENTORY: "${{ needs.gui-inventory.outputs.inventory }}", GITHUB_TOKEN: "${{ github.token }}" });
+  assert.match(job.if, /^\$\{\{ !cancelled\(\) && .*github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}$/);
 });

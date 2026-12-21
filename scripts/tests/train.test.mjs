@@ -264,7 +264,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
-  assert.equal(calls.length + hostedCalls.length + 2, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call and one pool selector");
+  assert.equal(calls.length + hostedCalls.length + 3, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector and one inventory read");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);

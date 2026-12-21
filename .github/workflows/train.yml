@@ -100,13 +100,20 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/scope.mjs
   # #2507: decide where both GUI legs run before either asks for a runner (GitHub keeps a job for an owner Mac queued for up to 24
-  # hours). An unavailable pool selects hosted at once, an occupied one after five minutes. The choice counts only for the
+  # hours). The live runner inventory (#2430) selects hosted at once for an
+  # unavailable pool and after five minutes for an occupied one. The choice counts only for the
   # attempt that made it: a failed-jobs rerun does not run this job again, so its GUI legs go hosted.
-  gui-pool:
+  gui-inventory:
     needs: plan
     if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,') || contains(needs.plan.outputs.families, ',perf,')) }}
+    uses: ./.github/workflows/runner-inventory.yml
+    with:
+      wait_label: modelplan-mac-gui
+  gui-pool:
+    needs: [plan, gui-inventory]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,') || contains(needs.plan.outputs.families, ',perf,')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -117,20 +124,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: scripts
+          sparse-checkout: scripts/ci-pool
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - id: pick
         env:
-          POOL_STATE: ${{ vars.MAC_GUI_POOL_STATE }}
-          OWNER_GUI: ${{ vars.MAC_CI_GUI }}
+          LABEL: modelplan-mac-gui
+          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
+          WAIT_HOSTED: 'true'
+          OWNER_GUI_ELIGIBLE: ${{ vars.MAC_CI_GUI == 'enabled' }}
           OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
           OWN_RUN_ID: ${{ github.run_id }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/train/gui-pool.mjs
+        run: node scripts/ci-pool/select.mjs
 
   # Hosted: the native XCTests, Settings, Dock, AppKit, window/input and primitive checks. The app-integration GUI step of
   # native-hosted-gui is disabled and exits 0 without running a test; policy.json lists those classes as deferred.

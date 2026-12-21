@@ -3,7 +3,8 @@
 // RUNNER_INVENTORY_TOKEN (fine-grained, "Self-hosted runners: read"): runner-inventory.yml runs main's copy of this file in
 // the main-only environment runner-inventory. The output carries counts per pool, never a runner name, label or token.
 //   node scripts/ci-pool/inventory.mjs
-//   env: RUNNER_INVENTORY_TOKEN, CREDENTIAL (invalid: prove the credential-failure fallback), GITHUB_OUTPUT
+//   env: RUNNER_INVENTORY_TOKEN, CREDENTIAL (invalid: prove the credential-failure fallback), GITHUB_OUTPUT,
+//   WAIT_LABEL (#2507: while this pool is online but busy, read again for up to five minutes, then return the last read)
 // Any failure is recorded as {at, error} and exits 0: the selector then treats every pool as unavailable.
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -50,9 +51,22 @@ export async function readInventory({ token, fetch = globalThis.fetch, now = Dat
   }
 }
 
+export const WAIT_MS = 5 * 60_000;
+export const POLL_MS = 30_000;
+// Waits only for a pool that is online with every runner busy. An unavailable pool or a failed read returns at once.
+export async function waitForIdle(label, { read, now = Date.now, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) }) {
+  const start = now();
+  while (true) {
+    const inventory = await read(), pool = inventory.pools?.[label], left = WAIT_MS - (now() - start);
+    if (!(pool?.online > 0 && pool.idle === 0) || left <= 0) return inventory;
+    await pause(Math.min(POLL_MS, left));
+  }
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const env = process.env;
-  const inventory = JSON.stringify(await readInventory({ token: env.CREDENTIAL === "invalid" ? "invalid" : env.RUNNER_INVENTORY_TOKEN }));
+  const read = () => readInventory({ token: env.CREDENTIAL === "invalid" ? "invalid" : env.RUNNER_INVENTORY_TOKEN });
+  const inventory = JSON.stringify(await (env.WAIT_LABEL ? waitForIdle(env.WAIT_LABEL, { read }) : read()));
   console.log(inventory);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `inventory=${inventory}\n`);
 }

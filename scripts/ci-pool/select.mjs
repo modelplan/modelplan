@@ -10,6 +10,7 @@
 //   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. A pool discovery failure selects hosted.
 //   RUNNER_INVENTORY (JSON from inventory.mjs through runner-inventory.yml: counts per pool from GitHub's live runner
 //   list). Missing, failed, malformed or over 90 s old: the pool is unavailable and work goes hosted (#2430).
+//   WAIT_HOSTED=true (the main train, #2507): full hosted GUI capacity never prefers a busy owner pool.
 //   PREVIEW=true prints what every pool's selector would pick and writes no output.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -72,6 +73,7 @@ export function decide(o) {
   const { jobs = [], ownRunId = "", ownerValue = "owner", force = "" } = o;
   const hostedCap = o.hostedCap === 1 ? 1 : 2;
   if (o.label !== "modelplan-mac-gui" || r.pool !== "hosted" || force === "hosted") return r;
+  if (o.waitHosted) return r; // the main train already waited for the owner pool
   if (r.down) return r; // offline, unknown or stalled: wait for a hosted slot, never for a pool that may not come back
   const active = hostedGuiActive(jobs, ownRunId);
   if (active >= hostedCap) return { pool: ownerValue, capped: true, reason: `${active} hosted GUI job(s) already running or queued (cap ${hostedCap}); preferring the owner pool and waiting there (${r.reason})` };
@@ -189,7 +191,7 @@ export function hostedSlot(runId, forced, cap = 2) {
 
 export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
-  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), inventory: parseInventory(env.RUNNER_INVENTORY), now: Date.now() };
+  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), inventory: parseInventory(env.RUNNER_INVENTORY), waitHosted: env.WAIT_HOSTED === "true", now: Date.now() };
   const forced = opts.force === "hosted" || opts.force === ownerValue;
   const canUseOwner = label !== "modelplan-mac-gui" ||
     (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");

@@ -4,14 +4,15 @@
 //     GUI legs covers;
 //   - one issue (label train-owner-deferred, title TRAIN-OWNER-DEFERRED) once that lasts two hours, or at once for a
 //     reserved release candidate. It is updated in place, never per commit or per train, and closed by the covering train;
-//   - recovery: with a fresh online GUI pool and no train waiting or running, one full train on the newest main commit.
+//   - recovery: with a GUI Mac online in the live inventory and no train waiting or running, one full train on the newest main commit.
 // It never publishes a check, never moves green and authorizes nothing.
-//   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (actions, issues: write), GITHUB_REPOSITORY, POOL_STATE
-import { poolUnavailable } from "../ci-pool/select.mjs";
+//   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (actions, issues: write), GITHUB_REPOSITORY,
+//   RUNNER_INVENTORY
+import { parseInventory, poolUnavailable } from "../ci-pool/select.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { GUI_LABEL } from "./gui-pool.mjs";
 import { evaluateSha, gitTools, latestPerSha, POLICY, readGreen } from "./train.mjs";
 
+const GUI_LABEL = "modelplan-mac-gui";
 export const LABEL = "train-owner-deferred";
 export const HOLD_MS = 2 * 3600_000;
 export const CANDIDATE_MS = 24 * 3600_000;
@@ -55,7 +56,7 @@ export function render({ latest, since, candidates }, repo) {
   return [
     "The GUI Mac pool was unavailable, so the main train ran its GUI legs on GitHub-hosted Macs. The checks that need owner hardware are still open. Merging continues; `green` stays where it is and test builds stay withheld for these commits.",
     "",
-    "Route: Mac maintenance. Bring a GUI Mac and its health snapshot back online. The next sweep then starts one full train on the newest main commit.",
+    "Route: Mac maintenance. Bring a GUI Mac back online. The next sweep then starts one full train on the newest main commit.",
     "",
     "- outstanding since: " + new Date(since).toISOString(),
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
@@ -81,7 +82,7 @@ export function recovery({ found, unavailable, trains, head, run, e, now }) {
   return { dispatch: true, why: "the GUI pool is back" };
 }
 
-export async function runOwnerEvidence({ gh, git, health, repo, now = Date.now, dryRun = false, say = () => {} }) {
+export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.now, dryRun = false, say = () => {} }) {
   const at = now();
   const cache = new Map();
   const listed = async () => gh.all(TRAINS + "/runs?branch=main", "workflow_runs", 100);
@@ -124,7 +125,7 @@ export async function runOwnerEvidence({ gh, git, health, repo, now = Date.now, 
 
   const head = order[0], run = runs.get(head);
   const e = run?.status === "completed" ? await judge(head, run) : null;
-  const plan = (list) => recovery({ found, unavailable: poolUnavailable({ label: GUI_LABEL, health, now: now() }), trains: list, head, run, e, now: now() });
+  const plan = (list) => recovery({ found, unavailable: poolUnavailable({ label: GUI_LABEL, inventory, now: now() }), trains: list, head, run, e, now: now() });
   let next = plan(trains);
   // The last reads before the write: still no other train, and main has not moved (a push starts its own train).
   if (next.dispatch) next = plan(await listed());
@@ -137,6 +138,6 @@ export async function runOwnerEvidence({ gh, git, health, repo, now = Date.now, 
 if (import.meta.url === "file://" + process.argv[1]) {
   const env = process.env, repo = env.GITHUB_REPOSITORY;
   if (env.GITHUB_REF !== "refs/heads/main") throw new Error("main only");
-  await runOwnerEvidence({ gh: client({ token: env.GITHUB_TOKEN, repo }), git: gitTools(), health: env.POOL_STATE, repo,
+  await runOwnerEvidence({ gh: client({ token: env.GITHUB_TOKEN, repo }), git: gitTools(), inventory: parseInventory(env.RUNNER_INVENTORY), repo,
     dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
 }

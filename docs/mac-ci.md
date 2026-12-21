@@ -273,10 +273,11 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-`gui-pool` in `train.yml` (`scripts/train/gui-pool.mjs`) picks the pool for `train-native` and `train-perf` before
-either asks for a runner. An offline, unknown or stale (over 90 seconds) `MAC_GUI_POOL_STATE` selects hosted at once. A
-healthy but occupied pool gets five minutes, then hosted. Hosted jobs wait for hosted capacity and never move to the
-owner pool. The choice is valid only for the attempt that made it, so a failed-jobs rerun runs its GUI legs hosted.
+`gui-pool` in `train.yml` picks the pool for `train-native` and `train-perf` before either asks for a runner. It uses
+the live runner inventory and selector above. An unavailable pool selects hosted at once. For an online but busy pool the
+inventory job reads the list again for up to five minutes, then the train goes hosted. Hosted jobs wait for hosted
+capacity and never move to the owner pool. The choice is valid only for the attempt that made it, so a failed-jobs rerun
+runs its GUI legs hosted. While `MAC_POOL_INVENTORY` is off, every train takes the hosted fallback.
 
 | Leg | On a hosted Mac | Deferred owner evidence |
 | --- | --- | --- |

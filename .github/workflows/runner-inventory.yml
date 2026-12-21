@@ -10,6 +10,10 @@
 name: runner inventory
 on:
   workflow_call:
+    inputs:
+      wait_label:
+        description: "Pool to wait for, up to five minutes, while it is online but busy"
+        type: string
     outputs:
       inventory:
         value: ${{ jobs.read.outputs.inventory }}
@@ -27,7 +31,7 @@ jobs:
     if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'workflow_run') && (vars.MAC_POOL_INVENTORY == 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/runner-inventory.yml@')) }}
     runs-on: ubuntu-latest
     environment: runner-inventory
-    timeout-minutes: 3
+    timeout-minutes: 8 # a five-minute wait and one read of at most two groups
     outputs:
       inventory: ${{ steps.read.outputs.inventory }}
     steps:
@@ -40,6 +44,7 @@ jobs:
         env:
           RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}
           CREDENTIAL: ${{ inputs.credential }}
+          WAIT_LABEL: ${{ inputs.wait_label }}
         run: node scripts/ci-pool/inventory.mjs
   preview:
     needs: read

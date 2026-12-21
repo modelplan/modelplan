@@ -41,8 +41,12 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
   # #2507: the main train's deferred owner GUI evidence. Keeps one TRAIN-OWNER-DEFERRED issue and, once a GUI Mac is back,
   # starts one full train on the newest main commit. It shares this schedule so no further timer is needed.
-  owner-evidence:
+  gui-inventory:
     if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on'
+    uses: ./.github/workflows/runner-inventory.yml
+  owner-evidence:
+    needs: gui-inventory
+    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -62,5 +66,5 @@ jobs:
           node-version: 24
       - run: node scripts/train/owner-evidence.mjs
         env:
-          POOL_STATE: ${{ vars.MAC_GUI_POOL_STATE }}
+          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
           GITHUB_TOKEN: ${{ github.token }}
