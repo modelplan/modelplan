@@ -31,10 +31,18 @@ concurrency:
 jobs:
   # The workflow token reaches only the steps that call gh, as step env (sol-1298-1): never a job or workflow env, so
   # the candidate's packager, its Swift packages and tests and the walked app run without it (workflow-policy.test.mjs).
+  # Owner-approved train rule (2026-12-21): a scheduled run (a dispatch is release evidence and always runs) leaves the hosted Macs to a queued or running main train.
+  train-idle:
+    if: ${{ github.event_name == 'schedule' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/train-idle.yml
   resolve:
+    needs: train-idle
     # The subject is resolved once, for every leg and the geometry job: a full commit sha (never empty, never a ref read
     # again later) and, when one exists, the desktop.yml run holding its packaged app.
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
+    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.train-idle.outputs.busy != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

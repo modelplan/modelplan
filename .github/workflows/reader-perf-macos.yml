@@ -9,7 +9,17 @@ concurrency:
   group: reader-perf-macos-${{ github.run_id }}
   cancel-in-progress: false
 jobs:
+  # Owner-approved train rule (2026-12-21): a scheduled run leaves the hosted Macs to a queued or running main train.
+  train-idle:
+    if: ${{ github.event_name == 'schedule' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/train-idle.yml
   reader-perf-macos:
+    needs: train-idle
+    # Fail open: a skipped or failed check runs the job.
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}
     # Same WP-17 fixture and budget reporter as the Linux nightly, with a
     # 30-minute engine idle window. The packaged-app table remains open.
     runs-on: macos-15

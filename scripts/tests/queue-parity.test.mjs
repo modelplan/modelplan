@@ -22,6 +22,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // "workflow-file:job" -> why it may run on a push to main and not in the queue. Keep this list short.
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
+  "train.yml:superseded": "Cancels a pushed post-merge train that a newer queued or running train already covers; no merge-queue gate depends on it",
   "train.yml:plan": TRAIN_WHY,
   "train.yml:shadow-scope": "Observational scope logging for the post-merge train; no test or queue gate depends on this job",
   "train.yml:select-fallback": TRAIN_WHY,
