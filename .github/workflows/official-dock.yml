@@ -4,6 +4,7 @@ on:
   workflow_call:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'desktop/official-visuals/dock/**'
       - 'desktop/third-party/dock-resources/**'

@@ -103,6 +103,11 @@ func checkReasonJSON(value any, failure bool) error {
 			return reasonCode(v)
 		}
 	case map[string]any:
+		if _, route := v["route"]; route {
+			if _, presence := v["presence"]; presence {
+				return checkRouteReasonFact(v)
+			}
+		}
 		for key, item := range v {
 			field := strings.ToLower(key)
 			switch field {
@@ -151,6 +156,44 @@ func checkReasonJSON(value any, failure bool) error {
 	}
 	return nil
 }
+
+// Route diagnostics have a distinct, independently reviewed admission vocabulary.
+// Validate the whole fixed-shape fact, rather than widening the reader-error or log allowlist.
+func checkRouteReasonFact(fact map[string]any) error {
+	if len(fact) != 6 {
+		return errors.New("invalid route diagnostic fields")
+	}
+	route, scope := fact["route"], fact["scope"]
+	switch {
+	case route == "pasted-key" && scope == "zai.account_usage.api_key":
+	case route == "saved-login" && scope == "zai.account_usage.saved_login":
+	case route == "api-key" && scope == "opencodego.account_usage.api_key":
+	case route == "stored-key" && scope == "opencodego.account_usage.opencode_store":
+	case route == "history" && (scope == "zai.local_history" || scope == "opencodego.local_history"):
+	default:
+		return errors.New("invalid route diagnostic identity")
+	}
+	switch fact["consent"] {
+	case "unset", "granted", "denied", "outdated":
+	default:
+		return errors.New("invalid route consent")
+	}
+	switch fact["presence"] {
+	case "present", "absent", "unknown":
+	default:
+		return errors.New("invalid route presence")
+	}
+	if _, ok := fact["admitted"].(bool); !ok {
+		return errors.New("invalid route admission")
+	}
+	switch fact["reason"] {
+	case "ready", "not_detected", "not_selected", "last_login_expired", "consent_required", "consent_denied", "consent_outdated", "keychain_required", "native_off", "privacy_off", "privacy_passive", "history_off", "cleanup_pending", "file_unreadable", "no_key", "not_admitted":
+		return nil
+	default:
+		return errors.New("route admission reason is not a fixed code")
+	}
+}
+
 func checkNestedErrors(v reflect.Value) error {
 	if !v.IsValid() {
 		return nil

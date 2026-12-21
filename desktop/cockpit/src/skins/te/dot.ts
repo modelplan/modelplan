@@ -24,7 +24,7 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
   const count = levels.findIndex(level => level.effort === effort) + 1;
   const current = levels.findIndex(level => level.effort === entry?.current);
   // No model yet (first run, nothing readable): the display stays dark, as in the prototype.
-  const letters = entry ? [...mark] : [];
+  const letters = entry && effort ? [...mark] : [];
   const shown = (recommended && letters.length < 3 ? ['★', ...letters] : letters).concat([' ', ' ', ' ']).slice(0, 3);
   const cells = shown.map((letter, cell) => {
     const rows = glyphs[letter] ?? blank;

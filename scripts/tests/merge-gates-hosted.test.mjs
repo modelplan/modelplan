@@ -558,7 +558,7 @@ test("D890: a job a pull_request can start on a Mac is skipped, Linux, or on a c
     for (const job of Object.values(callee)) assert.match(job["runs-on"], LITERAL_LINUX, "the selector must always run on Linux");
   }
   for (const e of Hs.PR_MAC_EXCEPTIONS) assert.ok(!Hs.HOSTED_MAC_LEGS.some((l) => l.workflow === e.workflow && l.key === e.key), e.key + " is a table leg");
-  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile"]);
+  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile", "design-captures"]);
   // transport and sequences skip pull requests; dispatch still runs the macOS copy.
   for (const key of ["transport", "sequences"]) {
     const l = Hs.TRAIN_OWN_LEGS.find((x) => x.key === key);

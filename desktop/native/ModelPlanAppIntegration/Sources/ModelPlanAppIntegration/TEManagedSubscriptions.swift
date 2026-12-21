@@ -11,7 +11,7 @@ import ModelPlanWire
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
         let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool
-        let routes: [String], actions: [String]
+        let routes: [String], actions: [String], routeFacts: [String]
         var panelID: String {
             guard isDeclared else { return id }
             // A declared member can contain a percent-encoded user key. Only the
@@ -24,6 +24,7 @@ import ModelPlanWire
                 "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
                 "attached": attached, "dismissed": dismissed, "routes": routes, "actions": actions]
             if !isDeclared { result["tool"] = tool }
+            if !routeFacts.isEmpty { result["routeFacts"] = routeFacts }
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             return result
@@ -150,6 +151,8 @@ import ModelPlanWire
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
+                    if controller.openCodeAPIKeyOffer(forTool: toolID) != nil { actions.append("key-consent") }
+                    if controller.openCodeStoredKeyOffer(forTool: toolID) != nil { actions.append("store-consent"); actions.append("store-decline") }
                     if !admitted.isEmpty { actions.append("revoke") }
                     if attached && accounts.count <= 1 && !scopes(toolID).isEmpty { actions.append("remove") }
                 }
@@ -182,7 +185,7 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
-                           isDeclared: declared, routes: routes, actions: actions)
+                           isDeclared: declared, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }
         }.enumerated().sorted {
             let lhs = rank[$0.element.id, default: .max]
@@ -267,9 +270,10 @@ import ModelPlanWire
         guard let row = rows().first(where: { $0.id == id }), !row.isDeclared else { return }
         let tool = row.tool
         let controller = entry.controller
-        if action == "confirm" || action == "confirm-history" {
-            guard let pending, pending.id == id, row.actions.contains(pending.action),
-                  (action == "confirm-history") == (pending.action == "history") else { return }
+        if action == "confirm" || action.hasPrefix("confirm-") {
+            guard let pending, pending.id == id, row.actions.contains(pending.action) else { return }
+            let expected = ["revoke", "remove"].contains(pending.action) ? "confirm" : "confirm-" + pending.action
+            guard action == expected else { return }
             self.pending = nil
             Task { [weak window] in
                 guard window?.isKeyWindow == true else { return }
@@ -317,6 +321,14 @@ import ModelPlanWire
                     guard reply == .alertFirstButtonReturn, window?.isVisible == true else { return }
                     await controller.confirm(confirmation.id)
                 }
+            }
+        case "key-consent":
+            if let confirmation = controller.requestOpenCodeAPIKey(forTool: tool) {
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
+            }
+        case "store-consent", "store-decline":
+            if let confirmation = controller.requestOpenCodeStoredKey(forTool: tool, allow: action == "store-consent") {
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "history":
             if let confirmation = controller.requestAllowHistory(forTool: tool) {

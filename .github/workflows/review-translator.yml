@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: MIT
-# The no-secret probe supplies review and comment events; the sweep covers thread resolution.
+# Direct default-branch comment events bypass the no-secret probe. Other review events wake
+# on requested; completion (including reruns) and the sweep recover missed or coalesced wakes.
+# Events are hints only: the translator rereads all selected open PRs using the API.
 name: review translator
 on:
+  issue_comment:
+    types: [created, edited, deleted]
   workflow_run:
     workflows: [merge-gates probe]
-    types: [completed]
+    types: [requested, completed]
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
 permissions: {}
-concurrency:
-  group: review-translator
-  cancel-in-progress: false
 jobs:
   translate:
-    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.CODEX_TRANSLATOR_PRS != '' && vars.CODEX_TRANSLATOR_PRS != 'off' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.CODEX_TRANSLATOR_PRS != '' && vars.CODEX_TRANSLATOR_PRS != 'off' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]' && github.event.comment.user.id == 199175422 && github.event.comment.user.type == 'Bot') || (github.event_name == 'workflow_run' && ((github.event.action == 'requested' || github.event.action == 'completed') && (github.event.workflow_run.event == 'pull_request_review' || github.event.workflow_run.event == 'pull_request_review_comment') || (github.event.action == 'completed' && github.event.workflow_run.conclusion == 'success'))))
+    concurrency:
+      group: review-translator
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: pr-review
@@ -39,5 +43,6 @@ jobs:
       - run: node scripts/pr-review/app-review.mjs
         env:
           TRANSLATE_CONNECTOR: 'true'
+          CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
           CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}
           GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}

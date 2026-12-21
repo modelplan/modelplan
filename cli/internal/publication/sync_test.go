@@ -1136,3 +1136,140 @@ func TestSyncReadsRecordPackedClient(t *testing.T) {
 		t.Fatalf("last good not kept: %+v", s)
 	}
 }
+
+// paddedClient is a valid plain client component of exactly size bytes (the padding is one model name).
+func paddedClient(t *testing.T, size int) []byte {
+	t.Helper()
+	deps := strings.Repeat("a", 64)
+	build := func(pad int) []byte {
+		return []byte(`{"schemaVersion":1,"kind":"client","dependencies":{"models":"` + deps + `","registry":"` + deps + `","rules":"` + deps + `","calendar":"` + deps + `"},"evidence":[],"data":{"units":{"ability":"websiteAbility","cost":"usdPerReferenceTask","time":"taskTimeCrossModel"},"models":[{"id":"m1","name":"Claude Opus 9` + strings.Repeat("x", pad) + `","developerId":"anthropic","recommended":"medium","harnessIds":{"claude-code":["claude-opus-9"],"api":[],"codex":[]},"efforts":[{"effort":"medium","label":"Med","ability":80,"cost":2,"time":null}]}],"lineups":[],"resets":[],"windows":[]}}`)
+	}
+	b := build(size - len(build(0)))
+	if len(b) != size {
+		t.Fatalf("padded client is %d bytes, want %d", len(b), size)
+	}
+	return b
+}
+
+func syncClient(t *testing.T, f *fakeServer) (*Client, *store.Store) {
+	t.Helper()
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(srv.URL, st, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Now = func() time.Time { return time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC) }
+	return c, st
+}
+
+func storageEnvelope(t *testing.T, plain []byte, declared uint32) []byte {
+	t.Helper()
+	var compressed bytes.Buffer
+	w := gzip.NewWriter(&compressed)
+	_, _ = w.Write(plain)
+	_ = w.Close()
+	body := append([]byte{'M', 'P', 'G', 'Z', '1', 0, 0, 0, 0, 0}, compressed.Bytes()...)
+	binary.BigEndian.PutUint32(body[6:10], declared)
+	return body
+}
+
+func TestClientComponentRawCapIsOneMegabyte(t *testing.T) {
+	if maxClientBytes != 1_000_000 || maxObjectBytes != 250000 {
+		t.Fatalf("caps changed: client %d, other objects %d", maxClientBytes, maxObjectBytes)
+	}
+	for _, size := range []int{250_001, 600_000, maxClientBytes} {
+		f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+		client := paddedClient(t, size)
+		id := publishClient(f, "big", client, 1, false)
+		c, st := syncClient(t, f)
+		if res, err := c.Sync(context.Background(), false); err != nil || !res.Switched {
+			t.Fatalf("%d bytes: %+v %v", size, res, err)
+		}
+		if d, s, err := Load(st); err != nil || s.PublicationID != id || d.Model("m1") == nil {
+			t.Fatalf("%d bytes: load %+v %v", size, s, err)
+		}
+	}
+	// Above the cap the manifest reference is refused before any download.
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	publishClient(f, "too-big", paddedClient(t, maxClientBytes+1), 1, false)
+	c, st := syncClient(t, f)
+	if _, err := c.Sync(context.Background(), false); err == nil {
+		t.Fatalf("over-cap client synced: %v", err)
+	}
+	if _, _, err := Load(st); err == nil {
+		t.Fatal("over-cap client was stored")
+	}
+	for path, n := range f.hits {
+		if strings.HasPrefix(path, "/publications/objects/") && n != 0 {
+			t.Fatalf("over-cap object was downloaded: %s", path)
+		}
+	}
+	var m manifest
+	_ = json.Unmarshal(f.manifest, &m)
+	if err := verify(m, paddedClient(t, maxClientBytes+1)); err == nil || !strings.Contains(err.Error(), "hash or size mismatch") {
+		t.Fatalf("verify over-cap client: %v", err)
+	}
+}
+
+func TestClientComponentStorageGuardsStayInForce(t *testing.T) {
+	// A compressed client between the old and new cap is read through its storage envelope.
+	f := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	client := paddedClient(t, 400_000)
+	id := publishClient(f, "enveloped", client, 1, false)
+	f.objects[hashOf(client)] = storageEnvelope(t, client, uint32(len(client)))
+	c, st := syncClient(t, f)
+	if res, err := c.Sync(context.Background(), false); err != nil || !res.Switched {
+		t.Fatalf("enveloped client: %+v %v", res, err)
+	}
+	if _, s, err := Load(st); err != nil || s.PublicationID != id {
+		t.Fatalf("enveloped load: %+v %v", s, err)
+	}
+	// An envelope that declares more than the cap is refused, whatever its body holds.
+	over := storageEnvelope(t, bytes.Repeat([]byte("x"), 5000), maxClientBytes+1)
+	if _, err := decodeStorageLimit(over, maxClientBytes); err == nil {
+		t.Fatal("envelope above the client cap accepted")
+	}
+	f2 := &fakeServer{objects: map[string][]byte{}, hits: map[string]int{}}
+	publishClient(f2, "enveloped-over", client, 1, false)
+	f2.objects[hashOf(client)] = over
+	c2, st2 := syncClient(t, f2)
+	if _, err := c2.Sync(context.Background(), false); err == nil {
+		t.Fatal("over-cap envelope synced")
+	}
+	if _, _, err := Load(st2); err == nil {
+		t.Fatal("over-cap envelope was stored")
+	}
+	// A body longer than it declares is refused.
+	short := storageEnvelope(t, bytes.Repeat([]byte("x"), 8000), 5000)
+	if _, err := decodeStorageLimit(short, maxClientBytes); err == nil {
+		t.Fatal("body longer than its declared length accepted")
+	}
+}
+
+func TestOtherObjectKindsKeepTheSmallerCap(t *testing.T) {
+	for _, size := range []int{maxObjectBytes, maxObjectBytes + 1} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write(bytes.Repeat([]byte("x"), size))
+		}))
+		t.Setenv("MODELPLAN_CACHE", t.TempDir())
+		st, err := store.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := New(srv.URL, st, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err = c.get(context.Background(), "/publications/releases/x/manifest.json", "")
+		srv.Close()
+		if (size > maxObjectBytes) != (err != nil) {
+			t.Fatalf("manifest-sized response of %d bytes: err=%v", size, err)
+		}
+	}
+}

@@ -781,6 +781,25 @@ test("D857: two hosted misses on the same commit allow one non-GUI fallback", as
   assert.deepEqual(plan([{ ...previous, name: gui.name }], gui), [], "GUI never falls back");
 });
 
+test("#2454: failure-conclusion misses are neutral only with exact acquisition evidence", async () => {
+  const { readCapacity } = await import("../train/fallback.mjs");
+  const r = run(A, { run_attempt: 2, conclusion: "failure" });
+  const records = jobs(r, { "official-dock:geometry": {
+    conclusion: "failure", runner_name: "", runner_group_name: "", steps: [],
+  } });
+  const miss = records.find((j) => j.name === "hosted-official-dock / geometry");
+  for (const [message, expected] of [[NA, "unverified"], [NA + ".", "fail"]]) {
+    const gh = { get: async (path) => {
+      assert.equal(path, "/check-runs/" + miss.id + "/annotations");
+      return [{ message }];
+    } };
+    const capacity = await readCapacity(gh, r, records);
+    const verdict = trainVerdict({ run: r, jobs: records, sha: A, capacity });
+    assert.equal(verdict.state, expected);
+    assert.equal(statusFor(verdict.state, "fixture").state, expected === "unverified" ? "neutral" : "failure");
+  }
+});
+
 test("D857: a capacity-only cancellation stays unverified; only a current owner result can replace it", () => {
   const r = run(A, { run_attempt: 2, conclusion: "failure" });
   const geometry = "official-dock:geometry";
@@ -1122,6 +1141,16 @@ test("candidate reservation reruns a verified scoped success for full proof at i
   });
   assert.equal((await check(candidate, scopedJobs)).ok, false);
   assert.equal((await check(rerun, jobs(rerun))).ok, true);
+});
+
+test("#2454: publication runs after a failed retry, but waits for an accepted retry", () => {
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8"));
+  // Evaluate the dependency portion for each possible retry result independently of the main/event guards.
+  const condition = doc.jobs.publish.if.match(/!cancelled\(\) && (.*?) && github\.repository/)[1];
+  const allows = (result, pending) => Function("needs", "return " + condition)({ requeue: { result, outputs: { pending } } });
+  for (const result of ["failure", "cancelled", "skipped", "success"]) assert.equal(allows(result, ""), true, result);
+  assert.equal(allows("success", "true"), false);
+  assert.match(doc.jobs.red.if, /needs\.publish\.result == 'success'/);
 });
 
 test("issue 2207: candidate dispatch bypasses credential-bearing jobs", () => {
