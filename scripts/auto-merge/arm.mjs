@@ -21,15 +21,17 @@ import { evidenceFile } from "./evidence.mjs";
 import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
-    ... on StatusContext { context state }
+    ... on StatusContext { context state creator { login } }
     ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } }`;
 const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
+// The head commit with its first page of checks; completeRollup reads the rest.
+export const HEAD_ROLLUP = `commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } } } } }`;
 const fields = `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable mergeStateStatus reviewDecision
   headRepository { nameWithOwner }
   author { login ... on User { databaseId } }
   labels(first: 50) { nodes { name } }
   autoMergeRequest { enabledAt enabledBy { login } }
-  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } } } } }
+  ${HEAD_ROLLUP}
   timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }`;
 export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } } }`;

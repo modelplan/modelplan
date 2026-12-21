@@ -150,6 +150,7 @@ const TRUSTED_GATE = { context: "modelplan-gates", state: "success", creator: { 
 const RULES = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }];
 const MAIN_SHA = "e".repeat(40);
 const branch = p => p.headRefName ?? `branch-${p.number}`;
+const stackNumber = p => Number(p.stack.id.split("_")[1]);
 // The REST shape the native-stack resolver reads, derived from the same GraphQL fixtures.
 function restPull(p, list) {
   return {
@@ -158,18 +159,8 @@ function restPull(p, list) {
     head: { sha: p.headRefOid, ref: branch(p), repo: { full_name: REPO } },
     base: { ref: p.baseRefName, sha: p.baseRefName === "main" ? MAIN_SHA : list.find(q => branch(q) === p.baseRefName)?.headRefOid,
       repo: { full_name: REPO } },
-    labels: p.labels.nodes, stack: p.stack ? { number: 1 } : null,
+    labels: p.labels.nodes, stack: p.stack ? { number: stackNumber(p) } : null,
   };
-}
-// The readiness mark GitHub reports beside a candidate, derived from the same status contexts.
-function withMark(p) {
-  if (!p) return p;
-  const { oid, statusCheckRollup } = p.commits.nodes[0].commit;
-  const nodes = statusCheckRollup.contexts.nodes;
-  const count = (type, state) => Object.entries(Object.groupBy(nodes.filter(c => c.__typename === type), state)).map(([key, list]) => ({ state: key, count: list.length }));
-  const own = nodes.find(c => c.context === "modelplan-gates");
-  return { ...p, mark: { nodes: [{ commit: { oid, status: own ? { context: { state: own.state, creator: { login: "modelplan-gates" } } } : null,
-    statusCheckRollup: { contexts: { checkRunCountsByState: count("CheckRun", c => c.conclusion ?? c.status), statusContextCountsByState: count("StatusContext", c => c.state) } } } }] } };
 }
 // prs: the PRs as the first reads see them. fresh: what every read sees from the first fresh read on (a push or a
 // label in between). afterPut: what GitHub reports once a merge request was accepted. statuses: REST statuses by head.
@@ -200,9 +191,10 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       if (path === "/pulls?state=open") return { complete: true, items: open(world).map(p => restPull(p, world)) };
       const stack = /^\/stacks\?pull_request=(\d+)$/.exec(path);
       if (stack) {
-        const members = open(world).filter(p => p.stack).sort((a, b) => a.number - b.number);
-        const listed = stacks ?? (find(world, Number(stack[1]))?.stack
-          ? [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: members.map(p => restPull(p, world)) }] : []);
+        const own = find(world, Number(stack[1]))?.stack;
+        const members = open(world).filter(p => p.stack && p.stack.id === own?.id).sort((a, b) => a.number - b.number);
+        const listed = stacks ?? (own
+          ? [{ id: stackNumber({ stack: own }), number: stackNumber({ stack: own }), open: true, base: { ref: "main" }, pull_requests: members.map(p => restPull(p, world)) }] : []);
         return { complete: true, items: listed };
       }
       throw new Error(`unexpected pages ${path}`);
@@ -212,15 +204,15 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       if (q.includes("object(oid:")) {
         calls.push(["ROLLUP", v.head, v.after]);
         if (nextRollup instanceof Error) throw nextRollup;
-        return { repository: { object: { oid: rollupOid ?? v.head, statusCheckRollup: { contexts: nextRollup } } } };
+        return { repository: { object: { oid: rollupOid ?? v.head, statusCheckRollup: { contexts: typeof nextRollup === "function" ? nextRollup(v, calls) : nextRollup } } } };
       }
       if (q.includes("before:")) return before(v);
       const page = nodes => ({ repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
       if (q.includes("query OpenScope")) { calls.push(["LIST"]); return page(open(world)); }
       if (q.includes("query OpenPriorities")) { calls.push(["PRIORITIES"]); return page(open(world).filter(p => p.baseRefName === "main")); }
       if (q.includes("query ScopedOutcome")) { calls.push(["SCOPE", v.number]); return { repository: { pullRequest: find(world, v.number) } }; }
-      if (q.includes("query Candidate")) { calls.push(["CANDIDATE", v.number]); return { repository: { pullRequest: withMark(find(world, v.number)) } }; }
-      if (q.includes("query Readiness")) { calls.push(["MARK", v.number]); return { repository: { pullRequest: withMark(find(world, v.number)) } }; }
+      if (q.includes("query Candidate")) { calls.push(["CANDIDATE", v.number]); return { repository: { pullRequest: find(world, v.number) } }; }
+      if (q.includes("query Readiness")) { calls.push(["MARK", v.number]); return { repository: { pullRequest: find(world, v.number) } }; }
       calls.push(["ONE", v.number]);
       if (fresh && world === prs) world = fresh;
       return { repository: { pullRequest: find(world, v.number) } };
@@ -376,7 +368,7 @@ test("#2344 reads all 176 contexts at the PR head, including on the fresh read",
   const p = pr({ contexts: filler(100), pageInfo: firstRollup });
   const { gh, result } = await lander([p], "on", {}, { nextRollup: lastRollup([...filler(75), gate()]) });
   assert.deepEqual(result.acted.map(a => a.action), ["submitted"]);
-  assert.deepEqual(gh.calls.filter(c => c[0] === "ROLLUP"), [["ROLLUP", H, "second"], ["ROLLUP", H, "second"]]);
+  assert.deepEqual(gh.calls.filter(c => c[0] === "ROLLUP"), [["ROLLUP", H, "second"], ["ROLLUP", H, "second"], ["ROLLUP", H, "second"]]);
   const missing = await lander([p], "on", { PR: "7" }, { nextRollup: lastRollup(filler(76)) });
   assert.deepEqual(missing.result, { acted: [], failed: 0 });
   assert.ok(missing.lines.includes("#7: none (modelplan-gates has not reported at the head)"));
@@ -1102,10 +1094,11 @@ test("#2480 a delayed queue retry is not carried past its end", async () => {
 });
 
 test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
-  const entry = { number: 8, mark: "a".repeat(64), at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
+  const entry = { number: 8, mark: "a".repeat(64), by: 8, stack: null, at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
   const parse = over => parseEvidence(JSON.stringify({ version: 1, entries: [{ ...entry, ...over }] }), NOW).size;
   assert.equal(parse({}), 1);
-  for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 }])
+  for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 },
+    { by: undefined }, { by: 0 }, { by: 7 }, { stack: "x" }, { stack: undefined }])
     assert.equal(parse(over), 0, JSON.stringify(over));
   for (const raw of ["", "null", "[]", '{"version":2,"entries":[]}', '{"version":1}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
@@ -1113,7 +1106,7 @@ test("#2480 malformed, foreign or future evidence is ignored and the file is con
     const file = path.join(dir, "evidence.json");
     const store = evidenceFile(file);
     assert.equal(store.load(NOW).size, 0);
-    store.save(new Map([[8, { mark: entry.mark, at: entry.at, until: entry.until, why: entry.why }]]));
+    store.save(new Map([[8, { mark: entry.mark, by: 8, stack: null, at: entry.at, until: entry.until, why: entry.why }]]));
     assert.deepEqual([...store.load(NOW).keys()], [8]);
     assert.equal(fs.existsSync(file), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -1121,19 +1114,146 @@ test("#2480 malformed, foreign or future evidence is ignored and the file is con
 });
 
 test("#2480 a readiness mark follows every input that can make a PR ready", () => {
-  const base = withMark(pr({ contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", status: "COMPLETED", conclusion: "FAILURE" }] }));
-  const mark = (p, rules = []) => readinessMark(p, rules);
+  const linux = [{ context: "linux", integrationId: null }];
+  const base = pr({ contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", status: "COMPLETED", conclusion: "FAILURE" }] });
+  const mark = (p, rules = linux) => readinessMark(p, rules, true);
   assert.match(mark(base), /^[0-9a-f]{64}$/);
   assert.equal(mark({ ...base }), mark(base));
-  const other = over => withMark(pr({ contexts: base.commits.nodes[0].commit.statusCheckRollup.contexts.nodes, ...over }));
+  const other = over => pr({ contexts: base.commits.nodes[0].commit.statusCheckRollup.contexts.nodes, ...over });
   for (const over of [{ headRefOid: H2 }, { labels: ["priority:P0"] }, { labels: ["priority:P1", "hold"] }, { reviewDecision: "APPROVED" }, { mergeable: "CONFLICTING" },
     { stack: { id: "ST_1" } }, { isDraft: true }, { contexts: [gate(), { __typename: "CheckRun", name: "linux", conclusion: "FAILURE" }] },
-    { contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", conclusion: "SUCCESS" }] }])
+    { contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", conclusion: "SUCCESS" }] }, { isInMergeQueue: true },
+    { contexts: [{ ...gate("FAILURE"), creator: { login: "someone" } }, { __typename: "CheckRun", name: "linux", status: "COMPLETED", conclusion: "FAILURE" }] },
+    { contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", status: "COMPLETED", conclusion: "FAILURE", checkSuite: { app: { databaseId: 5 } } }] },
+    { contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-12-04T11:00:00Z" }] }])
     assert.notEqual(mark(other(over)), mark(base), JSON.stringify(over));
-  assert.notEqual(mark(base, ["other rules"]), mark(base));
+  assert.notEqual(mark(base, [{ context: "other", integrationId: 1 }]), mark(base));
+  // An advisory check changes nothing.
+  assert.equal(mark(other({ contexts: [...base.commits.nodes[0].commit.statusCheckRollup.contexts.nodes, { __typename: "CheckRun", name: "advisory", conclusion: "FAILURE" }] })), mark(base));
+  assert.notEqual(readinessMark(other({ stack: { id: "ST_1" } }), linux, false), readinessMark(other({ stack: { id: "ST_1" } }), linux, true));
   // Missing or mismatched inputs give no mark, so such a PR is always evaluated.
-  assert.equal(mark(pr()), null);
+  assert.equal(mark(other({ pageInfo: firstRollup })), null, "incomplete check pages");
+  assert.equal(mark({ ...base, commits: { nodes: [] } }), null);
   assert.equal(mark({ ...base, headRefOid: H2 }), null);
+});
+
+// ---- architecture review round 1 on #2482 ----
+const LINUX = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }, { context: "linux", integration_id: 15368 }] } }];
+const checkRun = (name, conclusion) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion, startedAt: "2026-12-04T11:00:00Z", checkSuite: { app: { databaseId: 15368 } } });
+
+test("#2482 a required check that turns green while an advisory one fails reopens the higher priority", async () => {
+  const red = [gate(), checkRun("linux", "FAILURE"), checkRun("advisory", "SUCCESS")];
+  const green = [gate(), checkRun("linux", "SUCCESS"), checkRun("advisory", "FAILURE")];
+  const low = pr({ number: 7, labels: ["priority:P2"], contexts: green });
+  // Within one run, between the collection and the write.
+  const within = await lander([low, pr({ number: 8, contexts: red })], "on", {}, { rules: LINUX, fresh: [low, pr({ number: 8, contexts: green })] });
+  assert.deepEqual(submissions(within.gh), []);
+  assert.ok(within.lines.includes(held2480("waits-for-higher-priority")));
+  // Between two runs, on the first or the second check page, for a sweep, a canary and a wake.
+  for (const paged of [false, true]) {
+    for (const [sw, more] of [["on", {}], ["canary:7", {}], ["on", { GITHUB_EVENT_NAME: "status", WAKE_HEAD: H }]]) {
+      const store = memory();
+      const high = Array.from({ length: 21 }, (_, i) => pr({ number: 100 + i, headRefOid: sha(100 + i), contexts: red }));
+      const last = contexts => paged ? pr({ number: 120, headRefOid: sha(120), contexts: filler(100), pageInfo: firstRollup })
+        : pr({ number: 120, headRefOid: sha(120), contexts });
+      const runs = [red, red, green].map(contexts => fakeGh([...high.slice(0, -1), last(contexts), low], { rules: LINUX, nextRollup: lastRollup(contexts) }));
+      for (const [turn, gh] of runs.entries()) await run(env(sw, more), { gh, now: NOW + turn * 5 * 60 * 1000, out: quiet, store });
+      assert.ok(!submissions(runs[2]).some(([path]) => path === "/pulls/7/merge-async"), `${sw} ${JSON.stringify(more)} paged ${paged}`);
+      assert.ok(reads(runs[2], "CANDIDATE").includes(120));
+    }
+  }
+});
+
+test("#2482 contradictory or ambiguous stack membership holds lower priorities; only an established violation releases them", async () => {
+  const p0 = { labels: ["priority:P0"] };
+  const set = [parent(p0), child(p0), pr({ number: 7, labels: ["priority:P2"] })];
+  const [bottom, top] = set.slice(0, 2).map(p => restPull(p, set));
+  const stack = (members, over = {}) => [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: members, ...over }];
+  const moved = { ...top, head: { ...top.head, sha: C2 } };
+  const third = { ...restPull(pr({ number: 22, headRefOid: "5".repeat(40), headRefName: "feat-c", baseRefName: "feat-b", stack: { id: "ST_1" } }), set) };
+  const unresolved = [[], stack([bottom, moved]), stack([{ ...bottom, head: { ...bottom.head, sha: P2 } }, top]), stack([bottom], { open: false }), stack([]),
+    [...stack([bottom, top]), ...stack([bottom, top])], stack([bottom, { ...top, state: "closed" }]), stack([bottom, bottom]), stack([bottom, { number: 21 }]),
+    stack([top]), stack([bottom, top], { number: 2 }), stack([bottom, top, third])];
+  for (const sw of ["on", "canary:7"]) {
+    for (const [i, stacks] of unresolved.entries()) {
+      const { gh, lines } = await lander(set, sw, stacked(), { stacks });
+      assert.deepEqual(writes(gh), [], `${sw} case ${i}`);
+      assert.ok(lines.includes("::warning::#20: stack membership is unresolved; lower priorities wait"), `${sw} case ${i}`);
+    }
+    const violation = await lander(set, sw, stacked(), { stacks: stack([bottom, top], { base: { ref: "release" } }) });
+    assert.deepEqual(submissions(violation.gh), [["/pulls/7/merge-async", H]], sw);
+  }
+});
+
+const layered = (count, bottom, top = {}) => Array.from({ length: count }, (_, i) => [
+  parent({ number: 100 + 2 * i, id: `PR_${100 + 2 * i}`, headRefOid: sha(100 + 2 * i), headRefName: `base-${i}`, stack: { id: `ST_${i + 1}` }, ...bottom }),
+  child({ number: 101 + 2 * i, id: `PR_${101 + 2 * i}`, headRefOid: sha(101 + 2 * i), headRefName: `top-${i}`, baseRefName: `base-${i}`, stack: { id: `ST_${i + 1}` }, ...top }),
+]).flat();
+
+test("#2482 persistent higher-priority stacks do not starve an eligible lower PR", async () => {
+  const low = pr({ number: 7, labels: ["priority:P2"] });
+  const red = { contexts: [gate("FAILURE")] };
+  const cases = [["unready parents", layered(10, red)], ["unready parents and children", layered(25, red, red)], ["queued parents", layered(21, { isInMergeQueue: true })],
+    ["draft parents", layered(21, { isDraft: true })], ["stack switch without the parents", layered(10, {}), `canary:${layered(10).filter((_, i) => i % 2).map(p => p.number).join(",")}`]];
+  for (const [name, high, stacks = "on"] of cases) {
+    const store = memory();
+    let landed = null;
+    for (let turn = 0; turn < 8; turn++) {
+      const gh = fakeGh([...high, low]);
+      await run(env("on", stacked({ AUTO_MERGE_STACKS: stacks })), { gh, now: NOW + turn * 5 * 60 * 1000, out: quiet, store });
+      assert.ok(gh.calls.filter(([kind, path]) => kind === "PAGES" && /statuses$/.test(path)).length <= 22, `${name}: budget`);
+      if (submissions(gh).some(([path]) => path === "/pulls/7/merge-async")) landed ??= turn;
+    }
+    assert.ok(landed !== null && landed <= Math.ceil(high.length / 20) + 1, `${name}: landed in sweep ${landed}`);
+  }
+});
+
+test("#2482 stack evidence ends when the parent becomes ready or the membership changes", async () => {
+  const low = pr({ number: 7, labels: ["priority:P2"] });
+  const high = layered(11, { contexts: [gate("FAILURE")] });
+  const store = memory();
+  const sweep = async (set, turn) => { const gh = fakeGh([...set, low]); await run(env("on", stacked()), { gh, now: NOW + turn * 5 * 60 * 1000, out: quiet, store }); return gh; };
+  await sweep(high, 0);
+  await sweep(high, 1);
+  const saved = store.raw();
+  const known = parseEvidence(saved, NOW + 2 * 5 * 60 * 1000);
+  // Both members share the refusal of the parent, bound to the verified membership.
+  assert.equal(known.get(121).by, 120);
+  assert.equal(known.get(121).mark, known.get(120).mark);
+  assert.match(known.get(121).stack, /^[0-9a-f]{64}$/);
+  const green = layered(11, {}).slice(-2);
+  const ready = await sweep([...high.slice(0, -2), ...green], 2);
+  assert.deepEqual(submissions(ready), [["/pulls/121/merge-async", sha(121)]]);
+  // A pushed child changes the membership: its unit is evaluated again before any evidence is renewed.
+  store.save(known);
+  const pushed = await sweep([...high.slice(0, -1), { ...high.at(-1), headRefOid: C2, commits: child({ headRefOid: C2 }).commits }], 2);
+  assert.ok(reads(pushed, "CANDIDATE").slice(0, 2).includes(121), JSON.stringify(reads(pushed, "CANDIDATE")));
+});
+
+test("#2482 a required check on a later page that turns red during the priority refresh stops the submission", async () => {
+  // The later page is green until the priority refresh has listed the open PRs, then red, pending, republished or gone.
+  const paged = o => ({ contexts: filler(100), pageInfo: firstRollup, ...o });
+  const after = later => (v, calls) => lastRollup(calls.some(([kind]) => kind === "PRIORITIES") && (!later.head || v.head === later.head)
+    ? later.nodes : [gate(), checkRun("linux", "SUCCESS")]);
+  const later = [[gate(), checkRun("linux", "FAILURE")], [gate(), { ...checkRun("linux", null), status: "IN_PROGRESS" }], [gate("PENDING"), checkRun("linux", "SUCCESS")],
+    [{ ...gate(), creator: { login: "someone" } }, checkRun("linux", "SUCCESS")], [gate()]];
+  for (const nodes of later) {
+    const alone = await lander([pr(paged())], "on", {}, { rules: LINUX, nextRollup: after({ nodes }) });
+    assert.deepEqual(submissions(alone.gh), [], JSON.stringify(nodes));
+    assert.ok(alone.lines.includes("#7: submission dropped on final read (required checks changed)"));
+    // Every included member of a stack is confirmed, not only the submitted one.
+    for (const [head, number] of [[P, 20], [C, 21]]) {
+      const { gh, lines } = await lander([parent(paged()), child(paged())], "on", stacked(), { rules: LINUX, nextRollup: after({ nodes, head }) });
+      assert.deepEqual(submissions(gh), [], `${number} ${JSON.stringify(nodes)}`);
+      assert.ok(lines.includes(`#21: stack #1 submission dropped (#${number} required checks changed)`), lines.join("\n"));
+    }
+  }
+  // Unchanged required checks still land, whatever an advisory check on that page does; an unreadable page does not.
+  const advisory = [gate(), checkRun("linux", "SUCCESS"), checkRun("advisory", "FAILURE")];
+  assert.deepEqual(submissions((await lander([pr(paged())], "on", {}, { rules: LINUX, nextRollup: after({ nodes: advisory }) })).gh), [["/pulls/7/merge-async", H]]);
+  assert.deepEqual(submissions((await lander([parent(paged()), child(paged())], "on", stacked(), { rules: LINUX, nextRollup: after({ nodes: advisory }) })).gh), [["/pulls/21/merge-async", C]]);
+  const unreadable = await lander([pr(paged())], "on", {}, { rules: LINUX, nextRollup: after({ nodes: [] }) });
+  assert.deepEqual([submissions(unreadable.gh), unreadable.result.failed], [[], 1]);
 });
 
 test("#2480 the workflow carries readiness evidence between runs without a token", () => {

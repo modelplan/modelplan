@@ -13,31 +13,48 @@ const VERSION = 1;
 // Bounds what the mark cannot see. An expired entry is evaluated again.
 export const EVIDENCE_TTL = 60 * 60 * 1000;
 
-// The live inputs that can turn a refused head into a ready one, read in one small query.
-export const MARK_FIELDS = `mark: commits(last: 1) { nodes { commit { oid
-    status { context(name: "modelplan-gates") { state creator { login } } }
-    statusCheckRollup { contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }`;
-export const READINESS = `query Readiness($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    number state baseRefName headRefOid isDraft mergeable mergeStateStatus reviewDecision
-    labels(first: 50) { nodes { name } } stack { id } stackEntry { id } ${MARK_FIELDS} } }
-}`;
+// An entry: mark, the readiness mark of the PR that causes the refusal; by, its number (the PR itself, or a stack member
+// below it, because a member lands only with every member below it); stack, the verified membership (stackMark) or null.
 
-const counts = list => list.filter(c => c.count > 0).map(c => `${c.state}:${c.count}`).sort();
-// null when an input is missing: such a PR has no evidence and is always evaluated.
-export function readinessMark(pr, rules) {
-  const commit = pr?.mark?.nodes?.[0]?.commit;
-  if (!SHA.test(pr?.headRefOid ?? "") || commit?.oid !== pr.headRefOid || !Array.isArray(pr.labels?.nodes)) return null;
-  const rollup = commit.statusCheckRollup;
-  const states = rollup === null ? [[], []] : [rollup?.contexts?.checkRunCountsByState, rollup?.contexts?.statusContextCountsByState];
-  if (!states.every(Array.isArray)) return null;
-  const gate = commit.status?.context;
-  return createHash("sha256").update(JSON.stringify([VERSION, rules, pr.headRefOid, pr.state, pr.baseRefName, !!pr.isDraft,
-    pr.labels.nodes.map(l => l?.name).sort(), pr.reviewDecision ?? null, pr.mergeable === "CONFLICTING",
-    // Only P2 and P3 need a CLEAN merge state.
-    priority(pr) >= 2 && pr.mergeStateStatus === "CLEAN", pr.stack?.id ?? null,
-    gate?.state ?? null, gate?.creator?.login ?? null, states.map(counts)])).digest("hex");
+// The complete evidence for every required check, one entry per report: publisher, status, conclusion and start. The lander
+// needs the modelplan-gates status whether or not the ruleset names it. nodes: every rollup page.
+export function requiredEvidence(nodes, required) {
+  const wanted = [{ context: "modelplan-gates", integrationId: null }, ...required];
+  const of = ({ context, integrationId }) => nodes.flatMap(c => {
+    if (c?.__typename === "StatusContext" && c.context === context && integrationId === null) return [["status", c.state, c.creator?.login ?? null]];
+    const app = c?.checkSuite?.app?.databaseId ?? null;
+    if (c?.__typename !== "CheckRun" || c.name !== context || (integrationId !== null && Number(app) !== integrationId)) return [];
+    return [["run", app, c.status, c.conclusion ?? null, c.startedAt ?? null]];
+  }).map(entry => JSON.stringify(entry)).sort();
+  return JSON.stringify(wanted.map(req => [req.context, req.integrationId, of(req)]));
 }
+
+// A hold that no check result can lift: it needs no evidence reads. covered: whether the stack switch covers the PR.
+export function fixedHold(pr, covered) {
+  if (pr.stack && !covered) return "outside the stack switch";
+  if (pr.isInMergeQueue) return "in the merge queue";
+  return pr.isDraft ? "draft" : null;
+}
+
+// A hash of the live inputs that can turn a refused head into a ready one. null when an input is missing or the check pages
+// are incomplete: such a PR has no evidence and is always evaluated.
+export function readinessMark(pr, required, covered) {
+  if (!SHA.test(pr?.headRefOid ?? "") || !Array.isArray(pr.labels?.nodes)) return null;
+  const hash = input => createHash("sha256").update(JSON.stringify([VERSION, pr.number, pr.headRefOid, input])).digest("hex");
+  const fixed = fixedHold(pr, covered);
+  if (fixed) return hash(fixed);
+  const commit = pr.commits?.nodes?.[0]?.commit;
+  const rollup = commit?.statusCheckRollup;
+  if (commit?.oid !== pr.headRefOid || rollup === undefined) return null;
+  const contexts = rollup === null ? { nodes: [] } : rollup.contexts;
+  if (!Array.isArray(contexts?.nodes) || contexts.pageInfo?.hasNextPage) return null;
+  return hash([pr.state, pr.baseRefName, pr.labels.nodes.map(l => l?.name).sort(), pr.reviewDecision ?? null, pr.mergeable === "CONFLICTING",
+    // Only P2 and P3 need a CLEAN merge state.
+    priority(pr) >= 2 && pr.mergeStateStatus === "CLEAN", pr.stack?.id ?? null, requiredEvidence(contexts.nodes, required)]);
+}
+
+// The exact verified membership of a stack: every member with its head and base.
+export const stackMark = stack => createHash("sha256").update(JSON.stringify(stack)).digest("hex");
 
 export function parseEvidence(raw, now) {
   const entries = new Map();
@@ -45,9 +62,10 @@ export function parseEvidence(raw, now) {
   try { doc = JSON.parse(raw); } catch { return entries; }
   if (doc?.version !== VERSION || !Array.isArray(doc.entries)) return entries;
   for (const e of doc.entries) {
-    if (!Number.isSafeInteger(e?.number) || e.number < 1 || !MARK.test(e.mark) || typeof e.why !== "string"
+    if (!Number.isSafeInteger(e?.number) || e.number < 1 || !MARK.test(e.mark) || !Number.isSafeInteger(e.by) || e.by < 1
+      || !(e.stack === null || MARK.test(e.stack)) || (e.by !== e.number && e.stack === null) || typeof e.why !== "string"
       || !Number.isFinite(e.at) || !Number.isFinite(e.until) || e.at > now || e.until <= now || e.until > e.at + EVIDENCE_TTL) continue;
-    entries.set(e.number, { mark: e.mark, at: e.at, until: e.until, why: e.why.slice(0, 200) });
+    entries.set(e.number, { mark: e.mark, by: e.by, stack: e.stack, at: e.at, until: e.until, why: e.why.slice(0, 200) });
   }
   return entries;
 }
