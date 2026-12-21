@@ -10,13 +10,11 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
-	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 type sharedCockpit struct {
-	backend          appserver.Backend
-	cache            string
-	publicationStore *store.Store
+	backend appserver.Backend
+	cache   string
 }
 
 func (s sharedCockpit) AdmitCockpit(ctx context.Context, stamp appserver.Stamp) (queries.CockpitAdmission, error) {
@@ -59,6 +57,9 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 			false, // the cockpit projection contains publication reset events
 			appserver.APIAccountsEnabled(ctx), appserver.WindowDeadlinesEnabled(ctx), appserver.QuotaDisplayEnabled(ctx)),
 		Subscriptions: []wire.CockpitSubscription{},
+	}
+	if appserver.CockpitPublicationStateEnabled(ctx) {
+		data.Projection.PublicationState = view.PublicationState
 	}
 	groups := map[string][]wire.CockpitAccount{}
 	for _, row := range data.Projection.Rows {

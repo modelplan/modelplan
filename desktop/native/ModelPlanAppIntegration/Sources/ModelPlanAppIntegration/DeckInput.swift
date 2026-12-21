@@ -122,6 +122,7 @@ struct DeckTierTarget {
     private let feedback: TEFeedbackCenter
     var hapticsEnabled: () -> Bool = { false }
     private var forceTouchSequence = false
+    private var tapeContact = false
     private static let params: TEControlParameters = {
         typealias K = TEDesignParams.KnobAddendum.Values
         typealias L = TEDesignParams.Tok26.Slider
@@ -211,6 +212,7 @@ struct DeckTierTarget {
         suspended = value
         if value {
             beforeSuspend = focused
+            tapeContact = false
             // Only termination messages may leave during teardown. Keep the picture for the fade.
             cancel(.lostCapture)
             timer?.invalidate()
@@ -296,6 +298,7 @@ struct DeckTierTarget {
     }
 
     func clear() {
+        tapeContact = false
         cancel(.formChanged)
         timer?.invalidate()
         timer = nil
@@ -667,6 +670,33 @@ struct DeckTierTarget {
         }
         refresh()
         return true
+    }
+
+    func routeScroll(_ event: NSEvent) {
+        guard !suspended, deck.lastFrame != nil, let page, page.pageZoom > 0 else { return }
+        let point = deck.lcd.convert(event.locationInWindow, from: nil)
+        let dx = event.scrollingDeltaX / page.pageZoom
+        let dy = event.scrollingDeltaY / page.pageZoom
+        let delta = abs(dx) > abs(dy) ? dx : dy
+        let onLCD = deck.lcd.bounds.contains(point)
+        let phase: HardwareTapeScrollPhase
+        if !event.momentumPhase.isEmpty {
+            guard onLCD else { return }
+            phase = .momentum
+        } else if !event.hasPreciseScrollingDeltas {
+            guard onLCD else { return }
+            phase = .wheel
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            guard tapeContact else { return }
+            tapeContact = false
+            phase = .ended
+        } else {
+            guard onLCD else { return }
+            phase = tapeContact ? .changed : .began
+            tapeContact = true
+        }
+        send(.tapeScroll(.init(phase: phase, x: Int(point.x / page.pageZoom), y: Int(point.y / page.pageZoom),
+                              delta: Int((delta * 1000).rounded()))))
     }
 
     func route(_ event: NSEvent) -> Bool {

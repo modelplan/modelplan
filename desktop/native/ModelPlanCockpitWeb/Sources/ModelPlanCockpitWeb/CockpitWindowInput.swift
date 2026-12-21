@@ -144,6 +144,7 @@ import AppKit
   }
   /// F05: Command-W while the page cannot take it; returns whether the window closed for it.
   var onCloseKey: (() -> Bool)?
+  var routeHardwareScroll: ((NSEvent) -> Void)?
   var routeHardwareKey: ((NSEvent) -> Bool)?
   var deckInputOwned: (() -> Bool)?
   var onOwnedClose: (() -> Void)?
@@ -152,6 +153,7 @@ import AppKit
     else { super.performClose(sender) }
   }
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .scrollWheel { routeHardwareScroll?(event) }
     if event.type == .keyDown || event.type == .keyUp, routeHardwareKey?(event) == true { return }
     super.sendEvent(event)
   }

@@ -17,6 +17,7 @@ func init() {
 
 const journeyKiro = `
 while IFS= read -r request; do
+  printf 'request\n' >> "$HOME/journey-requests.log" || exit 5
   case "$request" in
     *'"method":"initialize"'*) echo '{"id":1,"result":{"protocolVersion":1}}' ;;
     *'"method":"_kiro/account/getUsage"'*) echo '{"id":2,"result":{"success":true,"data":{"planName":"KIRO PRO","billingCycleReset":"FIXTURE_RESET","usageBreakdowns":[{"resourceType":"CREDIT","used":3,"limit":10}]}}}' ;;
