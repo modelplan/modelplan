@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 97d022ac4ae902c012709dd5bbb8aff5c2db80f90b87e54311ee18f0114756dc
+// Schema SHA-256: 5ebd958a8d751bf01b24083a50df8240a79ad4e5a5ac31108ab8e5ea55c7e28e
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -22,6 +22,7 @@ export type WireAccount = {
   readonly "subscriptionRef": string | null;
   readonly "today"?: WireAccountToday;
   readonly "valueState": "current" | "retained" | "none";
+  readonly "widgetRefill"?: WireWidgetRefill;
   readonly "windows": ReadonlyArray<WireWindow>;
 };
 
@@ -787,6 +788,11 @@ export type WireUnreadState = {
   readonly "records": ReadonlyArray<WireUnreadRecord>;
 };
 
+export type WireWidgetRefill = {
+  readonly "at": string;
+  readonly "windowId": string;
+};
+
 export type WireWindow = {
   readonly "current": boolean;
   readonly "displayEnds"?: "reset" | "retention";
@@ -955,6 +961,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "none"
         ],
         "type": "string"
+      },
+      "widgetRefill": {
+        "$ref": "#/$defs/WidgetRefill"
       },
       "windows": {
         "items": {
@@ -5024,6 +5033,24 @@ export const definitions: Readonly<Record<string, Schema>> = {
     },
     "required": [
       "records"
+    ],
+    "type": "object"
+  },
+  "WidgetRefill": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "windowId": {
+        "maxLength": 160,
+        "type": "string"
+      }
+    },
+    "required": [
+      "windowId",
+      "at"
     ],
     "type": "object"
   },
