@@ -188,14 +188,32 @@ export function fitQuotaConclusion(c: TE) {
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
   heading.style.marginInlineEnd = `${(navigation?.offsetWidth ?? 0) + 8}px`;
+  // Spec section 5: an overflowing line drops the window name first, then shortens the subscription name with "…";
+  // the verb and the time stay whole.
   const detail = heading.querySelector<HTMLElement>('[data-compact]');
+  const name = heading.querySelector<HTMLElement>('.te-tape-event-name');
+  if (name) name.style.maxWidth = 'none';
+  // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
+  const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
+  if (more) more.style.display = 'none';
   if (detail) {
     detail.textContent = detail.title;
-    const name = heading.querySelector('button');
     if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
       detail.textContent = detail.dataset.compact!;
     }
   }
+  const excess = heading.scrollWidth - heading.clientWidth;
+  // One point more than measured: both widths are whole numbers, the text is not.
+  if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
+  if (!more) return;
+  more.style.display = '';
+  if (!more.querySelector('.te-tape-note')) return;
+  // A block line is cut at its end: without room left after the whole fact, that cut would reach the verb or the time.
+  const fact = document.createRange();
+  fact.setStart(heading, 0);
+  fact.setEndBefore(more);
+  const line = heading.getBoundingClientRect();
+  if (line.right - fact.getBoundingClientRect().right < line.width * .15) more.style.display = 'none';
 }
 
 function animateReadings(c: TE) {

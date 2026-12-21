@@ -64,8 +64,9 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\)"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
-  assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Readings[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.doesNotMatch(markup, /te-tape-note/);
 });
 
 test('section 5: a subscription the engine says lasts to its reset (on_track, surplus, full) covers the gap', () => {
@@ -379,8 +380,9 @@ test('#2233: the next return within quota stays visible alongside an expired-rea
   const forecast = row('claude', 'Claude Code', [win(five, { runOut: now + 2 * HOUR, pace: 'tight' })]);
   const rows = [expired, metered, forecast];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\)"/);
-  assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+  assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\) · /);
+  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.doesNotMatch(markup, /te-tape-note/);
 });
 
 test('#2013: returning within quota requires every exhausted plan window to reset', () => {

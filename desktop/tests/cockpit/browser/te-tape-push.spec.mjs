@@ -71,7 +71,7 @@ test('P2-47 a push at the end widens the range once, the moment and the faint li
   expect(await deck.range()).toBe('today');
   await page.mouse.move(end + 23, deck.y);
   expect(await deck.range()).toBe('7d');
-  await expect(page.locator('[data-role=te-range-key][aria-pressed=true]')).toHaveAttribute('data-act', 'today');
+  await expect(page.locator('[data-role=te-range-key][aria-pressed=true]')).toHaveAttribute('data-act', '7d');
   expect(await deck.moment()).toBe(moment);
   expect(await x(deck.ghost)).toBeCloseTo(ghost, 1);
   expect(await page.locator('.te-top').textContent()).toContain(reading.slice(0, 4));
@@ -112,7 +112,7 @@ test('P2-47 Shift and the right arrow reach the end first; a new press widens; 6
   await page.keyboard.down('Shift');
   await page.keyboard.down('ArrowRight');
   expect(await deck.range()).toBe('7d');
-  await expect(page.locator('[data-role=te-range-key][aria-pressed=true]')).toHaveAttribute('data-act', 'today');
+  await expect(page.locator('[data-role=te-range-key][aria-pressed=true]')).toHaveAttribute('data-act', '7d');
   expect(await deck.moment()).toBe(moment);
   await page.keyboard.up('ArrowRight');
   await page.keyboard.up('Shift');
@@ -132,6 +132,141 @@ test('P2-47 a click on the lever during the preview is the user choice and keeps
   await page.keyboard.press('Escape');
   expect(await deck.range()).toBe('30d');
 });
+
+/** The thumb's left edge in stops from the first cell, and the faint line's place in the same unit (design review #2479 B1). */
+const leverAt = page => page.locator('.te-range').evaluate(range => {
+  const box = selector => range.querySelector(selector).getBoundingClientRect();
+  const thumb = box('.te-range-thumb'), first = box('[data-act=today]'), line = box('.te-range-ghost');
+  return { thumb: (thumb.left + thumb.width / 2 - first.left - first.width / 2) / thumb.width,
+    line: (line.left + line.width / 2 - first.left) / first.width };
+});
+
+for (const reduceMotion of [false, true]) {
+  for (const [from, to, stop] of [['today', '7d', 1], ['7d', '30d', 2]]) {
+    test(`B1 the lever follows an edge push from ${from} and every way back restores it, ${reduceMotion ? 'reduced motion' : 'motion'}`, async ({ page }) => {
+      const deck = await open(page, { locale: 'en', reduceMotion });
+      if (from !== 'today') expect(await deck.receive('shell', { ...deck.today, range: from })).toBe(true);
+      const lit = page.locator('[data-role=te-range-key][aria-pressed=true]');
+      const lever = async (range, index) => {
+        await expect(lit).toHaveAttribute('data-act', range);
+        await expect.poll(async () => (await leverAt(page)).thumb).toBeCloseTo(index, 1);
+      };
+      const widen = async () => {
+        await lever(from, stop - 1);
+        await deck.reachEnd();
+        await page.mouse.move(deck.band.x + deck.band.width + 27, deck.y);
+        await page.mouse.up();
+        await expect(deck.tape).toHaveAttribute('data-range', to);
+        await lever(to, stop);
+        // The previewed moment is the old scale's end, so the faint line sits on the seam between the two cells.
+        await expect.poll(async () => (await leverAt(page)).line).toBeCloseTo(stop, 1);
+      };
+      const home = async () => {
+        await expect(deck.tape).toHaveAttribute('data-range', from);
+        await expect(deck.plate).toHaveCount(0);
+        await lever(from, stop - 1);
+      };
+      await widen();
+      await page.keyboard.press('Escape');
+      await home();
+      await widen();
+      await page.locator('[data-act=tape-now]').click();
+      await home();
+      await widen();
+      // The scale change redraws the ruler every frame, so read the line's place until a node holds still.
+      let line = null;
+      await expect.poll(async () => line = await deck.tape.locator('.te-tape-now').boundingBox()).not.toBeNull();
+      await page.mouse.click(line.x + line.width / 2, line.y + line.height / 2);
+      await home();
+      await widen();
+      await page.locator('[data-role=te-screen]').evaluate(screen =>
+        screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 60_000).finish());
+      await home();
+      // What the user clicks wins: the lit cell becomes their own range and going back to now keeps it.
+      await widen();
+      await page.locator(`[data-role=te-range-key][data-act="${to}"]`).click();
+      expect(await deck.said('rangeSelect')).toEqual([to]);
+      await page.keyboard.press('Escape');
+      await expect(deck.tape).toHaveAttribute('data-range', to);
+      await lever(to, stop);
+    });
+  }
+}
+
+/** The conclusion row as read: what it says, and whether any of it was cut off (B3, spec section 5). */
+const conclusion = page => page.locator('.te-quota-conclusion').evaluate(heading => {
+  const name = heading.querySelector('.te-tape-event-name');
+  const controls = document.querySelector('.te-tape-event-controls').getBoundingClientRect();
+  return { text: heading.innerText.replace(/\s+/g, ' ').trim(), name: name?.textContent,
+    cut: heading.scrollWidth > heading.clientWidth, nameCut: !!name && name.scrollWidth > name.clientWidth,
+    clear: heading.getBoundingClientRect().right <= controls.left };
+});
+
+for (const locale of ['en', 'zh-CN']) {
+  for (const reduceMotion of [false, true]) {
+    test(`B3 the preview conclusion drops the window name, then shortens the subscription, ${locale} ${reduceMotion ? 'reduced motion' : 'motion'}`, async ({ page }) => {
+      const zh = locale === 'zh-CN';
+      const deck = await open(page, { locale, reduceMotion }, data => {
+        const instant = hours => new Date(+now + hours * 3_600_000).toISOString();
+        for (const row of data.projection.rows) for (const window of row.accounts[0].windows) window.resetsAt = instant(48);
+        data.projection.rows[0].accounts[0].windows.find(window => window.id === 'week').resetsAt = instant(1);
+        data.details.forecasts = [];
+      });
+      const preview = async () => {
+        await page.keyboard.press('Escape');
+        await page.locator('[data-act=tape-next]').click();
+        await expect(deck.plate).toBeVisible();
+      };
+      await preview();
+      const verb = zh ? '13:00 重置' : 'resets 13:00';
+      // The acceptance width: 334 is where the text may end while Preview, the plate and "Back to now" are shown.
+      await expect.poll(() => conclusion(page)).toMatchObject({ cut: false, nameCut: false, clear: true });
+      const short = await conclusion(page);
+      expect(short.name).toBe('Codex');
+      expect(short.text).toContain(verb);
+      if (!zh) expect(short.text).toMatch(/Codex resets 13:00$/);
+      expect(short.text).not.toContain('…');
+
+      const row = deck.data.projection.rows[0];
+      row.name = { en: 'Codex for the whole research team', zh: 'Codex 研究团队共享订阅超长名称示例版本' };
+      expect(await deck.receive('display', { data: deck.data })).toBe(true);
+      await preview();
+      await expect.poll(() => conclusion(page)).toMatchObject({ cut: false, nameCut: true, clear: true });
+      const long = await conclusion(page);
+      expect(long.text).toContain(verb);
+      expect(long.text).not.toMatch(zh ? /周额/ : /weekly/);
+      await expect(page.locator('.te-quota-conclusion .te-tape-event-name')).toHaveCSS('text-overflow', 'ellipsis');
+    });
+  }
+}
+
+for (const reduceMotion of [false, true]) {
+  test(`B2 the announced reset reason takes the conclusion line, ${reduceMotion ? 'reduced motion' : 'motion'}`, async ({ page }) => {
+    await open(page, { locale: 'en', reduceMotion }, data => {
+      const reset = new Date(+now + 3_600_000).toISOString();
+      data.details.resetEvents = [{ version: 1, id: 'reason-line', rowId: 'codex', provider: 'openai', status: 'announced',
+        kind: 'direct_reset', planIds: [data.projection.rows[0].accounts[0].plan.id], publishedAt: now.toISOString(),
+        expiresAt: new Date(+now + 7_200_000).toISOString(), schedule: { from: reset, through: reset, precision: 'deadline' },
+        source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+    });
+    await page.locator('[data-act=tape-note]').first().press('Enter');
+    const heading = page.locator('.te-quota-conclusion'), reason = heading.locator('.te-tape-note');
+    await expect(reason).toContainText('Codex');
+    await expect(page.locator('.te-tape-note')).toHaveCount(1);
+    await expect(heading.locator('.te-tape-preview')).toBeVisible();
+    await expect(heading).toHaveAttribute('title', /publication/);
+    // The reason runs on only where it cannot cut into the fact's verb or time.
+    await expect.poll(() => heading.evaluate(element => {
+      const more = element.querySelector('.te-conclusion-more'), fact = document.createRange();
+      fact.setStart(element, 0);
+      fact.setEndBefore(more);
+      const ellipsis = getComputedStyle(more).display === 'none' ? 0 : 14;
+      return fact.getBoundingClientRect().right <= element.getBoundingClientRect().right - ellipsis;
+    })).toBe(true);
+    await expect.poll(() => heading.evaluate(element => element.getBoundingClientRect().bottom <=
+      document.querySelector('[data-role=quota-tape]').getBoundingClientRect().top)).toBe(true);
+  });
+}
 
 test('turning the knob goes back to now first', async ({ page }) => {
   const deck = await open(page, {}, data => { withEffortComparisons(data); });

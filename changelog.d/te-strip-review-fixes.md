@@ -1,0 +1,1 @@
+On the TE Deck, the range lever now moves with the time tape when a push widens the scale, and going back to now returns both to the range you chose. The line under the quota readings stays on one line: an out-of-date notice no longer overlaps the headline, and a long preview drops the window name before it shortens the subscription name.
