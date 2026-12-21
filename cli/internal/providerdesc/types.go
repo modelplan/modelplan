@@ -15,20 +15,37 @@ type Capability struct {
 	Limitation string  `json:"limitation,omitempty"`
 }
 
+// Presence describes the provisional command and path checks, in detector order.
+type Presence struct {
+	Order    int      `json:"order"`
+	Commands []string `json:"commands"`
+	Paths    []string `json:"paths"`
+}
+type LocalizedText struct {
+	EN string `json:"en"`
+	ZH string `json:"zh"`
+}
+
 type ProviderDescriptor struct {
-	Regions        []string              `json:"regions"`
-	ID             string                `json:"id"`
-	EN             string                `json:"en"`
-	ZH             string                `json:"zh"`
-	BrandKey       string                `json:"brandKey"`
-	LogoKey        string                `json:"logoKey"`
-	DefaultMakers  []string              `json:"defaultMakers"`
-	Aliases        []string              `json:"aliases"`
-	HistorySources []string              `json:"historySources"`
-	CountSources   []string              `json:"countSources"`
-	ConsentScopes  []string              `json:"consentScopes"`
-	RouteIDs       []string              `json:"routeIds"`
-	Capabilities   map[string]Capability `json:"capabilities"`
+	SessionDisplay     bool                  `json:"sessionDisplay"`
+	FirstRunTitle      bool                  `json:"firstRunTitle"`
+	DisplayAliases     map[string]string     `json:"displayAliases,omitempty"`
+	FirstRunPresence   *Presence             `json:"firstRunPresence,omitempty"`
+	FirstRunDisclosure *LocalizedText        `json:"firstRunDisclosure,omitempty"`
+	ReadDisclosure     *LocalizedText        `json:"readDisclosure,omitempty"`
+	Regions            []string              `json:"regions"`
+	ID                 string                `json:"id"`
+	EN                 string                `json:"en"`
+	ZH                 string                `json:"zh"`
+	BrandKey           string                `json:"brandKey"`
+	LogoKey            string                `json:"logoKey"`
+	DefaultMakers      []string              `json:"defaultMakers"`
+	Aliases            []string              `json:"aliases"`
+	HistorySources     []string              `json:"historySources"`
+	CountSources       []string              `json:"countSources"`
+	ConsentScopes      []string              `json:"consentScopes"`
+	RouteIDs           []string              `json:"routeIds"`
+	Capabilities       map[string]Capability `json:"capabilities"`
 }
 
 type Scope struct {
