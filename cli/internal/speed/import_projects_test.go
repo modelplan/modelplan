@@ -393,3 +393,25 @@ func TestUnlistedFolderKeepsTheNamesMigrationOwed(t *testing.T) {
 		t.Fatalf("the retry did not recover the names: %+v", l)
 	}
 }
+
+// Names leave with the usage days that the row limit drops, so a later import cannot add them twice.
+func TestPruneDropsProjectEntriesOfUncoveredDays(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
+	older, newer := day(now.AddDate(0, 0, -3)), day(now.AddDate(0, 0, -2))
+	led := ImportLedger{Coverage: map[string]Span{"claude-code": {From: dayStart(mustDay(older)), Through: now}}}
+	led.Rows = append(led.Rows, PerfRow{Day: older, Source: "claude-code", Model: "m-old", ObservedRequests: 1})
+	for i := 0; i < maxRows; i++ {
+		led.Rows = append(led.Rows, PerfRow{Day: newer, Source: "claude-code", Model: fmt.Sprintf("m%d", i), ObservedRequests: 1})
+	}
+	led.Projects = []ImportProject{
+		{Day: older, Source: "claude-code", Name: "widgets", ObservedOutputTokens: 400, Turns: 1},
+		{Day: newer, Source: "claude-code", Name: "widgets", ObservedOutputTokens: 100, Turns: 1},
+	}
+	led.prune(now)
+	if len(led.Rows) != maxRows || day(led.Coverage["claude-code"].From) != newer {
+		t.Fatalf("the fixture did not drop the older day: %d rows, covered from %v", len(led.Rows), led.Coverage["claude-code"].From)
+	}
+	if len(led.Projects) != 1 || led.Projects[0].Day != newer {
+		t.Fatalf("project entries of an uncovered day were kept: %+v", led.Projects)
+	}
+}

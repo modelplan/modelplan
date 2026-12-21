@@ -1384,6 +1384,15 @@ func (l *ImportLedger) prune(now time.Time) {
 		}
 		l.Coverage[s] = c
 	}
+	// A day that is no longer covered is read again by the next import, which adds its names again:
+	// the project entries leave with the usage rows of their days.
+	covered := l.Projects[:0]
+	for _, p := range l.Projects {
+		if c, ok := l.Coverage[p.Source]; ok && p.Day >= day(c.From) {
+			covered = append(covered, p)
+		}
+	}
+	l.Projects = covered
 }
 
 func mustDay(d string) time.Time {
