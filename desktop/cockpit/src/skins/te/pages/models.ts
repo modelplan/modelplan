@@ -29,12 +29,14 @@ export function createModelsPage(): ModelsPage {
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
+      const comparison = key && other && !unscored ? compareModels(c, key, other) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
-      const lower = !key ? '' : other && !unscored ? compareModels(c, key, other) : !unscored ? compare(c, key, true, map.hint) :
-        `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`;
+      const lower = comparison ?? (!key ? '' : !unscored ? compare(c, key, true, map.hint) :
+        `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       return {
         top: map.html, lower, labels: '', showsFailed: true,
+        overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
         header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${words.modelCount(count)}</small>` : ''}</span>${marker}`,
       };

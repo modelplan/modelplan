@@ -41,6 +41,8 @@ export interface PageView {
   header?: (marker: string) => string;
   /** The page keeps its lower area when the selected subscription failed to read. */
   showsFailed?: boolean;
+  /** The page's temporary comparison takes precedence over the selected effort preview. */
+  overridesEffortPreview?: boolean;
 }
 
 export interface TEPage {

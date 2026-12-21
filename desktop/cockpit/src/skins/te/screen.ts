@@ -75,9 +75,10 @@ export function refresh(c: TE, deliveredAt: number) {
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
+  const showingEffortPreview = c.preview && key && !c.holdingDial;
   let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
     c.more ? moreModelsHTML(c) :
-    pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
+    pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
     const hint = `class="te-lock-hint" role="status">${html(c.lockHint)}`;
     const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;

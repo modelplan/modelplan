@@ -77,7 +77,7 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
   const reference = displayEffort(selected.model.efforts, selected.model.recommended);
   const comparison = displayEffort(other.model.efforts, other.model.recommended);
   const baseline = reference.effort, target = comparison.effort;
-  if (!baseline || !target) return compare(c, selected, true);
+  if (!baseline || !target) return;
   const words = teModelWords[c.appearance.locale];
   const ratio = (a: number | null, b: number | null) => a != null && b != null && b > 0 ? a / b : null;
   const ability = ratio(target.ability, baseline.ability);

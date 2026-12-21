@@ -2317,6 +2317,37 @@ test('model comparison: one Tab stop walks every point in cost order and reverse
   }
 });
 
+test('model comparison: hover and focus temporarily take precedence over an effort preview', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await pauseComparisonDelays(page);
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowRight');
+  const badge = page.locator('.te-compare-head .te-badge');
+  const name = page.locator('.te-compare-name');
+  const preview = page.locator('[data-role=te-preview-point]');
+  await expect(badge).toHaveText('Preview H');
+
+  await page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle').hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await expect(name).toHaveText('Model 2');
+  await expect(badge).toHaveText('★M');
+  await expect(preview).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000);
+  await expect(name).toHaveText('Model 1');
+  await expect(badge).toHaveText('Preview H');
+
+  await page.getByRole('button', { name: /^Model 11 · Unused/ }).focus();
+  await expect(name).toHaveText('Model 11');
+  await expect(badge).toHaveText('★M');
+  await expect(preview).toHaveCount(1);
+  await models.focus();
+  await advanceComparisonDelay(page, 3000);
+  await expect(name).toHaveText('Model 1');
+  await expect(badge).toHaveText('Preview H');
+});
+
 test('model comparison: repaint restores surviving focus and releases removed targets', async ({ page }) => {
   const data = comparisonFixture(5);
   const receive = await openOwnerModels(page, data);
