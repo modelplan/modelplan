@@ -131,7 +131,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     return Number.isFinite(minutes) && minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
   };
   const modelNames = sessionList.map(session => session.model ? labels.get(session.model)?.name ?? '' : '');
-  const sessions = sessionList.map(session => {
+  const listedRows = sessionList.map(session => {
     const row = members.get(session.subscriptionRef ?? '');
     const running = isRunning(session);
     if (running) active++;
@@ -156,7 +156,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row?.id ?? 'unbound')}"
         ${(!row || !row.stale && !row.failed) ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
-  }).join('');
+  }).filter(Boolean);
+  const sessions = listedRows.join('');
   const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
     name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
   })) : [...projectRows.values(), ...scoped.values()];
@@ -211,7 +212,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const summary = teRangeNames[appearance.locale][range] + words.countSeparator + summaryCount +
     (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : '');
   const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
-  const listed = [...listedBySubscription.values()].reduce((sum, count) => sum + count, 0);
+  // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
+  const listed = listedRows.length;
   const overflow = listed > rowsInView;
   const fixedNotice = listed >= rowsInView ? sessionNotice : '';
   const listNotice = listed < rowsInView ? sessionNotice : '';

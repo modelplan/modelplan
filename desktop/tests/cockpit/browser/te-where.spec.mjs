@@ -827,6 +827,24 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
 });
 
+test('#2044: unassigned sessions count towards the visible range and can be reached', async ({ page }) => {
+  const data = manySessions(6);
+  const today = data.history.usage.today;
+  today.sessions.slice(3).forEach(session => { session.subscriptionRef = null; });
+  today.bindings = [{ source: 'claude', state: 'unbound', subscriptionRef: null, sessions: 3,
+    reason: 'signed_out_at_read', pricedTokens: 0, tokens: tokens(12_000), costUsd: null }];
+  const { sessions } = await openWhere(page, data);
+  const rows = sessions.getByRole('row');
+  await expect(rows).toHaveCount(6);
+  await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
+  // The long notice keeps to the fourth row's second line; it never covers that row's first line.
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+  const notice = await box(page.locator('[data-role=te-where-more]')), fourth = await box(rows.nth(3));
+  expect(notice.y).toBeGreaterThanOrEqual(fourth.y + fourth.height / 2);
+  await page.keyboard.press('End');
+  await expectInList(sessions, rows.last());
+});
+
 test('#2044: the page under a range wipe stays where the Where list was scrolled', async ({ page }) => {
   const { sessions } = await openWhere(page, manySessions(8));
   await page.keyboard.press('End');
