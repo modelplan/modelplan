@@ -6,6 +6,7 @@ import { withQuotaDisplay } from './quota-display-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
+export const deckWaitingTools = [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }];
 const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
 
 export function teEdgeFixture(scenario, clock = edgeClock) {
@@ -70,6 +71,40 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.subscriptions[0].accounts[0].account = structuredClone(account);
     if (scenario === 'alerts-unread') data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id,
       subscriptionRef: ref, windowId: weekly.id, severity: 'critical', expiresAt: weekly.validUntil });
+  } else if (scenario === 'deck') {
+    // Every Deck page has data: four subscriptions, one session each, and two published models in use.
+    const tools = data.projection.rows.map(tool => ({ source: tool.id, subscriptionRef: tool.accounts[0].subscriptionRef }));
+    today.sessions = tools.map(({ source, subscriptionRef }, index) => ({ ...makeSession(index, subscriptionRef), source,
+      model: index % 2 ? 'model-b' : 'model-a', tokens: tokens((4 - index) * 2000), share: (4 - index) / 10 }));
+    today.sessionCount = tools.length;
+    today.tokens = tokens(20_000);
+    today.projects = [{ ...today.projects[0], tokens: today.tokens, firstObservedAt: at(-54), lastObservedAt: at(-1) }];
+    // Quota shows measured usage beside the windows, and the week resets later than the 5-hour window.
+    data.history.subscriptions = data.history.subscriptions.map((entry, index) => {
+      const measured = { state: 'measured', tokens: (4 - index) * 2_000_000, unit: 'total' };
+      return { ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } };
+    });
+    for (const [index, tool] of data.projection.rows.entries()) for (const window of tool.accounts[0].windows)
+      if (window.role === 'weekly') Object.assign(window, { resetsAt: at((3 + index) * 24 * 60), remainingPercent: 64 - index * 12 });
+    data.subscriptions = data.projection.rows.map(tool => ({ subscriptionRef: tool.accounts[0].subscriptionRef,
+      accounts: [{ tool: tool.id, account: structuredClone(tool.accounts[0]) }] }));
+    const spent = data.history.cost.models.today;
+    data.history.cost.hourly = spent.map((entry, index) => ({ at: at(-30 - index * 60), source: entry.source,
+      pricedTokens: entry.pricedTokens, unpricedTokens: 0, estimatedUsd: entry.estimatedUsd }));
+    data.history.cost.daily = spent.map((entry, index) => ({ at: at(-index * 2 * 24 * 60).slice(0, 10), source: entry.source,
+      pricedTokens: entry.pricedTokens, unpricedTokens: 0, estimatedUsd: entry.estimatedUsd }));
+    data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
+      subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
+      lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
+  } else if (scenario === 'deck-waiting') {
+    // No subscription yet. The host separately reports the detected tool that waits for consent (deckWaitingTools).
+    data.projection.rows = [];
+    data.subscriptions = [];
+    delete data.history.usage.today.bindings;
+    Object.assign(today, { sessions: [], sessionCount: 0, projects: [], projectCount: 0, tokens: tokens(0) });
+    data.history.subscriptions = [];
+    data.history.cost.models = { today: [], recent7d: [], recent30d: [] };
+    data.history.cost.hourly = data.history.cost.daily = [];
   } else throw new Error(`Unknown TE edge fixture: ${scenario}`);
   data.history.usage.recent7d = data.history.usage.recent30d = today;
   return withQuotaDisplay(data);

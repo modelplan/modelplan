@@ -26,7 +26,7 @@ for item in captures:
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, 1):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
-    if name.startswith(("where-", "usage-", "alerts-")):
+    if name.startswith(("where-", "usage-", "alerts-", "deck-")):
         finish = "black" if "-black-" in name else "silver"
         if item.get("teFinish") != finish:
             raise SystemExit(f"{name}: rendered TE finish does not match its scenario")

@@ -6,7 +6,7 @@ import { assertChartOrder } from '../chart-order.mjs';
 import { decodePng } from '../png-pixel.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
+import { deckWaitingTools, teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
@@ -1883,6 +1883,66 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(key).toHaveAttribute('data-unread', '0');
       await expect(key).toHaveAttribute('aria-pressed', 'false');
       await capture('alerts-acknowledged');
+    });
+  }
+}
+
+// The Deck pages and the pages that wait for consent (#2487, for the design round of #2416).
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Deck pages ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      await mkdir(out, { recursive: true });
+      const receive = await openOwnerModels(page, teEdgeFixture('deck'), theme, '30d');
+      await page.clock.setFixedTime(new Date(edgeClock));
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      const deck = page.locator('[data-role=te-deck]'), screen = deck.locator('[data-role=te-screen]');
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      const capture = async scenario => {
+        await page.mouse.move(0, 0);
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.allSettled(document.getAnimations().filter(animation =>
+            Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+        });
+        await expect(screen).toHaveCSS('opacity', '1');
+        await page.screenshot({ path: join(out, `${finish}-${locale}-${scenario}.png`), scale: 'css', animations: 'disabled' });
+      };
+      const pageKeys = deck.locator('[data-role=te-page-key]'), all = deck.locator('[data-role=te-all]');
+      const first = deck.locator('[data-role=te-subscription]').first();
+      await expect(screen.locator('[data-role=quota-value]').first()).toBeVisible();
+      await capture('deck-quota-overview');
+      await deck.locator('[data-role=te-subscription]').nth(1).click();
+      await expect(screen.locator('.te-screen-title')).toContainText('Claude');
+      await capture('deck-quota-single');
+      await all.click();
+      await pageKeys.nth(1).click();
+      await expect(screen.locator('[data-role=te-usage-rows]')).toContainText('Claude');
+      await capture('deck-usage');
+      await pageKeys.nth(2).click();
+      await expect(screen.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
+      await capture('deck-where');
+      await pageKeys.nth(3).click();
+      await expect(screen.locator('[data-role=te-effort-map]')).toBeVisible();
+      await capture('deck-models');
+      await pageKeys.nth(0).click();
+      await page.keyboard.press('?');
+      await expect(page.locator('dialog[open]')).toBeVisible();
+      await capture('deck-keyboard-help');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
+      expect(await receive('display', { data: teEdgeFixture('deck-waiting') })).toBe(true);
+      expect(await receive('detected', { tools: deckWaitingTools })).toBe(true);
+      for (const [index, name] of ['usage', 'where', 'models'].entries()) {
+        await pageKeys.nth(index + 1).click();
+        await first.click();
+        await expect(screen.locator('[data-role=consent-title]')).toContainText('Codex');
+        await expect(pageKeys.nth(index + 1)).toHaveAttribute('aria-pressed', 'true');
+        await capture(`deck-waiting-${name}`);
+        await all.click();
+        await expect(screen.locator('[data-role=consent-title]')).toHaveCount(0);
+      }
     });
   }
 }

@@ -155,6 +155,76 @@
         "menu-acknowledged-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2487-te-deck": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2487Deck",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-quota-overview-silver-en-US.png",
+        "deck-quota-overview-silver-zh-CN.png",
+        "deck-quota-overview-black-en-US.png",
+        "deck-quota-overview-black-zh-CN.png",
+        "deck-quota-single-silver-en-US.png",
+        "deck-quota-single-silver-zh-CN.png",
+        "deck-quota-single-black-en-US.png",
+        "deck-quota-single-black-zh-CN.png",
+        "deck-usage-silver-en-US.png",
+        "deck-usage-silver-zh-CN.png",
+        "deck-usage-black-en-US.png",
+        "deck-usage-black-zh-CN.png",
+        "deck-where-silver-en-US.png",
+        "deck-where-silver-zh-CN.png",
+        "deck-where-black-en-US.png",
+        "deck-where-black-zh-CN.png",
+        "deck-models-silver-en-US.png",
+        "deck-models-silver-zh-CN.png",
+        "deck-models-black-en-US.png",
+        "deck-models-black-zh-CN.png",
+        "deck-keyboard-help-silver-en-US.png",
+        "deck-keyboard-help-silver-zh-CN.png",
+        "deck-keyboard-help-black-en-US.png",
+        "deck-keyboard-help-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2487-te-deck-waiting": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture2487DeckWaiting",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-waiting-usage-silver-en-US.png",
+        "deck-waiting-usage-silver-zh-CN.png",
+        "deck-waiting-usage-black-en-US.png",
+        "deck-waiting-usage-black-zh-CN.png",
+        "deck-waiting-where-silver-en-US.png",
+        "deck-waiting-where-silver-zh-CN.png",
+        "deck-waiting-where-black-en-US.png",
+        "deck-waiting-where-black-zh-CN.png",
+        "deck-waiting-models-silver-en-US.png",
+        "deck-waiting-models-silver-zh-CN.png",
+        "deck-waiting-models-black-en-US.png",
+        "deck-waiting-models-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     }
   }
 }

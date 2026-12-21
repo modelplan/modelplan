@@ -23,6 +23,8 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
+    func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
 
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -111,7 +113,7 @@ extension G1SettingsJourneys {
 
     private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let clock = ISO8601DateFormatter().string(from: Date())
-        let first = area == "where" ? "where-eight" : area == "usage" ? "usage-unpublished" : "alerts-unread"
+        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread"][area] ?? area
         var fixture = try edgeData(first, clock: clock)
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -196,6 +198,42 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Aurora Frontier Research Preview Extended 2026')")
             images.append(try await image(first))
+        case "deck":
+            let screen = "document.querySelector('[data-role=te-screen]')"
+            try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
+            images.append(try await image("deck-quota-overview"))
+            try await press("key-sub-2")
+            try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('Claude')")
+            images.append(try await image("deck-quota-single"))
+            try await press("key-all")
+            try await press("key-page-usage")
+            try await waitDOM("document.querySelector('[data-role=te-usage-rows]')?.textContent.includes('Claude')")
+            images.append(try await image("deck-usage"))
+            try await press("key-page-where")
+            try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1')")
+            images.append(try await image("deck-where"))
+            try await press("key-page-models")
+            try await waitDOM("!!\(screen)?.querySelector('[data-role=te-effort-map]')")
+            images.append(try await image("deck-models"))
+            try await press("key-page-quota")
+            try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
+            let help = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "?", charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 44))
+            XCTAssertTrue(mount.routeKey(help), "The Deck accepted the key that opens the keyboard help")
+            try await waitDOM("!!document.querySelector('dialog[open]')")
+            images.append(try await image("deck-keyboard-help"))
+        case "deck-waiting":
+            // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
+            coordinator.detectedTools = [.init(id: "codex", name: "Codex", detected: true, quotaSources: ["runtime"])]
+            for name in ["usage", "where", "models"] {
+                try await press("key-page-\(name)")
+                try await press("key-sub-1")
+                try await waitDOM("document.querySelector('[data-role=consent-title]')?.textContent.includes('Codex')")
+                images.append(try await image("deck-waiting-\(name)"))
+                try await press("key-all")
+                try await waitDOM("!document.querySelector('[data-role=consent-title]')")
+            }
         default:
             app.usesPackagedTEDeck = true
             app.installStatusItem()
