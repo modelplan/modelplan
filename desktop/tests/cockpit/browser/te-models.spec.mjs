@@ -614,7 +614,9 @@ test('D698: Models includes unbound and unscored session models without attribut
   await page.keyboard.press('Escape');
   await unscored.click();
   await expect(page.locator('.te-lower h2')).toHaveText('Unscored Aurora');
+  await expect(page.locator('.te-lower .te-unlisted')).toHaveText('· Unlisted');
   await expect(page.getByText('No published scores', { exact: true })).toBeVisible();
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Effort preview' })).toBeDisabled();
   await expect(page.locator('.te-map-header')).not.toContainText('Turn to compare');
   await expect(map.locator('title').filter({ hasText: 'Unscored Aurora' })).toHaveCount(0);
@@ -625,6 +627,16 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(page.getByTitle(models[1].name, { exact: true })).toHaveCount(0);
   await page.getByTitle('Unscored Nova', { exact: true }).click();
   await expect(page.locator('.te-lower h2')).toHaveText('Unscored Nova');
+  await expect(page.locator('.te-lower .te-unlisted')).toHaveText('· Unlisted');
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
+  // A model listed in the publication without effort scores keeps all three dash values.
+  const listed = { ...models[0], id: 'listed-unscored', name: 'Listed Nova', efforts: [], recommended: '' };
+  data.details.publication.models.push(listed);
+  data.history.usage.recent30d.subscriptionProjects[0].models[1].model = listed.id;
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByTitle(listed.name, { exact: true }).click();
+  await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText(listed.name);
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveText(['—', '—', '—']);
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await expect(page.getByTitle('Unscored Nova', { exact: true })).toHaveCount(0);
   await expect(page.getByTitle('Unlisted Foreign', { exact: true })).toHaveCount(0);
@@ -1772,10 +1784,10 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   const check = async state => {
     const m = await measure();
     expect(m.rule.color, state).toBe('rgb(34, 34, 33)');
-    expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 233, 1]);
+    expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 237, 1]);
     near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
     near(m.gap, 10, state + ' plate to name');
-    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 348 };
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 344 };
     for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
     near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
     near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
@@ -1792,7 +1804,7 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   await check('3d');
 });
 
-test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), baselines unchanged, plate text at 251.5 in a box that does not move', async ({ page }) => {
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 344, plate text at 251.5 in a box that does not move', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
@@ -1823,7 +1835,7 @@ test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plat
     for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
     for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
     expect(m.nows.length, state).toBeGreaterThan(0);
-    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 348, state + ' note baseline');
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 344, state + ' note baseline');
   };
   await check('rest');
   await dial.focus();
@@ -1921,11 +1933,14 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
 
       await pageKeys.nth(0).click();
       const home = deck.locator('.te-home-usage-detail');
-      await expect(home.locator('.te-unlisted')).toHaveText(marker);
-      expect(await home.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-      await expect(home.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
-      expect(await home.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-      await expect(home.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+      await expect(home).toHaveCount(2);
+      for (const detail of await home.all()) {
+        await expect(detail.locator('.te-unlisted')).toHaveText(marker);
+        expect(await detail.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+        await expect(detail.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
+        expect(await detail.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await expect(detail.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+      }
 
       await pageKeys.nth(1).click();
       const rows = deck.locator('[data-role=te-usage-rows]');
@@ -1981,7 +1996,8 @@ test('TE display visual evidence: unlisted models and long names', async ({ page
       await expect(deck).toHaveAttribute('data-finish', finish);
       const pageKeys = deck.locator('[data-role=te-page-key]');
       await pageKeys.nth(0).click();
-      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toBeVisible();
+      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toHaveCount(2);
+      for (const marker of await deck.locator('.te-home-usage-detail .te-unlisted').all()) await expect(marker).toBeVisible();
       await shoot(`home-${finish}-${locale}`);
       await pageKeys.nth(1).click();
       await expect(deck.locator('.te-screen > .te-top .te-screen-title > b')).toHaveAttribute('title', heading);

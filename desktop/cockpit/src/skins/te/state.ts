@@ -55,6 +55,8 @@ export interface TE extends TapeState {
   readingIndicator?: boolean;
   userRead?: boolean;
   alertsOpener?: HTMLButtonElement;
+  /** The open disclosure came from the white or number key, not from a row link. */
+  consentFromKey?: boolean;
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;

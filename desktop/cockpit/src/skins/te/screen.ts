@@ -2,6 +2,7 @@
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
+import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
@@ -27,13 +28,15 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  if (c.managedSubscriptions && c.model && !selected) {
+  const pending = pendingTools(c);
+  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
+  if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
     if (c.scope !== 'all') c.endKnobDrag?.();
     c.scope = 'all'; c.gap = null;
   }
-  const pending = c.managedSubscriptions ? [] : pendingTools(c);
-  const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
+  const managedWaiting = !c.glance && !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent);
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
@@ -57,7 +60,6 @@ export function refresh(c: TE, deliveredAt: number) {
   if (c.glance) paintExpand(c);
   paintKeys(c, selected, detectionList, visible, visiblePending);
   const showingPreview = paintDot(c, key, displayedEffort);
-  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
     model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models,
@@ -68,12 +70,15 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
-    focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
-    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
+  const pageName = tePageNames[c.appearance.locale][c.screenPage];
+  const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
+    pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
+  const heading = waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
+    pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name :
+    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle);
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
-  let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
+  let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, c.managedSubscriptions ? [] : pending) :
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {

@@ -610,7 +610,7 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   await expect(labels).toContainText('token');
   await expect(labels).not.toContainText('输出');
   await page.getByRole('button', { name: '2 · Claude Code' }).click();
-  await expect(table).toHaveAccessibleName('用量 · Claude Code');
+  await expect(table).toHaveAccessibleName('用量 · Claude Code 等你同意');
   await expect(page.getByRole('button', { name: '用量', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 

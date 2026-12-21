@@ -5,12 +5,13 @@ import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
+import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+import { providerHistoryNotice, quotaOnlyUsage, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -265,7 +266,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : shareBar(share)}</span>
       <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
-      `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
+      `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>${
+        !row.consent && quotaOnlyUsage(row) ? `<small>${teHomeQuotaWords[locale].noUsageSource}</small>` : ''}`;
     const effort = modelID && efforts.get(modelID);
     const marker = modelID && unlisted.has(modelID) ? teWhereWords[locale].unlistedModel : '';
     const title = marker ? unlistedNameHTML(name, marker, 'b') :

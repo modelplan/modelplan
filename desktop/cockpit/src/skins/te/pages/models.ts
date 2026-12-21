@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { historyConsentOffer } from '../overlays/consent.js';
-import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
+import { unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare } from '../overlays/comparison.js';
@@ -29,8 +29,9 @@ export function createModelsPage(): ModelsPage {
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
-      const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :
-        `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`;
+      const lower = !key ? '' : marker ?
+        `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
+        compare(c, key, true, unscored ? words.noScores : map.hint);
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
