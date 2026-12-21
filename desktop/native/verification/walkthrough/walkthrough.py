@@ -64,6 +64,7 @@ def matcher(target):
         "label": lambda n: value in (n.get("label"), n.get("title")),
         "label^": lambda n: any(str(n.get(k) or "").startswith(value) for k in ("label", "title")),
         "label~": lambda n: any(value in str(n.get(k) or "") for k in ("label", "title")),
+        "title^": lambda n: str(n.get("title", "")).startswith(value),
         "value": lambda n: n.get("value") == value,
         "value~": lambda n: value in str(n.get("value") or ""),
         "help~": lambda n: value in str(n.get("help") or ""),
@@ -206,6 +207,7 @@ class Walkthrough:
         self.remembered = None
         self.window_baseline = set()
         self.results, self.statuses = [], {}
+        self.after_step = {}  # step id -> callable run once that step has been walked
         self.frames_mirrored = False
         self.mirror_evidence = {}
         self.crops = {}
@@ -283,7 +285,8 @@ class Walkthrough:
         self.host.helper("move", *self.point(PARK))
 
     def op_press(self, action):
-        if not self.host.helper("press", self.pid, action["by"], action["value"]).get("pressed"):
+        scope = [action["within"]] if action.get("within") else []
+        if not self.host.helper("press", self.pid, action["by"], action["value"], *scope).get("pressed"):
             raise WalkthroughError("could not press " + action["value"])
 
     def op_click(self, action):
@@ -365,8 +368,15 @@ class Walkthrough:
 
     def op_toggleCockpit(self, action):
         """Bring the cockpit to the wanted state with the menu bar icon; nothing to do when it is there already."""
-        target = "label:ModelPlan Cockpit"
-        if (resolve(self.tree(), target) is not None) == (action["want"] == "open"):
+        # The cockpit's window, as the checks measure it, not just its page: the app prewarms the next page while the
+        # cockpit is closed, and a page caught mid-prewarm once passed for an open cockpit, so the Air 1470x956 step
+        # never clicked the icon and found nothing to measure (build 6a084a0e). "Open" must also hold a moment later.
+        target = "window-of:label:ModelPlan Cockpit"
+        shown = resolve(self.tree(), target) is not None
+        if shown and action["want"] == "open":
+            self.host.sleep(1.5)
+            shown = resolve(self.tree(), target) is not None
+        if shown == (action["want"] == "open"):
             return
         self.host.helper("click", *centre(self.need("status-item")["frame"]))
         if action["want"] == "open":
@@ -812,6 +822,8 @@ class Walkthrough:
             record = self.run_step(index, step)
             self.results.append(record)
             self.statuses[step["id"]] = "skipped" if record["status"] == "awaiting" else record["status"]
+            if step["id"] in self.after_step:
+                self.after_step[step["id"]]()
             print("%-20s %s %s" % (step["id"], record["status"], record.get("reason") or ""), flush=True)
         return self.results
 
@@ -1076,17 +1088,28 @@ def wait_for_quit(host, process, seconds=QUIT_SECONDS):
     return process.poll()
 
 
-def launch_app(host, walkthrough, exe, env, log):
-    """Start the app and time the first status item and the first reading on the widget."""
+def await_reading(host, walkthrough, since, process=None, seconds=45):
+    """Seconds from `since` until a dock ring shows a reading, or None."""
+    deadline = since + seconds
+    while True:
+        if resolve(walkthrough.tree(), "ax^:dock.subscription.") is not None:
+            return round(host.now() - since, 2)
+        if host.now() >= deadline or (process is not None and process.poll() is not None):
+            return None
+        host.sleep(0.25)
+
+
+def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
+    """Start the app and time the first status item and, unless a first run comes first, the first reading on the widget."""
     started = host.now()
     process = host.launch([str(exe)], env, log)
     walkthrough.pid = process.pid
     first_window = first_reading = None
     deadline = started + 45
-    while host.now() < deadline and process.poll() is None and first_reading is None:
+    while host.now() < deadline and process.poll() is None and (first_reading is None and wait_reading or first_window is None):
         if first_window is None and window_ids(walkthrough.windows()):
             first_window = round(host.now() - started, 2)
-        if resolve(walkthrough.tree(), "ax^:dock.subscription.") is not None:
+        if wait_reading and resolve(walkthrough.tree(), "ax^:dock.subscription.") is not None:
             first_reading = round(host.now() - started, 2)
         host.sleep(0.25)
     return process, first_window, first_reading
@@ -1375,13 +1398,17 @@ def failures(manifest):
 def walk_app(host, walkthrough, exe, cli, env, out):
     checks = []
     with (out / "app.log").open("w", encoding="utf-8") as log:
-        process, first_window, first_reading = launch_app(host, walkthrough, exe, env, log)
+        # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first
+        # reading is timed from the end of the first-run Done step, not from launch.
+        process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False)
         checks.append(outcome("launch", first_window is not None and process.poll() is None,
                               {"firstWindowSeconds": first_window}))
-        # A fresh profile starts with the first-run page and a collapsed widget, so no ring is on screen to time here;
-        # the relaunch (restart-launch) times the first reading on a settled profile.
-        checks.append({"check": "reader-first-reading", "status": "info", "detail": {"seconds": first_reading}})
+        reading = {}
+        def time_first_reading():
+            reading["seconds"] = await_reading(host, walkthrough, host.now(), process)
+        walkthrough.after_step["first-run-done"] = time_first_reading
         walkthrough.walk_steps()
+        checks.append(outcome("reader-first-reading", reading.get("seconds") is not None, {"seconds": reading.get("seconds")}))
         checks.append(seed_evidence(host, cli, env, walkthrough.home, walkthrough.live))
         checks.append(outcome("alive-after-walk", process.poll() is None, {"exit": process.poll()}))
         checks.append(outcome("widget-ax-frames", not walkthrough.frames_mirrored, {"mirrored": walkthrough.frames_mirrored, **walkthrough.mirror_evidence}))
