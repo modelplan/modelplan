@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData } from '../../../generated/wire.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
 import type { QuotaRow } from './quota.js';
@@ -81,7 +82,9 @@ export function providerHistoryNotice(data: WireCockpitData | undefined, selecte
   }
 }
 
-// DeepSeek's current integration provides the wallet without usage history.
+// Only integrations with neither local history nor model usage get the quota-only explanation.
 export function quotaOnlyUsage(row: QuotaRow): boolean {
-  return row.row.kind === 'tool' && row.row.id === 'deepseek';
+  return row.row.kind === 'tool' && providerCatalogue.providers.some(provider =>
+    provider.id === row.row.id && provider.capabilities.localHistory.support === 'unsupported' &&
+    provider.capabilities.modelUsage.support === 'unsupported');
 }
