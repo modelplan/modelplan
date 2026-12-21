@@ -516,11 +516,11 @@ public enum SettingsCatalogue {
         case .architecture: return .text(c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : c.about.architecture.rawValue)
         case .diagnostics: return .text(c.about.diagnosticText)
         case .readerDetails:
-            let formatter = localTimeFormatter(p.language, c.timeZone)
+            let time = localTime(p.language, c.timeZone)
             let lines = c.readerDiagnostics.map { value -> String in
                 let source = value.source.map { $0.value(p.language) }.flatMap { $0.isEmpty ? nil : $0 } ?? "--"
-                let read = value.lastRead.map(formatter.string(from:)) ?? "--"
-                let next = value.nextRefresh.map(formatter.string(from:)) ?? "--"
+                let read = value.lastRead.map(time) ?? "--"
+                let next = value.nextRefresh.map(time) ?? "--"
                 let state = value.state.map { $0.value(p.language) } ?? "--"
                 return p.language == .english
                     ? "\(value.name.english) · Source: \(source) · State: \(state) · Last read: \(read) · Next refresh: \(next)"
@@ -533,9 +533,9 @@ public enum SettingsCatalogue {
                 guard value.utf8.count <= 128, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return "--" }
                 return value
             }
-            let times = localTimeFormatter(p.language, c.timeZone)
+            let time = localTime(p.language, c.timeZone)
             return .text(history.suffix(20).map { entry -> String in
-                if let at = entry.at, let result = entry.result { return times.string(from: at) + " · " + result.value(p.language) }
+                if let at = entry.at, let result = entry.result { return time(at) + " · " + result.value(p.language) }
                 return [entry.relativeTime, entry.scope, entry.outcome, entry.reason].filter { !$0.isEmpty }.map(safe).joined(separator: " · ")
             }.joined(separator: "\n"))
         case .feedback: return .link(SettingsAbout.feedbackURL)
@@ -551,12 +551,17 @@ public enum SettingsCatalogue {
         case .exportDiagnosticsAbout: return .action(nil)
         }
     }
-    private static func localTimeFormatter(_ language: SettingsLanguage, _ zone: TimeZone) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = zone
-        formatter.dateFormat = language == .english ? "MMM d, HH:mm" : "M月d日 HH:mm"
-        return formatter
+    /// "Dec 20, 20:03" or its Chinese form; the day's wording comes from the language's own calendar format.
+    private static func localTime(_ language: SettingsLanguage, _ zone: TimeZone) -> (Date) -> String {
+        let day = DateFormatter(), clock = DateFormatter()
+        day.locale = Locale(identifier: language.rawValue)
+        day.timeZone = zone
+        day.setLocalizedDateFormatFromTemplate("MMMd")
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = zone
+        clock.dateFormat = "HH:mm"
+        let separator = language == .english ? ", " : " "
+        return { day.string(from: $0) + separator + clock.string(from: $0) }
     }
     private static func shortcut(_ chord: ShortcutChord) -> String {
         guard !chord.isUnassigned else { return "--" }
