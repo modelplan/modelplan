@@ -1023,6 +1023,21 @@ test("scoped jobs never earn full green, and selected evidence must pass at the 
 });
 
 
+test("#2430: a failed pool selector does not invalidate scoped evidence; any other failed job does", () => {
+  const r = run(A, { conclusion: "failure" });
+  const step = (name) => ({ name, status: "completed", conclusion: "success" });
+  const job = (name, conclusion = "success") => ({ name, head_sha: A, run_attempt: 1, status: "completed", conclusion });
+  const items = [...jobs(r).map((j) => j.name === "plan" ? { ...j, steps: [step("Scope selection: affected"), step("Scope families: " + familyTokens([...NATIVE_SMOKE]))] } : j),
+    job("hosted-repo-checks / result"), job("hosted-ci / result")];
+  const state = (...extra) => trainVerdict({ run: r, jobs: [...items, ...extra], sha: A }).state;
+  for (const name of ["nongui-pool / pick", "nongui-pool / inventory / read"]) for (const c of ["failure", "cancelled", "timed_out"]) assert.equal(state(job(name, c)), "scoped-pass", name + " " + c);
+  assert.equal(state(job("nongui-pool / pick", "failure"), job("hosted-ci / cli", "failure")), "scoped-fail", "another job failed as well");
+  assert.equal(state(), "scoped-fail", "the failure has no recorded job");
+  assert.equal(state(job("nongui-pool-x / pick", "failure")), "scoped-fail", "only the selector");
+  const lost = items.map((j) => j.name.startsWith("train-native-headless") ? { ...j, conclusion: "skipped" } : j);
+  assert.equal(trainVerdict({ run: r, jobs: [...lost, job("nongui-pool / pick", "failure")], sha: A }).state, "scoped-fail", "the leg itself must still have run");
+});
+
 test("scoped publisher writes a separate result and neutral train-ok without moving green or permitting builds", async () => {
   const r = run(A);
   const plan = { ...jobs(r)[0], steps: [{ name: "Scope selection: inert", status: "completed", conclusion: "success" }] };

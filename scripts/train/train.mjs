@@ -73,6 +73,10 @@ export function allLegs(policy = POLICY, shared = false) {
   return [...owner, ...hosted];
 }
 
+// Jobs that only choose a runner. When one fails, its leg runs hosted (#2430) and is judged on its own record.
+const SELECTOR_JOB = /^nongui-pool(?: \/ .+)?$/;
+const OK = new Set(["success", "skipped", "neutral"]);
+
 // --- one train run ---------------------------------------------------------------------------------------------------
 // state: pass | fail | pending | unverified (only capacity misses) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
@@ -128,7 +132,9 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
         v.failed.push({ key: name, cls: "missing", why: "no successful exact-SHA cheap check" });
       }
     }
-    if (run.conclusion !== "success") v.reasons.push("scoped workflow " + run.conclusion);
+    // A failed selector makes the run fail too, but it is no evidence about the commit.
+    const bad = current.filter((j) => !OK.has(j.conclusion));
+    if (run.conclusion !== "success" && !(bad.length && bad.every((j) => SELECTOR_JOB.test(j.name)))) v.reasons.push("scoped workflow " + run.conclusion);
   }
   if (!plan || plan.conclusion !== "success") {
     if (!started) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
