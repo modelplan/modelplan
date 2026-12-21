@@ -273,9 +273,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // priorities, pending lower requests, stack members) as evidence only.
   const targets = new Set(wake === null ? [] : selected);
   // A PR event or an approval acts for its own PR: it submits only its target, and it withdraws only the target's own
-  // request or a lower-priority request kept aside above. Other wakes keep the wider reconciliation they had.
+  // request or, once the target itself is ready, a lower-priority request kept aside above (lowRequests). Other wakes keep
+  // the wider reconciliation they had.
   const targeted = wakePr !== null;
-  const lowRequests = new Set(pendingLow.map(pr => pr.number));
+  const lowRequests = new Set();
   const mayAct = (number, action) => !targeted || targets.has(number) || (action === "disarm" && lowRequests.has(number));
   // A target whose head moved after the event still presses other PRs, but this event no longer acts for it.
   const superseded = unit => candidates.some(c => c.unit.key === unit.key && targets.has(c.pr.number) && c.pr.headRefOid !== wake);
@@ -495,9 +496,11 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
   const pressing = () => candidates.filter(c => c.ready && c.included !== false);
-  // A wake that finds a ready P0/P1 also examines the earlier P2/P3 requests at other heads, never deferred.
-  if (pressing().some(c => c.rank <= 1 && !superseded(c.unit))) {
+  // A wake that finds a ready P0/P1 also examines the earlier P2/P3 requests at other heads, never deferred. For a PR event
+  // or an approval that must be its target, ready with every stack member below it, not a parent read along with it.
+  if (pressing().some(c => c.rank <= 1 && !superseded(c.unit) && (!targeted || targets.has(c.pr.number)))) {
     for (const pr of pendingLow) {
+      lowRequests.add(pr.number);
       selected.push(pr.number);
       await collect(pr.number, priority(pr));
     }

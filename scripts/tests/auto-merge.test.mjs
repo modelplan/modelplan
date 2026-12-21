@@ -1177,6 +1177,25 @@ test("#2499 a PR event or an approval submits only its own PR, or the stack pref
   }
 });
 
+test("#2499 only a ready target withdraws lower requests, not a ready parent or sibling read along with it", async () => {
+  const on = { AUTO_MERGE_STACKS: "on" };
+  const red = { contexts: [gate("FAILURE")] };
+  const low = pr({ number: 9, id: "PR_9", headRefOid: "c".repeat(40), labels: ["priority:P2"], ...armed });
+  const events = [["pull_request_target", prEvent("unlabeled", 21, C, "hold")], ["workflow_run", reviewRun(C, { head_branch: "feat-b" })]];
+  const reviews = { 21: [approval(C)] };
+  for (const [name, set, expected] of [
+    ["red child, ready P1 parent", [parent(), child(red), low], []],
+    ["green child, red P1 parent", [parent(red), child(), low], []],
+    // The armed P2 parent is itself a lower request, and an unrelated ready P1 presses it: still not for a red target.
+    ["red child, armed P2 parent", [parent({ labels: ["priority:P2"], ...armed }), child(red), pr({ number: 7 })], []],
+    ["ready child and parent", [parent(), child(), low], ["PR_9"]],
+  ]) for (const event of events) {
+    const { gh, result } = await deliver(...event, fakeGh(set, { reviews }), on);
+    assert.deepEqual([disarms(gh), result.failed], [expected, 0], `${name}: ${event[0]}`);
+    assert.deepEqual(submissions(gh), expected.length ? [["/pulls/21/merge-async", C]] : [], `${name}: ${event[0]}`);
+  }
+});
+
 // ---- priority ordering follow-ups (#2480) ----
 const held2480 = why => `#7: submission dropped on final read (${why})`;
 const memory = () => {
