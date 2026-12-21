@@ -1,0 +1,8 @@
+{
+  "route": "saved-login",
+  "scope": "zai.account_usage.saved_login",
+  "consent": "granted",
+  "presence": "present",
+  "admitted": false,
+  "reason": "last_login_expired"
+}

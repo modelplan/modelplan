@@ -32,6 +32,7 @@ export function sample() {
   const value=capture();
   // Generic browser scenarios model an older client without negotiated details.
   delete value.details;
+  for(const window of Object.values(value.history?.usage??{}))if(window && typeof window==='object')delete window.bindings;
   withoutDeadlines(value);
   // The scenarios below rewrite windows and clocks. Keep engine verdicts in capture() for tests using the original facts.
   for(const row of value.projection.rows){

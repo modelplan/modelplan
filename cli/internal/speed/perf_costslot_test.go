@@ -59,6 +59,60 @@ func TestCostsSlotsAndRestPriceOnceEach(t *testing.T) {
 	}
 }
 
+type bindingEndpointPricer struct{ timedStub }
+
+func (bindingEndpointPricer) TimeSensitive(_, _ string) bool { return false }
+
+func (bindingEndpointPricer) Aggregate(_, _ string, _ tokenacct.Buckets) (float64, bool, bool) {
+	return 0, false, false
+}
+
+func (bindingEndpointPricer) AggregateForProvider(_, _, provider string, b tokenacct.Buckets) (float64, bool, bool) {
+	if provider == "zai" {
+		return float64(b.Input) / 1e6, true, false
+	}
+	return 3 * float64(b.Input) / 1e6, true, false
+}
+
+func TestUsageBindingRemainderRetainsSlotPrices(t *testing.T) {
+	utc(t)
+	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	slotTime := now.Add(-time.Hour).Unix()
+	for _, tc := range []struct {
+		source string
+		pricer Pricer
+		slots  []CostSlot
+		kept   []sessionEndpointBucket
+		usd    float64
+	}{
+		{"zcode", bindingEndpointPricer{},
+			[]CostSlot{{At: slotTime, Provider: "zai", Input: 1_000_000}, {At: slotTime, Provider: "zhipuai", Input: 2_000_000}},
+			[]sessionEndpointBucket{{Provider: "zai", Buckets: tokenacct.Buckets{Input: 1_000_000}}}, 6},
+		{"opencode", timedStub{}, []CostSlot{{At: slotTime, Input: 3_000_000}}, nil, 4},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			kinds := func(input int64) TokenKinds {
+				return TokenKinds{InputTokens: i64(input), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}
+			}
+			sessionKinds := kinds(1_000_000)
+			view := PerfView{Now: now, OK: true, Ledger: PerfLedger{
+				Rows: []PerfRow{{Day: day(now), Source: tc.source, Model: "m", ObservedRequests: 2,
+					TokenKinds: kinds(3_000_000), Slots: tc.slots}},
+				Sessions: []PerfSession{{Source: tc.source, SubscriptionRef: "account",
+					Days: []SessionDay{{Day: day(now), Model: "m", ObservedRequests: 1, Kinds: &sessionKinds, EndpointBuckets: tc.kept}}}},
+			}}
+			bindings := view.Usage(tc.pricer).Today.Bindings
+			if len(bindings) != 2 || bindings[0].SubscriptionRef != "" {
+				t.Fatalf("expected a distinct unbound remainder: %+v", bindings)
+			}
+			cost := bindings[0].Cost
+			if cost.USD == nil || *cost.USD != tc.usd || cost.PricedTokens() != 2_000_000 {
+				t.Fatalf("remainder pricing = %+v, want %g USD for 2000000 tokens", cost, tc.usd)
+			}
+		})
+	}
+}
+
 type opusStub struct{ timedStub }
 
 func (opusStub) TimeSensitive(_, model string) bool { return model == "opus" }
