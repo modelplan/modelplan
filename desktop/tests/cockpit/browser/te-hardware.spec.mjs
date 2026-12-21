@@ -951,7 +951,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
       for (const [dx, dy, key] of [[0, 100, step], [100, 10, twoSteps], [-100, -10, step], [10, -100, 'now']]) {
         if (native) {
           await input({ kind: 'tapeScroll', phase: 'wheel', x: Math.round(position),
-            y: Math.round(y + height / 2), delta: dx * 1000 });
+            y: Math.round(y + height / 2), delta: (Math.abs(dx) > Math.abs(dy) ? dx : dy) * 1000 });
         } else await page.mouse.wheel(dx, dy);
         expected.push(key);
         await expect.poll(keys).toEqual(expected);
