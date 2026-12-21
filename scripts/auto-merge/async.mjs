@@ -4,7 +4,7 @@ import { completeRollup, HEAD_ROLLUP, ONE, DISARM } from "./arm.mjs";
 import { decide, inScope, priority, STACK_SWITCH } from "./decide.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
-import { EVIDENCE_TTL, fixedHold, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
+import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
 import { MAX_STACK_LAYERS, openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
@@ -153,6 +153,7 @@ function cheapNone(pr) {
   if (pr.isDraft && !pr.autoMergeRequest) return "draft";
   return null;
 }
+const GREEN_GATE = [{ context: "modelplan-gates", state: "success", creator: GATE_CREATOR }];
 const trustedGate = s => s?.context === "modelplan-gates" && s.creator?.login === GATE_CREATOR.login && s.creator?.id === GATE_CREATOR.id;
 // A child lands with its parent only when its head has a trusted gate success and GitHub's compare API shows that the
 // child head contains the parent's exact current head. Timestamps cannot establish this: a parent may return to an
@@ -299,7 +300,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const evidence = store?.load(now) ?? new Map();
   const markOf = pr => readinessMark(pr, required, stackable(pr.number));
   // The evidence that this member cannot land by itself, or null.
-  function refusal({ pr, full, ready, judge }) {
+  function refusal({ pr, full, ready, judge, statuses }) {
     // Without full the membership was not verified; nothing about the stack is known.
     if (!full) return null;
     // The mark describes the PR as GitHub reports it, with its own base.
@@ -310,7 +311,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     // A hold that ends by itself (the delayed queue retry) is not carried past its end.
     const lifetime = fixed ? EVIDENCE_TTL : [EVIDENCE_TTL, RECONCILE_MS].find(ms => judge({ now: now + ms }).action !== "arm");
     if (mark === null || !lifetime) return null;
-    return { mark, by: pr.number, at: now, until: now + lifetime, why: clean(fixed ?? judge().why) };
+    // The mark covers the check rollup, not the REST gate status. When a trusted success there would lift the refusal, now or
+    // by the end of its lifetime, the refusal is bound to the status it was judged on. Any other refusal needs no such read.
+    const gated = !fixed && [0, lifetime].some(ms => judge({ now: now + ms, statuses: GREEN_GATE }).action === "arm");
+    return { mark, gate: gated ? gateMark(statuses) : null, by: pr.number, at: now, until: now + lifetime, why: clean(fixed ?? judge().why) };
   }
   // members: one standalone PR, or the verified members of one stack from the bottom up.
   function remember(members) {
@@ -324,8 +328,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       evidence.set(number, { ...blocker, why, stack: member.unit.stack ? stackMark(member.unit.stack) : null });
     }
   }
-  // Whether the evidence of each PR still holds: the refusing PR has the same live mark and, when that is another member,
-  // the stack has the same verified membership. A failed or incomplete read settles nothing. One batch shares its reads.
+  // Whether the evidence of each PR still holds: the refusing PR has the same live mark and, where its refusal
+  // depends on it, the same REST gate status; when that is another member, the stack has the same verified membership.
+  // A failed or incomplete read settles nothing. One batch shares its reads.
   async function settled(prs) {
     const marks = new Map();
     let open = null;
@@ -333,9 +338,14 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       if (!marks.has(number)) marks.set(number, failures.withPr(number, async () => {
         const pr = (await gh.graphql(READINESS, { owner, name, number })).repository.pullRequest;
         if (pr?.number !== number || pr.state !== "OPEN") return null;
-        return markOf(fixedHold(pr, stackable(number)) ? pr : await complete(pr));
+        return { head: pr.headRefOid, mark: markOf(fixedHold(pr, stackable(number)) ? pr : await complete(pr)) };
       }));
       return marks.get(number);
+    };
+    const gates = new Map();
+    const readGate = (number, head) => {
+      if (!gates.has(head)) gates.set(head, failures.withPr(number, async () => gateMark(await all(gh, `/commits/${head}/statuses`))));
+      return gates.get(head);
     };
     return Promise.all(prs.map(async ({ number }) => {
       const known = evidence.get(number);
@@ -345,7 +355,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           const { state, stack } = await failures.withPr(number, () => membership(number, () => open ??= openPulls(gh)));
           if (state !== "success" || !stack || stackMark(stack) !== known.stack) return false;
         }
-        return await readMark(known.by) === known.mark;
+        const live = await readMark(known.by);
+        if (live?.mark !== known.mark) return false;
+        return known.gate === null || await readGate(known.by, live.head) === known.gate;
       } catch { return false; }
     }));
   }

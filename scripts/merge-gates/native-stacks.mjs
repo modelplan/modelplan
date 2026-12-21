@@ -70,21 +70,23 @@ function resolve(pr, repo, stacks, pulls) {
     || historical.some((p) => p.state !== "closed" || !p.merged_at || live.has(p.number))) {
     return pending("GitHub stack has an unresolved member");
   }
-  if (stack.base.ref !== "main") return fail("native stack must target main");
   if (active.some((p) => !live.has(p.number))) return pending("GitHub stack and open PR list disagree");
-  if (active.length > MAX_STACK_LAYERS) return fail(`native stack exceeds ${MAX_STACK_LAYERS} open layers`);
+  // The stack snapshot can be older than the open PR list: every member must match its live PR before a policy verdict.
   const members = [];
   for (const e of active) {
     const p = live.get(e.number);
     const parent = members.at(-1);
     if (!p || p.head.ref !== e.head.ref || p.head.sha !== e.head.sha || p.head.repo?.full_name !== repo
       || p.base?.repo?.full_name !== repo || p.base.ref !== (parent?.ref ?? stack.base.ref)
+      || (p.stack != null && p.stack.number !== stack.number)
       || !SHA.test(p.base.sha ?? "") || (parent && p.base.sha !== parent.sha)
       || members.some((m) => m.ref === p.head.ref || m.sha === p.head.sha)) {
       return pending(`#${e.number} head or immediate base disagrees with its GitHub stack`);
     }
     members.push({ number: p.number, ref: p.head.ref, sha: p.head.sha, base: p.base.ref, baseSha: p.base.sha });
   }
+  if (stack.base.ref !== "main") return fail("native stack must target main");
+  if (members.length > MAX_STACK_LAYERS) return fail(`native stack exceeds ${MAX_STACK_LAYERS} open layers`);
   const landed = historical.map((p) => ({ number: p.number, sha: p.head.sha }));
   return known({ id: stack.id, number: stack.number, trunk: stack.base.ref, members, landed });
 }
