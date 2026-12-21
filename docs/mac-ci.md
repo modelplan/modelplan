@@ -768,8 +768,8 @@ To track each runner separately:
 
 The `seed` job then has one leg per slot. The nightly planner judges each slot by its own last renewal in
 any attempt of a run, so a pending or failed leg leaves only that slot due. A leg for a current slot runs no
-step. The pool selector does not count seed legs, queued or running: a PR compile still goes to the owner
-pool, and the legs stop for it, as they do for the main train. An offline runner's leg waits without holding
+step. A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
+automatically routed PR compile goes hosted unless another compile Mac is idle. A leg still stops for owner PR work. An offline runner's leg waits without holding
 the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
 the other slot's leg would wait for a runner that does not exist.
 
