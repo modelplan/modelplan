@@ -207,7 +207,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
     return { model, current: null, base, ladder };
   };
-  const withCatalogueModels = (used: ModelKey[]) => {
+  const withCatalogueModels = (used: ModelKey[], usageComplete: boolean) => {
     if (!includeUnused) return used;
     const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
       makerIDs: providerCatalogue.providers.find(provider => provider.id === row.row.id)?.defaultMakers ?? [],
@@ -217,6 +217,12 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       carrier.models ? carrier.models.has(model.id) : (carrier.makerIDs as readonly string[]).includes(model.developerId);
     const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 &&
       (showAllModels || carriers.some(carrier => carriesModel(carrier, model)));
+    // A legacy feed with no explicit roster cannot establish that a recorded model has been retired.
+    const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
+    const listed = used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
+      { ...key, chartExcluded: true } : key);
+    // An omitted catalogue model may have used or live evidence that did not fit on the wire.
+    if (!usageComplete) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
     const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
@@ -227,10 +233,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const unused = ordered.filter(model => !usedIDs.has(model.id))
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
       .map(model => ({ ...fallbackKey(model), unused: true }));
-    // A legacy feed with no explicit roster cannot establish that a recorded model has been retired.
-    const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
-    return [...used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
-      { ...key, chartExcluded: true } : key), ...unused];
+    return [...listed, ...unused];
   };
   const unlistedModel = (display?: string) => {
     const observed = observedModelName(null, display);
@@ -286,7 +289,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       }).sort((a, b) => b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key);
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
       const rankedKeys = [...ordered(ranked.models), ...ordered(ranked.liveModels ?? [])];
-      return withCatalogueModels(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys));
+      const usageComplete = !ranked.otherModels && !comparisons.truncated;
+      return withCatalogueModels(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys), usageComplete);
     }
   }
 
@@ -368,5 +372,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
   const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
-  return withCatalogueModels(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys));
+  return withCatalogueModels(rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys),
+    !currentDay || !comparisons?.truncated);
 }
