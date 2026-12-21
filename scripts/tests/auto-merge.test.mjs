@@ -783,6 +783,34 @@ test("#2471 a stack withdrawal touches only members that both switches and the d
   }
 });
 
+test("#2471 a stack whose parent the stack switch excludes does not press another stack", async () => {
+  const p0 = { labels: ["priority:P0"] };
+  const D = "6".repeat(40), E = "7".repeat(40);
+  const other = [parent({ number: 30, id: "PR_30", headRefOid: D, headRefName: "feat-x", stack: { id: "ST_2" } }),
+    child({ number: 31, id: "PR_31", headRefOid: E, headRefName: "feat-y", baseRefName: "feat-x", stack: { id: "ST_2" } })];
+  const set = [parent(p0), child(p0), ...other];
+  const layer = (number, members) => ({ id: number, number, open: true, base: { ref: "main" }, pull_requests: members.map(p => restPull(p, set)) });
+  const sweep = async (selector) => {
+    const gh = fakeGh(set);
+    const { get, pages } = gh;
+    gh.get = async path => {
+      const pull = await get(path);
+      return /^\/pulls\/3[01]$/.test(path) ? { ...pull, stack: { number: 2 } } : pull;
+    };
+    gh.pages = async path => {
+      const stack = /^\/stacks\?pull_request=(\d+)$/.exec(path);
+      if (stack) return { complete: true, items: [Number(stack[1]) < 30 ? layer(1, set.slice(0, 2)) : layer(2, other)] };
+      const page = await pages(path);
+      return path === "/pulls?state=open" ? { ...page, items: page.items.map(p => p.number >= 30 ? { ...p, stack: { number: 2 } } : p) } : page;
+    };
+    await run(env("on", stacked({ AUTO_MERGE_STACKS: selector })), { gh, now: NOW, out: quiet });
+    return submissions(gh);
+  };
+  assert.deepEqual(await sweep("canary:21,30,31"), [["/pulls/31/merge-async", E]]);
+  // With its parent covered, the P0 stack goes first.
+  assert.deepEqual(await sweep("canary:20,21,30,31"), [["/pulls/21/merge-async", C]]);
+});
+
 test("#2471 an eligible P0 stack outside the lander canary holds a P2 inside it back", async () => {
   const p0 = { labels: ["priority:P0"] };
   const low = pr({ number: 7, id: "PR_7", labels: ["priority:P2"] });

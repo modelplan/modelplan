@@ -289,9 +289,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         if (entry.decision.action === "arm") entry.decision = stale(up);
       }
     }
-    // Only the consecutive ready prefix from the bottom can land; members above it hold nobody back.
+    // Only the consecutive ready prefix from the bottom that the stack switch covers can land; other members hold nobody
+    // back, already in the first pressure snapshot.
     let below = true;
-    for (const entry of entries) entry.included = below &&= entry.ready;
+    for (const entry of entries) entry.included = below &&= entry.ready && inScope(stacks, entry.pr.number);
     for (const number of unit.numbers) collected.add(number);
     candidates.push(...entries);
   }
@@ -395,7 +396,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     let submittable = true;
     for (const [i, entry] of entries.entries()) {
       const { pr, decision } = entry;
-      if (!entry.ready || !inScope(stacks, pr.number)) break;
+      if (!entry.included) break;
       const pressed = entry.judge(early(unit, priority(pr)));
       if (pressed.action !== "arm") { entry.held = pressed.why; break; }
       last = i;
