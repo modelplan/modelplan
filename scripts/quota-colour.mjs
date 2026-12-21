@@ -51,7 +51,7 @@ export function effectiveYellowBelow(value: unknown, red: number): number {
   return typeof value === 'number' && yellowChoices.includes(value) && value > red ? value : ${yellowDefault};
 }
 `,
-  'desktop/cockpit/study/rocket-r1/quota-colour.js': `// SPDX-License-Identifier: MIT
+  'desktop/cockpit/shared/runtime/quota-colour.js': `// SPDX-License-Identifier: MIT
 // ${generated}
 export const DEFAULT_RED = ${redDefault}, DEFAULT_YELLOW = ${yellowDefault};
 const redChoices = [${red.join(', ')}], yellowChoices = [${yellow.join(', ')}];

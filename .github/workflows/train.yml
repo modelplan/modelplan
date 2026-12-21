@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: MIT
+# Issue #2459 pin placeholder: replace every trusted-mac SHA below after the new callee lands and is approved.
 # D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
 # commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
-# scripts/workflow-policy.mjs) to the owner Macs: the non-GUI legs on modelplan-mac-nongui (native-headless restores the
-# mac-compile seed there), the full GUI share and the cockpit measurement on the GUI Mac. Two hosted jobs share their
-# runners across the short checks and the U10/U14 evidence checks. The five larger hosted jobs run separately. No pull
+# scripts/workflow-policy.mjs) to the owner Macs. Native-headless restores the mac-compile seed there when the non-GUI
+# pool is available and falls back to GitHub-hosted macOS. The full GUI share and cockpit measurement use the GUI Mac.
+# Two hosted jobs share runners across the short checks and U10/U14 evidence. The five larger jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on pushes to main and on a main dispatch only.
 #
-# Coalescing: one train at a time (concurrency main-train for main's protected ref only, never cancelled). GitHub keeps one pending run and replaces it
-# with the newest push, so a train always starts on the newest main commit and the commits it replaced acquire no
-# evidence (deliberately unlike the run_id groups workflow-policy.mjs requires elsewhere; see trainProblems there).
+# One train at a time (concurrency main-train for main's protected ref only). Retain pending runs up to
+# GitHub's maximum queue size so a newer push does not replace an earlier pending train (#2199).
 # Every called workflow's own group is keyed by run_id outside pull requests, so a newer train never cancels a running
 # train's legs. D648 requeues hosted legs GitHub never started when there is space. After two recorded misses on a
 # commit, D857 allows one attempt of the same non-GUI workload on the owner pool.
@@ -26,12 +26,22 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}
+  queue: max
   cancel-in-progress: false
 jobs:
   plan:
     if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      families: ${{ steps.scope.outputs.families }}
+      mac_checks: ${{ steps.scope.outputs.mac_checks }}
+      mac_evidence: ${{ steps.scope.outputs.mac_evidence }}
     steps:
       - name: Record the train commit
         env:
@@ -40,27 +50,88 @@ jobs:
           # Expression == ignores case; only main itself is a train (a case-variant ref fails here, so no leg starts).
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: ${{ vars.TRAIN_SCOPE_PLANNER == 'on' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Select train scope
+        id: scope
+        if: ${{ vars.TRAIN_SCOPE_PLANNER == 'on' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          TRAIN_SCOPE_PLANNER: ${{ vars.TRAIN_SCOPE_PLANNER }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/scope.mjs
+      - name: 'Scope selection: inert'
+        if: ${{ steps.scope.outputs.scope == 'inert' }}
+        run: echo 'Inert train; green unchanged'
+      - name: 'Scope selection: affected'
+        if: ${{ steps.scope.outputs.scope == 'affected' }}
+        run: echo 'Affected train; separate scoped result; green unchanged'
+      - name: 'Scope families: ${{ steps.scope.outputs.families }}'
+        if: ${{ steps.scope.outputs.scope == 'affected' }}
+        run: echo 'Recorded the affected train families'
+  shadow-scope:
+    needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        continue-on-error: true
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Record shadow scope (observational only)
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/scope.mjs
   native:
     name: train-native
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,')) }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native
       os: macos-latest
       gui_classes: full
 
+  nongui-pool:
+    needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native-headless,')) }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/nongui-pool.yml
+
   native-headless:
     name: train-native-headless
-    needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    needs: [plan, nongui-pool]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native-headless,')) }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-headless
       os: macos-latest
+      fallback_attempt: ${{ needs.nongui-pool.result == 'success' && needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt || '' }}
 
   perf:
     name: train-perf
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',perf,')) }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: perf
       os: macos-latest
@@ -69,6 +140,7 @@ jobs:
   hosted-ci:
     name: hosted-ci
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' }}
     permissions:
       contents: read
       actions: read
@@ -79,6 +151,7 @@ jobs:
   hosted-desktop:
     name: hosted-desktop
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',desktop:app-smoke,')) }}
     permissions:
       contents: read
       actions: read
@@ -89,6 +162,7 @@ jobs:
   hosted-macos-distribution:
     name: hosted-macos-distribution
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',macos-distribution:neutral-build,')) }}
     permissions:
       contents: read
       actions: read
@@ -99,6 +173,7 @@ jobs:
   hosted-official-dock:
     name: hosted-official-dock
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',official-dock:geometry,')) }}
     permissions:
       contents: read
       actions: read
@@ -119,6 +194,7 @@ jobs:
   hosted-u10-candidate:
     name: hosted-u10-candidate
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u10-candidate:candidate,')) }}
     permissions:
       contents: read
       actions: read
@@ -129,6 +205,7 @@ jobs:
   hosted-u11-native:
     name: hosted-u11-native
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u11-native:native,')) }}
     permissions:
       contents: read
       actions: read
@@ -139,6 +216,7 @@ jobs:
   hosted-u14-engine-drive:
     name: hosted-u14-engine-drive
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u14-engine-drive:engine-drive,')) }}
     permissions:
       contents: read
       actions: read
@@ -149,6 +227,7 @@ jobs:
   hosted-u4-swift-wire:
     name: hosted-u4-swift-wire
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u4-swift-wire:swift-decoder,')) }}
     permissions:
       contents: read
       actions: read
@@ -160,6 +239,7 @@ jobs:
   # failure. A failed composite still makes its job fail.
   hosted-mac-checks:
     needs: plan
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || needs.plan.outputs.mac_checks == 'true') }}
     runs-on: macos-15
     timeout-minutes: 190
     steps:
@@ -170,51 +250,51 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: sequences
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',sequences,')) }}
         timeout-minutes: 30
         uses: ./.github/actions/train-mac/sequences
       - name: transport
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',transport,')) }}
         timeout-minutes: 30
         uses: ./.github/actions/train-mac/transport
       - name: pointer-helper
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',verification-pointer-helper:pointer-helper,')) }}
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/pointer-helper
       - name: engine-drive
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u14-engine-drive:engine-drive,')) }}
         timeout-minutes: 20
         uses: ./.github/actions/train-mac/engine-drive
       - name: fake-contract
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u7-credential-agent:fake-contract,')) }}
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/fake-contract
       - name: swift-decoder
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u4-swift-wire:swift-decoder,')) }}
         timeout-minutes: 15
         uses: ./.github/actions/train-mac/swift-decoder
       - name: universal-helper
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u7-helper-producer:universal-helper,')) }}
         timeout-minutes: 15
         uses: ./.github/actions/train-mac/universal-helper
         env:
           PYTHONDONTWRITEBYTECODE: '1'
       - name: dock-contracts
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',dock-host-port:contracts,')) }}
         timeout-minutes: 20
         uses: ./.github/actions/train-mac/dock-contracts
       - name: claude-code-macos
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',ci:claude-code-macos,')) }}
         timeout-minutes: 15
         uses: ./.github/actions/train-mac/claude-code-macos
       - name: notices-macos
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',repo-checks:notices-macos,')) }}
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/notices-macos
 
   hosted-mac-evidence:
     needs: [plan, hosted-u10-candidate]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || needs.plan.outputs.mac_evidence == 'true') }}
     runs-on: macos-latest
     timeout-minutes: 90
     permissions:
@@ -228,14 +308,14 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: u10-candidate
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.hosted-u10-candidate.result == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.hosted-u10-candidate.result == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u10-candidate:candidate,')) }}
         timeout-minutes: 35
         uses: ./.github/actions/train-mac/u10-candidate
         env:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
           PYTHONDONTWRITEBYTECODE: '1'
       - name: u14-macos-skeleton
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u14-macos:macos-skeleton,')) }}
         timeout-minutes: 45
         uses: ./.github/actions/train-mac/u14-macos-skeleton
         env:
@@ -248,7 +328,7 @@ jobs:
     # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
     # hosted-desktop / app-smoke is outside this fallback and stays on hosted runners.
     if: >-
-      ${{ always() && github.ref_protected && needs.plan.result == 'success' &&
+      ${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' &&
       (needs.hosted-mac-checks.result != 'success' || needs.hosted-mac-evidence.result != 'success' ||
       needs.hosted-official-dock.result != 'success' || needs.hosted-u11-native.result != 'success') }}
     runs-on: ubuntu-latest
@@ -272,6 +352,8 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TRAIN_EXECUTION_SCOPE: ${{ needs.plan.outputs.scope }}
+          TRAIN_EXECUTION_FAMILIES: ${{ needs.plan.outputs.families }}
         run: node scripts/train/fallback.mjs
 
   fallback:
@@ -282,7 +364,7 @@ jobs:
       fail-fast: false
       matrix:
         leg: ${{ fromJSON(needs.select-fallback.outputs.legs) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: ${{ matrix.leg == 'u11-native' && 'u11-native' || 'train-fallback' }}
       os: macos-latest

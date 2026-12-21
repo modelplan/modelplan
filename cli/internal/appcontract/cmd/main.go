@@ -50,7 +50,7 @@ func main() {
 }
 
 func copilot() error {
-	log, err := os.OpenFile(os.Getenv("MODELPLAN_CONTRACT_CALLS"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	log, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func copilot() error {
 			result = map[string]any{"isAuthenticated": true, "authType": "user"}
 		case "account.getQuota":
 			result = map[string]any{"quotaSnapshots": map[string]any{"premium_interactions": map[string]any{"usedRequests": 75, "entitlementRequests": 300, "remainingPercentage": 75, "resetDate": "2099-01-01T00:00:00Z"}}}
-			if os.Getenv("MODELPLAN_CONTRACT_UNREADABLE") == "1" {
+			if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "unreadable")); err == nil {
 				result = map[string]any{"quotaSnapshots": "unreadable-synthetic-shape"}
 			}
 		default:

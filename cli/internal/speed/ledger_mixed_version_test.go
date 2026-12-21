@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// Mixed versions on one profile (audit A02, then #1641 ZC-1b). This build writes schema 3: perf.json holds the
-// permanent unbind mark of a ZCode session, which an older engine would drop on its next write. The older loaders
+// Mixed versions on one profile (audit A02, then #1641 ZC-1b). This build writes schema 4: perf.json holds
+// permanent unbinding and its reason across local-history sources, which schema 3 writers could erase. The older loaders
 // below must refuse both ledgers, so those engines neither read nor write them.
 
 // v0582LoadPerf and v0582LoadLong are the loaders of v0.5.82, copied from cli/internal/speed/perf.go
@@ -46,12 +46,21 @@ func v0589Accepts(b []byte) bool {
 	return json.Unmarshal(b, &l) == nil && (l.SchemaVersion == 1 || l.SchemaVersion == 2) && !l.Since.IsZero()
 }
 
-// assertOlderEnginesRefuse: neither generation of older engine reads, and so overwrites, either ledger.
+// schema3Accepts reproduces the preceding engine's shared schema check in loadPerfUpTo and LoadLong.
+func schema3Accepts(b []byte) bool {
+	var l struct {
+		SchemaVersion int       `json:"schemaVersion"`
+		Since         time.Time `json:"since"`
+	}
+	return json.Unmarshal(b, &l) == nil && l.SchemaVersion >= 1 && l.SchemaVersion <= 3 && !l.Since.IsZero()
+}
+
+// assertOlderEnginesRefuse: older engines cannot read or overwrite either ledger.
 func assertOlderEnginesRefuse(t *testing.T, cache string) {
 	t.Helper()
 	for _, p := range []string{PerfPath(cache), LongPath(cache)} {
-		if v := schemaOf(t, p); v != LedgerSchema || v0589Accepts(mustRead(t, p)) {
-			t.Fatalf("%s is schema %d: an engine up to v0.5.89 reads it and writes it back without the unbind mark", filepath.Base(p), v)
+		if v := schemaOf(t, p); v != LedgerSchema || v0589Accepts(mustRead(t, p)) || schema3Accepts(mustRead(t, p)) {
+			t.Fatalf("%s is schema %d: an older engine reads it and could overwrite the unbind mark", filepath.Base(p), v)
 		}
 	}
 	if _, ok := v0582LoadPerf(mustRead(t, PerfPath(cache))); ok {
@@ -121,10 +130,10 @@ func seedV0582(t *testing.T, cache string) {
 	}
 }
 
-// What v0.5.82 wrote (schema 1), and the same ledgers stamped schema 2, move to this build's schema on the next
+// What v0.5.82 wrote (schema 1), and the same ledgers stamped schema 2 or 3, move to this build's schema on the next
 // observation: the saved ZCode usage is kept and never split again, and the older engines refuse the result.
 func TestOlderLedgersMoveToThisSchemaAndOlderEnginesRefuseThem(t *testing.T) {
-	for _, from := range []int{1, 2} {
+	for _, from := range []int{1, 2, 3} {
 		t.Run(strconv.Itoa(from), func(t *testing.T) {
 			utc(t)
 			cache, home := t.TempDir(), t.TempDir()
@@ -204,6 +213,41 @@ func TestZC1bUnboundSessionSurvivesOlderEngines(t *testing.T) {
 				t.Fatalf("a fresh session does not bind: %v", got)
 			}
 		})
+	}
+}
+
+// Schema 3 writers knew the ZCode unbind mark but could rebind a Codex or Claude session.
+func TestSchema3CannotOverwriteSessionBindingReasons(t *testing.T) {
+	utc(t)
+	cache := t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Minute))
+	l := readPerfFile(t, cache)
+	l.SchemaVersion = 3
+	writePerfFile(t, cache, l)
+	if !schema3Accepts(mustRead(t, PerfPath(cache))) {
+		t.Fatal("schema 3 engine must accept the original ledger")
+	}
+	const ref = "aaaaaaaaaaaaaaaa"
+	if err := observePerf(cache, t0, Ingest{Subscription: ref}, func(l *PerfLedger) bool {
+		for _, source := range []string{"codex", "claude"} {
+			s := PerfSession{Source: source, SubscriptionRef: "bbbbbbbbbbbbbbbb", FirstAt: t0, LastAt: t0,
+				Days: []SessionDay{{Day: day(t0), ObservedRequests: 1, ObservedOutputTokens: 1}}}
+			l.bindSession(&s, t0, false, false)
+			l.Sessions = append(l.Sessions, s)
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertOlderEnginesRefuse(t, cache)
+	l, ok := LoadPerf(cache)
+	if !ok || len(l.Sessions) != 2 {
+		t.Fatalf("session history lost: %+v", l.Sessions)
+	}
+	for _, s := range l.Sessions {
+		if !s.Unbound || s.BindingReason != TwoAccounts || s.SubscriptionRef != "" {
+			t.Fatalf("%s binding was not persisted: %+v", s.Source, s)
+		}
 	}
 }
 

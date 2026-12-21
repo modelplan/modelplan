@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
+import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 const snapshot = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display.json', import.meta.url)));
 const captured = snapshot.result.data.projection.rows[0].accounts[0];
@@ -16,7 +17,7 @@ for (const locale of ['en', 'zh-CN']) {
       window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
     });
     await page.goto('/?skin=te&pageId=' + pageId + '&form=deck');
-    const send = commands();
+    const send = rawCommands();
     const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
     expect(await receive('load', { appearance: { ...appearance, locale, theme: 'night' }, shell })).toBe(true);
     expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -26,12 +27,13 @@ for (const locale of ['en', 'zh-CN']) {
     const [codex, claude] = data.projection.rows;
     const [codexAccount] = codex.accounts;
     const [claudeAccount] = claude.accounts;
+    const observedAt = now.toISOString();
     const until = new Date(+now + 60_000).toISOString();
     for (const row of [codex, claude]) {
       Object.assign(row, { state: 'fresh', expiresAt: null });
-      Object.assign(row.accounts[0], { observedAt: now.toISOString(), freshUntil: until, valueState: 'current' });
+      Object.assign(row.accounts[0], { observedAt, freshUntil: until, valueState: 'current' });
       for (const window of row.accounts[0].windows) {
-        Object.assign(window, { current: true, validUntil: until, resetsAt: until, displayUntil: until });
+        Object.assign(window, { observedAt, current: true, validUntil: until, resetsAt: until, displayUntil: until });
       }
     }
     const withdrawn = { ...captured.quotaDisplay.at(-1) };
@@ -43,6 +45,9 @@ for (const locale of ['en', 'zh-CN']) {
     });
     for (const window of codexAccount.windows) window.displayUntil = codexDeadline;
     codex.state = 'stale';
+    // P2-49 excludes unused session resets from the headline.
+    for (const window of claudeAccount.windows) Object.assign(window, { role: 'weekly', durationSeconds: 604_800 });
+    claudeAccount.quotaDisplay = quotaTimeline(claude, claudeAccount, [], +now);
     expect(await receive('display', { data })).toBe(true);
     const headline = page.locator('.te-quota-conclusion');
     const zh = locale === 'zh-CN';
@@ -51,7 +56,7 @@ for (const locale of ['en', 'zh-CN']) {
         await page.screenshot({ animations: 'disabled', path: `${process.env.QUOTA_EXPIRY_SHOTS}/${state}-deck-black-${zh ? 'zh' : 'en'}.png` });
       }
     };
-    await expect(headline).toHaveText(zh ? /^能用：/ : /^Available:/);
+    await expect(headline).toHaveText(zh ? /重置/ : /resets/);
 
     const expired = zh ? '读数已过期' : 'Readings are out of date';
     const nextRead = page.getByText(zh ? '下次成功读取后更新' : 'Updates after the next successful read.', { exact: true });
@@ -81,7 +86,7 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
     window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
   });
   await page.goto('/?skin=te&pageId=' + pageId + '&form=deck');
-  const send = commands();
+  const send = rawCommands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance, shell })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -94,16 +99,16 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
   const until = new Date(at + 60_000).toISOString();
   Object.assign(current, { state: 'fresh', expiresAt: null });
   const [account] = current.accounts;
-  delete account.quotaDisplay;
   Object.assign(account, { observedAt, freshUntil: until, valueState: 'current' });
   for (const window of account.windows) {
-    Object.assign(window, { current: true, validUntil: until, resetsAt: until });
+    Object.assign(window, { role: 'weekly', durationSeconds: 604_800, observedAt, current: true, validUntil: until, resetsAt: until, displayUntil: until });
   }
+  account.quotaDisplay = quotaTimeline(current, account, [], at);
 
   const headline = page.locator('.te-quota-conclusion');
   data.projection.rows = [current];
   expect(await receive('display', { data })).toBe(true);
-  await expect(headline).toHaveText(/^Available:/);
+  await expect(headline).toHaveText(/resets/);
 
   for (const [name, rows] of [['sole expired subscription', [expired]], ['expired beside current', [expired, current]]]) {
     await test.step(name, async () => {

@@ -97,6 +97,8 @@ func Generate(root string) ([]byte, error) {
 		"RefreshScheduled":         reflect.TypeFor[wire.RefreshScheduled](),
 		"CancelParams":             reflect.TypeFor[wire.CancelParams](),
 		"UnreadAcknowledgeParams":  reflect.TypeFor[wire.UnreadAcknowledgeParams](),
+		"SurfacesQueryParams":      reflect.TypeFor[wire.SurfacesQueryParams](),
+		"Surfaces":                 reflect.TypeFor[wire.Surfaces](),
 		"Error":                    reflect.TypeFor[wire.Failure](),
 	}
 	for name, t := range roots {
@@ -175,6 +177,7 @@ func Generate(root string) ([]byte, error) {
 	incoming := []any{}
 	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
 	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
+	requestMethods["surfaces/query"] = "SurfacesQueryParams"
 	requestMethods["system/signal"] = "SystemSignal"
 	for _, method := range sortedKeys(requestMethods) {
 		param := requestMethods[method]
@@ -195,7 +198,7 @@ func Generate(root string) ([]byte, error) {
 	}
 	b.defs["Request"] = object{"oneOf": incoming}
 	envelopes := []any{}
-	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "HistoryImportStatus"} {
+	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "HistoryImportStatus", "Surfaces"} {
 		env := b.schema(reflect.TypeFor[wire.Envelope[wire.Empty]](), false).(object)
 		env["properties"].(object)["data"] = object{"$ref": "#/$defs/" + name}
 		b.defs[name+"Envelope"] = env

@@ -7,8 +7,8 @@ import {readFileSync} from 'node:fs';
 import {pluginLayout,pageOfSubscription} from '../../../cockpit/.tmp/compiled/src/plugin-layout.js';
 import {PluginRegistry,placeholderPlugin,PLUGIN_INKS,PLUGIN_TOKENS} from '../../../cockpit/.tmp/compiled/src/plugin-registry.js';
 import {builtinPlugins} from '../../../cockpit/.tmp/compiled/src/plugin-builtins.js';
-import {checkBudgets,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/plugins.js';
+import {checkBudgets,tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/plugins.js';
 import {parsePluginState,emptyPluginState,materialize,enabledPlugins,enablePlugin,disablePlugin,pinPlugin,movePlugin,setPluginSetting,pluginSettings} from '../../../cockpit/.tmp/compiled/src/plugin-state.js';
 
 const plugin=(id,pinned=false)=>({id,pinned});

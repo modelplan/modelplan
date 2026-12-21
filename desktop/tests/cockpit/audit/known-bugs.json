@@ -1,15 +1,6 @@
 [
-  {"id": "zcode-unbound-destination", "invariant": "provider-data-visible", "scenario": "provider-zcode-unbound", "views": ["deck:2"], "contains": "Destination attribution notice:", "ref": "modelplan/modelplan#2095"},
-  {"id": "zcode-unbound-models", "invariant": "provider-data-visible", "scenario": "provider-zcode-unbound", "views": ["deck:3"], "contains": "Models chart:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
-  {"id": "zcode-unbound-keys", "invariant": "provider-data-visible", "scenario": "provider-zcode-unbound", "views": ["deck:3"], "contains": "Model keys:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
-  {"id": "codex-unbound-models", "invariant": "provider-data-visible", "scenario": "provider-codex-unbound", "views": ["deck:3"], "contains": "Models chart:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
-  {"id": "codex-unbound-keys", "invariant": "provider-data-visible", "scenario": "provider-codex-unbound", "views": ["deck:3"], "contains": "Model keys:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
-  {"id": "codex-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-bound", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
-  {"id": "codex-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-bound", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
-  {"id": "glm-five-hour-label", "invariant": "provider-field-regression", "scenario": "provider-zcode-production-quota-only", "views": ["deck:0"], "contains": "GLM five-hour window label", "ref": "modelplan/modelplan#2094", "scopes": [0]},
-  {"id": "glm-imported-destination", "invariant": "provider-field-regression", "scenario": "provider-zcode-imported", "views": ["deck:2"], "contains": "Imported Destination attribution notice", "ref": "modelplan/modelplan#2106"},
-  {"id": "glm-imported-models", "invariant": "provider-field-regression", "scenario": "provider-zcode-imported", "views": ["deck:3"], "contains": "Historic Models chart", "ref": "modelplan/modelplan#2095"},
-  {"id": "glm-imported-keys", "invariant": "provider-field-regression", "scenario": "provider-zcode-imported", "views": ["deck:3"], "contains": "Historic Model keys", "ref": "modelplan/modelplan#2095"},
+  {"id": "glm-imported-models", "invariant": "provider-field-regression", "scenario": "provider-zcode-imported", "views": ["deck:3"], "contains": "Historic Models chart", "ref": "modelplan/modelplan#2095", "scopes": ["all"]},
+  {"id": "glm-imported-keys", "invariant": "provider-field-regression", "scenario": "provider-zcode-imported", "views": ["deck:3"], "contains": "Historic Model keys", "ref": "modelplan/modelplan#2095", "scopes": ["all"]},
   {"id": "antigravity-30d-usage", "invariant": "provider-field-regression", "scenario": "provider-antigravity-ten-days", "views": ["deck:1"], "contains": "Historic Usage model and tokens", "ref": "modelplan/modelplan#2112"},
   {"id": "antigravity-30d-destination", "invariant": "provider-field-regression", "scenario": "provider-antigravity-ten-days", "views": ["deck:2"], "contains": "Historic Destination session", "ref": "modelplan/modelplan#2112"},
   {"id": "antigravity-30d-models", "invariant": "provider-field-regression", "scenario": "provider-antigravity-ten-days", "views": ["deck:3"], "contains": "Historic Models chart", "ref": "modelplan/modelplan#2112"},
@@ -44,9 +35,5 @@
   {"id": "qwen-local-count-usage", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:1"], "contains": "Local-count Usage model and tokens", "ref": "modelplan/modelplan#2099"},
   {"id": "qwen-local-count-destination", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:2"], "contains": "Local-count Destination attribution notice", "ref": "modelplan/modelplan#2099"},
   {"id": "qwen-local-count-models", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:3"], "contains": "Local-count Models chart", "ref": "modelplan/modelplan#2099"},
-  {"id": "qwen-local-count-keys", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:3"], "contains": "Local-count Model keys", "ref": "modelplan/modelplan#2099"},
-  {"id": "codex-astra-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-astra", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
-  {"id": "codex-astra-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-astra", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
-  {"id": "codex-sol-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-sol", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
-  {"id": "codex-sol-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-sol", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]}
+  {"id": "qwen-local-count-keys", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:3"], "contains": "Local-count Model keys", "ref": "modelplan/modelplan#2099"}
 ]

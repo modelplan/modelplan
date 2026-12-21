@@ -90,6 +90,44 @@ import AppKit
 @MainActor final class CockpitPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
+  private(set) var deckShadow: CockpitDeckShadowPanel?
+  override var hasShadow: Bool {
+    get { super.hasShadow }
+    set { super.hasShadow = deckShadow == nil && newValue }
+  }
+  override var alphaValue: CGFloat {
+    didSet { deckShadow?.alphaValue = alphaValue }
+  }
+  override var level: NSWindow.Level {
+    didSet { deckShadow?.level = level }
+  }
+  override var collectionBehavior: NSWindow.CollectionBehavior {
+    didSet { deckShadow?.collectionBehavior = collectionBehavior.union(.ignoresCycle) }
+  }
+
+  func updateDeckShadow(hull: CGRect, radius: CGFloat, detached: Bool) {
+    let hullOnScreen = convertToScreen(hull)
+    if let deckShadow {
+      deckShadow.update(hull: hullOnScreen, radius: radius, detached: detached)
+      return
+    }
+    hasShadow = false
+    let shadow = CockpitDeckShadowPanel(hull: hullOnScreen, radius: radius, detached: detached)
+    shadow.alphaValue = alphaValue
+    shadow.level = level
+    shadow.collectionBehavior = collectionBehavior.union(.ignoresCycle)
+    deckShadow = shadow
+    addChildWindow(shadow, ordered: .below)
+  }
+
+  override func close() {
+    if let deckShadow {
+      removeChildWindow(deckShadow)
+      deckShadow.close()
+      self.deckShadow = nil
+    }
+    super.close()
+  }
   /// G3-108: while a detached close waits for the page's porthole, the window is still open-sized but its top edge is
   /// about to come down by this much. A move in that wait (a drag, a programmatic origin) is judged as the closed
   /// cockpit: AppKit's constraint otherwise pulled the open-sized window down under the menu bar, so the body moved by
@@ -106,6 +144,7 @@ import AppKit
   }
   /// F05: Command-W while the page cannot take it; returns whether the window closed for it.
   var onCloseKey: (() -> Bool)?
+  var routeHardwareScroll: ((NSEvent) -> Void)?
   var routeHardwareKey: ((NSEvent) -> Bool)?
   var deckInputOwned: (() -> Bool)?
   var onOwnedClose: (() -> Void)?
@@ -114,6 +153,7 @@ import AppKit
     else { super.performClose(sender) }
   }
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .scrollWheel { routeHardwareScroll?(event) }
     if event.type == .keyDown || event.type == .keyUp, routeHardwareKey?(event) == true { return }
     super.sendEvent(event)
   }
