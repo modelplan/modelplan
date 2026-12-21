@@ -65,7 +65,10 @@ const captured = async (gh, repo, run, paths, pr, sha) =>
 export async function dedupe({ gh, repo, pr, sha, ids, runId }) {
   const paths = await prFiles(gh, pr);
   for (const id of await recordedRuns(gh, setName(pr, sha, ids))) {
-    if (id !== Number(runId) && await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr, sha)) return true;
+    if (id === Number(runId)) continue;
+    const run = await gh.get(`/actions/runs/${id}`);
+    if (id < Number(runId) && run.status !== "completed" && trustedDefinition(run, repo, paths)) return true;
+    if (await captured(gh, repo, run, paths, pr, sha)) return true;
   }
   return false;
 }
@@ -212,7 +215,7 @@ async function main(env) {
   if (process.argv[2] === "dedupe") {
     const ids = JSON.parse(env.PLAN).scenarios.map((s) => s.id);
     const skip = env.FORCE !== "true" && await dedupe({ gh, repo, pr: Number(env.PR), sha: env.HEAD_SHA, ids, runId: env.GITHUB_RUN_ID });
-    console.log(skip ? `Already captured: ${setKey(ids)} at this head; skipping (force to capture again)` : "No stored capture of this set at this head");
+    console.log(skip ? `${setKey(ids)} is captured, or an earlier run is capturing it, at this head; skipping (force to capture again)` : "No stored capture of this set at this head");
     fs.appendFileSync(env.GITHUB_OUTPUT, `skip=${skip}\n`);
     return;
   }

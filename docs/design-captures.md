@@ -17,7 +17,7 @@ owner-authored, same-repository PR into `main` whose current head has no stored 
   minutes covers missed ones.
 - **Once.** The key is PR, head SHA and scenario set, recorded by every capture run as the artifact
   `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for. A run that finds its
-  set already captured skips the captures; dispatch with `force` to capture again.
+  set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
 - **Bounds.** Two failed runs end a key until a new head or set. At most two captures are queued or running when it
   dispatches.
 - **Shared harness failure.** Capture failures of two PRs with no success between them open one issue and fail that

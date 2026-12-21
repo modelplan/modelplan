@@ -242,6 +242,14 @@ test("the workflow's own dedupe skips a set another trusted run already captured
   assert.equal(await same(["2487-te-where"], 99), false);
 });
 
+test("the workflow's own dedupe defers to an earlier run that is still capturing the same set", async () => {
+  const busy = run({ id: 5, pr: 7, sha: A, status: "in_progress", conclusion: null, ids: ["2487-te-deck"] });
+  const w = world({ prs: [visual()], runs: [busy] });
+  const same = (runId) => dedupe({ gh: w.gh, repo: REPO, pr: 7, sha: A, ids: ["2487-te-deck"], runId });
+  assert.equal(await same(9), true);
+  assert.equal(await same(3), false, "of two runs only the later one steps back");
+});
+
 test("the workflows: hosted Linux readiness with main's code, and design-captures records and dedupes its set", () => {
   const load = (name) => parseWorkflowYaml(fs.readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
   const ready = load("design-capture-readiness.yml");

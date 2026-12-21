@@ -29,10 +29,9 @@ permissions:
   pull-requests: read
   actions: read
 
-# One group per PR for every trigger, so a second run of the same head sees the first one's result. Only a push cancels.
 concurrency:
-  group: design-captures-pr-${{ github.event.pull_request.number || inputs.pr || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
+  group: design-captures-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   design-captures:
