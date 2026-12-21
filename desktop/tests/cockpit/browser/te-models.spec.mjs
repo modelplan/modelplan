@@ -1912,7 +1912,18 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
       await page.locator('[data-role=te-subscription]').first().click();
       await page.locator('[data-act=page1]').click();
-      for (const name of unpublishedNames) await expect(page.locator('.te-usage-name').filter({ hasText: name })).toBeVisible();
+      const marker = locale === 'en' ? '· Unlisted' : '· 未收录';
+      const usageRows = page.locator('[data-role=te-usage-rows]');
+      for (const name of unpublishedNames) {
+        const header = usageRows.getByRole('rowheader').filter({ has: page.getByTitle(`${name} ${marker}`, { exact: true }) });
+        await expect(header).toBeVisible();
+        await expect(header.getByTitle(`${name} ${marker}`, { exact: true })).toHaveText(name);
+        await expect(header.locator('.te-unlisted')).toHaveText(marker);
+      }
+      // The published model has no marker, and no row shows the raw id.
+      await expect(usageRows.getByRole('rowheader')).toHaveCount(3);
+      await expect(usageRows.locator('.te-unlisted')).toHaveCount(unpublishedNames.length);
+      await expect(usageRows).not.toContainText('unknown');
       await capture('usage-unpublished');
       expect(await receive('display', { data: teEdgeFixture('alerts-unread') })).toBe(true);
       const key = page.locator('[data-role=te-alert]');
