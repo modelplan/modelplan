@@ -10,11 +10,14 @@
 // AUTO_MERGE_STACKS (off | on | canary:<pr>[,<pr>]; native stacks, off when unset), RELEASE_FREEZE (off | on),
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head),
 // WAKE_HEAD (status and workflow_run events: the head the event concerns; the run evaluates only PRs at that head, plus
-// the higher priorities that could hold them). Each run logs its REST and GraphQL request counts (LANDER_API).
+// the higher priorities that could hold them, and earlier P2/P3 merge requests that a ready P0/P1 withdraws),
+// LANDER_READINESS_FILE (optional: not-ready evidence that the workflow carries between runs, evidence.mjs).
+// Each run logs its REST and GraphQL request counts (LANDER_API).
 import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
+import { evidenceFile } from "./evidence.mjs";
 import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
@@ -117,7 +120,7 @@ function sweepFailures(out, token) {
   };
 }
 
-async function reconcile(env, { gh, now, out, failures, requestCounts }) {
+async function reconcile(env, { gh, now, out, failures, requestCounts, store }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -143,7 +146,7 @@ async function reconcile(env, { gh, now, out, failures, requestCounts }) {
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.
   const { runAsync, submitMerge } = await import("./async.mjs");
   return runAsync({ gh, submit: gh.put ?? submitMerge(env, requestCounts), now, out, repo, sw, stacks, loadRequired, only, force, owner, name,
-    releaseFreeze, failures, wake: only === null && rawWake ? rawWake : null });
+    releaseFreeze, failures, wake: only === null && rawWake ? rawWake : null, store });
 }
 
 // The client counts every request attempt by endpoint family; everything but GraphQL is REST.
@@ -153,10 +156,11 @@ export function apiUsage(requestCounts) {
   return `LANDER_API rest=${rest} graphql=${graphql}`;
 }
 
-export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map() } = {}) {
+export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map(),
+  store = evidenceFile(env.LANDER_READINESS_FILE) } = {}) {
   const failures = sweepFailures(out, env.GH_TOKEN);
   try {
-    const result = await reconcile(env, { gh, now, out, failures, requestCounts });
+    const result = await reconcile(env, { gh, now, out, failures, requestCounts, store });
     if (requestCounts && parseSwitch(env[SWITCH]).mode !== "off") out(apiUsage(requestCounts));
     if (env.GITHUB_EVENT_NAME === "schedule" && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
       out("LANDER_SWEEP completed");

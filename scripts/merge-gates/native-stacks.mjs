@@ -11,6 +11,8 @@ export const MAX_STACK_LAYERS = 2;
 export const MAIN_REF = "refs/remotes/origin/main";
 
 const pending = (why) => ({ state: "pending", why });
+// The reads failed or contradict each other, so they say nothing about the stack: a retry may settle it.
+const unread = (why) => ({ ...pending(why), unread: true });
 const fail = (why) => ({ state: "failure", why });
 const known = (stack = null) => ({ state: "success", stack });
 const number = (n) => Number.isSafeInteger(n) && n > 0;
@@ -37,15 +39,15 @@ export function samePr(a, b) {
 
 function resolve(pr, repo, stacks, pulls) {
   if (!validHead(pr) || !SHA.test(pr.base?.sha ?? "") || pr.base?.repo?.full_name !== repo
-    || typeof pr.base.ref !== "string" || !pr.base.ref) return pending("PR head or base is unavailable");
+    || typeof pr.base.ref !== "string" || !pr.base.ref) return unread("PR head or base is unavailable");
   const live = new Map();
   for (const p of pulls) {
-    if (!validHead(p) || p.state !== "open" || live.has(p.number)) return pending("open PR membership is incomplete");
+    if (!validHead(p) || p.state !== "open" || live.has(p.number)) return unread("open PR membership is incomplete");
     live.set(p.number, p);
   }
-  if (!samePr(pr, live.get(pr.number))) return pending(`#${pr.number} head or base changed during membership read`);
+  if (!samePr(pr, live.get(pr.number))) return unread(`#${pr.number} head or base changed during membership read`);
   if (!stacks.length) {
-    if (pr.stack != null) return pending("GitHub stack membership reads disagree");
+    if (pr.stack != null) return unread("GitHub stack membership reads disagree");
     if (pr.base.ref === "main") return known();
     const base = pulls.find((p) => p.head.ref === pr.base.ref && p.head.repo?.full_name === repo);
     return fail(base ? `base is open PR #${base.number}; declare it as the native parent or retarget to main`
@@ -58,7 +60,7 @@ function resolve(pr, repo, stacks, pulls) {
     || !entries.every(validHead) || new Set(entries.map((p) => p.number)).size !== entries.length) {
     return pending("GitHub stack membership is missing or ambiguous");
   }
-  if (pr.stack != null && pr.stack.number !== stack.number) return pending("GitHub stack membership reads disagree");
+  if (pr.stack != null && pr.stack.number !== stack.number) return unread("GitHub stack membership reads disagree");
   // GitHub can retain the already-landed prefix after a bottom-only landing.
   const firstOpen = entries.findIndex((p) => p.state === "open");
   if (firstOpen < 0) return pending("GitHub stack has no open members");
@@ -131,7 +133,7 @@ export async function readStackMembership({ gh, repo, pr, pulls = () => openPull
     return (await membership(gh, repo, pr, pulls)).admission;
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
-    return pending("stack membership could not be established");
+    return unread("stack membership could not be established");
   }
 }
 

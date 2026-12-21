@@ -4,6 +4,7 @@ import { completeRollup, ONE, DISARM } from "./arm.mjs";
 import { decide, inScope, priority, STACK_SWITCH } from "./decide.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
+import { EVIDENCE_TTL, MARK_FIELDS, READINESS, readinessMark } from "./evidence.mjs";
 import { MAX_STACK_LAYERS, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
@@ -14,7 +15,7 @@ const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
   }`;
 const withOutcomes = query => query.replace("id number state", `${OUTCOME_FIELDS} id number state`);
 const ASYNC_ONE = withOutcomes(ONE);
-const CANDIDATE = ASYNC_ONE.replace("query(", "query Candidate(");
+const CANDIDATE = ASYNC_ONE.replace("query(", "query Candidate(").replace("id number state", `${MARK_FIELDS} id number state`);
 // The cheap listing also carries what lets an entry be skipped or ordered before any evidence read: draft, queue and
 // existing auto-merge state, and the priority labels.
 const SCOPE_FIELDS = "number state baseRefName headRefOid isDraft isInMergeQueue autoMergeRequest { enabledAt } labels(first: 50) { nodes { name } } stack { id }";
@@ -131,8 +132,13 @@ function asyncDecision(pr, ctx) {
 
 // Expensive candidate evaluations (rollup pages, queue-removal history, commit statuses) per run. Withdrawals are never
 // deferred; everything else is taken priority-first, and a priority tier that does not fit starts one position further
-// with every five-minute reconciliation, so a candidate in a tier of n waits at most n sweeps.
+// with every five-minute reconciliation, so a candidate in a tier of n waits at most n sweeps. A PR that an earlier sweep
+// found not ready, with an unchanged readiness mark (evidence.mjs), gives way to PRs without such evidence, so n
+// persistent higher-priority PRs hold a lower tier for at most n / EVALUATION_BUDGET sweeps per evidence lifetime.
 export const EVALUATION_BUDGET = 20;
+// Higher priorities that changed since they were evaluated are evaluated again right before a submission. That has its
+// own bound per run, so a sweep that spent its evaluation budget can still confirm a submission.
+export const REFRESH_BUDGET = 10;
 const RECONCILE_MS = 5 * 60 * 1000;
 // An entry that can never be submitted needs no evidence: a queued entry (GitHub owns it) or a draft without an earlier
 // auto-merge request to withdraw.
@@ -161,7 +167,7 @@ export async function verifiedAncestry(gh, statuses, parentHead, childHead) {
   return cache.get(pair);
 }
 
-export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null }) {
+export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, wake = null, store = null }) {
   const readOne = async number => (await gh.graphql(ASYNC_ONE, { owner, name, number })).repository.pullRequest;
   const acted = [];
   const requests = [];
@@ -207,6 +213,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const stackable = number => !releaseFreeze && inScope(stacks, number);
   const selected = [];
   const cheap = new Map();
+  const pendingLow = [];
   for (const number of [...new Set(scope)].sort((a, b) => a - b)) {
     if (!inScope(sw, number)) continue;
     try {
@@ -215,7 +222,11 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       if (pr?.number !== number) throw new Error("scoped PR unavailable");
       if (pr.state === "OPEN" && (pr.baseRefName === "main" || (pr.stack && stackable(number)))) {
         // An event wake concerns the head it names; the five-minute reconciliation covers everything else.
-        if (wake !== null && pr.headRefOid !== wake) continue;
+        // Earlier merge requests of P2/P3 are kept aside: a ready higher priority at the woken head withdraws them.
+        if (wake !== null && pr.headRefOid !== wake) {
+          if (pr.autoMergeRequest && priority(pr) >= 2 && !cheapNone(pr)) pendingLow.push(pr);
+          continue;
+        }
         selected.push(number);
         cheap.set(number, pr);
       } else if (!record(pr)) out(`#${number}: none (base is outside main)`);
@@ -265,10 +276,39 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const candidates = [];
   const collected = new Set();
   let unreadableRank = Infinity;
+  // Not-ready verdicts, from earlier sweeps and from this run. Only a PR into main needs one: a stack presses others
+  // hardest through its bottom member, whose own verdict does not depend on its child.
+  const evidence = store?.load(now) ?? new Map();
+  const markOf = pr => readinessMark(pr, [required, stackable(pr.number)]);
+  function remember({ pr, ready, judge }) {
+    evidence.delete(pr.number);
+    const mark = !ready && judge && pr.baseRefName === "main" ? markOf(pr) : null;
+    if (mark === null) return;
+    // A hold that ends by itself (the delayed queue retry) is not carried past its end.
+    const lifetime = [EVIDENCE_TTL, RECONCILE_MS].find(ms => judge({ now: now + ms }).action !== "arm");
+    if (lifetime) evidence.set(pr.number, { mark, at: now, until: now + lifetime, why: clean(judge().why) });
+  }
+  // Whether the evidence still describes the PR's live state. An unreadable mark settles nothing.
+  async function settled({ number }) {
+    const known = evidence.get(number);
+    if (!known || known.until <= now) return false;
+    try {
+      const pr = await failures.withPr(number, async () => (await gh.graphql(READINESS, { owner, name, number })).repository.pullRequest);
+      return pr?.number === number && markOf(pr) === known.mark;
+    } catch { return false; }
+  }
   async function collectStack(first) {
-    const refuse = why => candidates.push({ pr: first, unit: unitOf(first.number), rank: priority(first), decision: { action: "none", why } });
+    // unread: the reads could not settle the membership, so the stack may be ready and still presses at the priority of
+    // its bottom member. A settled refusal presses nobody.
+    const refuse = (why, unread) => {
+      candidates.push({ pr: first, unit: unitOf(first.number), rank: priority(first), decision: { action: "none", why } });
+      if (!unread || first.baseRefName !== "main") return;
+      unreadableRank = Math.min(unreadableRank, priority(first));
+      out(`::warning::#${first.number}: stack membership is unresolved; lower priorities wait`);
+    };
     const admission = await membership(first.number);
-    if (admission.state !== "success" || !admission.stack) return refuse(admission.why ?? "GitHub stack membership reads disagree");
+    if (admission.state !== "success") return refuse(admission.why, admission.unread);
+    if (!admission.stack) return refuse("GitHub stack membership reads disagree", true);
     const { stack } = admission;
     const unit = { key: `stack:${stack.number}`, stack, numbers: stack.members.map(m => m.number) };
     const entries = [];
@@ -278,7 +318,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         : await failures.withPr(m.number, async () => (await gh.graphql(CANDIDATE, { owner, name, number: m.number })).repository.pullRequest);
       // Bind each GraphQL snapshot to the membership read: same head, same immediate base, still stacked.
       if (pr?.number !== m.number || pr.state !== "OPEN" || pr.headRefOid !== m.sha || pr.baseRefName !== m.base || !pr.stack)
-        return refuse(`stack member #${m.number} changed during the membership read`);
+        return refuse(`stack member #${m.number} changed during the membership read`, true);
       rank = Math.max(rank, priority(pr));
       entries.push({ pr, unit, rank, ...await failures.withPr(m.number, () => assess(asMember(pr, stack), { stackMember: true })) });
     }
@@ -299,6 +339,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   async function collect(number, listedRank = -Infinity) {
     if (collected.has(number)) return;
     collected.add(number);
+    const from = candidates.length;
     let pr;
     try {
       await failures.withPr(number, async () => {
@@ -308,7 +349,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         if (pr.stack && stackable(number)) return collectStack(pr);
         candidates.push({ pr, unit: unitOf(number), rank: priority(pr), ...await assess(pr) });
       });
+      for (const candidate of candidates.slice(from)) remember(candidate);
     } catch (e) {
+      evidence.delete(number);
       // A failed scoped read may have no labels. It could hide any higher rank.
       unreadableRank = Math.min(unreadableRank, pr?.number === number ? priority(pr) : listedRank);
       failures.record(number, "readiness read", e, pr?.headRefOid);
@@ -318,19 +361,36 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // Evaluation budget: a stacked PR reserves one evaluation per possible member.
   const costOf = pr => pr.stack && stackable(pr.number) ? MAX_STACK_LAYERS : 1;
   const affordable = pr => evaluations + costOf(pr) <= EVALUATION_BUDGET;
+  const total = prs => prs.reduce((n, pr) => n + costOf(pr), 0);
   const skipped = [];
   const deferred = [];
+  let overBudget = false;
+  // When not everything fits, PRs with evidence that still holds step aside and only use what the others leave.
+  const carried = [];
+  async function setAside(prs, reserved = 0) {
+    if (evaluations + reserved + total(prs) <= EVALUATION_BUDGET) return prs;
+    const known = await Promise.all(prs.map(settled));
+    carried.push(...prs.filter((_, i) => known[i]).map(pr => ({ pr, ...evidence.get(pr.number) })));
+    return prs.filter((_, i) => !known[i]);
+  }
   const tiers = new Map();
+  const wanted = [];
   for (const number of selected) {
     const pr = cheap.get(number);
     const why = cheapNone(pr);
     if (why) skipped.push({ pr, why });
-    else tiers.set(priority(pr), [...tiers.get(priority(pr)) ?? [], pr]);
+    else wanted.push(pr);
   }
+  // A wake or a dispatch always evaluates the PRs it names, and a pending request is always examined for withdrawal.
+  const sweep = wake === null && only === null;
+  const examined = wanted.filter(pr => !sweep || pr.autoMergeRequest);
+  const rest = await setAside(wanted.filter(pr => !examined.includes(pr)), total(examined));
+  for (const pr of wanted.filter(pr => examined.includes(pr) || rest.includes(pr)))
+    tiers.set(priority(pr), [...tiers.get(priority(pr)) ?? [], pr]);
   const turn = Math.floor(now / RECONCILE_MS);
   for (const rank of [...tiers.keys()].sort((a, b) => a - b)) {
     const tier = tiers.get(rank);
-    const start = deferred.length || evaluations + tier.reduce((n, pr) => n + costOf(pr), 0) > EVALUATION_BUDGET
+    const start = deferred.length || evaluations + total(tier) > EVALUATION_BUDGET
       ? turn % tier.length : 0;
     for (const pr of [...tier.slice(start), ...tier.slice(0, start)]) {
       if (collected.has(pr.number)) continue;
@@ -345,21 +405,33 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
   const pressing = () => candidates.filter(c => c.ready && c.included !== false);
+  // A wake that finds a ready P0/P1 also examines the earlier P2/P3 requests at other heads, never deferred.
+  if (pressing().some(c => c.rank <= 1)) {
+    for (const pr of pendingLow) {
+      selected.push(pr.number);
+      await collect(pr.number, priority(pr));
+    }
+  }
   // An earlier auto-merge request on a P2/P3 needs the global priorities too: it is withdrawn while a higher one waits.
   const armedLow = c => c.ready && !!c.pr.autoMergeRequest && priority(c.pr) >= 2;
-  const priorityLimit = Math.max(...candidates.filter(c => armedLow(c) || (c.decision.action === "arm" && c.included !== false)).map(c => priority(c.pr) <= 1 ? priority(c.pr) - 1 : 1));
+  // The lowest priority that can hold a PR of this rank back.
+  const limitOf = rank => rank <= 1 ? rank - 1 : 1;
+  const priorityLimit = Math.max(...candidates.filter(c => armedLow(c) || (c.decision.action === "arm" && c.included !== false)).map(c => limitOf(priority(c.pr))));
+  // A stack that its switch does not cover presses nobody and needs no read.
+  const canPress = pr => !cheapNone(pr) && !(pr.stack && !stackable(pr.number));
+  const higherAmong = (open, limit) => open.filter(pr => priority(pr) <= limit && canPress(pr))
+    .sort((a, b) => priority(a) - priority(b) || a.number - b.number);
   if (priorityLimit >= -2) {
     try {
       // "on" already listed every open PR with its labels; a canary or a dispatch reads the global priority list.
       const open = [];
       if (listed) open.push(...[...listed.values()].filter(pr => pr.baseRefName === "main"));
       else for await (const page of pages(OPEN_PRIORITIES)) open.push(...page);
-      const higher = open.filter(pr => !selected.includes(pr.number) && priority(pr) <= priorityLimit && !cheapNone(pr))
-        .sort((a, b) => priority(a) - priority(b) || a.number - b.number);
-      for (const pr of higher) {
+      const higher = higherAmong(open, priorityLimit).filter(pr => !selected.includes(pr.number) && !collected.has(pr.number));
+      for (const pr of await setAside(higher)) {
         if (collected.has(pr.number)) continue;
         // Out of budget, a higher rank that cannot be read holds lower candidates like an unreadable one.
-        if (!affordable(pr)) { unreadableRank = Math.min(unreadableRank, priority(pr)); continue; }
+        if (!affordable(pr)) { overBudget = true; unreadableRank = Math.min(unreadableRank, priority(pr)); continue; }
         await collect(pr.number, priority(pr));
       }
     } catch (e) {
@@ -368,6 +440,15 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       return failures.finish(acted);
     }
   }
+  // A sweep renews the oldest evidence with the evaluations that are left.
+  for (const { pr, why } of carried.sort((a, b) => a.at - b.at)) {
+    if (collected.has(pr.number)) continue;
+    if (sweep && affordable(pr)) { await collect(pr.number, priority(pr)); continue; }
+    overBudget = true;
+    out(`#${pr.number}: none (${clean(why)}; unchanged since an earlier run)`);
+  }
+  // Evidence is only needed by the next run when this one could not evaluate everything.
+  if (overBudget || deferred.length) store?.save(evidence);
   // Other units only: a stack member never waits for its own parent or child.
   const pressureFrom = pool => (unit, rank) => {
     const others = pool.filter(c => c.unit.key !== unit.key);
@@ -405,7 +486,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
     for (const [i, entry] of entries.entries()) entry.included = i <= last;
   }
-  const pressure = pressureFrom(pressing());
+  let pressure = pressureFrom(pressing());
   // As before the single path, a ready P2/P3 loses its earlier auto-merge request while a higher priority waits. This
   // changes only the requests that this run may touch; landOne and withdrawMember confirm it on a fresh read.
   for (const c of candidates) {
@@ -413,6 +494,30 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const pressed = c.judge(pressure(c.unit, priority(c.pr)));
     if (pressed.action !== "arm") c.decision = { action: "disarm", why: `armed but ${pressed.why}` };
   }
+  // Higher priorities are read again right before every submission: one may have been opened, relabelled or become ready
+  // since this run collected its candidates. A PR whose evidence still holds is not evaluated again. Returns the reason
+  // to hold, or null; a failed listing throws and so stops the submission.
+  let refreshLeft = REFRESH_BUDGET;
+  async function heldByRefresh(unit, rank) {
+    const limit = limitOf(rank);
+    if (limit < -2) return null;
+    const open = [];
+    for await (const page of pages(OPEN_PRIORITIES)) open.push(...page);
+    const higher = higherAmong(open, limit).filter(pr => !unit.numbers.includes(pr.number));
+    const known = await Promise.all(higher.map(settled));
+    for (const pr of higher.filter((_, i) => !known[i])) {
+      if (costOf(pr) > refreshLeft) { unreadableRank = Math.min(unreadableRank, priority(pr)); break; }
+      const before = evaluations;
+      collected.delete(pr.number);
+      await collect(pr.number, priority(pr));
+      refreshLeft -= evaluations - before;
+    }
+    pressure = pressureFrom(pressing());
+    const { higherPriority, higherWaiting } = pressure(unit, rank);
+    if (rank <= 1) return higherPriority ? "higher priority eligible head first" : null;
+    return higherWaiting ? "waits-for-higher-priority" : null;
+  }
+
   function accept(response, submission) {
     if (response?.status === "pending") {
       const uuid = response.details?.uuid;
@@ -457,6 +562,12 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       }
       if (next.action === "arm") {
         if (decision.action !== "arm" || submitted.has(pr.number)) return;
+        action = "priority refresh";
+        const held = await heldByRefresh(unit, priority(fresh));
+        if (held) {
+          out(`#${pr.number}: submission dropped on final read (${held})`);
+          return;
+        }
         action = "submit";
         // The evidence reads can take time. Reconfirm the exact GitHub snapshot, including stack membership,
         // and let the API reject any head change after the final read.
@@ -560,6 +671,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         if (i && !await verifiedAncestry(gh, statuses, fresh[i - 1].headRefOid, current.headRefOid)) return drop(`#${pr.number}: ${stale(included[i - 1]).why}`);
         fresh.push(current);
       }
+      action = "priority refresh";
+      const held = await heldByRefresh(unit, Math.max(...fresh.map(priority)));
+      if (held) return drop(held);
+      action = "stack revalidation";
       // The evidence reads take time: reconfirm the exact membership and every included snapshot right before the write.
       const last = await failures.withPr(target.number, () => membership(target.number));
       if (last.state !== "success" || !sameStack(last.stack, stack)) return drop(last.why ?? "stack membership changed");

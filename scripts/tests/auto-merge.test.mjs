@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { decide, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
 import { errorCode, run } from "../auto-merge/arm.mjs";
+import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark } from "../auto-merge/evidence.mjs";
 import os from "node:os";
 import path from "node:path";
 import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
@@ -160,6 +161,16 @@ function restPull(p, list) {
     labels: p.labels.nodes, stack: p.stack ? { number: 1 } : null,
   };
 }
+// The readiness mark GitHub reports beside a candidate, derived from the same status contexts.
+function withMark(p) {
+  if (!p) return p;
+  const { oid, statusCheckRollup } = p.commits.nodes[0].commit;
+  const nodes = statusCheckRollup.contexts.nodes;
+  const count = (type, state) => Object.entries(Object.groupBy(nodes.filter(c => c.__typename === type), state)).map(([key, list]) => ({ state: key, count: list.length }));
+  const own = nodes.find(c => c.context === "modelplan-gates");
+  return { ...p, mark: { nodes: [{ commit: { oid, status: own ? { context: { state: own.state, creator: { login: "modelplan-gates" } } } : null,
+    statusCheckRollup: { contexts: { checkRunCountsByState: count("CheckRun", c => c.conclusion ?? c.status), statusContextCountsByState: count("StatusContext", c => c.state) } } } }] } };
+}
 // prs: the PRs as the first reads see them. fresh: what every read sees from the first fresh read on (a push or a
 // label in between). afterPut: what GitHub reports once a merge request was accepted. statuses: REST statuses by head.
 function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup, rollupOid, statuses = {}, commits = {}, runs = {},
@@ -208,7 +219,8 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       if (q.includes("query OpenScope")) { calls.push(["LIST"]); return page(open(world)); }
       if (q.includes("query OpenPriorities")) { calls.push(["PRIORITIES"]); return page(open(world).filter(p => p.baseRefName === "main")); }
       if (q.includes("query ScopedOutcome")) { calls.push(["SCOPE", v.number]); return { repository: { pullRequest: find(world, v.number) } }; }
-      if (q.includes("query Candidate")) { calls.push(["CANDIDATE", v.number]); return { repository: { pullRequest: find(world, v.number) } }; }
+      if (q.includes("query Candidate")) { calls.push(["CANDIDATE", v.number]); return { repository: { pullRequest: withMark(find(world, v.number)) } }; }
+      if (q.includes("query Readiness")) { calls.push(["MARK", v.number]); return { repository: { pullRequest: withMark(find(world, v.number)) } }; }
       calls.push(["ONE", v.number]);
       if (fresh && world === prs) world = fresh;
       return { repository: { pullRequest: find(world, v.number) } };
@@ -941,6 +953,201 @@ test("#2471 an event wake evaluates only the PRs at its head; a malformed head d
   const bad = fakeGh(set);
   assert.deepEqual(await run(env("on", { GITHUB_EVENT_NAME: "status", WAKE_HEAD: "abc" }), { gh: bad, out: quiet, now: NOW }), { acted: [], failed: 1 });
   assert.deepEqual(bad.calls, []);
+});
+
+// ---- priority ordering follow-ups (#2480) ----
+const held2480 = why => `#7: submission dropped on final read (${why})`;
+const memory = () => {
+  let saved = null;
+  return { load: at => saved === null ? new Map() : parseEvidence(saved, at), save: entries => { saved = formatEvidence(entries); }, raw: () => saved };
+};
+const sha = number => number.toString(16).padStart(40, "0");
+const disarms = gh => gh.calls.filter(([kind]) => kind === "DISARM").map(([, v]) => v.id);
+const reads = (gh, wanted) => gh.calls.filter(([kind]) => kind === wanted).map(([, n]) => n);
+
+test("#2480 a higher priority that becomes ready before the submission blocks the low PR", async () => {
+  const low = pr({ number: 7, labels: ["priority:P2"] });
+  const waiting = [pr({ number: 8, contexts: [gate("PENDING")] }), pr({ number: 8, isDraft: true }), pr({ number: 8, labels: ["priority:P3"], contexts: [] })];
+  for (const [sw, more] of [["on", {}], ["canary:7", {}], ["on", { PR: "7" }]]) {
+    for (const before of [[low], ...waiting.map(p => [low, p])]) {
+      const { gh, lines, result } = await lander(before, sw, more, { fresh: [low, pr({ number: 8 })] });
+      assert.deepEqual(submissions(gh), [], `${sw} ${before.length}`);
+      assert.deepEqual(result, { acted: [], failed: 0 });
+      assert.ok(lines.includes(held2480("waits-for-higher-priority")), lines.join("\n"));
+    }
+  }
+  // A P1 yields to a P0 the same way, and to a PR that is still not ready nobody yields; its verdict is not read again.
+  const p1 = await lander([pr()], "on", {}, { fresh: [pr(), pr({ number: 8, labels: ["priority:P0"] })] });
+  assert.deepEqual(submissions(p1.gh), []);
+  assert.ok(p1.lines.includes(held2480("higher priority eligible head first")));
+  const still = await lander([low, waiting[0]], "on");
+  assert.deepEqual(submissions(still.gh), [["/pulls/7/merge-async", H]]);
+  assert.deepEqual([reads(still.gh, "CANDIDATE"), reads(still.gh, "MARK")], [[8, 7], [8]]);
+});
+
+test("#2480 a stack submission also yields to a higher priority that becomes ready before the write", async () => {
+  const p2 = { labels: ["priority:P2"] };
+  const { gh, lines } = await lander([parent(p2), child(p2)], "on", stacked(), { fresh: [parent(p2), child(p2), pr({ number: 8 })] });
+  assert.deepEqual(submissions(gh), []);
+  assert.ok(lines.includes("#21: stack #1 submission dropped (waits-for-higher-priority)"));
+});
+
+test("#2480 an unreadable priority refresh stops the submission and fails the run", async () => {
+  for (const broken of ["query OpenPriorities", "query Candidate"]) {
+    const gh = fakeGh([pr({ labels: ["priority:P2"] })], { fresh: [pr({ labels: ["priority:P2"] }), pr({ number: 8 })] });
+    const { graphql } = gh;
+    gh.graphql = async (q, v, o) => q.includes(broken) && v.number !== 7 ? Promise.reject(new Error("HTTP 504")) : graphql(q, v, o);
+    const result = await run(env("on"), { gh, now: NOW, out: quiet });
+    assert.deepEqual(result, { acted: [], failed: 1 }, broken);
+    assert.deepEqual(writes(gh), [], broken);
+  }
+});
+
+test("#2480 a P1 wake withdraws the earlier merge requests of P2 and P3 at other heads", async () => {
+  const lows = [pr({ number: 7, id: "PR_7", labels: ["priority:P2"], ...armed }), pr({ number: 9, id: "PR_9", labels: ["priority:P3"], ...armed })];
+  const quietLow = pr({ number: 10, labels: ["priority:P2"] });
+  const wake = { GITHUB_EVENT_NAME: "status", WAKE_HEAD: H2 };
+  const woken = pr({ number: 8, headRefOid: H2 });
+  const { gh, result } = await lander([...lows, quietLow, woken], "on", wake);
+  assert.deepEqual(disarms(gh), ["PR_7", "PR_9"]);
+  assert.deepEqual(submissions(gh), [["/pulls/8/merge-async", H2]]);
+  assert.equal(result.failed, 0);
+  assert.ok(!reads(gh, "CANDIDATE").includes(10), "a lower PR without a request is left to the sweep");
+  // The switch still limits the withdrawal, and a wake that finds nothing ready or only a P2 withdraws nothing.
+  assert.deepEqual(disarms((await lander([...lows, woken], "canary:8,9", wake)).gh), ["PR_9"]);
+  for (const over of [{ contexts: [gate("PENDING")] }, { labels: ["priority:P2"] }])
+  {
+    const none = await lander([...lows, pr({ number: 8, headRefOid: H2, ...over })], "on", wake);
+    assert.deepEqual(disarms(none.gh), [], JSON.stringify(over));
+    assert.ok(!reads(none.gh, "CANDIDATE").some(n => n === 7 || n === 9), "no evidence is read for a request that nothing withdraws");
+  }
+});
+
+test("#2480 a P0 stack whose membership cannot be read holds lower priorities back", async () => {
+  const p0 = { labels: ["priority:P0"] };
+  const set = [parent(p0), child(p0), pr({ number: 7, labels: ["priority:P2"] }), pr({ number: 9 })];
+  const sweep = async (membership, sw = "on") => {
+    const gh = fakeGh(set);
+    const { pages } = gh;
+    gh.pages = async path => path.startsWith("/stacks?") ? membership() : pages(path);
+    const lines = [];
+    const result = await run(env(sw, stacked()), { gh, now: NOW, out: line => lines.push(line) });
+    return { gh, lines, result };
+  };
+  for (const sw of ["on", "canary:7,9"]) {
+    for (const unread of [() => Promise.reject(new Error("HTTP 504")), () => ({ complete: false, items: [] }), () => ({ complete: true, items: [] })]) {
+      const { gh, lines } = await sweep(unread, sw);
+      assert.deepEqual(writes(gh), [], sw);
+      assert.ok(lines.includes("::warning::#20: stack membership is unresolved; lower priorities wait"));
+    }
+    // A stack that GitHub reports as unusable is settled: it cannot land, so it holds nobody back.
+    const release = { id: 1, number: 1, open: true, base: { ref: "release" }, pull_requests: set.slice(0, 2).map(p => restPull(p, set)) };
+    const settled = await sweep(() => ({ complete: true, items: [release] }), sw);
+    assert.deepEqual(submissions(settled.gh).map(([path]) => path), ["/pulls/9/merge-async"], sw);
+  }
+});
+
+test("#2480 persistent higher-priority PRs do not starve an eligible lower one across sweeps", async () => {
+  for (const count of [20, 45]) {
+    const high = Array.from({ length: count }, (_, i) => pr({ number: 100 + i, headRefOid: sha(100 + i), contexts: [gate("FAILURE")] }));
+    const low = pr({ number: 7, labels: ["priority:P2"] });
+    // on, a canary of the low PR alone, and an event wake of it all reach it.
+    for (const [sw, more] of [["on", {}], ["canary:7", {}], ["on", { GITHUB_EVENT_NAME: "status", WAKE_HEAD: H }]]) {
+      const store = memory();
+      const bound = Math.ceil((count + 1) / 20) + 1;
+      let landed = null;
+      for (let turn = 0; turn < 24; turn++) {
+        const gh = fakeGh([...high, low]);
+        await run(env(sw, more), { gh, now: NOW + turn * 5 * 60 * 1000, out: quiet, store });
+        assert.ok(reads(gh, "CANDIDATE").length <= 21, "the evaluation budget still holds");
+        if (submissions(gh).length) landed ??= turn;
+        // Every sweep renews evidence with the evaluations that are left.
+        if (landed !== null && sw === "on" && !more.WAKE_HEAD) assert.ok(reads(gh, "CANDIDATE").some(n => n >= 100));
+      }
+      assert.ok(landed !== null && landed < bound, `${count} ${sw} ${JSON.stringify(more)}: landed in sweep ${landed}`);
+    }
+  }
+});
+
+test("#2480 carried evidence is dropped when the PR changes, and never outlives its hour", async () => {
+  const high = Array.from({ length: 20 }, (_, i) => pr({ number: 100 + i, headRefOid: sha(100 + i), contexts: [gate("FAILURE")] }));
+  const low = pr({ number: 7, labels: ["priority:P2"] });
+  const store = memory();
+  const sweep = async (set, at) => { const gh = fakeGh(set); await run(env("on"), { gh, now: at, out: quiet, store }); return gh; };
+  assert.deepEqual(submissions(await sweep([...high, low], NOW)), []);
+  const saved = store.raw();
+  // The last P1 turns green, is or is pushed green: it is evaluated first and goes ahead of the P2.
+  for (const change of [{ contexts: [gate()] }, { contexts: [gate()], headRefOid: H2 }]) {
+    store.save(parseEvidence(saved, NOW));
+    const gh = await sweep([...high.slice(0, -1), pr({ number: 119, headRefOid: sha(119), ...change }), low], NOW + 5 * 60 * 1000);
+    assert.equal(reads(gh, "CANDIDATE")[0], 119);
+    assert.deepEqual(submissions(gh).map(([path]) => path), ["/pulls/119/merge-async"]);
+  }
+  store.save(parseEvidence(saved, NOW));
+  assert.deepEqual(submissions(await sweep([...high, low], NOW + 60 * 60 * 1000)), [], "expired evidence is evaluated again");
+  // A run that can evaluate everything needs no evidence and saves none.
+  const small = memory();
+  await run(env("on"), { gh: fakeGh([high[0], low]), now: NOW, out: quiet, store: small });
+  assert.equal(small.raw(), null);
+});
+
+test("#2480 a delayed queue retry is not carried past its end", async () => {
+  const removals = [{ createdAt: new Date(NOW - RETRY_AFTER_MS + 8 * 60_000).toISOString(), reason: "unknown", beforeCommit: { oid: H2 } }];
+  const retry = pr({ number: 8, headRefOid: H2, removals });
+  const high = Array.from({ length: 20 }, (_, i) => pr({ number: 100 + i, headRefOid: sha(100 + i), contexts: [gate("FAILURE")] }));
+  const store = memory();
+  await run(env("on"), { gh: fakeGh([retry, ...high]), now: NOW, out: quiet, store });
+  assert.equal(parseEvidence(store.raw(), NOW).get(8).until, NOW + 5 * 60 * 1000);
+  assert.equal(parseEvidence(store.raw(), NOW).get(100).until, NOW + EVIDENCE_TTL);
+});
+
+test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
+  const entry = { number: 8, mark: "a".repeat(64), at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
+  const parse = over => parseEvidence(JSON.stringify({ version: 1, entries: [{ ...entry, ...over }] }), NOW).size;
+  assert.equal(parse({}), 1);
+  for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 }])
+    assert.equal(parse(over), 0, JSON.stringify(over));
+  for (const raw of ["", "null", "[]", '{"version":2,"entries":[]}', '{"version":1}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
+  try {
+    const file = path.join(dir, "evidence.json");
+    const store = evidenceFile(file);
+    assert.equal(store.load(NOW).size, 0);
+    store.save(new Map([[8, { mark: entry.mark, at: entry.at, until: entry.until, why: entry.why }]]));
+    assert.deepEqual([...store.load(NOW).keys()], [8]);
+    assert.equal(fs.existsSync(file), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.equal(evidenceFile(undefined), null);
+});
+
+test("#2480 a readiness mark follows every input that can make a PR ready", () => {
+  const base = withMark(pr({ contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", status: "COMPLETED", conclusion: "FAILURE" }] }));
+  const mark = (p, rules = []) => readinessMark(p, rules);
+  assert.match(mark(base), /^[0-9a-f]{64}$/);
+  assert.equal(mark({ ...base }), mark(base));
+  const other = over => withMark(pr({ contexts: base.commits.nodes[0].commit.statusCheckRollup.contexts.nodes, ...over }));
+  for (const over of [{ headRefOid: H2 }, { labels: ["priority:P0"] }, { labels: ["priority:P1", "hold"] }, { reviewDecision: "APPROVED" }, { mergeable: "CONFLICTING" },
+    { stack: { id: "ST_1" } }, { isDraft: true }, { contexts: [gate(), { __typename: "CheckRun", name: "linux", conclusion: "FAILURE" }] },
+    { contexts: [gate("FAILURE"), { __typename: "CheckRun", name: "linux", conclusion: "SUCCESS" }] }])
+    assert.notEqual(mark(other(over)), mark(base), JSON.stringify(over));
+  assert.notEqual(mark(base, ["other rules"]), mark(base));
+  // Missing or mismatched inputs give no mark, so such a PR is always evaluated.
+  assert.equal(mark(pr()), null);
+  assert.equal(mark({ ...base, headRefOid: H2 }), null);
+});
+
+test("#2480 the workflow carries readiness evidence between runs without a token", () => {
+  const { steps } = parseWorkflowYaml(fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8")).doc.jobs.arm;
+  const land = steps.findIndex(s => s.run === "node scripts/auto-merge/arm.mjs");
+  const restore = steps.findIndex(s => s.uses?.startsWith("actions/cache/restore@"));
+  const save = steps.findIndex(s => s.uses?.startsWith("actions/cache/save@"));
+  assert.ok(restore >= 0 && restore < land && land < save);
+  for (const step of [steps[restore], steps[save]]) {
+    assert.equal(step.with.path, steps[land].env.LANDER_READINESS_FILE);
+    assert.equal(step["continue-on-error"], true);
+    assert.equal(step.env, undefined);
+  }
+  assert.ok(steps[restore].with.key.startsWith(steps[restore].with["restore-keys"].trim()));
 });
 
 test("#2471 each run logs its REST and GraphQL request counts", async () => {
