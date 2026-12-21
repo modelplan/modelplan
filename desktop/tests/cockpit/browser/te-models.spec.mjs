@@ -1890,11 +1890,14 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
 
       await pageKeys.nth(0).click();
       const home = deck.locator('.te-home-usage-detail');
-      await expect(home.locator('.te-unlisted')).toHaveText(marker);
-      expect(await home.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-      await expect(home.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
-      expect(await home.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-      await expect(home.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+      await expect(home).toHaveCount(2);
+      for (const detail of await home.all()) {
+        await expect(detail.locator('.te-unlisted')).toHaveText(marker);
+        expect(await detail.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+        await expect(detail.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
+        expect(await detail.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await expect(detail.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+      }
 
       await pageKeys.nth(1).click();
       const rows = deck.locator('[data-role=te-usage-rows]');
@@ -1950,7 +1953,8 @@ test('TE display visual evidence: unlisted models and long names', async ({ page
       await expect(deck).toHaveAttribute('data-finish', finish);
       const pageKeys = deck.locator('[data-role=te-page-key]');
       await pageKeys.nth(0).click();
-      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toBeVisible();
+      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toHaveCount(2);
+      for (const marker of await deck.locator('.te-home-usage-detail .te-unlisted').all()) await expect(marker).toBeVisible();
       await shoot(`home-${finish}-${locale}`);
       await pageKeys.nth(1).click();
       await expect(deck.locator('.te-screen > .te-top .te-screen-title > b')).toHaveAttribute('title', heading);
