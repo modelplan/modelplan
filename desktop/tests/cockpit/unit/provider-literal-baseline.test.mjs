@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {dirname, join, relative} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 
@@ -50,18 +50,34 @@ function scan(root, ids) {
   return counts;
 }
 
-function check(root, ids, originalPath, additionalPath, update = false) {
+// The allowances at the base revision, or null while the base has no baseline (this lint's introduction).
+function baseAllowances(root, ref = process.env.PROVIDER_LITERAL_BASE || 'origin/main') {
+  const show = path => {
+    try {
+      return JSON.parse(execFileSync('git', ['show', `${ref}:${path}`], {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}));
+    } catch { return null; }
+  };
+  const original = show(relative(repo, baselinePath));
+  const additional = show(relative(repo, expandedPath));
+  return original && additional ? {original, additional} : null;
+}
+
+function check(root, ids, originalPath, additionalPath, update = false, base = null) {
   const original = readJSON(originalPath);
   const additional = readJSON(additionalPath);
   const now = scan(root, ids);
   const grew = [];
   const shrunk = [];
+  const raised = [];
   for (const file of new Set([...Object.keys(now), ...Object.keys(original), ...Object.keys(additional)])) {
     const count = now[file] ?? 0;
     const was = (original[file] ?? 0) + (additional[file] ?? 0);
     if (count > was) grew.push(`${file}: ${count} provider-id literal(s), baseline ${was}`);
     if (count < was) shrunk.push(file);
+    const allowed = base ? (base.original[file] ?? 0) + (base.additional[file] ?? 0) : null;
+    if (allowed !== null && was > allowed) raised.push(`${file}: allowance ${was}, base ${allowed}`);
   }
+  assert.deepEqual(raised, [], 'A file\'s literal allowance may not rise above the base revision; remove the literal instead of raising the baseline.');
   assert.deepEqual(grew, [], 'Provider ids must come from the provider descriptor. Remove new literals.');
   if (update && shrunk.length) {
     for (const file of shrunk) {
@@ -92,7 +108,7 @@ if (process.argv.includes('--generate-inventory')) {
 test('no new provider-id literals in cockpit, native and Go readers (shrink-only baseline)', () => {
   const ids = readJSON(inventoryPath);
   const liveIds = process.argv.includes('--check-inventory') ? JSON.parse(engineInventory()) : ids;
-  check(repo, liveIds, baselinePath, expandedPath, process.argv.includes('--update'));
+  check(repo, liveIds, baselinePath, expandedPath, process.argv.includes('--update'), baseAllowances(repo));
   assert.deepEqual(ids, liveIds, 'Provider inventory is stale. Run this test with --generate-inventory.');
 });
 
@@ -110,7 +126,8 @@ function fixture(t) {
     writeFileSync(path, source);
     execFileSync('git', ['add', '--', file], {cwd: root});
   };
-  return {original, additional, write, checkIds: ids => check(root, ids, original, additional), check: (update = false) => check(root, ['zai', 'new-provider'], original, additional, update)};
+  return {original, additional, write, checkIds: ids => check(root, ids, original, additional),
+    checkBase: base => check(root, ['zai', 'new-provider'], original, additional, false, base), check: (update = false) => check(root, ['zai', 'new-provider'], original, additional, update)};
 }
 
 for (const file of ['desktop/native/Sources/Example.swift', ...readerPackages.map(name => `cli/internal/${name}/example.go`)]) {
@@ -131,6 +148,17 @@ test('pagination keys and struct tags are not provider debt; a real comparison i
   f.checkIds(['zai', 'cursor']);
   f.write(file, 'type r struct { Next string `json:"zai"` }\nif provider == "cursor" {}\n');
   assert.throws(() => f.checkIds(['zai', 'cursor']), error => error.actual.includes(`${file}: 1 provider-id literal(s), baseline 0`));
+});
+
+test('raising a baseline allowance above the base revision is rejected', t => {
+  const f = fixture(t);
+  const go = 'cli/internal/quota/example.go';
+  f.write(go, '"zai"');
+  writeJSON(f.original, {[go]: 1});
+  f.check();
+  assert.throws(() => f.checkBase({original: {}, additional: {}}), error => error.actual.includes(`${go}: allowance 1, base 0`));
+  f.checkBase({original: {[go]: 1}, additional: {}});
+  f.checkBase({original: {[go]: 2}, additional: {}});
 });
 
 test('only --update lowers counts; growth prevents all baseline changes', t => {
