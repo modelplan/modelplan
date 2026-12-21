@@ -2305,7 +2305,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
 
     const tape = page.locator('[data-role=quota-tape]');
     await tape.hover();
-    await page.mouse.wheel(0, -80);
+    await page.mouse.wheel(0, 80);
     await expect(page.locator('.te-tape-preview')).toBeVisible();
     await withoutHint(level);
     await page.locator('[data-act=tape-now]').click();

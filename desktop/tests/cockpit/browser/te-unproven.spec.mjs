@@ -282,10 +282,10 @@ for (const range of ['today', '7d']) {
   test(`#2014 the predicted five-hour gap is dashed on the ${range} time band`, async ({ page }) => {
     await scene(page, 'warning', { range });
     const lane = page.locator('.te-tape-track').first();
-    const gap = lane.locator('.te-tape-unavailable');
+    const gap = lane.locator('.te-tape-forecast');
     const span = (range === 'today' ? 1 : 7) * 24 * 60;
     await expect(gap).toHaveCount(1);
-    await expect(gap).toHaveCSS('border-top-style', 'dashed');
+    await expect(gap).toHaveCSS('background-image', /repeating-linear-gradient/);
     // Run-out 12:30 and reset 13:00, thirty and sixty minutes from now.
     expect(Number.parseFloat(await gap.getAttribute('data-tape-left'))).toBeCloseTo(100 * 30 / span, 2);
     expect(100 - Number.parseFloat(await gap.getAttribute('data-tape-right'))).toBeCloseTo(100 * 60 / span, 2);

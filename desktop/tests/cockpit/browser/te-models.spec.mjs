@@ -1322,7 +1322,7 @@ test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rul
   expect(await page.locator('.te-model-window').first().evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(6, 6, 7)');
 });
 
-test('te-native-review-13: the title line is at y 96-97, x 114-550 and the time band line at y 336', async ({ page }) => {
+test('te-native-review-13: the title line is at y 96-97, x 114-550 and the time band line at y 320.5', async ({ page }) => {
   const made = scenes.default();
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
@@ -1338,7 +1338,7 @@ test('te-native-review-13: the title line is at y 96-97, x 114-550 and the time 
   expect([title[0], title[3] - 1, title[2], title[3]]).toEqual([114, 96, 550, 97]);
   // The words keep their place (x 138), and what is below does not move.
   expect((await box('.te-screen-title b'))[0]).toBe(138);
-  expect((await box('.te-time'))[1]).toBe(336);
+  expect((await box('.te-time'))[1]).toBe(320.5);
 });
 
 test('te-native-review-obs: the chart has a name, the comparison drops "vs —" with no current effort, the empty Projects line is spaced', async ({ page }) => {

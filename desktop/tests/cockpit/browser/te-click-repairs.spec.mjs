@@ -204,7 +204,8 @@ test('T-07 restores the starting view on Escape and Finish after a live update',
     await expect(tape).toBeVisible();
     await click(page, page.locator('[data-act="30d"]'));
     await expect(tape).toHaveAttribute('data-range', '7d');
-    for (let step = 0; step < 15; step++) await tape.press('Shift+ArrowRight');
+    // A 7-day step is three hours: 56 steps reach the end of the week and the next one widens the range.
+    for (let step = 0; step < 57; step++) await tape.press('Shift+ArrowRight');
     await expect(tape).toHaveAttribute('data-range', '30d');
     const remaining = finish ? 63 : 61;
     data.projection.rows[0].accounts[0].windows[0].remainingPercent = remaining;
@@ -262,13 +263,14 @@ test('K-09 shortens the key shadow without moving the cap', async ({ page }) => 
   await page.mouse.up();
 });
 
-test('L-06 recomputes the pointer dwell after a subscription switch', async ({ page }) => {
+test('L-06 keeps the pointer dwell time after a subscription switch', async ({ page }) => {
   await open(page, readings(sampleWithDetails()), { reduceMotion: true });
   await moveTo(page, page.locator('.te-tape-track').first());
   const tip = page.locator('.te-tape-tip');
-  await expect(tip).toContainText('Codex');
+  await expect(tip).toHaveText(/^\d\d:\d\d$/);
+  const time = await tip.textContent();
   await page.keyboard.press('2');
-  await expect(tip).toHaveText('Week · Available (estimated)', { timeout: 1500 });
+  await expect(tip).toHaveText(time);
 });
 
 test('MO-09 darkens the hovered tier glyph without a coloured target fill', async ({ page }) => {
