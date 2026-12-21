@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -301,7 +302,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 	if nativeAdmission(a) != "" || cache == "" {
 		return ReadNativeCache(cache, a, now)
 	}
-	published := publication.CachedModelIDs(cache, "qwen")
+	published := publication.CachedModelIDs(cache, toolid.Qwen)
 	lockPath := filepath.Join(cache, "observed", "qwen-usage.lock")
 	_ = os.MkdirAll(filepath.Dir(lockPath), 0700)
 	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {

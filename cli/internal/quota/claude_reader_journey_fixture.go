@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Only a fixture-enabled binary substitutes vendor responses. The app server, admission and parser stay live.
@@ -26,7 +27,7 @@ func init() {
 		if err := os.MkdirAll(root, 0700); err != nil {
 			panic("create Claude fixture profile")
 		}
-		testenv.WriteJourneyScript("claude", "echo 2.1.0")
+		testenv.WriteJourneyScript(toolid.Claude, "echo 2.1.0")
 		if route == "claude-file" {
 			seedJourneyClaudeRefusal()
 			credential := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"synthetic-d726-claude","scopes":["user:profile"],"subscriptionType":"max","expiresAt":%d}}`, time.Now().Add(time.Hour).UnixMilli())
