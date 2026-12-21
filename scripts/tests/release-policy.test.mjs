@@ -88,16 +88,19 @@ function fixture(run) {
 
 test("a multi-commit PR is compared as a whole against the current base of its merge commit", () => {
   fixture(({ root, git, commit, pullRequest }) => {
+    // Sections far enough apart that the base and a PR can change different ones without a conflict.
+    const history = "## Unreleased\n\n\n\n\n## CLI v0.5.91\n\n- Previous release.\n";
+    commit("history", "CHANGELOG.md", history);
     git("switch", "-c", "edits");
-    commit("edit release history", "CHANGELOG.md", "## CLI v0.5.91\n- Edited.\n");
+    commit("edit release history", "CHANGELOG.md", history.replace("Previous", "Edited"));
     commit("later work", "docs/later.md", "Later.");
     git("switch", "-c", "clean", "main");
     commit("first", "changelog.d/first.md", "First.");
     commit("temporary edit", "CHANGELOG.md", "## Temporary\n");
-    commit("undo it", "CHANGELOG.md", before["CHANGELOG.md"]);
+    commit("undo it", "CHANGELOG.md", history);
     // The base moves after both branches fork: its release collation must not count against either PR.
     git("switch", "main");
-    commit("release on main", "CHANGELOG.md", "## CLI v0.5.91\n- Previous release.\n- Collated on main.\n");
+    commit("release on main", "CHANGELOG.md", history.replace("## Unreleased", "## Unreleased\n\n- Collated on main."));
     const base = git("rev-parse", "HEAD").trim();
     const merge = branch => {
       git("switch", "--detach", base);
