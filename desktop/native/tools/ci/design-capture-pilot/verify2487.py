@@ -26,10 +26,22 @@ for item in captures:
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, 1):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
+    if name.startswith(("where-", "usage-", "alerts-")):
+        finish = "black" if "-black-" in name else "silver"
+        if item.get("teFinish") != finish:
+            raise SystemExit(f"{name}: rendered TE finish does not match its scenario")
     if item["imageSizePixels"] != {key: int(value) for key, value in item["windowSizePoints"].items()}:
         raise SystemExit(f"{name}: capture is not 1x")
     if item["sha256"] != {name: hashlib.sha256((output / name).read_bytes()).hexdigest()}:
         raise SystemExit(f"{name}: PNG digest does not match its manifest")
+
+if output.name == "2487-te-alerts":
+    for finish in ("silver", "black"):
+        for locale in ("en-US", "zh-CN"):
+            before = output / f"menu-unread-{finish}-{locale}.png"
+            after = output / f"menu-acknowledged-{finish}-{locale}.png"
+            if before.read_bytes() == after.read_bytes():
+                raise SystemExit(f"{finish}-{locale}: the menu bar did not change after acknowledgement")
 
 tiles = "\n".join(f'<figure><a href="{name}"><img src="{name}" alt="{name}"></a><figcaption>{name}</figcaption></figure>'
                   for name in sorted(expected))

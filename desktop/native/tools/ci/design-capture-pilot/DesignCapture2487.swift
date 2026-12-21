@@ -2,6 +2,7 @@
 // Shared edge-case evidence. Staged by the Design-captures registry into the integration target.
 import AppKit
 import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
 import WebKit
@@ -60,6 +61,8 @@ extension G1SettingsJourneys {
         for (name, state, automatic) in cases {
             let updater = state == .unavailable ? nil : EdgeCaptureUpdater()
             let app = try await entry(locale: locale, updateService: updater, automaticUpdates: automatic, captureSkin: skin)
+            let preferences = await app.foundationStore.snapshot().preferences
+            XCTAssertEqual(preferences.skin, skin)
             updater?.onStateChange?(state, state == .available ? "9.8.7" : nil)
             let window = try await settings(app, pane: "about")
             defer { window.orderOut(nil) }
@@ -168,18 +171,26 @@ extension G1SettingsJourneys {
         func image(_ name: String) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            return try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1)
+            var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1)
+            let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
+            result["teFinish"] = try XCTUnwrap(renderedFinish)
+            return result
         }
         var images: [[String: Any]] = []
         switch area {
         case "where":
             try await press("key-page-where")
-            try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Workshop session 1')")
+            try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1')")
             images.append(try await image(first))
             fixture = try edgeData("where-notices", clock: clock)
             coordinator.refresh()
             try await waitDOM("!!document.querySelector('[data-role=te-where-sessions] .te-muted')")
             images.append(try await image("where-notices"))
+            fixture = try edgeData("where-other-sessions", clock: clock)
+            coordinator.refresh()
+            let omittedNotice = locale == "en-US" ? "More sessions fall outside this list" : "还有会话未列出"
+            try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
+            images.append(try await image("where-other-sessions"))
         case "usage":
             try await press("key-sub-1")
             try await press("key-page-usage")
@@ -189,6 +200,7 @@ extension G1SettingsJourneys {
             app.usesPackagedTEDeck = true
             app.installStatusItem()
             app.renderMenu()
+            XCTAssertTrue(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
             let key = "document.querySelector('[data-role=te-alert]')"
             try await waitDOM("\(key)?.dataset.unread === '1' && \(key)?.getAttribute('aria-pressed') === 'false'")
             images.append(try await image(first))
@@ -206,6 +218,7 @@ extension G1SettingsJourneys {
             coordinator.refresh()
             try await waitDOM("\(key)?.dataset.unread === '0' && \(key)?.getAttribute('aria-pressed') === 'false'")
             app.renderMenu()
+            XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
             images.append(try await image("alerts-acknowledged"))
             images.append(try await capture.capture(statusWindow, scenario: "menu-acknowledged-\(suffix)", locale: locale, scale: 1, activate: false))
         }

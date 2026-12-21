@@ -53,7 +53,11 @@
         "where-notices-silver-en-US.png",
         "where-notices-silver-zh-CN.png",
         "where-notices-black-en-US.png",
-        "where-notices-black-zh-CN.png"
+        "where-notices-black-zh-CN.png",
+        "where-other-sessions-silver-en-US.png",
+        "where-other-sessions-silver-zh-CN.png",
+        "where-other-sessions-black-en-US.png",
+        "where-other-sessions-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },

@@ -5,7 +5,7 @@ import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { withQuotaDisplay } from './quota-display-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
-export const unpublishedNames = ['Aurora Preview', 'Aurora Frontier Research Preview Extended 2026'];
+export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
 const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
 
 export function teEdgeFixture(scenario, clock = edgeClock) {
@@ -18,7 +18,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   const today = data.history.usage.today;
   const seed = today.sessions[0];
   const makeSession = (index, subscriptionRef = ref) => ({ ...seed,
-    title: `Workshop session ${index + 1}`, sessionRef: (100 + index).toString(16).padStart(16, '0'),
+    title: `Session ${index + 1}`, sessionRef: (100 + index).toString(16).padStart(16, '0'),
     subscriptionRef, source: 'codex', firstObservedAt: at(-50 - index), lastObservedAt: at(index < 2 ? -1 : -20 - index),
     running: index < 2, tokens: tokens((8 - index) * 1000), share: (8 - index) / 36,
   });
@@ -34,14 +34,16 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (scenario === 'where-eight' || scenario === 'where-notices') {
+  if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
     const notices = scenario === 'where-notices';
-    today.sessions = Array.from({ length: notices ? 6 : 8 }, (_, index) => makeSession(index, notices && index >= 3 ? null : ref));
+    const capped = scenario === 'where-other-sessions';
+    today.sessions = Array.from({ length: notices || capped ? 6 : 8 }, (_, index) => makeSession(index, notices && index >= 3 ? null : ref));
     if (!notices) today.sessions.reverse(); // Input order is deliberately different from the desired running-first order.
-    today.sessionCount = 8;
-    today.otherSessions = { ...today.otherSessions, count: notices ? 2 : 0, tokens: tokens(notices ? 3000 : 0), share: notices ? 3 / 36 : 0 };
-    today.tokens = tokens(36_000);
-    today.projects = [{ ...today.projects[0], tokens: today.tokens, sessions: 8, sources: ['codex'], subscriptionRefs: [ref],
+    today.sessionCount = notices ? 6 : 8;
+    today.otherSessions = { ...today.otherSessions, count: capped ? 2 : 0, tokens: tokens(capped ? 3000 : 0), share: capped ? 3 / 36 : 0 };
+    today.tokens = tokens(notices ? 33_000 : 36_000);
+    for (const session of today.sessions) session.share = session.tokens.total / today.tokens.total;
+    today.projects = [{ ...today.projects[0], tokens: today.tokens, sessions: today.sessionCount, sources: ['codex'], subscriptionRefs: [ref],
       firstObservedAt: at(-58), lastObservedAt: at(-1) }];
     if (notices) {
       today.bindings = [
