@@ -1,4 +1,5 @@
 name: U11 native cockpit
+# Issue #2459 pin placeholder: replace every trusted-mac SHA below after the new callee lands and is approved.
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   workflow_call:

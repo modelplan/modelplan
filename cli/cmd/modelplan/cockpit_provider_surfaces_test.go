@@ -71,6 +71,7 @@ func TestProviderSurfaceWire(t *testing.T) {
 		{"zcode-bound", "zcode", consent.ScopeZaiLocalHistory, true},
 		{"zcode-unbound", "zcode", consent.ScopeZaiLocalHistory, false},
 		{"zcode-imported", "zcode", consent.ScopeZaiLocalHistory, false},
+		{"zcode-mixed", "zcode", consent.ScopeZaiLocalHistory, true},
 		{"codex-bound", "codex", consent.ScopeCodexLocalHistory, true},
 		{"codex-unbound", "codex", consent.ScopeCodexLocalHistory, false},
 		{"codex-astra", "codex", consent.ScopeCodexLocalHistory, true},
@@ -122,6 +123,7 @@ func TestProviderSurfaceWire(t *testing.T) {
 			}
 			at := now.Add(-5 * time.Minute)
 			imported := tc.name == "zcode-imported"
+			mixed := tc.name == "zcode-mixed"
 			if imported {
 				ledger.Since = now.AddDate(0, 0, -2)
 			}
@@ -134,7 +136,12 @@ func TestProviderSurfaceWire(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					observeProviderSurfaceZCode(t, cache, home, model.ID, ref, at, now)
+					if mixed {
+						observeProviderSurfaceZCode(t, cache, home, model.ID, ref, at, now.Add(-time.Minute))
+						appendUnboundProviderSurfaceZCode(t, cache, home, model.ID, at.Add(time.Minute), now)
+					} else {
+						observeProviderSurfaceZCode(t, cache, home, model.ID, ref, at, now)
+					}
 				}
 			case "codex", "claude-code":
 				observeProviderSurfaceTranscript(t, cache, tc.source, model.ID, ref, at, now)
@@ -143,10 +150,31 @@ func TestProviderSurfaceWire(t *testing.T) {
 			}
 			var ok bool
 			ledger, ok = speed.LoadPerf(cache)
-			if !ok || (!imported && len(ledger.Sessions) != 1) || (imported && len(ledger.Sessions) != 0) {
-				t.Fatalf("expected exactly one recorded %s session", tc.source)
+			wantSessions := 1
+			if mixed {
+				wantSessions = 2
+			} else if imported {
+				wantSessions = 0
 			}
-			if !imported {
+			if !ok || len(ledger.Sessions) != wantSessions {
+				t.Fatalf("expected %d recorded %s sessions, got %d", wantSessions, tc.source, len(ledger.Sessions))
+			}
+			if mixed {
+				for i := range ledger.Sessions {
+					session := &ledger.Sessions[i]
+					session.ProjectRef = ""
+					if session.Unbound && session.SubscriptionRef == "" {
+						session.Ref = "1234567890abcdee"
+					} else if !session.Unbound && session.SubscriptionRef == ref {
+						session.Ref = surfaceSession
+					} else {
+						t.Fatal("mixed fixture has an unexpected binding")
+					}
+				}
+				if ledger.Sessions[0].Ref == ledger.Sessions[1].Ref {
+					t.Fatal("mixed fixture must have one bound and one unbound session")
+				}
+			} else if !imported {
 				if session := ledger.Sessions[0]; session.SubscriptionRef != ref || (tc.source == "zcode" && session.Unbound == tc.bound) {
 					t.Fatal("reader recorded the wrong account binding")
 				}
@@ -171,7 +199,27 @@ func TestProviderSurfaceWire(t *testing.T) {
 			}
 			sessions := cockpitRecentSessions(ledger.Sessions, map[string]bool{tc.scope: true}, map[string]string{tc.source: tc.scope},
 				map[string]*wire.CockpitSubscriptionDetails{surfaceSubscription: {}}, false, view.PublicModels, now)
-			if imported {
+			if mixed {
+				if history.Usage == nil || len(history.Usage.Today.Sessions) != 2 || len(sessions) != 2 {
+					t.Fatal("mixed history did not reach both cockpit producers")
+				}
+				for _, session := range history.Usage.Today.Sessions {
+					if (session.SessionRef == surfaceSession && (session.SubscriptionRef == nil || *session.SubscriptionRef != ref)) ||
+						(session.SessionRef != surfaceSession && session.SubscriptionRef != nil) {
+						t.Fatal("mixed usage lost its session binding")
+					}
+				}
+				for _, session := range sessions {
+					if (session.SessionRef == surfaceSession && (session.SubscriptionRef == nil || *session.SubscriptionRef != ref)) ||
+						(session.SessionRef != surfaceSession && session.SubscriptionRef != nil) {
+						t.Fatal("mixed recent sessions lost their session binding")
+					}
+				}
+				if history.Cost == nil || len(history.Cost.Models.Today) != 1 || history.Cost.Models.Today[0].Model != model.ID ||
+					history.Cost.Models.Today[0].PricedTokens+history.Cost.Models.Today[0].UnpricedTokens != 18600 || len(history.Subscriptions) != 1 {
+					t.Fatal("mixed source-wide model usage was lost or double counted")
+				}
+			} else if imported {
 				if history.Cost == nil || len(history.Cost.Models.Recent30d) != 1 || history.Cost.Models.Recent30d[0].Model != model.ID || len(sessions) != 0 {
 					t.Fatalf("imported model did not reach source-wide usage: %+v", history.Cost)
 				}
@@ -256,7 +304,7 @@ func TestProviderSurfaceWire(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if len(samples) != len(providers)+17 {
+	if len(samples) != len(providers)+18 {
 		t.Fatalf("incomplete provider fixture set: %d entries", len(samples))
 	}
 	body, err = json.MarshalIndent(samples, "", "  ")
@@ -303,6 +351,24 @@ func observeProviderSurfaceZCode(t *testing.T, cache, home, model, ref string, a
 	t.Helper()
 	writeProviderSurfaceZCode(t, home, model, at)
 	if err := speed.ObserveZCode(cache, home, speed.Ingest{Subscription: ref}, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A second session is read without a verified account, after the bound session.
+// The reader must keep the earlier binding and retain the second session only as source-wide usage.
+func appendUnboundProviderSurfaceZCode(t *testing.T, cache, home, model string, at, now time.Time) {
+	t.Helper()
+	db, err := sql.Open("sqlite", speed.ZCodeDB(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO model_usage VALUES ('turn-unbound', 'session-unbound', ?, ?, ?, 9000, 300, 0, 0, 'account:zai-individual-coding-plan')`,
+		model, at.UnixMilli(), at.Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := speed.ObserveZCode(cache, home, speed.Ingest{}, now); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -491,6 +557,19 @@ func providerComparisonWire(t *testing.T, now time.Time) wire.CockpitData {
 		model.ID = fmt.Sprintf("gpt-contract-%02d", i)
 		model.Name = fmt.Sprintf("Model %02d", i)
 		model.HarnessIDs = nil
+		// The comparison roster includes a model with no published recommendation and
+		// one whose recommended tier is provisional. Keep the other models unchanged.
+		if i == 5 {
+			model.Recommended = ""
+		}
+		if i == 6 {
+			model.Efforts = append([]digest.Effort(nil), model.Efforts...)
+			for j := range model.Efforts {
+				if model.Efforts[j].Effort == model.Recommended {
+					model.Efforts[j].Provisional = true
+				}
+			}
+		}
 		publication.Models = append(publication.Models, model)
 		output, input, cacheRead, cacheWrite := int64(100-i), int64(100), int64(0), int64(0)
 		if i == 9 {
