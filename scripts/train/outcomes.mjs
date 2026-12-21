@@ -3,7 +3,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
-import { judgeTrain, earlierAttemptJobs, POLICY, runnerOk } from "./train.mjs";
+import { judgeTrain, earlierAttemptJobs, legRunner, POLICY, runnerOk } from "./train.mjs";
 import { failingStep, SETUP_STEPS } from "./red.mjs";
 import { onHostedMac, HOSTED_RUNNER_GROUP } from "../merge-gates/hosted.mjs";
 import { SHARED_MAC_LEGS } from "./shared-mac.mjs";
@@ -22,7 +22,7 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
     let outcome = "incomplete evidence";
     if (f.cls === "not-acquired") outcome = "acquisition miss";
     else if (f.cls === "infrastructure" && (
-      job?.runner_name && POLICY.legs.some((l) => l.key === f.key && !runnerOk(job, l.runner)) ||
+      job?.runner_name && POLICY.legs.some((l) => l.key === f.key && !runnerOk(job, legRunner(l, job))) ||
       job?.runner_name && SHARED_MAC_LEGS[f.key]?.job === job.name && (!onHostedMac(job) || job.runner_group_name !== HOSTED_RUNNER_GROUP) ||
       /^Infrastructure admission\b|owner Macs only/i.test(stage ?? "")
     )) outcome = "runner admission failure";

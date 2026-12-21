@@ -15,6 +15,8 @@
 # and open a pull request, so the revert gets the normal review and checks). Rollback: unset TRAIN_REVERT; the incident
 # and the build hold stay, and the fixer acts on the attribution.
 name: train-ok
+# scripts/train/owner-evidence.mjs reads the reserved release candidate from this title.
+run-name: ${{ inputs.candidate_sha && format('train-ok candidate {0}', inputs.candidate_sha) || 'train-ok' }}
 on:
   workflow_run:
     workflows:

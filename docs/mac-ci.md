@@ -211,7 +211,7 @@ lacks or shares with the GUI Mac's session.
 `train.yml` runs the Mac and GUI suites after the merge, on one main commit at a time. A push to main starts it; a
 newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
 evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
-The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac and `native-headless` on the ordinary
+The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac (hosted while that pool is unavailable, see below) and `native-headless` on the ordinary
 owner Macs. The hosted part of a complete train requests **seven Macs**, down from **17** before #1952.
 
 | Hosted jobs | Checks |
@@ -248,6 +248,31 @@ train off: the push runs) and keeps one `post-merge-red` issue for these legs, p
 The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
 ref exactly (expressions ignore case) and stops a hosted fallback.
+
+### GUI legs without a GUI Mac (#2507)
+
+`gui-pool` in `train.yml` (`scripts/train/gui-pool.mjs`) picks the pool for `train-native` and `train-perf` before
+either asks for a runner. An offline, unknown or stale (over 90 seconds) `MAC_GUI_POOL_STATE` selects hosted at once. A
+healthy but occupied pool gets five minutes, then hosted. Hosted jobs wait for hosted capacity and never move to the
+owner pool. The choice is valid only for the attempt that made it, so a failed-jobs rerun runs its GUI legs hosted.
+
+| Leg | On a hosted Mac | Deferred owner evidence |
+| --- | --- | --- |
+| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks | Every app-integration GUI class, `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` included |
+| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement with `--report-only` | The performance budgets on owner hardware |
+
+The app-integration GUI step of `native-hosted-gui` is disabled (0 of 386 runs passed). It exits successfully and runs no
+test, so its green step is **not** coverage. No GUI class is verified on hosted Macs today.
+
+When everything that ran passes, `train-scoped` is `success` and lists the deferred evidence, `train-ok` is `neutral`,
+and `green` does not move. Test builds and releases still need a full train at their exact commit. A failure stays a
+failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run.
+
+The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
+open obligation. Evidence outstanding for two hours, or at once for a release candidate reserved in the last day, opens
+one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. Later commits update that issue, and
+a full train with passing GUI legs on owner hardware closes it. Once the pool is online again and no train is waiting or
+running, the job starts one full train on the newest main commit. A candidate must be reserved again after recovery.
 
 `train-ok.yml` (main only; after each train) runs
 `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
