@@ -49,12 +49,14 @@ func TestD794_F03_SubscriptionUsageCoverageIsPerSource(t *testing.T) {
 			ObservedRequests: 1, ObservedOutputTokens: out, EligibleRequests: 1, EligibleOutputTokens: out, GenMs: 1000}
 	}
 	cache := t.TempDir()
-	writeHistoryLedger(t, cache, speed.PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -40), Rows: []speed.PerfRow{
+	ledger := speed.PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -40), Rows: []speed.PerfRow{
 		row(20, "codex", "gpt-5.3", 700),
 		row(1, "codex", "gpt-5.3", 300),
 		row(0, "claude-code", "sonnet", 50), // the one Claude session, after the grant
-	}})
+	}}
 	refCodex, refClaude := "0123456789abcdef", "fedcba9876543210"
+	ledger.Sessions = boundFixtureSessions(ledger.Rows, map[string]string{"codex": refCodex, "claude-code": refClaude})
+	writeHistoryLedger(t, cache, ledger)
 	view := appserver.View{PublicModels: []digest.Model{{ID: "gpt-5.3"}, {ID: "sonnet"}}, QuotaReport: quota.Report{Accounts: []quota.Account{
 		{Source: "codex", Subscription: &quota.Binding{Ref: refCodex, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
 		{Source: "claude-code", Subscription: &quota.Binding{Ref: refClaude, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
@@ -164,6 +166,7 @@ func TestCockpitSubscriptionUsageWithholdsATotalFromTrimmedCostRows(t *testing.T
 			if tc.grown {
 				ledger.Shed, counted = []speed.ShedDay{{Day: kept[tc.shed-1].Day, Source: "codex"}}, long[tc.shed:]
 			}
+			ledger.Sessions = boundFixtureSessions(ledger.Rows, map[string]string{"codex": ref})
 			writeHistoryLedger(t, cache, ledger)
 			b, _ := json.Marshal(speed.LongLedger{SchemaVersion: 1, Since: since, Rows: counted})
 			if err := os.WriteFile(speed.LongPath(cache), b, 0o600); err != nil {

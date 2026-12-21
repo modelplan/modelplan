@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { nameHTML } from '../label.js';
+import { historyConsentOffer } from '../overlays/consent.js';
+import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
+import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare } from '../overlays/comparison.js';
 import { providerHistoryNotice } from '../usage-data.js';
@@ -14,6 +16,8 @@ export function createModelsPage(): ModelsPage {
     id: 'models',
     get wireframe() { return wireframe; },
     render(c, v) {
+      const offer = historyConsentOffer(c, v.selected?.row.id);
+      if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const words = teModelWords[v.appearance.locale];
       // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
       // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
@@ -24,8 +28,9 @@ export function createModelsPage(): ModelsPage {
       const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale));
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
+      const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
       const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :
-        `<h2>${nameHTML(key.model.name)}</h2><p>${html(words.noScores)}</p>`;
+        `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`;
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),

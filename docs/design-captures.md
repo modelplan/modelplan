@@ -1,0 +1,40 @@
+# Design captures
+
+The `design-captures` workflow renders the production windows of a ready native PR on hosted macOS and uploads the
+images as the artifact `design-captures-pr-<pr>-<full head sha>` (14 days). It is report-only: it is not a required
+check and stays in the merge gate's ignored-workflow list.
+
+## Choosing scenarios
+
+Add one line to the PR body:
+
+```
+Design-captures: <id>[, <id>...]
+```
+
+Ids are case-insensitive and are registered in
+[`desktop/native/tools/ci/design-capture-registry.json`](../desktop/native/tools/ci/design-capture-registry.json).
+Without the line the default scenario (`settings-general`) runs. An unknown id fails the job and the message lists the
+registered ids. An empty line fails too.
+
+| id | runs | verifier |
+| --- | --- | --- |
+| `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
+| `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
+
+## Trust boundary
+
+- The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new
+  body takes effect on the next run (use `workflow_dispatch` with `pr` and `sha` to re-run after editing it).
+- The registry, the parser (`scripts/design-captures-plan.mjs`), the extra harness `.swift` files and the verifier are
+  taken from the `main` checkout. PR content never supplies them or any shell text; only validated registry ids reach
+  the job.
+- The subject is the verified full head SHA of the PR (the job fails if it is no longer the head). Each scenario writes
+  to `design-captures/<id>/` in the artifact.
+
+## Adding a scenario
+
+Add an entry to the registry in its own PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
+integration tests or `desktop/native/tools/ci/`, copied from `main` into the subject's test target), `swiftFlags`
+(`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
+`desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.

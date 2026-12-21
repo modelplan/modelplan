@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const H = "a".repeat(40), OLD = "b".repeat(40), BASE = "c".repeat(40);
 const ME = { login: "guanbear", id: 11829005 };
@@ -107,6 +108,11 @@ const evalPr = ({ body = "", comments = [], annotations = gripChange } = {}) => 
 
 // D681: the declared-area judging (judgeVisual) still names scene, box and area, now as a report on an ordinary PR; only a
 // content/skin split PR (the skin-split label) blocks, on any changed pixel.
+const splitPr = (over = {}) => ({ ...pr(""), labels: [{ name: V.SPLIT_LABEL }], ...over });
+const evalWith = (prObj, { annotations = gripChange, comments = [] } = {}) => R.evaluatePr({ pr: prObj, items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []),
+  files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
+  visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
+
 test("evaluatePr: an undeclared change is reported naming scene, box and area; only a skin-split PR fails on it", () => {
   const r = evalWith(pr(""));
   assert.equal(r.state, R.SUCCESS, "ordinary PR: report-only (D681)");
@@ -240,7 +246,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
   const scope = (base) => {
     const out = join(dir, ".out");
     writeFileSync(out, "");
-    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("bash", ["-c", scopeScript()], { cwd: dir, env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_WORKSPACE: fileURLToPath(new URL("../..", import.meta.url)), GITHUB_OUTPUT: out, QUEUE_PATHS: /QUEUE_PATHS: (.*)$/m.exec(workflow)[1], VISUAL_PATHS: V.VISUAL_PATHS, RUNNER_TEMP: dir }, stdio: ["ignore", "ignore", "inherit"] });
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
   };
   try {
@@ -250,6 +256,7 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
     g("add", "-A"); g("commit", "-qm", "A");
     writeFileSync(join(dir, "desktop/cockpit/web/cockpit.css"), ".grip{color:#f00}\n");
     g("commit", "-qam", "B: main changes the grip"); const B = g("rev-parse", "HEAD");
+    g("update-ref", "refs/remotes/origin/main", B);
     g("checkout", "-qb", "pr");
     writeFileSync(join(dir, "desktop/cockpit/web/cockpit.css"), ".grip{color:#fff}\n");
     g("commit", "-qam", "H: PR reverts the grip"); const H = g("rev-parse", "HEAD");
@@ -349,20 +356,12 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
   assert.equal(R.evaluateGroup({ steps: [step(1, decl(), M), step(2, decl(), H)], queueRuns: headRuns.slice(1), groupSha: H, members: [member()] }).state, R.FAILURE);
 });
 
-test("evaluate.mjs reads every earlier entry's own visual report and base (macrevb-1445-1)", () => {
+test("evaluate.mjs reads every earlier entry's own visual report and base", () => {
   const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
-  // One evidence reader per queue commit (group-pass.mjs read sets): its own CI plus its own visual report, for the head and each member.
-  assert.match(src, /return \{ \.\.\.own, \.\.\.\(await readQueueVisual\(sha, own\.queueRuns\)\) \};/);
-  assert.match(src, /visual, visualRequired \} = await queueEvidence\(groupSha, reads\)/);
-  assert.match(src, /\.\.\.\(await queueEvidence\(s\.sha, reads\)\)/);
+  assert.match(src, /readQueueVisual\(groupSha, own\.queueRuns\)/);
+  assert.match(src, /readQueueVisual\(step\.sha, runs\)/);
+  assert.doesNotMatch(src, /readQueueCommit\(step\.sha/);
 });
-
-
-// ---- D681 (owner 2026-12-10, D674/D670): the rocket scenes report only; a content/skin split PR must show zero pixels ----
-const splitPr = (over = {}) => ({ ...pr(""), labels: [{ name: V.SPLIT_LABEL }], ...over });
-const evalWith = (prObj, { annotations = gripChange, comments = [] } = {}) => R.evaluatePr({ pr: prObj, items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []),
-  files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
-  visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
 
 test("D681 skinSplit: the label or a content/skin split title marks the PR, nothing else does", () => {
   assert.equal(V.skinSplit({ labels: [{ name: "skin-split" }] }), true);

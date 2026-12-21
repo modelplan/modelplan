@@ -41,6 +41,7 @@ import WebKit
         tourOverlay.isHidden = suspended
         input.setSuspended(suspended)
     }
+    func routeScroll(_ event: NSEvent) { input.routeScroll(event) }
     func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -241,6 +242,7 @@ import WebKit
         tourOverlay.tour = nil
         controls.legends = []
         controls.range = nil
+        controls.paintRangePreview(nil, lever: 0, reduceMotion: true)
         controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
@@ -292,6 +294,8 @@ import WebKit
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
+        controls.paintRangePreview(frame.sliderPreview, lever: input.lever.position,
+                                   reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
                     reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
@@ -304,6 +308,10 @@ import WebKit
     }
 }
 
+private final class RangePreviewMark: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 @MainActor final class TEControlLayer: NSView {
     var surface: ShellLayout.Surface?
     var bundle: VerifiedCockpitBundle?
@@ -312,6 +320,40 @@ import WebKit
     var disabled = Set<String>() { didSet { if disabled != oldValue { needsDisplay = true } } }
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
+    private lazy var rangePreview: NSView = {
+        let mark = RangePreviewMark()
+        mark.wantsLayer = true
+        mark.alphaValue = 0
+        addSubview(mark)
+        return mark
+    }()
+    private var previewVisible = false
+
+    func paintRangePreview(_ preview: Int?, lever: Double, reduceMotion: Bool) {
+        let visible = preview != nil
+        guard visible || previewVisible || reduceMotion else { return }
+        let mark = rangePreview
+        if let preview, let slider = surface?.parts.first(where: { $0.kind == .slider }) {
+            let position = Double(preview) / 1000
+            let start = P.rangeFirst - P.rangePitch / 2
+            let end = start + 3 * P.rangePitch
+            let x = min(end - 1, max(start + 1, start + position * P.rangePitch - 0.5))
+            mark.frame = CGRect(x: x, y: slider.rect.y + slider.rect.h - 6, width: 1, height: 4)
+            let onThumb = position >= lever && position <= lever + 1
+            mark.layer?.backgroundColor = deckColor(onThumb ? P.white : (presentation?.theme == .night ? B.range : S.range))
+        }
+        if reduceMotion {
+            mark.layer?.removeAllAnimations()
+            mark.alphaValue = visible ? 0.55 : 0
+        } else if visible != previewVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.09
+                mark.animator().alphaValue = visible ? 0.55 : 0
+            }
+        }
+        previewVisible = visible
+    }
+
     override var isFlipped: Bool { true }
 
     // Both the mount and control layer are flipped. Map the physical frame directly

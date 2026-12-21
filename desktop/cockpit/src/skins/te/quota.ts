@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { displayEffort, observedModelName } from '../../../shared/runtime/model-display.js';
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
@@ -125,6 +126,15 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
 
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
 
+/** When the subscription is back within quota: the last reset among its exhausted plan windows, and only when each of them
+ * has a current reading, may run over and names a future reset (#2013). */
+export function returnsWithinQuota(row: QuotaRow, now: number): number | undefined {
+  const exhausted = row.windows.filter(window => planWide(window) && window.remaining === 0);
+  if (!exhausted.length || !readingCurrent(row) || exhausted.some(window =>
+    window.stale || !window.full || !Number.isFinite(window.reset) || window.reset <= now)) return undefined;
+  return Math.max(...exhausted.map(window => window.reset));
+}
+
 const windowOf = (row: QuotaRow, id?: string) => id === undefined ? undefined : row.windows.find(window => window.wire.id === id);
 
 /** The plan-wide window the user is shown: the one that stops them first, held for ten minutes after a switch (P2-52). */
@@ -159,6 +169,13 @@ export interface ModelKey {
   /** The comparison baseline, if available. A ladder can have detents without a baseline. */
   base: string | null;
   ladder?: WireCockpitEffortLadder;
+  unlisted?: boolean;
+}
+
+/** A fallback is a chart/compare reference only, never an observed or recommended tier. */
+export function unusedEffort(key: ModelKey | undefined): string | null {
+  if (!key || key.current || key.model.recommended || key.model.efforts.some(level => level.star)) return null;
+  return displayEffort(key.model.efforts, key.model.recommended).effort?.effort ?? null;
 }
 
 export function publishedModelLookup(details: WireCockpitData['details']) {
@@ -177,16 +194,24 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const visibleAll = all && hasHiddenMembers(data);
   const fallbackKey = (model: ModelKey['model'], fromUsage = false): ModelKey => {
     const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
+    const fallback = unusedEffort({ model, current: null, base: null });
     const publishedLadder = publicationMatches ? comparisons?.fallbackLadders?.find(candidate =>
-      candidate.model === model.id && !candidate.current && (candidate.baseline?.effort ?? null) === recommended) : undefined;
+      candidate.model === model.id && !candidate.current && ((candidate.baseline?.effort ?? null) === recommended ||
+        (!!fallback && candidate.baseline?.effort === fallback))) : undefined;
     const ladder = publishedLadder ?? ((fromUsage || visibleAll || !recommended) && model.efforts.length ?
       { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
     const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
     return { model, current: null, base, ladder };
   };
+  const unlistedModel = (display?: string) => {
+    const observed = observedModelName(null, display);
+    return observed.kind === 'unlisted' ? {
+      id: 'unlisted:' + observed.name, name: observed.name, efforts: [], recommended: '',
+    } : undefined;
+  };
   // Like Usage, this ranks source-wide totals for the current verified binding. They supply no session or effort evidence.
   const withUsageModels = (liveKeys: ModelKey[]) => {
-    if (all || !currentDay || !rows[0]) return liveKeys;
+    if (all || !currentDay || !rows[0] || data.history?.usage?.[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d']?.bindings) return liveKeys;
     const totals = new Map<string, number>();
     for (const entry of subscriptionUsageModelRows(usageSourceBindings(data, rows), range, rows[0].id)) {
       totals.set(entry.model, (totals.get(entry.model) ?? 0) + entry.pricedTokens + entry.unpricedTokens);
@@ -203,15 +228,14 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      const rankedKeys = [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
-        const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
-          { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
+      const rankedKeys = [...ranked.models, ...ranked.liveModels ?? []].flatMap<ModelKey>(entry => {
+        const model = byID.get(entry.model) ?? (entry.model === 'unknown' ? unlistedModel(entry.modelDisplay) : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
         const ladder = publicationMatches && current && model.efforts.some(level => level.effort === current) ?
           comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
           undefined;
-        return ladder && current ? [{ model, current, base: current, ladder }] : [fallbackKey(model)];
+        return ladder && current ? [{ model, current, base: current, ladder }] : [{ ...fallbackKey(model), unlisted: !byID.has(model.id) }];
       });
       return ranked.models.length ? rankedKeys : withUsageModels(rankedKeys);
     }
@@ -223,10 +247,11 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const catalog = new Map<string, ModelKey['model']>(byID);
   const observedID = (id: string | null, display?: string) => {
     if (id && catalog.has(id)) return id;
-    if ((id && id !== 'unknown') || !display) return;
-    const unlisted = 'unlisted:' + display;
-    if (!catalog.has(unlisted)) catalog.set(unlisted, { id: unlisted, name: display, efforts: [], recommended: '' });
-    return unlisted;
+    if (id && id !== 'unknown') return;
+    const unlisted = unlistedModel(display);
+    if (!unlisted) return;
+    catalog.set(unlisted.id, unlisted);
+    return unlisted.id;
   };
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
@@ -294,7 +319,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
+  const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), unlisted: !byID.has(id), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
   return rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys);
 }

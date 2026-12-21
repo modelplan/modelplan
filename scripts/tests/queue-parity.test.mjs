@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
 
 import { SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
@@ -27,6 +28,7 @@ export const ALLOW = Object.freeze({
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
+  "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
   "train.yml:hosted-mac-checks": TRAIN_WHY,
   "train.yml:hosted-mac-evidence": TRAIN_WHY,
@@ -258,7 +260,8 @@ function scopeScript(text) {
   return body.join("\n");
 }
 const sh = (cwd, ...args) => spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8" });
-test("scope steps: watched diff runs, unwatched diff skips, an unreadable base fails the job (never a silent skip)", () => {
+test("scope steps: watched and producer policy diffs run, unwatched diffs skip, and an unreadable base fails", () => {
+  const scopedProducers = new Set(Object.keys(resultNames).filter((path) => ![".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"].includes(path)));
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
     const text = readFileSync(join(dir, f), "utf8");
     const qp = queuePaths(text), paths = pushPaths(text);
@@ -274,7 +277,7 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     const run = (b, event = "merge_group") => {
       const out = join(repo, "out.txt");
       writeFileSync(out, "");
-      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
+      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
         MAC_PATHS: /^  MAC_PATHS: (.+)$/m.exec(text)?.[1], VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp };
       const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env });
       return { status: r.status, out: readFileSync(out, "utf8") };
@@ -292,6 +295,18 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     const bad = run("deadbeef".repeat(5));
     assert.notEqual(bad.status, 0, `${f}: an unreadable base fails the step`);
     assert.doesNotMatch(bad.out, /=false/, `${f}: an unreadable base never reports false`);
+    if (scopedProducers.delete(`.github/workflows/${f}`)) {
+      sh(repo, "git", "reset", "--hard", base);
+      commit("scripts/merge-gates/rules.mjs");
+      const policy = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+      const onlyPolicy = run(base);
+      commit("docs/unwatched-tail.txt");
+      for (const scoped of [onlyPolicy, run(policy)]) {
+        assert.equal(scoped.status, 0, `${f}: policy change succeeds`);
+        assert.match(scoped.out, /run=true/, `${f}: policy change forces work`);
+        if (f === "u11-cockpit.yml") assert.match(scoped.out, /visual=true/, "policy change forces visual work");
+      }
+    }
     if (!/case "\$\{EVENT:-\}" in/.test(script)) continue;
     // WP3.1: the same scope on a pull request (the checkout is the merge commit; its first parent is the base). A PR that touches
     // only a shared script the workflow imports runs it; an unrelated PR skips it; an unknown event fails closed.
@@ -317,6 +332,7 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     assert.notEqual(run(base, "schedule").status, 0, `${f}: an unexpected event fails the step`);
     assert.match(run(base, "push").out, /run=true/, `${f}: push (path-filtered by its trigger) runs`);
   }
+  assert.deepEqual([...scopedProducers], [], "every scoped producer was exercised");
 });
 
 test("watched paths run on the group commit even when its tree matches the PR head", () => {
@@ -326,6 +342,7 @@ test("watched paths run on the group commit even when its tree matches the PR he
   sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
   writeFileSync(join(repo, "a.txt"), "a"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "main");
   const main = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+  sh(repo, "git", "update-ref", "refs/remotes/origin/main", main);
   sh(repo, "git", "checkout", "-q", "-b", "pr");
   mkdirSync(join(repo, "tools/u14"), { recursive: true }); writeFileSync(join(repo, "tools/u14/x.py"), "x"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "pr");
   const head = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
@@ -333,7 +350,7 @@ test("watched paths run on the group commit even when its tree matches the PR he
   const group = sh(repo, "git", "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", "group").stdout.trim();
   sh(repo, "git", "checkout", "-q", group);
   const out = join(repo, "out.txt");
-  const go = () => { writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: main, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+  const go = () => { writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: main, EVENT: "merge_group", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
   const r = go();
   assert.equal(r.status, 0);
   assert.match(r.out, /run=true/);

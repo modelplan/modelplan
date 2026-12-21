@@ -5,9 +5,7 @@ run-name: "${{ github.event_name == 'push' && format('lander shadow main push fr
 on:
   push:
     branches: [main]
-  workflow_run:
-    workflows: [merge-gates]
-    types: [completed]
+  status:
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:
@@ -19,7 +17,7 @@ permissions:
   statuses: read
 jobs:
   shadow:
-    if: github.event_name != 'push' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'push' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && (github.event_name != 'status' || github.event.context == 'modelplan-gates')
     concurrency:
       group: lander-shadow
       cancel-in-progress: false
