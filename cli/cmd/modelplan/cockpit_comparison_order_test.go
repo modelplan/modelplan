@@ -2,6 +2,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -52,5 +53,24 @@ func TestK2SubscriptionOrderFollowsTheProjectionRows(t *testing.T) {
 	}})
 	if !slices.Equal(got, []string{k2Y, k2X}) {
 		t.Fatalf("order %v", got)
+	}
+}
+
+// otherModels counts measured models only, so a cut live list has to say the result is truncated.
+func TestK2CutLiveListSaysTruncated(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		live int
+		want bool
+	}{{cockpitComparisonModels, false}, {cockpitComparisonModels + 1, true}} {
+		v := k2View(now)
+		for i := range c.live {
+			v.Ledger.Live = append(v.Ledger.Live, k2Live(fmt.Sprintf("%016x", i+1), k2X, fmt.Sprintf("Unlisted Model %02d", i), "high", now.Add(-time.Hour)))
+		}
+		got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
+		scope := k2Scope(t, got.Today, k2X)
+		if got.Truncated != c.want || scope.OtherModels != 0 || len(scope.LiveModels) != cockpitComparisonModels {
+			t.Fatalf("%d live models: truncated %t, %d listed, %d other", c.live, got.Truncated, len(scope.LiveModels), scope.OtherModels)
+		}
 	}
 }

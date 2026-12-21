@@ -163,6 +163,10 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 				}
 				entry := wire.CockpitComparisonScope{Scope: scope.name, Models: list(scope.entries), LiveModels: list(scope.live)}
 				entry.OtherModels = len(scope.entries) - len(entry.Models)
+				// OtherModels counts measured models only; a cut live list also leaves membership incomplete.
+				if len(entry.LiveModels) < len(scope.live) {
+					out.Truncated = true
+				}
 				result = append(result, entry)
 			}
 			return result
