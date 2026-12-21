@@ -87,6 +87,8 @@ type SharedBackend struct {
 	activityBusy  atomic.Bool
 	reportBusy    atomic.Bool
 	cleanupBusy   atomic.Bool
+	cleanupMu     sync.Mutex
+	cleanupStop   atomic.Bool
 	cleanupNext   atomic.Int64
 	cleanupDelay  atomic.Int64
 	reportedAt    time.Time
@@ -803,15 +805,26 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 		b.cleanupDelay.Store(0)
 		return
 	}
-	if now.UnixNano() < b.cleanupNext.Load() || !b.cleanupBusy.CompareAndSwap(false, true) {
+	if now.UnixNano() < b.cleanupNext.Load() || b.cleanupStop.Load() || !b.cleanupMu.TryLock() {
 		return
 	}
+	if b.cleanupStop.Load() {
+		b.cleanupMu.Unlock()
+		return
+	}
+	b.cleanupBusy.Store(true)
 	go func() {
+		defer b.cleanupMu.Unlock()
 		defer func() {
 			b.cleanupBusy.Store(false)
 			signalWatch(b.watchWake)
 		}()
-		_ = consent.RetryCleanup(consent.Path(), b.config.Cleanup)
+		_ = consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+			if b.cleanupStop.Load() {
+				return context.Canceled
+			}
+			return b.config.Cleanup(scope, forget, guard)
+		})
 		if consent.Capture().AnyCleanupPending() {
 			delay := 2 * time.Duration(b.cleanupDelay.Load())
 			if delay < cleanupRetryFirst {
@@ -828,6 +841,15 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 		b.cleanupNext.Store(0)
 		b.notify()
 	}()
+}
+
+// stopCleanup prevents new erasures and joins the in-flight retry. Exiting while
+// an eraser holds an exclusive cache marker leaves it behind for the next engine.
+// Unstarted scopes remain durably owed and are retried after restart.
+func (b *SharedBackend) stopCleanup() {
+	b.cleanupStop.Store(true)
+	b.cleanupMu.Lock()
+	b.cleanupMu.Unlock()
 }
 
 // laterPending: a later-installed tool still owes its D240 grant, which only a Get applies.

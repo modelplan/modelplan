@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {observedModelName} from '../../shared/runtime/model-display.js';
 // CKP-STRIP-09 / CKP-STRIP-16 / CKP-STRIP-17 (owner decision D277, 2026-11-16): what one session-strip line says.
 // Order: colour chip · tool · project · model + effort · elapsed · tokens · right end. The right end is "● 58 t/s"
 // while the session runs and "6m ago" when it is idle. The strip is "now": it never follows the global time range.
@@ -29,7 +30,6 @@ export function sessionLine(session, now, lang, modelName = id => id) {
   // G3-134: a model outside the publication whose raw name was readable shows that prettified name and a dim "not
   // listed" badge; only a name the producer could not read at all is the dim "unknown model".
   const outside = session.model === UNKNOWN_MODEL;
-  const display = outside && typeof session.modelDisplay === 'string' && session.modelDisplay !== '' ? session.modelDisplay : null;
-  const unlisted = display !== null, unknownModel = outside && !unlisted;
-  return {tool: toolName(session.source), unknownModel, unlisted, model: unlisted ? display : unknownModel ? '' : modelName(session.model), effort: effortName(session.effort), elapsed, tokens, running, rate, ago};
+  const display = observedModelName(outside ? null : modelName(session.model), outside ? session.modelDisplay : null);
+  return {tool: toolName(session.source), unknownModel: display.kind === 'unknown', unlisted: display.kind === 'unlisted', model: display.name, effort: effortName(session.effort), elapsed, tokens, running, rate, ago};
 }

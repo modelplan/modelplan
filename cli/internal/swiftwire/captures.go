@@ -368,7 +368,7 @@ func Captures(root string) (map[string][]byte, error) {
 	}
 	dispatcher.WriteString("    default: throw WireDecodeError.invalidIdentity\n    }\n}\n")
 	roundTrips.WriteString("    default: throw WireDecodeError.invalidIdentity\n    }\n}\n")
-	files["CaptureTypes.swift"] = []byte(dispatcher.String() + "\n" + roundTrips.String())
+	files[captureDispatcher] = []byte(dispatcher.String() + "\n" + roundTrips.String())
 	b, err := json.MarshalIndent(index, "", "  ")
 	if err != nil {
 		return nil, err
