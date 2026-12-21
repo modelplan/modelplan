@@ -32,6 +32,8 @@ import (
 // No Panel code is copied. Only the already-running app's loopback server is used.
 var antigravityReader = &nativeReader{Name: "Antigravity", Regions: []string{"local"}, Collect: collectAntigravity, Fetch: fetchAntigravity}
 
+const antigravityGeminiGroup = "Gemini"
+
 type antigravityAdapter struct{}
 
 func init() { registerReaderAdapter(antigravityAdapter{}) }
@@ -687,7 +689,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	}
 	rank := func(name string) int {
 		switch name {
-		case "Gemini":
+		case antigravityGeminiGroup:
 			return 0
 		case "Gemini 4 Argon":
 			return 1
@@ -724,7 +726,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			// (AntigravityStatusProbe primary = Gemini, secondary = Claude/GPT): its windows are the plan-wide 5-hour
 			// and weekly limits the ring and the general rows show. Every other group keeps its reviewed name.
 			limit := name
-			if name == "Gemini" {
+			if name == antigravityGeminiGroup {
 				limit = ""
 			}
 			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
@@ -793,7 +795,7 @@ func antigravityGroupName(display string) string {
 	lower := strings.ToLower(strings.Join(strings.Fields(display), " "))
 	switch {
 	case lower == "gemini" || lower == "gemini models":
-		return "Gemini"
+		return antigravityGeminiGroup
 	case lower == "gemini 4 argon":
 		return "Gemini 4 Argon"
 	case antigravityClaudeGPT.MatchString(lower):
