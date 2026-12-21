@@ -74,3 +74,17 @@ test('#2031 equal use of no subscription scope keeps the engine order, after the
 test('#2031 live-only models follow the same tie order', () => {
   assert.deepEqual(ids(compared([['B', 0, 'high', 'sub2'], ['A', 0, 'low', 'sub1']], true)), ['A', 'B']);
 });
+
+// A capped or dropped scope no longer says which subscription used a model; the engine ranked with all of it.
+for (const [name, cut] of [
+  ['a capped subscription list', comparisons => { comparisons.today.find(entry => entry.scope === 'sub1').otherModels = 1; }],
+  ['a dropped subscription scope', comparisons => { comparisons.truncated = true; }],
+]) {
+  test(`#2031 equal use keeps the engine order under ${name}`, () => {
+    // A was also used in sub1, but only its sub2 use is listed.
+    const value = compared([['A', 100, null, 'sub2'], ['B', 100, null, 'sub1']]);
+    assert.deepEqual(ids(value), ['B', 'A'], 'complete lists: the order on screen applies');
+    cut(value.details.effortComparisons);
+    assert.deepEqual(ids(value), ['A', 'B']);
+  });
+}

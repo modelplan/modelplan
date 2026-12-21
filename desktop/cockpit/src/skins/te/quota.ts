@@ -226,7 +226,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       // subscription's own scope says which models it used.
       const named = (entry: typeof ranked.models[number]) => JSON.stringify([entry.model, entry.modelDisplay]);
       const places = new Map<string, number>();
-      for (const own of scopes) {
+      // A capped list (otherModels) or a dropped scope (truncated) hides who else used a model. The engine ranked with
+      // all of it, so its order stands then.
+      const complete = !comparisons.truncated && scopes.every(own => !positions.has(own.scope) || !own.otherModels);
+      for (const own of complete ? scopes : []) {
         const position = positions.get(own.scope);
         if (position === undefined) continue;
         for (const entry of [...own.models, ...own.liveModels ?? []])
