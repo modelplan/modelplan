@@ -63,7 +63,8 @@ export interface TE extends TapeState {
   readersOffText?: ShellState['readersOffText'];
   modelID: string;
   modelComparison?: string;
-  modelComparisonTimer?: Animation;
+  clearModelComparison?: () => void;
+  showAllModels: boolean;
   preview: string | null;
   holdingDial: boolean;
   /** Set by the knob wiring: ends a held knob gesture. */
@@ -129,7 +130,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     numbers: new Map(),
     legends: new Map(),
     keyPress: new WeakMap(),
-    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
+    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,

@@ -64,3 +64,24 @@ test('a used model excluded by a verified roster does not take a chart place', (
   assert.deepEqual(result.used.map(({ key }) => key), models.slice(0, 4));
   assert.equal(result.rings.length, 4);
 });
+
+test('show all includes dominated unused models and removes the eight-point cap', () => {
+  const models = fixture(9, 6);
+  models[14].model.efforts[0].ability = 1;
+  const result = comparisonPoints(models, models[0], true);
+  assert.equal(result.used.length, 9);
+  assert.equal(result.rings.length, 6);
+  assert.equal(result.rings.at(-1).key, models[14]);
+});
+
+test('the best-value boundary starts at the selected ladder’s cheaper tier and excludes unused rings', async () => {
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const models = fixture(2, 1);
+  models[0].model.efforts.push({ effort: 'low', label: 'Low', ability: 5, cost: 0.5, time: 30 });
+  const chart = modelMap(models, models[0], null, false, 'en').html;
+  const [, boundary] = chart.match(/data-role="te-frontier"><polyline points="([^"]+)"/);
+  const [, selected] = chart.match(/<g class="focus"><polyline points="([^"]+)"/);
+  const [, ringX, ringY] = chart.match(/class="unused-model" cx="([^"]+)" cy="([^"]+)"/);
+  assert.equal(boundary.split(' ')[0], selected.split(' ')[0]);
+  assert.ok(!boundary.split(' ').includes(ringX + ',' + ringY));
+});

@@ -74,25 +74,26 @@ function modelPoints(key: ModelKey): Point[] {
 }
 
 /** The range fixes the grey points and rings. Selection only reserves a name. */
-export function comparisonPoints(models: ModelKey[], chosen?: ModelKey) {
+export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll = false) {
   const eligible = models.filter(key => !key.chartExcluded).flatMap(key => {
     const reference = displayEffort(key.model.efforts, key.model.recommended).effort;
     const point = modelPoints(key).find(point => point.effort === reference?.effort);
     return point ? [{ key, point }] : [];
   });
   const allUsed = eligible.filter(({ key }) => !key.unused);
-  const used = allUsed.slice(0, 8);
+  const used = showAll ? allUsed : allUsed.slice(0, 8);
   const dominates = (a: Point, b: Point) => a.cost <= b.cost && a.ability >= b.ability - .815;
-  const candidates = eligible.filter(({ key, point }) => key.unused && !allUsed.some(other => dominates(other.point, point)));
+  const allUnused = eligible.filter(({ key }) => key.unused);
+  const candidates = showAll ? [] : allUnused.filter(({ point }) => !allUsed.some(other => dominates(other.point, point)));
   const frontier = candidates.filter(({ point }) => !candidates.some(other =>
     other.point !== point && dominates(other.point, point) && (other.point.cost < point.cost || other.point.ability > point.ability)));
-  const rings = [...frontier, ...candidates.filter(candidate => !frontier.includes(candidate))]
+  const rings = showAll ? allUnused : [...frontier, ...candidates.filter(candidate => !frontier.includes(candidate))]
     .slice(0, Math.max(0, 8 - allUsed.length));
   const named = allUsed.filter(({ key }) => key !== chosen).slice(0, chosen ? 7 : 8);
   return { used, rings, named: new Set(named.map(({ key }) => key)), count: models.filter(key => !key.unused && !key.chartExcluded).length };
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false) {
   const words = teModelWords[locale];
   const peerNames = models.map(key => key.model.name);
   const ladders = models.filter(key => !key.chartExcluded && (!wantWireframe || !key.unused || key === chosen)).map(key => {
@@ -125,7 +126,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? empty)}</p>` };
   }
 
-  const comparison = comparisonPoints(models, chosen);
+  const comparison = comparisonPoints(models, chosen, showAll);
   const flatPoints = [...comparison.rings, ...comparison.used.filter(({ key }) => key !== chosen)];
   const points = wireframe ? withSpeed : [...flatPoints.map(({ point }) => point), ...focused?.points ?? []];
   if (!points.length) return { ...metadata, legend: '', hint: '', html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? words.empty)}</p>` };
@@ -177,10 +178,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   let frontier = '';
   let frontierPositions: Position[] = [];
   // Ruling 1216 A7: with one model on the chart its best-value boundary is the model's own line, so none is drawn or named.
-  const plotted = comparison.used.length;
+  const plotted = comparison.used.filter(({ key }) => key !== chosen).length + Number(!!focused?.points.length);
   if (!wireframe && plotted > 1) {
     let best = -Infinity;
-    const boundary = comparison.used.map(({ point }) => point).filter(point => !point.provisional)
+    const boundary = [...comparison.used.filter(({ key }) => key !== chosen).map(({ point }) => point), ...focused?.points ?? []]
+      .filter(point => !point.provisional)
       .sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
       if (point.ability <= best) return false;
       best = point.ability;
@@ -409,7 +411,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
     return `<g class="${focus ? 'focus' : 'secondary'}">${pole}${path(shown.map(point => at(point)))}${nodes}${rocket}${name}</g>`;
   }).join('');
-  const markers = wireframe ? '' : flatPoints.map(({key, point}) => {
+  const firstTarget = flatPoints.filter(({ key }) => key !== chosen)
+    .reduce<typeof flatPoints[number] | undefined>((first, entry) => !first || entry.point.cost < first.point.cost ? entry : first, undefined);
+  const markers = wireframe ? '' : flatPoints.map(entry => {
+    const { key, point } = entry;
     const [x, y] = at(point);
     let caption = fitName(shortModelName(key.model.name, peerNames), '', text => labelMetrics(text, true).width <= labelWidth);
     let layout: Annotation | undefined;
@@ -427,11 +432,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       }
     }
     const name = layout ? leaderHTML(layout) + label(layout.x, layout.y, html(caption), 'class="model-name" aria-label="' + html(key.model.name) + '" ' + (layout.forced ? 'data-forced="true" ' : '') + anchorHTML(layout)) : '';
-    const detail = key.model.name + ' · ' + (key.unused ? words.unused : words.used) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60));
-    return `<g class="secondary" data-role="te-model-point" data-act="chart-model:${models.indexOf(key)}" tabindex="0" role="button" aria-label="${html(detail)}"><g><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="3.5"/></g>${name}</g>`;
+    const detail = key.model.name + ' · ' + (key.unused ? words.unused : words.used) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
+    const interaction = key === chosen ? 'data-role="te-selected-model-ring"' :
+      `data-role="te-model-point" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${entry === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
+    return `<g class="secondary" ${interaction}><g><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="2.5"/></g>${name}</g>`;
   }).join('');
   const selectedReference = focused?.points.find(point => point.effort === displayEffort(chosen!.model.efforts, chosen!.model.recommended).effort?.effort);
-  const cross = !wireframe && selectedReference ? path([[30, at(selectedReference)[1]], [400, at(selectedReference)[1]]], 'class="frontier" data-role="te-selected-cross"') : '';
+  const cross = !wireframe && selectedReference ? path([[30, at(selectedReference)[1]], [400, at(selectedReference)[1]]], 'class="axis" data-role="te-selected-cross"') : '';
   if (frontierPositions.length) {
     // The label sits on the line, at the best-value end first (D26 map19).
     const candidates = [...frontierPositions].reverse().flatMap(([x, y]): Candidate[] => [[x - 6, y - 8, 'end'], [x + 6, y + 14, 'start'], [x - 6, y + 14, 'end']]);
@@ -441,5 +448,5 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
 
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
-    role="img" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') + (wireframe ? '' : ' · ' + words.pointSummary(comparison.count, comparison.rings.length)))}">${grid}${axes}${cross}${frontier}${markers}${series}</svg>` };
+    role="${wireframe || !firstTarget ? 'img' : 'group'}" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') + (wireframe ? '' : ' · ' + words.pointSummary(comparison.count, comparison.rings.length)))}">${grid}${axes}${cross}${frontier}${markers}${series}</svg>` };
 }

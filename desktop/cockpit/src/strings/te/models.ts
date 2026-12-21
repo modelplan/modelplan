@@ -2,6 +2,7 @@
 export const teModelWords = {
   en: {
     pointSummary: (used: number, unused: number) => used + ' used · ' + unused + ' unused shown',
+    comparisonOnly: 'compare only', notUsed: '· not used', speedUnit: 'tasks/min',
     close: 'Close', used: 'Used', unused: 'Unused', modelCount: (n: number) => n + ' models',
     noScores: 'No published scores', provisional: ' (provisional)',
     ladder: "Effort ladder", wireframe: "3D effort ladder", costAxis: "Cost →", ability: "Ability ↑",
@@ -28,6 +29,7 @@ export const teModelWords = {
   },
   'zh-CN': {
     pointSummary: (used: number, unused: number) => '用过 ' + used + ' 个 · 另画了 ' + unused + ' 个没用过的',
+    comparisonOnly: '只是比较', notUsed: '· 没用过', speedUnit: '任务/分钟',
     close: '接近', used: '用过', unused: '没用过', modelCount: (n: number) => n + ' 个型号',
     noScores: '没有评分', provisional: '（暂定）',
     ladder: "档位梯子图", wireframe: "立体档位梯子图", costAxis: "成本 →", ability: "能力 ↑",

@@ -63,6 +63,7 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   if (c.tapeDrag) return;
+  c.clearModelComparison?.();
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
@@ -103,8 +104,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
-  c.modelComparisonTimer?.cancel();
-  c.modelComparison = undefined;
+  c.clearModelComparison?.();
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
@@ -476,25 +476,71 @@ export function wireInput(c: TE) {
   }
   const chartPoint = (target: EventTarget | null) => target instanceof Element ?
     target.closest<SVGElement>('[data-role=te-model-point]') : null;
-  const comparePoint = (point: SVGElement) => {
-    if (!allowsAction(c, point.dataset.act)) return;
-    const key = c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))];
-    if (!key) return;
-    c.modelComparison = key.model.id;
-    c.modelComparisonTimer?.cancel();
-    c.modelComparisonTimer = after(c, c.root, 3000, () => {
-      c.modelComparison = undefined;
+  let hovered: SVGElement | null = null;
+  let focused: SVGElement | null = null;
+  let settledHover: SVGElement | null = null;
+  let dwell: number | undefined;
+  let restore: number | undefined;
+  let fade: Animation | undefined;
+  c.clearModelComparison = () => {
+    window.clearTimeout(dwell);
+    window.clearTimeout(restore);
+    restore = undefined;
+    fade?.cancel();
+    hovered = focused = settledHover = null;
+    c.modelComparison = undefined;
+  };
+  signal.addEventListener('abort', c.clearModelComparison, { once: true });
+  const updateComparison = () => {
+    const point = focused ?? settledHover;
+    const key = point?.isConnected && allowsAction(c, point.dataset.act) ?
+      c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
+    if (key && key.model.id !== c.modelID) {
+      window.clearTimeout(restore);
+      restore = undefined;
+      fade?.cancel();
+      c.modelComparison = key.model.id;
       c.refresh();
-    });
-    c.refresh();
+    } else if (c.modelComparison && restore === undefined) {
+      restore = window.setTimeout(() => {
+        restore = undefined;
+        c.modelComparison = undefined;
+        c.refresh();
+        if (!c.appearance.reduceMotion && !c.reduced.matches) {
+          fade = c.lower.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
+        }
+      }, 3000);
+    }
   };
   c.top.addEventListener('pointerover', event => {
     const point = chartPoint(event.target);
-    if (point && point !== chartPoint(event.relatedTarget)) comparePoint(point);
+    if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;
+    hovered = point;
+    window.clearTimeout(dwell);
+    dwell = window.setTimeout(() => {
+      settledHover = point;
+      updateComparison();
+    }, 350);
+  }, { signal });
+  c.top.addEventListener('pointerout', event => {
+    const point = chartPoint(event.target);
+    if (!point || point !== hovered || point === chartPoint(event.relatedTarget)) return;
+    window.clearTimeout(dwell);
+    hovered = settledHover = null;
+    updateComparison();
   }, { signal });
   c.top.addEventListener('focusin', event => {
     const point = chartPoint(event.target);
-    if (point) comparePoint(point);
+    if (!point) return;
+    c.top.querySelector('[data-role=te-model-point][tabindex="0"]')?.setAttribute('tabindex', '-1');
+    point.setAttribute('tabindex', '0');
+    focused = point;
+    updateComparison();
+  }, { signal });
+  c.top.addEventListener('focusout', event => {
+    if (chartPoint(event.target) !== focused || !focused) return;
+    focused = chartPoint(event.relatedTarget);
+    if (!focused) updateComparison();
   }, { signal });
   c.top.addEventListener('keydown', event => {
     const point = chartPoint(event.target);
@@ -504,7 +550,9 @@ export function wireInput(c: TE) {
       c.act(point.dataset.act!);
     } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
-      const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')];
+      c.root.dataset.kbdNav = '';
+      const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')]
+        .sort((a, b) => Number(a.dataset.cost) - Number(b.dataset.cost));
       const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
       points[(points.indexOf(point) + step + points.length) % points.length]?.focus();
     }

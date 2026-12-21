@@ -188,7 +188,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -215,7 +215,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }] : []);
     const carriesModel = (carrier: typeof carriers[number], model: WireCockpitPublicationModel) =>
       carrier.models ? carrier.models.has(model.id) : (carrier.makerIDs as readonly string[]).includes(model.developerId);
-    const offered = (model: WireCockpitPublicationModel) => carriers.some(carrier => carriesModel(carrier, model));
+    const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 &&
+      (showAllModels || carriers.some(carrier => carriesModel(carrier, model)));
     const usedIDs = new Set(used.map(key => key.model.id));
     const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));

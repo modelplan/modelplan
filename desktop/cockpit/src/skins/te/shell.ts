@@ -104,8 +104,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.refresh();
     });
   }
-  const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
-    c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
+  const configure: CockpitView['configure'] = (value, threshold, used, allModels, order = [], hidden = [], caution) => {
+    c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; c.showAllModels = allModels === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
   const view: Omit<CockpitView, 'render'> = {
     configure,
@@ -159,6 +159,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       }
       else {
         c.formMotion?.cancel(); c.screenMotion?.cancel(); c.lockHintTimer?.cancel(); c.lockHint = '';
+        c.clearModelComparison?.();
         resetHeldInput(); c.refresh();
       }
     },
@@ -180,7 +181,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
       resetDial();
-      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.modelComparison = undefined; c.modelComparisonTimer?.cancel(); c.gap = null;
+      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
       c.refresh();
     },
     tick(now, reason) {
@@ -200,7 +201,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
       c.openedAlertIDs = null;
-      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.modelComparison = undefined; c.modelComparisonTimer?.cancel();
+      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();
     },
     dispose() { stopReadingIndicator(); c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },

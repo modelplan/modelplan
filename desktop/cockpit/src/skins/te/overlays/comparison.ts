@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { displayEffort } from '../../../../shared/runtime/model-display.js';
+import { displayEffort, shortModelName } from '../../../../shared/runtime/model-display.js';
 import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teCommonWords } from '../../../strings/te/common.js';
@@ -74,22 +74,36 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
 }
 
 export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
-  const baseline = displayEffort(selected.model.efforts, selected.model.recommended).effort;
-  const target = displayEffort(other.model.efforts, other.model.recommended).effort;
+  const reference = displayEffort(selected.model.efforts, selected.model.recommended);
+  const comparison = displayEffort(other.model.efforts, other.model.recommended);
+  const baseline = reference.effort, target = comparison.effort;
   if (!baseline || !target) return compare(c, selected, true);
   const words = teModelWords[c.appearance.locale];
   const ratio = (a: number | null, b: number | null) => a != null && b != null && b > 0 ? a / b : null;
   const ability = ratio(target.ability, baseline.ability);
+  const abilityPercent = ability == null ? null : Math.round((ability - 1) * 100);
+  const costRatio = ratio(target.cost, baseline.cost);
+  const speedRatio = ratio(baseline.time, target.time);
+  const scale = barScale([{ abilityPercent, costRatio, speedRatio }]);
   const close = Math.abs(target.ability! - baseline.ability!) <= .815;
-  const title = (key: ModelKey) => key.model.name;
-  const tier = (key: ModelKey) => {
-    const effort = displayEffort(key.model.efforts, key.model.recommended);
-    return (effort.isStar ? '★' : '') + effortMark(effort.effort?.effort);
-  };
-  const values = [close ? words.close : abilityChange(ability == null ? null : Math.round((ability - 1) * 100)),
-    multiplier(ratio(target.cost, baseline.cost)), multiplier(ratio(baseline.time, target.time))];
-  return `<h2 class="te-compare-head"><span class="te-badge">${tier(other)}</span> ${modelNameHTML(other.model.name, c.chartModels.map(key => key.model.name), 'span', 'te-compare-name')}<small>${html(words.vs + title(selected) + ' ' + tier(selected) + ' · ' + words.compareOnly)}</small></h2>
-    <div class="te-comparison">${values.map((value, index) => `<div><span>${[c.text('ability'), c.text('cost'), c.text('speed')][index]}</span><strong data-role="comparison-value">${value}</strong><small>${words.captions[index]}</small></div>`).join('')}</div>`;
+  const measures = [
+    [c.text('ability'), close ? words.close : abilityChange(abilityPercent), scale.ability(abilityPercent), scale.ability(0)],
+    [c.text('cost'), multiplier(costRatio), scale.cost(costRatio), scale.cost(1)],
+    [c.text('speed'), multiplier(speedRatio), scale.speed(speedRatio), scale.speed(1)],
+  ] as const;
+  const peers = c.chartModels.map(key => key.model.name);
+  const baseTier = (reference.isStar ? '★' : '') + effortMark(baseline.effort);
+  const star = comparison.isStar ? '<i class="star">★</i>' : '';
+  const title = modelNameHTML(other.model.name, peers, 'span', 'te-compare-name');
+  const unused = other.unused ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
+  const note = words.vs + shortModelName(selected.model.name, peers) + ' ' + baseTier + ' · ' + words.comparisonOnly;
+  return `<h2 class="te-compare-head" data-role="te-model-comparison"><span class="te-badge">${star}${effortMark(target.effort)}</span> ${title}${unused}<small>${html(note)}</small></h2>
+    <div class="te-comparison">${measures.map(([label, value, cells, baseCells], index) => {
+      const needle = baseCells - 1;
+      return `<div><span>${label}</span><strong data-role="comparison-value">${value}</strong>
+        ${bar(cells / 12 * 100, 12, needle)}<em data-role="comparison-now" data-now-left="${needle * 11 + 5}">${baseTier}</em>
+        <small>${words.captions[index]}</small></div>`;
+    }).join('')}</div>`;
 }
 
 export function moreModelsHTML(c: TE) {
