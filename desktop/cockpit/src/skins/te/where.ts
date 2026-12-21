@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
 import { modelNameHTML, nameHTML } from './label.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
@@ -11,6 +12,9 @@ import { PAGE_SIZE, publishedModelLookup, STALE_MS, type QuotaRow } from './quot
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
 import { usageModelRows, usageSourceBindings } from './usage-data.js';
+
+const zcodeHistorySource = providerCatalogue.providers.find(provider =>
+  provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const tokenHTML = (total: number) => formatTokens.formatToParts(total).map(part =>
@@ -134,17 +138,17 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null) ?? [];
   if (unbound.length) {
     const n = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
-    const reason = unbound.some(binding => binding.source === 'zcode') ? words.unboundZCode : words.unboundHistory;
+    const reason = unbound.some(binding => binding.source === zcodeHistorySource) ? words.unboundZCode : words.unboundHistory;
     const reasons = [...new Set(unbound.map(binding => words.bindingReasons[binding.reason as keyof typeof words.bindingReasons]).filter(Boolean))];
     const notice = [reason, (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)), ...reasons].join(' · ');
     sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
   } else if (!usage?.bindings && currentDay && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
-    const zcodeOwner = bindings.owner('zcode');
+    const zcodeOwner = zcodeHistorySource ? bindings.owner(zcodeHistorySource) : null;
     if (zcodeOwner && belongs(zcodeOwner) && (!pagedAll || visibleRefs.has(zcodeOwner)) && usageModelRows(bindings, range)
-      .some(entry => entry.source === 'zcode' && entry.pricedTokens + entry.unpricedTokens > 0)) {
+      .some(entry => entry.source === zcodeHistorySource && entry.pricedTokens + entry.unpricedTokens > 0)) {
       const unbound = usage?.sessions.filter(session =>
-        session.source === 'zcode' && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
+        session.source === zcodeHistorySource && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
       const countLabel = usage?.otherSessions.count ? words.unboundAtLeast :
         unbound === 1 ? words.unboundOne : words.unboundCount;
       sessionNotice = words.unboundZCode + (unbound ? ' · ' + countLabel.replace('{n}', String(unbound)) : '');
