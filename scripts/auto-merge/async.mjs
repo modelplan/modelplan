@@ -320,7 +320,6 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const judge = more => asyncDecision({ ...current, autoMergeRequest: null }, { ...judged, ...more });
     return { decision: asyncDecision(current, judged), ready: judge().action === "arm", judge, statuses, full: pr };
   }
-  const evaluate = async (pr, extra) => (await assess(pr, extra)).decision;
 
   // The trusted resolver names the members from GitHub's stack API and the open PR list. Each member is then judged at
   // its own head like a standalone PR into main, its verified parent standing in for main.
@@ -623,6 +622,33 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     return higherWaiting ? "waits-for-higher-priority" : null;
   }
 
+  // A withdrawal that only priority pressure causes stands on a higher priority that is ready on a read made right before
+  // it: each pressing unit is collected again, a stack with every member, and replaces its earlier entries. For a PR event
+  // or an approval that must be the event's target at its head. An unreadable or unaffordable read withdraws nothing.
+  async function pressedNow(unit, rank) {
+    const limit = limitOf(rank);
+    const pressers = () => pressing().filter(c => c.unit.key !== unit.key && c.rank <= limit && !superseded(c.unit)
+      && (!targeted || targets.has(c.pr.number)));
+    for (const c of new Map(pressers().map(c => [c.unit.key, c])).values()) {
+      if (costOf(c.pr) > refreshLeft) return false;
+      const stale = candidates.filter(x => x.unit.key === c.unit.key);
+      for (const x of stale) collected.delete(x.pr.number);
+      const before = evaluations;
+      await collect(c.pr.number, c.rank);
+      refreshLeft -= evaluations - before;
+      candidates.splice(0, candidates.length, ...candidates.filter(x => !stale.includes(x)));
+      if (pressers().length) return true;
+    }
+    return false;
+  }
+  // Whether a withdrawal decided under pressure still has a ready higher priority behind it; any other withdrawal stands.
+  async function withdrawalStands(pr, unit, judge) {
+    if (!judge || judge({ higherPriority: false, higherWaiting: false, fixFirst: false }).action !== "arm") return true;
+    if (await pressedNow(unit, priority(pr))) return true;
+    out(`#${pr.number}: withdrawal dropped (no higher priority is ready on a fresh read)`);
+    return false;
+  }
+
   function accept(response, submission) {
     if (response?.status === "pending") {
       const uuid = response.details?.uuid;
@@ -668,7 +694,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         out(`#${pr.number}: action dropped on changed priority`);
         return;
       }
-      const { decision: next, full } = await failures.withPr(pr.number, () => assess(fresh, pressure(unit, priority(fresh))));
+      const { decision: next, full, judge } = await failures.withPr(pr.number, () => assess(fresh, pressure(unit, priority(fresh))));
       action = next.action;
       if (next.action === "none") {
         out(`#${pr.number}: action dropped on fresh read (${clean(next.why)})`);
@@ -701,6 +727,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         const after = await failures.withPr(pr.number, () => readOne(pr.number));
         if (after) record(after);
       } else if (next.action === "disarm") {
+        action = "priority revalidation";
+        if (!await withdrawalStands(fresh, unit, judge)) return;
+        action = "disarm";
         await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
         acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
       }
@@ -719,12 +748,14 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         if (fresh) record(fresh);
         return;
       }
-      const next = await failures.withPr(pr.number, () => evaluate(asMember(fresh, unit.stack),
+      const { decision: next, judge } = await failures.withPr(pr.number, () => assess(asMember(fresh, unit.stack),
         { stackMember: true, ...pressure(unit, priority(fresh)) }));
       if (next.action !== "disarm") {
         out(`#${pr.number}: action dropped on fresh read (${clean(next.why)})`);
         return;
       }
+      action = "priority revalidation";
+      if (!await withdrawalStands(fresh, unit, judge)) return;
       action = "disarm";
       await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
       acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });

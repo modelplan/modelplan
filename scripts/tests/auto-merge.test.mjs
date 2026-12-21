@@ -1124,6 +1124,59 @@ test("#2499 the new wakes keep global priority and the withdrawal of lower reque
   }
 });
 
+test("#2521 a higher priority held again before the final read withdraws no other request, on every path", async () => {
+  const low = pr({ number: 7, id: "PR_7", labels: ["priority:P2"], ...armed });
+  const target = pr({ number: 8, headRefOid: H2 });
+  const reviews = { 8: [approval(H2)] };
+  // The hold comes back after the collection, before the first fresh read of a write.
+  const paths = [
+    ["PR event", gh => deliver("pull_request_target", prEvent("unlabeled", 8, H2, "hold"), gh)],
+    ["approval", gh => deliver("workflow_run", reviewRun(H2, { head_branch: "branch-8" }), gh)],
+    ["gate status", gh => deliver("status", { context: "modelplan-gates", sha: H2 }, gh)],
+    ["schedule", gh => run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh, now: NOW, out: quiet }).then(() => ({ gh }))],
+    ["dispatch", gh => run(env("on", { GITHUB_EVENT_NAME: "workflow_dispatch", PR: "7" }), { gh, now: NOW, out: quiet }).then(() => ({ gh }))],
+  ];
+  for (const [name, wake] of paths) {
+    for (const back of [{ labels: ["priority:P1", "hold"] }, { isDraft: true }, { contexts: [gate("PENDING")] }]) {
+      const { gh } = await wake(fakeGh([low, target], { reviews, fresh: [low, pr({ number: 8, headRefOid: H2, ...back })] }));
+      assert.deepEqual([disarms(gh), submissions(gh)], [[], []], `${name} ${JSON.stringify(back)}`);
+    }
+    // Still ready on the fresh read: the request is withdrawn as before.
+    const { gh } = await wake(fakeGh([low, target], { reviews }));
+    assert.deepEqual(disarms(gh), ["PR_7"], name);
+    // An unreadable fresh read of the higher priority withdraws nothing.
+    const unread = fakeGh([low, target], { reviews });
+    const { graphql } = unread;
+    let reads = 0;
+    unread.graphql = (q, v, o) => q.includes("query Candidate") && v.number === 8 && ++reads > 1 ? Promise.reject(new Error("HTTP 502")) : graphql(q, v, o);
+    await wake(unread);
+    assert.deepEqual(disarms(unread), [], `${name} unreadable`);
+  }
+  // A P1 stack woken at its child: the parent is held again, so the stack no longer presses, and a stack member's
+  // own request below a held parent is not withdrawn for a priority that no longer presses either.
+  const stack = await deliver("pull_request_target", prEvent("unlabeled", 21, C, "hold"),
+    fakeGh([parent(), child(), low], { fresh: [parent({ labels: ["priority:P1", "hold"] }), child(), low] }), { AUTO_MERGE_STACKS: "on" });
+  assert.deepEqual([disarms(stack.gh), submissions(stack.gh)], [[], []]);
+  assert.ok(stack.lines.includes("#7: withdrawal dropped (no higher priority is ready on a fresh read)"), stack.lines.join("\n"));
+  const p2 = { labels: ["priority:P2"] };
+  const members = [parent(p2), child({ ...p2, id: "PR_21", ...armed })];
+  const pressed = await run(env("on", stacked()), { gh: fakeGh([...members, target], { fresh: [...members, pr({ number: 8, headRefOid: H2, isDraft: true })] }), now: NOW, out: quiet });
+  assert.deepEqual(pressed.acted.filter(a => a.action === "disarm"), []);
+});
+
+test("#2521 a delayed approval wakes only the reviewed PR, never another open PR of its branch and head", async () => {
+  // The review was of #7. By the time the probe completes, #8 was opened from the same branch at the same head.
+  const twins = [pr({ number: 7, headRefName: "one" }), pr({ number: 8, headRefName: "one", baseRefName: "release" })];
+  for (const reviews of [{ 7: [approval(H)] }, { 7: [approval(H)], 8: [approval(H)] }, { 8: [approval(H)] }]) {
+    const { gh, result } = await deliver("workflow_run", reviewRun(H, { head_branch: "one" }), fakeGh(twins, { reviews }));
+    assert.deepEqual([writes(gh), result], [[], { acted: [], failed: 0 }], JSON.stringify(reviews));
+  }
+  // #7 was closed meanwhile and #8 into main is the branch's only open PR: it lands only on its own approval at this head.
+  const reopened = [pr({ number: 7, headRefName: "one", state: "CLOSED" }), pr({ number: 8, headRefName: "one" })];
+  const foreign = await deliver("workflow_run", reviewRun(H, { head_branch: "one" }), fakeGh(reopened, { reviews: { 7: [approval(H)] } }));
+  assert.deepEqual(writes(foreign.gh), []);
+});
+
 test("#2499 a head that moves before the candidate read is never submitted, for every wake", async () => {
   const events = [["pull_request_target", prEvent("unlabeled", 7, H, "hold")], ["pull_request_target", prEvent("ready_for_review", 7, H)],
     ["workflow_run", reviewRun(H)], ["workflow_run", reviewRun(H, { name: "ci", event: "pull_request" })], ["status", { context: "modelplan-gates", sha: H }]];
