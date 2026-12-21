@@ -45,7 +45,7 @@ for(const scenario of walkScenarios(clock).filter(s=>!replay||s.name===replay.sc
  const path=[],operations=[],seen=new Set(),errors=[],known=new Set(),timings=[],retried=[];let slowest=0,screenshotting=false;
  page.on('pageerror',e=>errors.push({kind:'pageerror',message:e.message}));page.on('console',m=>{if(m.type()==='error'){// WebKit screenshot preparation injects its own stylesheet; application CSP events remain checked below.
    const screenshotStyle=screenshotting&&m.text()==="Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.";if(!screenshotStyle)errors.push({kind:'console',message:m.text(),url:m.location().url});}});
- await mkdir(output,{recursive:true});await page.clock.setFixedTime(new Date(clock));await page.addInitScript(watch);
+ await mkdir(output,{recursive:true});await page.clock.setFixedTime(new Date(clock));await page.addInitScript(watch,{waitForBellFade:scenario.name==='many'});
  await page.addInitScript(()=>{window.__walkStyleViolations=[];document.addEventListener('securitypolicyviolation',e=>{if(e.effectiveDirective.startsWith('style-src')&&!(e.effectiveDirective==='style-src-elem'&&!e.sourceFile&&e.lineNumber===5&&e.columnNumber===30))window.__walkStyleViolations.push({directive:e.effectiveDirective,source:e.sourceFile,line:e.lineNumber});});window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
  let send=commands();const receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  const boot=async(data)=>{
@@ -79,6 +79,8 @@ for(const scenario of walkScenarios(clock).filter(s=>!replay||s.name===replay.sc
   if(action==='Escape')await page.keyboard.press('Escape');else{const actual=(await choices(page)).find(x=>x.selector===action.selector&&x.index===action.index);expect(replayTargetMatches(action,actual),`click target ${action.label}`).toBe(true);const r=await page.locator(action.selector).nth(action.index).boundingBox();expect(r,'click target').not.toBeNull();await page.mouse.click(r.x+r.width/2,r.y+r.height/2);}
   // Poll from Node rather than scheduling page timers that would themselves be measured.
   let ready=false;for(let n=0;n<100&&!ready;n++){await delay(25);ready=await page.evaluate(n=>window.__walk.results.length>n,before);}expect(ready,'timing deadline observed').toBe(true);
+  // D612: outgoing bells are removed on animationend; wait for that visual state before the next inspection/click.
+  if(scenario.name==='many')await expect(page.locator('.ck-base-out > *')).toHaveCount(0);
   const timing=await page.evaluate(()=>window.__walk.results.at(-1));slowest=Math.max(slowest,timing.last-timing.start);
   timings.push({step:path.at(-1),ms:timing.last-timing.start});
   const state=await snapshot(action!=='Escape');

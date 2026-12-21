@@ -40,14 +40,15 @@ type CockpitAccount struct {
 const CockpitPeakCalendarLimit = 256
 
 type CockpitDetails struct {
-	Publication     *CockpitPublication          `json:"publication,omitempty" null:"forbidden"`
-	Version         int                          `json:"version" schema:"minimum=1,maximum=1"`
-	Sources         []string                     `json:"sources" schema:"maxItems=4,uniqueItems=true"`
-	Subscriptions   []CockpitSubscriptionDetails `json:"subscriptions" schema:"maxItems=128"`
-	Sessions        []CockpitSession             `json:"sessions" schema:"maxItems=64"`
-	SessionCoverage string                       `json:"sessionCoverage"`
-	ResetEvents     []rows.ResetEvent            `json:"resetEvents" schema:"maxItems=64"`
-	Alerts          []CockpitAlert               `json:"alerts" schema:"maxItems=128"`
+	PublicationState PublicationCacheState        `json:"publicationState,omitempty" null:"forbidden"`
+	Publication      *CockpitPublication          `json:"publication,omitempty" null:"forbidden"`
+	Version          int                          `json:"version" schema:"minimum=1,maximum=1"`
+	Sources          []string                     `json:"sources" schema:"maxItems=4,uniqueItems=true"`
+	Subscriptions    []CockpitSubscriptionDetails `json:"subscriptions" schema:"maxItems=128"`
+	Sessions         []CockpitSession             `json:"sessions" schema:"maxItems=64"`
+	SessionCoverage  string                       `json:"sessionCoverage"`
+	ResetEvents      []rows.ResetEvent            `json:"resetEvents" schema:"maxItems=64"`
+	Alerts           []CockpitAlert               `json:"alerts" schema:"maxItems=128"`
 	// PublishedModels is present only for a client that negotiated cockpitModelsV1: public
 	// data of every published model, in publication order, with no personal selection.
 	PublishedModels []CockpitPublicationModel `json:"publishedModels,omitempty" schema:"maxItems=256" null:"forbidden"`

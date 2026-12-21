@@ -7,6 +7,38 @@ import WebKit
 import ModelPlanCockpitWeb
 @testable import ModelPlanAppIntegration
 
+extension CommunityCockpitEntryTests {
+    private static func preparePerfOutput(_ directory: URL) throws {
+        let files = ["cold-start.log", "attached.log", "detached.log", "idle-cpu.txt", "closed-idle-cpu.txt",
+                     "te-motion.txt", "te-deck-idle-cpu.txt", "perf-summary.json", "perf-summary.md"]
+            + (1...4).map { "detached-\($0).log" }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for name in files {
+            do {
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            } catch CocoaError.fileNoSuchFile { }
+        }
+    }
+
+    func testWP17MeasurementClearsReusedOutput() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let stale = ["cold-start.log", "attached.log", "detached.log", "detached-1.log", "detached-2.log",
+                     "detached-3.log", "detached-4.log", "idle-cpu.txt", "closed-idle-cpu.txt",
+                     "te-motion.txt", "te-deck-idle-cpu.txt", "perf-summary.json", "perf-summary.md"]
+        for name in stale + ["meta.txt"] {
+            try Data("old run".utf8).write(to: directory.appendingPathComponent(name))
+        }
+        try Self.preparePerfOutput(directory)
+        try Data("new batch".utf8).write(to: directory.appendingPathComponent("detached-1.log"))
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)),
+                       Set(["detached-1.log", "meta.txt"]))
+        try Self.preparePerfOutput(directory)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["meta.txt"])
+    }
+}
+
 #if MODELPLAN_TEST_ONLY_SPI
 /// WP-17 (CKP-SHELL-19/53/54, G3-123): the automated cockpit measurement that replaces the manual Computer Use runs
 /// (8 attempts gave 4 valid samples). It reports only: it writes the app's own timing lines and the idle CPU samples to
@@ -147,12 +179,12 @@ extension CommunityCockpitEntryTests {
         guard let outPath = ProcessInfo.processInfo.environment["MODELPLAN_PERF_OUT"], !outPath.isEmpty else {
             throw XCTSkip("WP-17 measurement runs only from desktop.yml with perf=true (MODELPLAN_PERF_OUT names the output directory)")
         }
+        let out = URL(fileURLWithPath: outPath, isDirectory: true)
+        try Self.preparePerfOutput(out)
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         let cliPath = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"], "the measurement needs the synthetic-test CLI")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: cliPath))
         XCTAssertTrue(FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path), "the canonical official cockpit is built")
-        let out = URL(fileURLWithPath: outPath, isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let required = 10
         let package = FileManager.default.temporaryDirectory.appendingPathComponent("wp17-" + UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: package) }
