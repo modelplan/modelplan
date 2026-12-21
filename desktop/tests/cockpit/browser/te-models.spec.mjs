@@ -829,7 +829,10 @@ test('TE display visual evidence: provider contract model names', async ({ page 
           const named = index === 3 ? area.and(page.getByTitle(model.name, { exact: true })).locator('.te-model-window > span:first-child') :
             area.getByTitle(model.name, { exact: true });
           await expect(named).toBeVisible();
-          await expect(named).toHaveText(expected[modelIndex]);
+          // A name too wide for its key moves the version to the second line, beside the effort.
+          const wrapped = index === 3 && modelIndex === 2;
+          await expect(named).toHaveText(wrapped ? model.name.replace(/ 6\.2$/, '') : expected[modelIndex]);
+          if (wrapped) await expect(area.and(page.getByTitle(model.name, { exact: true })).locator('.te-model-bottom > span')).toHaveText('6.2');
         }
         await page.mouse.move(0, 0);
         await page.evaluate(() => document.fonts.ready);
