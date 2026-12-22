@@ -588,7 +588,8 @@ var LINEUP_METHOD = "lineup-v1";
 var LINEUP_TIE = 1;
 
 // shared/client-digest.ts
-var CLIENT_RAW_LIMIT = 25e4;
+var CLIENT_RAW_LIMIT = 1e6;
+var PUBLIC_METADATA_LIMIT = 25e4;
 var text3 = z3.string().min(1);
 var scalar = z3.number().finite();
 var nullable = scalar.nullable();
@@ -2507,7 +2508,8 @@ var ClientDataReader = class {
     const r = await this.get(path);
     if (!r.ok) throw Error("publication_http_" + r.status);
     const b = new Uint8Array(await r.arrayBuffer());
-    if (b.length > CLIENT_RAW_LIMIT)
+    const limit = path.startsWith("objects/") ? CLIENT_RAW_LIMIT : PUBLIC_METADATA_LIMIT;
+    if (b.length > limit)
       throw Error("publication_object_too_large");
     return path.startsWith("objects/") ? decodePublicationStorage(b, CLIENT_RAW_LIMIT) : b;
   }

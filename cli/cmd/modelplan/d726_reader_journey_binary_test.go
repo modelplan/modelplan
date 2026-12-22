@@ -215,6 +215,13 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if !found {
 				t.Fatalf("%s: no published quota and reset. Request: %s. Rows: %+v", tc.Fixture, refresh, lastRows)
 			}
+			// The native journey uses this same log to detect requests after revocation.
+			if tc.Fixture != "claude-statusline" {
+				data, err := os.ReadFile(filepath.Join(home, "journey-requests.log"))
+				if err != nil || bytes.Count(data, []byte("request\n")) == 0 {
+					t.Fatalf("%s: fixture request counter did not record the granted read: %v", tc.Fixture, err)
+				}
+			}
 			if tc.Fixture == "claude-keychain" && len(credentials) == 0 {
 				t.Fatal("Keychain journey produced quota without a credential request")
 			}

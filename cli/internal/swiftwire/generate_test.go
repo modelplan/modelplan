@@ -142,27 +142,9 @@ func TestGeneratedSwiftMatchesProductionContract(t *testing.T) {
 
 func TestRealGoCapturesAndMutationCoverage(t *testing.T) {
 	root := repoRoot(t)
-	files, err := Captures(root)
+	files, err := SyncCaptures(root, os.Getenv("UPDATE_SWIFT_CAPTURES") == "1")
 	if err != nil {
 		t.Fatal(err)
-	}
-	for name, data := range files {
-		path := filepath.Join(root, "schema/app-cli/captures", name)
-		if name == "CaptureTypes.swift" {
-			path = filepath.Join(root, "clients/swift/ModelPlanWire/Tests/ModelPlanWireTests", name)
-		}
-		if os.Getenv("UPDATE_SWIFT_CAPTURES") == "1" {
-			if err = os.WriteFile(path, data, 0644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		stored, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(stored, data) {
-			t.Fatalf("captures stale: %s differs from the real Go producer output; run: cd cli && go run ./internal/swiftwire/cmd --write", name)
-		}
 	}
 	var index captureIndex
 	if err = json.Unmarshal(files["index.json"], &index); err != nil {
@@ -281,5 +263,43 @@ func TestModelScopeAndResetEventsAreStrictNonNull(t *testing.T) {
 func TestEnumCaseAcceptsDottedScopeIDs(t *testing.T) {
 	if got := enumCase("claude.account_usage.saved_login"); got != "claudeAccountUsageSavedLogin" {
 		t.Fatalf("dotted scope generated invalid Swift case %q", got)
+	}
+}
+
+func TestCaptureDriftRejectsMissingAdditionalAndStaleOutputs(t *testing.T) {
+	for _, test := range []struct{ kind, diagnostic string }{
+		{"missing", "missing generated capture:"},
+		{"unexpected", "unexpected capture:"},
+		{"stale", "stale generated capture:"},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			root := t.TempDir()
+			files := map[string][]byte{"expected.json": []byte("{}")}
+			path := capturePath(root, "expected.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := syncCaptureFiles(root, files, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := syncCaptureFiles(root, files, false); err != nil {
+				t.Fatalf("clean capture rejected: %v", err)
+			}
+			var err error
+			switch test.kind {
+			case "missing":
+				err = os.Remove(path)
+			case "unexpected":
+				err = os.WriteFile(capturePath(root, "obsolete.json"), []byte("{}"), 0644)
+			case "stale":
+				err = os.WriteFile(path, []byte("[]"), 0644)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := syncCaptureFiles(root, files, false); err == nil || !strings.HasPrefix(err.Error(), test.diagnostic) {
+				t.Fatalf("expected %s capture error, got %v", test.kind, err)
+			}
+		})
 	}
 }

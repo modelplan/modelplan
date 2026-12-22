@@ -103,9 +103,14 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
 `modelplan-mac-nongui`. They fall back to hosted when the pool is full, discovery fails or owner
 admission is unavailable. D94 lending applies. The standalone Claude Code job stays hosted because
-the current pin supplies that task only inside the protected main train fallback. Linux PR coverage
-and the consolidated train checks keep their existing routes. The PR native-headless owner path
-becomes active after the maintainer updates the immutable caller pin and runner-group authorization.
+the current pin supplies that task only inside the protected main train fallback. Linux PR coverage keeps its existing routes.
+After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
+native-headless runs select the same non-GUI pool. A missing or stale owner
+selection uses hosted `macos-latest`; the train judge accepts headless evidence from either
+admitted pool. The merge-queue native-headless leg stays hosted. The coordinator supplies `MAC_NONGUI_POOL_STATE`
+as `<Unix seconds>:<0 or 1>` (offline or online). Missing, offline, malformed, future-dated, or
+more than 15-minute-old state selects hosted. A fresh online state still needs a free slot,
+which the selector infers from active jobs using the read-only workflow token.
 
 Owner decision D94 (2026-11-09) lets the second GUI runner help with non-GUI work when no GUI work needs it.
 The "Refuse the GUI Mac" step that opens every non-GUI job still refuses a runner whose name contains `gui`,
@@ -274,6 +279,19 @@ classes and failing step names. A failed shared step identifies its check. Becau
 setup, the workload and uploads, that result alone cannot authorize an automatic revert. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
+
+### Hosted macOS capacity while trains wait
+
+Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
+
+- **Superseded trains.** A step of a pushed train's `plan` job cancels its own run when a newer main train is
+  already queued or running and contains its commit (GitHub's compare API). No leg has started, so the commit gets no
+  `train-ok` (void, like a coalesced run). The newer train's result covers the change, and `green` moves only to a
+  commit with its own passing train. A dispatch, a rerun and a reserved release candidate are never skipped. A candidate
+  keeps exact-commit proof through its reservation.
+- **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
+  is queued or running. The log says why. A dispatched walkthrough is release evidence and always
+  runs. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
 
 ### First unattended red
 
