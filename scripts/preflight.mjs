@@ -46,6 +46,16 @@ export function goPackageLines(output) {
 
 export const CI_TIMEOUT_MS = 3600000;
 
+// ci.yml's go-version "1.24" resolves to the newest 1.24 patch.
+export const CI_GO_TOOLCHAIN = "go1.24.13";
+// The environment that runs the Go checks on CI's Go, from `go version` output: {} for a local 1.24, GOTOOLCHAIN (fetched once)
+// for another Go 1.21 or newer. null when there is no Go that can switch toolchains.
+export function goCheckEnv(versionOutput) {
+  const minor = Number(/\bgo1\.(\d+)/.exec(versionOutput ?? "")?.[1]);
+  if (!(minor >= 21)) return null;
+  return minor === 24 ? {} : { GOTOOLCHAIN: CI_GO_TOOLCHAIN };
+}
+
 // Only recognize specific environmental diagnostics. A timeout, assertion, compiler
 // error or missing test is a failure even when another package could not download.
 export function checkOutcome(step, result) {
@@ -55,13 +65,15 @@ export function checkOutcome(step, result) {
   if (result.status === 0) return "passed";
   if (/^--- FAIL:|^not ok |^✖ |panic:|AssertionError|error TS\d+/m.test(output)) return "failed";
   if (result.error?.code === "ENOENT" || result.status === 127 ||
-      /module lookup disabled by GOPROXY|(?:https?:.*(?:dial tcp|i\/o timeout|TLS handshake timeout|403 Forbidden|502 Bad Gateway|connection refused))|(?:ENETUNREACH|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ETIMEDOUT)|npm (?:ERR!|error) code E(?:403|502)|Executable doesn't exist at|Host system is missing dependencies|toolchain not available|UNAVAILABLE: toolchain|checksums\.txt (?:403|429|5\d\d)|UND_ERR_CONNECT_TIMEOUT/i.test(output)) return "unavailable";
+      /module lookup disabled by GOPROXY|(?:https?:.*(?:dial tcp|i\/o timeout|TLS handshake timeout|403 Forbidden|502 Bad Gateway|connection refused))|(?:ENETUNREACH|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ETIMEDOUT)|npm (?:ERR!|error) code E(?:403|502)|Executable doesn't exist at|Host system is missing dependencies|toolchain not available|go: download go1\.\d+|UNAVAILABLE: toolchain|checksums\.txt (?:403|429|5\d\d)|UND_ERR_CONNECT_TIMEOUT/i.test(output)) return "unavailable";
   return "failed";
 }
 
 function linuxCheck(name, key, options = {}) {
   return { name, kind: "run", cmd: "bash", args: ["scripts/ci-ok/linux-ci.sh", key], timeoutMs: CI_TIMEOUT_MS, ...options };
 }
+
+const NO_GO_NOTE = "no Go 1.21 or newer on PATH to run CI's Go 1.24";
 
 function nodeMatrixCheck(name, key, major) {
   const step = linuxCheck(name, key);
@@ -71,7 +83,7 @@ function nodeMatrixCheck(name, key, major) {
 
 // Pure selection. input: changed (repo-relative paths),
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, stress = false }) {
+export function selectChecks({ changed, scriptTests = {}, goAvailable = false, goEnv = {}, pythonAvailable = true, cockpitDepsInstalled = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, stress = false }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -115,14 +127,14 @@ export function selectChecks({ changed, scriptTests = {}, goAvailable = false, p
   if (goChanged || workflows || findRouteContracts(changed).length) {
     for (const [name, key] of [["reader route contracts", "routes"], ["go vet and test (full suite)", "go-tests"],
       ["reader canaries", "canaries"], ["release source guard", "releaseguard"], ["real-binary app contract", "app-contract"]]) {
-      if (goAvailable) checks.push(linuxCheck(name, key, { env: { ROUTE_BASE: base ?? "" }, perPackage: true }));
-      else checks.push({ name, kind: "note", skipped: true, note: "Go 1.24 toolchain unavailable" });
+      if (goAvailable) checks.push(linuxCheck(name, key, { env: { ...goEnv, ROUTE_BASE: base ?? "" }, perPackage: true }));
+      else checks.push({ name, kind: "note", skipped: true, note: NO_GO_NOTE });
     }
   }
   if (goChanged && stress) {
     const packages = ["./..."];
-    if (goAvailable) checks.push(linuxCheck("Go timing stress (5 repetitions)", "go-stress", { args: ["scripts/ci-ok/linux-ci.sh", "go-stress", ...packages] }));
-    else checks.push({ name: "Go timing stress", kind: "note", skipped: true, note: "Go 1.24 toolchain unavailable" });
+    if (goAvailable) checks.push(linuxCheck("Go timing stress (5 repetitions)", "go-stress", { args: ["scripts/ci-ok/linux-ci.sh", "go-stress", ...packages], env: goEnv }));
+    else checks.push({ name: "Go timing stress", kind: "note", skipped: true, note: NO_GO_NOTE });
   }
   if (workflows || changed.some((f) => f.startsWith("codex/"))) {
     for (const major of [22, 24]) checks.push(nodeMatrixCheck(`Codex plugin Node ${major}`, "codex-matrix", major));
@@ -274,7 +286,8 @@ async function main() {
   const base = git(["merge-base", "origin/main", head], root);
   const changed = git(["diff", "--no-renames", "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
   const goVersion = spawnSync("go", ["version"], { encoding: "utf8" });
-  const goAvailable = goVersion.status === 0 && /\bgo1\.24\./.test(goVersion.stdout);
+  const goEnv = goCheckEnv(goVersion.stdout);
+  const goAvailable = goEnv !== null;
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
   const ran = [];
   const skipped = [];
@@ -306,7 +319,7 @@ async function main() {
     const scriptTests = Object.fromEntries(
       [...list("scripts/tests/", (f) => f.endsWith(".test.mjs")), ...list("scripts/", (f) => f.endsWith(".test.mjs"))].map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
     );
-    const checks = selectChecks({ changed, base, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled: false, allWebkit: process.argv.includes("--all-webkit"), stress: process.argv.includes("--stress") || /timing|flak|race|timeout/i.test(git(["log", "--format=%s", `${base}..${head}`], root)), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
+    const checks = selectChecks({ changed, base, scriptTests, goAvailable, goEnv: goEnv ?? {}, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled: false, allWebkit: process.argv.includes("--all-webkit"), stress: process.argv.includes("--stress") || /timing|flak|race|timeout/i.test(git(["log", "--format=%s", `${base}..${head}`], root)), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {

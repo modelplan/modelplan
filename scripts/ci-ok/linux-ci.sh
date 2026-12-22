@@ -58,7 +58,8 @@ case "$check" in
     ;;
   go-stress)
     cd cli
-    go test -count=5 "$@"
+    # One package limit covers all five repetitions; cmd/modelplan alone takes minutes per pass.
+    go test -count=5 -timeout 30m "$@"
     ;;
   cockpit)
     npm ci --prefix desktop/cockpit --ignore-scripts

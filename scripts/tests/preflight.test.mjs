@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkOutcome, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goPackageLines, importedPaths, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { checkOutcome, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goPackageLines, importedPaths, runGrouped, selectChecks, CI_GO_TOOLCHAIN, goCheckEnv, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
@@ -40,6 +40,20 @@ test("D913: Go changes select all shared CLI CI checks, even for module-only cha
     }
     assert.ok(selectChecks({ changed: [path] }).some(step => step.name === "go vet and test (full suite)" && step.skipped));
   }
+});
+
+test("Go checks use CI's Go 1.24 whatever Go 1.21+ the session ships", () => {
+  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  assert.ok(CI_GO_TOOLCHAIN.startsWith(`go${ci.match(/go-version: "([\d.]+)"/)[1]}.`));
+  assert.deepEqual(goCheckEnv("go version go1.24.2 linux/amd64"), {});
+  for (const local of ["1.22.0", "1.27.5"]) assert.deepEqual(goCheckEnv(`go version go${local} linux/amd64`), { GOTOOLCHAIN: CI_GO_TOOLCHAIN });
+  for (const none of ["go version go1.20.14 linux/amd64", "", undefined]) assert.equal(goCheckEnv(none), null);
+});
+
+test("a toolchain that cannot be fetched is unavailable, a failing test on it is not", () => {
+  const offline = `go: downloading ${CI_GO_TOOLCHAIN} (linux/amd64)\ngo: download ${CI_GO_TOOLCHAIN}: golang.org/toolchain@v0.0.1: Get "https://x": Forbidden`;
+  assert.equal(checkOutcome({}, { status: 1, stderr: offline }), "unavailable");
+  assert.equal(checkOutcome({}, { status: 1, stderr: `go: downloading ${CI_GO_TOOLCHAIN} (linux/amd64)\nvet: x.go:1: bad` }), "failed");
 });
 
 test("timing stress repeats Go and WebKit checks", () => {
@@ -88,6 +102,22 @@ test("plugin and workflow changes select both Codex node versions and Linux chec
     for (const version of [22, 24]) assert.ok(steps.some(step => step.name === `Codex plugin Node ${version}`));
     assert.ok(steps.some(step => step.name === "claude-tests"));
   }
+});
+
+test("a workflow change makes preflight run every shared check that ci.yml calls", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const called = [...new Set([...read("../../.github/workflows/ci.yml").matchAll(/run: bash scripts\/ci-ok\/linux-ci\.sh ([\w-]+)/g)].map((m) => m[1]))];
+  assert.ok(called.length > 10, called.join());
+  const selected = selectChecks({ changed: [".github/workflows/ci.yml"], goAvailable: true })
+    .flatMap((c) => (c.args?.join(" ").match(/linux-ci\.sh ([\w-]+)/)?.[1] ?? []))
+    .flatMap((key) => (key === "codex-matrix" ? ["codex-tests", "codex-drift"] : [key]));
+  assert.deepEqual(called.filter((key) => !selected.includes(key)), []);
+});
+
+test("Go timing stress gives five repetitions more than Go's default 10-minute package limit", () => {
+  const script = readFileSync(new URL("../ci-ok/linux-ci.sh", import.meta.url), "utf8");
+  const minutes = script.match(/^  go-stress\)\n[\s\S]*?go test -count=5 -timeout (\d+)m /m)?.[1];
+  assert.ok(Number(minutes) >= 30, `go-stress timeout: ${minutes}`);
 });
 
 test("preflight reports success, real failures and unavailable infrastructure distinctly", async () => {
@@ -291,8 +321,9 @@ test("the TE prototype diff mode comes from a flag or TE_PROTO_DIFF", () => {
 });
 
 // A throwaway repository holding preflight, its gates, the registry and every registered input. `go` is a stand-in that
-// passes whichever test is asked for, as the real replay does while another case of the route is left.
-function routeRepo(t) {
+// passes whichever test is asked for, as the real replay does while another case of the route is left. With `version`, it
+// also answers `go version` and logs each other call with its GOTOOLCHAIN.
+function routeRepo(t, version = null) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-inputs-"));
   const bin = mkdtempSync(join(tmpdir(), "fakego-"));
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
@@ -303,11 +334,15 @@ function routeRepo(t) {
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node
 const a = process.argv.slice(2);
-if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.indexOf("-run") + 1].replace(/[\\\\^$]/g, "") }));
+const version = ${JSON.stringify(version)};
+if (version && a[0] === "version") { console.log("go version go" + version + " linux/amd64"); process.exit(0); }
+if (version) require("node:fs").appendFileSync(${JSON.stringify(join(dir, "go-calls.log"))}, process.env.GOTOOLCHAIN + " " + a[0] + "\\n");
+if (a[0] === "test" && a.includes("-json")) console.log(JSON.stringify({ Action: "pass", Test: a[a.indexOf("-run") + 1].replace(/[\\\\^$]/g, "") }));
 `);
   chmodSync(join(bin, "go"), 0o755);
   const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
   delete env.PR_BODY_FILE;
+  delete env.GOTOOLCHAIN;
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
   git("init", "-q");
   git("add", "-A");
@@ -343,6 +378,21 @@ test("preflight passes a changed registered route fixture", (t) => {
   const r = preflight();
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /PASS  reader route inputs:/);
+});
+
+test("preflight on a newer Go runs every Go check with CI's toolchain instead of skipping it", (t) => {
+  const { dir, git, preflight } = routeRepo(t, "1.27.5");
+  writeFileSync(join(dir, "Makefile"), "app-cli-contract-check:\n\tgo run ./contract\n");
+  git("add", "Makefile");
+  git("commit", "-qm", "contract target");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  writeFileSync(join(dir, replayFixture(replayRoute)), "\n", { flag: "a" });
+  git("commit", "-qam", "edit");
+  const r = preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const calls = readFileSync(join(dir, "go-calls.log"), "utf8").trim().split("\n").map((l) => l.split(" "));
+  for (const command of ["vet", "test", "run"]) assert.ok(calls.some(([, c]) => c === command), command);
+  assert.deepEqual([...new Set(calls.map(([toolchain]) => toolchain))], [CI_GO_TOOLCHAIN]);
 });
 
 test("unit tests use fixtures for GitHub and merge queue state (#2341)", () => {
