@@ -2822,8 +2822,11 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     for (const t of ["opened", "synchronize", "reopened", "ready_for_review"]) assert.ok(types.includes(t), `${file} must run on ${t}`);
     assert.doesNotMatch(/^  pull_request:\n(?:    .*\n)*/m.exec(text)[0], /paths:/, `${file} must run for every PR`);
   }
-  // A run skipped by the job's `if:` must not cancel a live evaluation: the concurrency group sits on the job.
-  assert.doesNotMatch(gates, /^concurrency:/m);
+  // The workflow-level coalescer excludes skipped draft-only runs and probes,
+  // while the publisher lock is still on the admitted job.
+  assert.match(gates, /^concurrency:\n  group: >-/m);
+  assert.match(gates, /workflow_run\.name != 'merge-gates probe'/);
+  assert.match(gates, /!\(github\.event\.workflow_run\.conclusion == 'skipped' && github\.event\.workflow_run\.display_title == 'Ready-only CI deferred: draft PR \(no ready proof\)'\)/);
   assert.match(gates, /^    concurrency:\n      group: merge-gates-/m);
   // A cancelled producer can supply the final outcome even when its event has no PR list.
   const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
@@ -6078,7 +6081,52 @@ test("#2564 round 2: a held head deduplicates using the individual status publis
   });
 });
 
-for (const competingPublisher of [false, true]) {
+test("#2598: redundant PR CI completions coalesce before entering the publisher queue", () => {
+  const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
+  const coalesce = doc.concurrency;
+  assert.ok(coalesce, "CI completions need workflow-level coalescing before the job lock");
+  assert.equal(coalesce["cancel-in-progress"], false);
+  assert.notEqual(coalesce.queue, "max", "only the latest pending CI wake per head is needed");
+  const group = new Function("github", "format", `return (${coalesce.group.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const format = (pattern, id) => pattern.replace("{0}", id);
+  const context = (id, overrides = {}) => ({ event_name: "workflow_run", run_id: id, repository: R.REPO,
+    event: { action: "completed", workflow_run: { event: "pull_request", name: "ci", status: "completed", conclusion: "success",
+      head_repository: { full_name: R.REPO }, head_sha: H, ...overrides } } });
+  const slot = (id, overrides) => group(context(id, overrides), format);
+  const ci = slot(1);
+  const targetedNames = new Set(R.RETRY_WORKFLOWS.map((path) => /^name:\s*(.+)$/m.exec(readFileSync(join(root, path), "utf8"))[1].trim()));
+  for (const name of doc.on.workflow_run.workflows.filter((name) => name !== "merge-gates probe")) {
+    assert.ok(targetedNames.has(name), `${name} must refresh the same exact head and its groups`);
+    assert.equal(slot(2, { name }), ci, name);
+  }
+  assert.notEqual(slot(3, { head_sha: OLD }), ci);
+  const independent = [
+    { name: "merge-gates probe" }, { name: "merge-gates probe", conclusion: "skipped" },
+    { conclusion: "skipped", display_title: "Ready-only CI deferred: draft PR (no ready proof)" },
+    { event: "pull_request_review" }, { event: "merge_group" }, { event: "workflow_dispatch" },
+    { head_repository: { full_name: "fork/modelplan" } },
+  ];
+  for (const [i, overrides] of independent.entries()) {
+    assert.notEqual(slot(10 + i, overrides), ci);
+    assert.notEqual(slot(10 + i, overrides), slot(30 + i, overrides), "independent triggers cannot replace others");
+  }
+  for (const event_name of ["schedule", "issue_comment", "workflow_dispatch"]) {
+    assert.notEqual(group({ ...context(60), event_name }, format), ci);
+  }
+  const pending = new Map(), running = new Set();
+  for (let update = 1; update <= 8; update++) {
+    const head_sha = update.toString(16).repeat(40);
+    for (let j = 1; j <= 14; j++) {
+      const id = update * 100 + j, key = slot(id, { head_sha });
+      if (running.has(key)) pending.set(key, id);
+      else running.add(key);
+    }
+  }
+  assert.equal(running.size + pending.size, 16, "112 CI completions need at most sixteen publisher evaluations in this burst");
+  assert.equal(doc.jobs.gates.concurrency.queue, "max", "publishers remain serialized with queued lifecycle events");
+});
+
+for (const competingPublisher of [false, true, "success"]) {
   test(`#2598: blocking verdict during last release read (competing publisher: ${competingPublisher})`, async () => {
     await gateReplay(async ({ replay, statuses, first, headRun, intercept, setRefs, setReleases }) => {
       setRefs([]);
@@ -6090,7 +6138,7 @@ for (const competingPublisher of [false, true]) {
       setReleases(() => {
         if (++releaseReads === 3) {
           comments.push({ ...comment(v("block", first, "macrevb")), created_at: "2026-11-05T00:00:00Z" });
-          if (competingPublisher) statuses.set(first, { context: R.CONTEXT, state: R.FAILURE, id: 999 });
+          if (competingPublisher) statuses.set(first, { context: R.CONTEXT, state: competingPublisher === "success" ? R.SUCCESS : R.FAILURE, id: 999 });
         }
         return releasedBy();
       });
@@ -6101,8 +6149,8 @@ for (const competingPublisher of [false, true]) {
       const result = await replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml" });
       assert.equal(result.code, 0, result.out);
       assert.ok(releaseReads >= 3);
-      assert.ok(!published.includes(R.SUCCESS), JSON.stringify({ competingPublisher, published, out: result.out }));
-      if (competingPublisher) assert.equal(statuses.get(first).state, R.FAILURE);
+      assert.ok(!(competingPublisher === "success" ? published.slice(1) : published).includes(R.SUCCESS), JSON.stringify({ competingPublisher, published, out: result.out }));
+      if (competingPublisher === true) assert.equal(statuses.get(first).state, R.FAILURE);
       else assert.equal(statuses.get(first).state, R.PENDING);
     });
   });

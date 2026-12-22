@@ -14,8 +14,10 @@ run-name: >-
   || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha)
   || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
   || (github.event.workflow_run.event == 'pull_request'
-    && (github.event.workflow_run.path == '.github/workflows/repo-checks.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/repo-checks.yml@')
-      || github.event.workflow_run.path == '.github/workflows/merge-gates-probe.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml@'))
+    && (github.event.workflow_run.path == '.github/workflows/merge-gates-probe.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml@'))
+    && format('merge-gates PR head {0} lifecycle', github.event.workflow_run.head_sha))
+  || (github.event.workflow_run.event == 'pull_request'
+    && (github.event.workflow_run.path == '.github/workflows/repo-checks.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/repo-checks.yml@'))
     && format('merge-gates PR head {0}', github.event.workflow_run.head_sha))
   || (github.event_name == 'workflow_run' && github.event.action == 'completed'
     && github.event.workflow_run.event == 'workflow_dispatch'
@@ -106,6 +108,19 @@ on:
         description: "Nonce that names a runner probe's run (run-name); unused otherwise"
         type: string
         default: ""
+# Ordinary same-head PR CI completions all read the live evidence and refresh the
+# same queue groups. Coalesce their pending workflows before they compete for the
+# publisher job. The running workflow is never cancelled. Lifecycle probes,
+# reviews, groups, recovery and skipped draft-only events have unique keys.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'workflow_run' && github.event.action == 'completed'
+    && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.status == 'completed'
+    && github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.head_sha
+    && github.event.workflow_run.head_repository.full_name == github.repository
+    && !(github.event.workflow_run.conclusion == 'skipped' && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)')
+    && format('merge-gates-ci-{0}', github.event.workflow_run.head_sha) || format('merge-gates-run-{0}', github.run_id) }}
+  cancel-in-progress: false
 permissions:
   contents: read
   statuses: write

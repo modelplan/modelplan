@@ -214,6 +214,45 @@ test("evaluate.mjs: a rate-limited merge group names its own SHA and reset", asy
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("#2598: cancelled lifecycle evaluations retry their original event at most twice", async () => {
+  const title = `merge-gates PR head ${SHA} lifecycle`;
+  const event = { ...WR, event: "workflow_run", conclusion: "cancelled", display_title: title, run_attempt: 1 };
+  for (const attempt of [1, 2, 3]) {
+    const wr = { ...event, run_attempt: attempt };
+    const gh = fakeGh([]);
+    gh.get = async (path) => { gh.urls.push(path); return wr; };
+    const delays = [];
+    await main(env, { gh, event: wr, wait: async (delay) => delays.push(delay) });
+    assert.deepEqual(gh.posts, attempt < 3 ? [["/actions/runs/9/rerun", undefined]] : []);
+    assert.deepEqual(delays, attempt < 3 ? [60_000 * attempt] : []);
+  }
+  for (const overrides of [{ display_title: `merge-gates PR head ${SHA}` }, { display_title: "merge-gates batch" },
+    { display_title: `merge-gates group ${SHA}` }, { event: "workflow_dispatch" }, { head_branch: "feature" },
+    { path: ".github/workflows/ci.yml" }, { head_repository: { full_name: "fork/modelplan" } }]) {
+    const gh = fakeGh([]);
+    await main(env, { gh, event: { ...event, ...overrides }, wait: async () => assert.fail("unrelated cancellation") });
+    assert.deepEqual([gh.urls, gh.posts], [[], []]);
+  }
+  const gh = fakeGh([]);
+  gh.get = async () => ({ ...event, run_attempt: 2 });
+  await main(env, { gh, event, wait: async () => {} });
+  assert.deepEqual(gh.posts, [], "a delayed wake cannot rerun an already retried evaluation");
+
+  const gate = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc;
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
+  const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
+  const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const github = { event_name: "workflow_run", event: { action: "completed", workflow_run: { event: "pull_request", path: ".github/workflows/merge-gates-probe.yml", head_sha: SHA }, repository: { default_branch: "main" } } };
+  assert.equal(name(github, {}, format, startsWith), title);
+  github.event.workflow_run.path = ".github/workflows/repo-checks.yml";
+  assert.notEqual(name(github, {}, format, startsWith), title);
+  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
+  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
+  const context = { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: event } };
+  assert.equal(condition(context, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), true);
+  assert.equal(condition({ ...context, event: { workflow_run: { ...event, run_attempt: 3 } } }, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), false);
+});
+
 test("cancelled and timed-out groups do not trigger wake API calls", async () => {
   for (const conclusion of ["cancelled", "timed_out"]) {
     const event = { ...WR, conclusion, display_title: `merge-gates group ${SHA} (wake 1)` };

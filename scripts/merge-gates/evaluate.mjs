@@ -150,7 +150,9 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
     const live = await batchGh.get(`/commits/${sha}/status`);
     if (!Array.isArray(live?.statuses)) throw new Error("gate status evidence unreadable");
     const currentGate = gateStatus(live.statuses);
-    if (JSON.stringify(currentGate) !== JSON.stringify(previousGate)) {
+    // Stale evidence invalidates a competing green too. Preserve a newer non-success.
+    if (JSON.stringify(currentGate) !== JSON.stringify(previousGate) &&
+        !(result.state === PENDING && currentGate?.state === SUCCESS)) {
       invalidateEvidence?.();
       log({ sha, skipped: "gate status changed before publication" });
       return { unchanged: true, state: currentGate?.state ?? PENDING };
