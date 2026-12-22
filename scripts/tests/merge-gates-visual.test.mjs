@@ -274,22 +274,39 @@ test("queue-scope replay: tree-equal group whose head reverts a cockpit change m
 });
 
 // #2503: the TE step runs at the exact PR head, and a head from before #2442 has no capture tests to run. The step's own
-// shell runs here against a real head commit; `node` and `npx` are stubs, and the npx stub fails as Playwright does when
-// --grep matches no test.
-function runTeStep(headFiles) {
+// shell runs here as in the job: a shallow checkout that must learn whether the captures commit is an ancestor of the
+// head. `node` and `npx` are stubs, and the npx stub fails as Playwright does when --grep matches no test.
+const SPEC = "desktop/tests/cockpit/browser/te-models.spec.mjs", U11 = ".github/workflows/u11-cockpit.yml";
+const captureSpec = "test(`TE display visual evidence: ${finish} ${locale}`, async () => {});\n";
+const plainSpec = "test('TE pages', async () => {});\n";
+const oldWorkflow = "name: U11 cockpit web\n";
+
+// main: one commit before the captures, then the merge that brought them (standing in for #2442's merge commit). The head
+// branches from `from` and changes `files` there (null removes one); two more commits keep that merge out of reach of a
+// shallow fetch. since: what the step is told the captures commit is, if not that merge.
+function runTeStep({ from, files = {}, since }) {
   const dir = mkdtempSync(join(tmpdir(), "te-step-"));
-  const origin = join(dir, "origin"), ws = join(dir, "ws"), bin = join(dir, "bin");
+  const origin = join(dir, "origin"), ws = join(dir, "ws"), bin = join(dir, "bin"), temp = join(dir, "runner-temp");
   const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
-  const g = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env }).trim();
+  const g = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }).trim();
   const put = (root, path, text, mode) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), text, { mode }); };
+  const commit = (tree, message) => {
+    for (const [path, text] of Object.entries(tree)) text === null ? rmSync(join(origin, path)) : put(origin, path, text);
+    g(origin, "add", "-A"); g(origin, "commit", "-q", "--allow-empty", "-m", message);
+    return g(origin, "rev-parse", "HEAD");
+  };
   try {
-    mkdirSync(origin); g(origin, "init", "-q", "-b", "head");
-    for (const [path, text] of Object.entries({ "desktop/cockpit/build.mjs": "\n", ...headFiles })) put(origin, path, text);
-    g(origin, "add", "-A"); g(origin, "commit", "-qm", "head");
-    const head = g(origin, "rev-parse", "HEAD");
-    // The job's checkout does not hold the head's commit: the step fetches it.
-    mkdirSync(ws); g(ws, "init", "-q", "-b", "main"); g(ws, "commit", "-q", "--allow-empty", "-m", "merge ref"); g(ws, "remote", "add", "origin", origin);
-    mkdirSync(join(ws, ".tmp/visual"), { recursive: true });
+    mkdirSync(origin); g(origin, "init", "-q", "-b", "main");
+    for (const key of ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"]) g(origin, "config", key, "true");
+    const main = { before: commit({ "desktop/cockpit/build.mjs": "\n", [SPEC]: plainSpec, [U11]: oldWorkflow }, "before the captures") };
+    g(origin, "checkout", "-qb", "captures"); commit({ [SPEC]: captureSpec, [U11]: workflow }, "capture the TE pages");
+    g(origin, "checkout", "-q", "main"); g(origin, "merge", "-q", "--no-ff", "--no-edit", "captures");
+    main.after = g(origin, "rev-parse", "HEAD");
+    g(origin, "checkout", "-qb", "head", main[from]);
+    commit(files, "the PR"); commit({}, "more"); const head = commit({}, "and more");
+    // The job's checkout: depth 2 of main, without the head's commit.
+    execFileSync("git", ["clone", "-q", "--depth=2", "--single-branch", "--branch=main", `file://${origin}`, ws], { env, stdio: "ignore" });
+    mkdirSync(join(ws, ".tmp/visual"), { recursive: true }); mkdirSync(temp);
     put(bin, "node", "#!/bin/sh\n", 0o755);
     put(bin, "npx", `#!/bin/sh
 echo "$@" >> "$NPX_LOG"
@@ -299,20 +316,16 @@ mkdir -p "$COCKPIT_TE_VISUAL_OUT"
     const output = join(dir, "output"), summary = join(dir, "summary"), npxLog = join(dir, "npx.log"), captures = join(ws, ".tmp/visual/te");
     for (const f of [output, summary, npxLog]) writeFileSync(f, "");
     const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepScript("- name: Render TE pages at the exact PR head")], { cwd: ws, encoding: "utf8",
-      env: { ...env, PATH: `${bin}:${process.env.PATH}`, HEAD_SHA: head, GITHUB_WORKSPACE: ws, COCKPIT_TE_VISUAL_OUT: captures, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NPX_LOG: npxLog } });
+      env: { ...env, PATH: `${bin}:${process.env.PATH}`, HEAD_SHA: head, TE_CAPTURES_SINCE: since ?? main.after, RUNNER_TEMP: temp, GITHUB_WORKSPACE: ws,
+        COCKPIT_TE_VISUAL_OUT: captures, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NPX_LOG: npxLog } });
     const headSha = join(captures, "head-sha.txt");
     return { head, status: run.status, log: run.stdout + run.stderr, output: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8"),
       npx: readFileSync(npxLog, "utf8"), headSha: existsSync(headSha) ? readFileSync(headSha, "utf8") : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-const SPEC = "desktop/tests/cockpit/browser/te-models.spec.mjs", U11 = ".github/workflows/u11-cockpit.yml";
-const captureSpec = "test(`TE display visual evidence: ${finish} ${locale}`, async () => {});\n";
-const plainSpec = "test('TE pages', async () => {});\n";
-const oldWorkflow = "name: U11 cockpit web\n";
-
 test("#2503 TE captures: a head from before #2442 is skipped with a recorded reason, not failed", () => {
-  const r = runTeStep({ [SPEC]: plainSpec, [U11]: oldWorkflow });
+  const r = runTeStep({ from: "before" });
   assert.equal(r.status, 0, r.log);
   const reason = `TE captures skipped: PR head ${r.head} is from before #2442 and has no capture tests. Merge main into the branch to get them.`;
   assert.ok(r.log.includes(`::notice title=TE captures skipped::${reason}\n`), r.log);
@@ -322,26 +335,38 @@ test("#2503 TE captures: a head from before #2442 is skipped with a recorded rea
   assert.equal(r.headSha, null);
 });
 
-test("#2503 TE captures: a head with the capture tests renders them as before", () => {
-  // With or without the capture step in the head's own workflow copy: having the tests is enough.
-  for (const u11 of [workflow, oldWorkflow]) {
-    const r = runTeStep({ [SPEC]: captureSpec, [U11]: u11 });
-    assert.equal(r.status, 0, r.log);
-    assert.match(r.npx, /^playwright test .* te-models\.spec\.mjs --grep TE display visual evidence\n$/);
-    assert.equal(r.headSha, `${r.head}\n`);
-    assert.equal(r.output, "");
-    assert.equal(r.summary, "");
-  }
+test("#2503 TE captures: a head from #2442 on renders them as before", () => {
+  const r = runTeStep({ from: "after" });
+  assert.equal(r.status, 0, r.log);
+  assert.match(r.npx, /^playwright test .* te-models\.spec\.mjs --grep TE display visual evidence\n$/);
+  assert.equal(r.headSha, `${r.head}\n`);
+  assert.equal(r.output, "");
+  assert.equal(r.summary, "");
 });
 
 test("#2503 TE captures: a head from #2442 on that removes or renames the capture tests fails, never skips", () => {
-  for (const [why, files] of [["renamed", { [SPEC]: plainSpec }], ["spec file removed", {}]]) {
-    const r = runTeStep({ ...files, [U11]: workflow });
+  for (const [why, files] of [["renamed", { [SPEC]: plainSpec }], ["spec file removed", { [SPEC]: null }],
+    ["tests and their workflow part removed", { [SPEC]: plainSpec, [U11]: oldWorkflow }]]) {
+    const r = runTeStep({ from: "after", files });
     assert.equal(r.status, 1, `${why}: ${r.log}`);
     assert.match(r.log, /No tests found/, why);
     assert.equal(r.output, "", why);
     assert.equal(r.summary, "", why);
   }
+});
+
+test("#2503 TE captures: ancestry that cannot be determined renders as for a new head", () => {
+  // An old head and a captures commit the remote does not have: a failed lookup must not read as "not an ancestor".
+  const r = runTeStep({ from: "before", since: "0".repeat(39) + "1" });
+  assert.equal(r.status, 1, r.log);
+  assert.match(r.log, /::warning::cannot tell whether PR head [0-9a-f]{40} is from before #2442; rendering it/);
+  assert.match(r.log, /No tests found/);
+  assert.equal(r.output, "");
+  assert.equal(r.summary, "");
+});
+
+test("#2503 TE captures: the pivot is #2442's merge commit on main", () => {
+  assert.match(workflow, /^          TE_CAPTURES_SINCE: 6e8ff1f77d07f901da6067265e9b0e4da48d3998$/m);
 });
 
 test("#2503 TE captures: only a recorded skip drops the upload; a missing capture stays a hard failure", () => {
