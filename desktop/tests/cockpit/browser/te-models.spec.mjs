@@ -2101,6 +2101,7 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
       await expect(lower.locator('h2')).toHaveText('Aurora');
       await expect(lower.locator('h2 .te-name')).toHaveAttribute('title', 'Aurora ' + marker);
       expect(await lower.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      expect(await deck.locator('.te-screen > .te-lower').evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(0);
       await expect(deck.locator('.te-dot text.note')).toHaveText(marker);
       await expect(deck.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', 'Aurora ' + marker);
 
@@ -2108,6 +2109,7 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
       const extra = deck.locator('button[data-act="extra:0"]');
       await expect(extra.locator('.te-name')).toHaveText('Aurora Frontier');
       expect(await extra.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      expect(await deck.locator('.te-screen > .te-lower').evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(0);
       await deck.getByRole('button', { name: /^(More|更多)/ }).click();
     }
   }

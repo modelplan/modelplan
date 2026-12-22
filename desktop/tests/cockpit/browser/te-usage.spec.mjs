@@ -718,3 +718,26 @@ test('D691: the dot matrix keeps a full name that fits, and a long model key wra
   await key('Claude Sonnet 5.5').click();
   await expect(caption).toHaveText('Sonnet 5.5');
 });
+
+for (const peak of [false, true]) {
+  test(`#2087: the Usage chart fits the 116 pt lower area ${peak ? 'with' : 'without'} the peak band`, async ({ page }) => {
+    const data = usageSample();
+    if (peak) data.details.peaks = [{ rowId: data.projection.rows[0].id, startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T13:00:00Z', status: 'confirmed' }];
+    const receive = await openUsage(page, data);
+    await page.locator('[data-role=te-page-key]').nth(1).click();
+    const lower = page.locator('.te-screen > .te-lower');
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+      for (const scope of [page.locator('[data-role=te-all]'), page.locator('[data-role=te-subscription]').first()]) {
+        await scope.click();
+        for (const range of [0, 1, 2]) {
+          await page.locator('[data-role=te-range-key]').nth(range).click();
+          await expect(page.locator('[data-role=te-usage-chart]')).toBeVisible();
+          const overflow = await lower.evaluate(node => [node.scrollHeight - node.clientHeight, node.scrollWidth - node.clientWidth,
+            Math.max(...[...node.querySelectorAll('.te-usage-slot > span')].map(label => label.getBoundingClientRect().bottom)) - node.getBoundingClientRect().bottom]);
+          expect(overflow.map(value => value <= 0), `${locale} range ${range}: ${overflow}`).toEqual([true, true, true]);
+        }
+      }
+    }
+  });
+}

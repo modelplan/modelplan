@@ -2466,6 +2466,7 @@ test.describe('#2087 Deck page details', () => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
       expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] })).toBe(true);
       const title = page.locator('.te-screen-title b');
+      expect(await page.locator('.te-screen > .te-lower').evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(0);
       await page.keyboard.press('1');
       const quotaCard = await page.locator('.te-consent').textContent();
       const quotaHeading = await page.locator('[data-role=consent-title]').innerText();

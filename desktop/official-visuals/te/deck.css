@@ -411,7 +411,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] h2 { margin-bottom:4px }
 .te-deck .te-usage-peak { position:absolute; right:5px; bottom:1px; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-bars { display:flex; white-space:nowrap }
-.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; display:grid; grid-template-rows:62px 18px; justify-items:center;
   flex:1 1 0; min-width:0; color:var(--te-muted); font:500 11px/18px var(--te-font) }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
