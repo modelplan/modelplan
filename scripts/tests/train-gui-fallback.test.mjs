@@ -404,6 +404,24 @@ test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or
   assert.deepEqual(again, [], "one incident: a later pass neither repeats nor closes it");
 });
 
+test("#2555: the evidence group missed and its retry passed while the checks group failed in cleanup: one incident", async () => {
+  const CHECKS = "hosted-mac-checks", EVIDENCE = "hosted-mac-evidence", members = (job) => Object.values(SHARED_MAC_LEGS).filter((l) => l.job === job);
+  const r = trainRun(A, { conclusion: "failure", run_attempt: 2 });
+  const group = (name, over) => ({ ...HOSTED, id: id++, run_id: r.id, name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", steps: members(name).map(({ step }) => ({ name: step, status: "completed", conclusion: "success" })), ...over });
+  const checks = group(CHECKS); checks.conclusion = "failure"; checks.steps.push({ name: "Complete job", status: "completed", conclusion: "failure" });
+  const rest = jobsOf({ ...r, run_attempt: 1 }, "owner").filter((j) => ![CHECKS, EVIDENCE].flatMap(members).some((l) => l.original === j.name));
+  const attempts = { 1: [...rest, checks, missed(group(EVIDENCE))], 2: [group(EVIDENCE, { run_attempt: 2 })] };
+  const gh = github({ trains: [r], jobs: {} }), { all, get } = gh; let issues = [];
+  gh.all = async (path, ...args) => { const n = /\/attempts\/(\d)\/jobs/.exec(path)?.[1]; return n ? attempts[n] : path.startsWith("/issues?") ? issues : all(path, ...args); };
+  gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : /\/pulls$/.test(path) ? [] : get(path));
+  gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : Object.values(attempts).flat(), complete: true });
+  const pass = async () => { gh.writes.length = 0; await runRed({ gh, tools: line(A, G), incidentOn: true, revertOn: false, readRange: () => [{ sha: A, files: ["a"] }] }); return gh.writes.map(([path]) => path); };
+  const first = await pass(), body = gh.writes.find(([path]) => path === "/issues")?.[1].body;
+  assert.ok(first.includes("/issues") || first.some((path) => /rerun/.test(path)), "never silent: " + JSON.stringify(first));
+  assert.equal(first.filter((path) => path === "/issues" || /rerun/.test(path)).length, 1, "exactly one of the two");
+  if (body) { issues = [{ number: 5, body, user: { id: 41898282 } }]; assert.deepEqual(await pass(), [], "and not again on the next pass"); }
+});
+
 test("#2507: the hosted retry calls the same workflow, only for a leg the selector named", () => {
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
   const again = jobs["hosted-macos-distribution-retry"], first = jobs["hosted-macos-distribution"];
