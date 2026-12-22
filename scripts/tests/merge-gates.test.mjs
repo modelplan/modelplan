@@ -6254,8 +6254,72 @@ test("#2598: reopening a closed head after exhausted API budget evaluates its cu
   });
 });
 
+const mergeQueue = (...nodes) => ({ data: { repository: { mergeQueue: { entries: { nodes } } } } });
+const groupWakes = ({ headRun, refs, group }) => [
+  [headRun, "workflow_dispatch", { group_sha: group }],
+  [{ ...headRun, event: "merge_group", head_sha: group, head_branch: refs[0].ref.slice("refs/heads/".length) }, "workflow_run"],
+];
+
+test("#2641 audit: a group wake below the admission threshold spends no request", async () => {
+  await gateReplay(async (fx) => {
+    const { replay, posts, requests, intercept, setRefs, refs, group } = fx;
+    let remaining = 199;
+    const reset = Math.ceil(Date.now() / 1000) + 600;
+    intercept((path) => (path === "/rate_limit" ? { resources: { core: { remaining, reset } } } : undefined));
+    for (const listed of [refs, [refs[1]]]) {
+      setRefs(listed);
+      for (const wakeUp of groupWakes(fx)) {
+        const result = await replay(...wakeUp);
+        assert.deepEqual(requests, ["/rate_limit"], "GitHub does not count this read");
+        assert.equal(result.code, 1, result.out);
+        assert.match(result.out, new RegExp(`wake=[^\\s\\]]*${group}`), "the wake is handed on, not lost");
+        assert.equal(posts.size, 0);
+      }
+    }
+    remaining = 200;
+    setRefs(refs);
+    const admitted = await replay(...groupWakes(fx)[0]);
+    assert.equal(admitted.code, 0, admitted.out);
+    assert.equal(posts.get(group), R.SUCCESS);
+  });
+});
+
+test("#2641 audit: a group whose queue ref is missing for a moment is left to the next run", async () => {
+  await headGroupReplay(async (fx) => {
+    const { state, go, posts, statuses, group, refs, setRefs } = fx;
+    const own = { position: 1, state: "AWAITING_CHECKS", pullRequest: { number: R.queuePrOf(refs[0].ref) } };
+    const other = { position: 2, state: "AWAITING_CHECKS", headCommit: { oid: "e".repeat(40) }, pullRequest: { number: 99 } };
+    const answers = {
+      "still queued": mergeQueue({ ...own, headCommit: { oid: group } }, other),
+      "entry without a commit": mergeQueue({ ...own, headCommit: null }, other),
+      "list possibly cut": mergeQueue(...Array(100).fill(other)),
+      "queue not named": { data: { repository: { mergeQueue: null } } },
+      "read refused": { errors: [{ message: "Resource not accessible by integration" }] },
+    };
+    let id = 2000;
+    for (const [why, answer] of Object.entries(answers)) for (const wakeUp of groupWakes(fx)) {
+      statuses.clear();
+      statuses.set(group, { context: R.CONTEXT, state: R.PENDING, id: 1, description: "group waiting" });
+      state.override = (path) => (path === "/graphql" ? answer : undefined);
+      setRefs([]);
+      const missing = await go(id++, 1, wakeUp);
+      assert.equal(missing.code, 0, missing.out);
+      assert.doesNotMatch(missing.out, /no longer in the merge queue/, why);
+      assert.match(missing.out, /left to the next run/, why);
+      assert.equal(posts.size, 0, `${why}: the gate stays pending`);
+      state.override = null;
+      setRefs(refs);
+      const next = await go(id++, 2, uniqueKeyRuns(fx)["branch CI"]);
+      assert.equal(next.code, 0, next.out);
+      assert.equal(posts.get(group), R.SUCCESS, `${why}: ${next.out}`);
+    }
+  });
+});
+
 test("#2638: a wake of a merged or dequeued group ends without evaluating it", async () => {
-  await gateReplay(async ({ replay, posts, requests, setRefs, refs, group, headRun, dir }) => {
+  await gateReplay(async ({ replay, posts, requests, setRefs, refs, group, descendant, headRun, dir, intercept }) => {
+    intercept((path) => (path === "/graphql" ? mergeQueue({ position: 1, state: "AWAITING_CHECKS", headCommit: { oid: descendant }, pullRequest: { number: 8 } },
+      { position: 2, state: "QUEUED", headCommit: null, pullRequest: { number: 9 } }) : undefined));
     // The group's ref is gone; the group stacked on it is still queued and has wakes of its own.
     setRefs([refs[1]]);
     for (const [wr, name, inputs] of [
@@ -6266,7 +6330,7 @@ test("#2638: a wake of a merged or dequeued group ends without evaluating it", a
       assert.equal(result.code, 0, result.out);
       assert.match(result.out, /no longer in the merge queue/);
       assert.deepEqual([...posts], []);
-      assert.deepEqual(requests, ["/git/matching-refs/heads/gh-readonly-queue/main/"]);
+      assert.deepEqual(requests, ["/rate_limit", "/git/matching-refs/heads/gh-readonly-queue/main/", "/graphql"]);
     }
     // A creation probe that waited until its group had merged ends too (before the merge it must evaluate: macrev2-1941-1).
     G.git(dir, ["update-ref", "refs/heads/main", group]);

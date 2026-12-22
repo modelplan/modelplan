@@ -15,6 +15,7 @@ import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, SERVE_LIMITS, SERVE_MIN_REMAINING, SERVE_START_MS, serveBudget, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { RELEASES, NEVER_RELEASED, gateCovers, groupRelease, lastRelease, releaseUrl } from "./release.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
+import { readQueue } from "./gui-defer.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
 import { isTestFile } from "./decision-tests.mjs";
@@ -25,7 +26,7 @@ import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDi
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC, queuePrOf } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -1014,6 +1015,21 @@ async function admit() {
   if (b && b.remaining < EVENT_RESERVE) throw new RateLimitError(`only ${b.remaining} requests left of the shared budget (reserve ${EVENT_RESERVE} kept for the queue sweep)`, new Date(b.reset * 1000).toISOString());
 }
 
+// Whether GitHub's merge queue itself no longer holds this group commit: the second sign beside a missing queue ref, which
+// can be absent for a moment. An unreadable or possibly cut list proves nothing, and neither does an entry that names no
+// commit although it should have one, or that belongs to the group's own PR (null when the wake does not name it).
+async function leftQueue(groupSha, pr) {
+  try {
+    const entries = await readQueue(gh, repo);
+    return entries.length < 100 && !entries.some((e) => e?.headCommit?.oid ? e.headCommit.oid === groupSha
+      : e?.state !== "QUEUED" || (pr != null && e.pullRequest?.number === pr));
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    log({ group: groupSha, warning: "merge queue not read", why: String(e).slice(0, 160) });
+    return false;
+  }
+}
+
 // D547: a runner probe (workflow_dispatch runner_probe=true, routed to the gates runner whatever MERGE_GATES_RUNNER says) walks the
 // evaluator's own authenticated API path: the same client and job token read one commit status. It posts nothing and honours no pr or
 // group_sha input; the coordinator's gates failover reads its exit code to learn whether the runner can serve again.
@@ -1071,18 +1087,27 @@ async function fromEvent() {
   if (wr?.event === "merge_group" || ev.inputs?.group_sha) {
     if (!SHA.test(groupSha ?? "")) return log({ skipped: "invalid group SHA" });
     wake = [{ group_sha: groupSha }];
+    // Before any request: many queued wakes must not spend what the scheduled sweep needs.
+    await admit();
     // A merged or dequeued group has no queue ref left: end here instead of evaluating it and every group after it.
-    // An unreadable or incomplete list proves nothing. The creation probe can also beat the ref listing, so for
-    // that wake alone the commit must be on main as well.
+    // An unreadable or incomplete list proves nothing, and a ref can be absent for a moment, so a second sign is needed: the
+    // commit is on main, or the merge queue no longer holds it. Without one the gate stays as it is, and the next run
+    // evaluates the group from its queue ref (serveHeadGroup, sweepQueue). The creation probe can beat both listings, so
+    // that wake ends only for a commit on main and evaluates otherwise.
     const queued = await completeList(gh, `/git/matching-refs/heads/${QUEUE_BRANCH}`).catch((e) => {
       if (e instanceof RateLimitError) throw e;
       return null;
     });
     const probed = String(wr?.path ?? "").split("@")[0] === ".github/workflows/merge-gates-probe.yml";
     const merged = () => { refreshMain(); return G.ensure(cwd, groupSha) && G.isAncestor(cwd, groupSha, MAIN); };
-    if (queued && !queued.some((ref) => ref.object?.sha === groupSha) && (!probed || merged()))
-      return log({ group: groupSha, skipped: "no longer in the merge queue" });
-    await admit();
+    if (queued && !queued.some((ref) => ref.object?.sha === groupSha)) {
+      if (merged() || (!probed && await leftQueue(groupSha, queuePrOf(wr?.head_branch))))
+        return log({ group: groupSha, skipped: "no longer in the merge queue" });
+      if (!probed) {
+        log({ group: groupSha, skipped: "queue ref missing, but not known to have left the merge queue: left to the next run" });
+        return serveHeadGroup();
+      }
+    }
     await refreshGroupAndLater(groupSha);
     return serveHeadGroup();
   }
