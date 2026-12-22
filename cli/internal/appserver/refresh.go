@@ -798,6 +798,9 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	}
 	started := s.now()
 	attempted = true
+	if job.member == nil {
+		ctx = s.withHiddenAccounts(ctx, paths)
+	}
 	err = s.config.Run(ctx, paths, job.scope, started)
 	outcome, reason := refreshNotAttempted, refreshUnavailable
 	// Lost to another reader before reading anything: nothing failed, so try again soon.
@@ -957,6 +960,9 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	grant.Credential = func(context.Context) ([]byte, string) { return payload, status }
 	paths.ReaderAccess.Grants["claude"] = grant
 	defer func() { payload, result.AccessToken = nil, nil }()
+	if !need.member {
+		ctx = s.withHiddenAccounts(ctx, paths)
+	}
 	run := func(ctx context.Context, started time.Time) error {
 		return s.config.Run(ctx, paths, need.Scope, started)
 	}

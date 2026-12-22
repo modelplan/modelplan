@@ -256,6 +256,9 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			binding = r.Previous.Account.Subscription
 		}
 	}
+	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified("claude") {
+		return hiddenOutcome(r, "claude-code", binding, meta)
+	}
 	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
 	if state != "" {

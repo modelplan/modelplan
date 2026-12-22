@@ -288,6 +288,9 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	if credentialKey == "" || accountKey == "" {
 		return fail("unavailable", "Identity key unavailable")
 	}
+	if out, hidden := hiddenAccountsOf(ctx).managed(r, "grok", "native:grok", "grok-auth-principal", "grok-auth-principal", identity, readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey}); hidden {
+		return out
+	}
 	var billing grokBilling
 	state, retry, code := grokBillingGet(ctx, c, auth, &billing, r.Now)
 	// D232 (CodexBar GrokWebBillingFetcher.swift and GrokAuth.isTeamPrincipal at 7447bc7):

@@ -596,6 +596,10 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 		}
 	}
 	login.store, login.material = nil, ""
+	h := hiddenAccountsOf(ctx)
+	if ref, hidden := h.account(zcodeLoginBasis, account); hidden || (account == "" || IdentityOff()) && h.unverified("zai") {
+		return codexbarEntry{Status: "ok", Withheld: true, SubscriptionRef: ref, Region: login.region, ObservedAt: now.UTC(), zcodeGeneration: generation, zcodeAccount: account}
+	}
 	e = fetchZCodeLoginAs(ctx, c, source, login, now)
 	if e.Status == "ok" {
 		e.Region = login.region

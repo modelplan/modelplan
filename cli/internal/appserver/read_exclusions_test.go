@@ -325,3 +325,44 @@ func TestARequestAndItsJobAgreeWhenOnlyHiddenProfilesAreLeft(t *testing.T) {
 		t.Fatalf("queued a read its job would drop: %+v %v", result, err)
 	}
 }
+
+// The rows name no account yet, so the job must run. Its reader gets the list and can stop once it
+// knows whose login it is; the user's refresh of one named subscription gets none.
+func TestAReadOfAnUnknownAccountCarriesTheList(t *testing.T) {
+	r := newExclusionRig(t)
+	known := r.backend.view.Projection.Rows
+	r.backend.view.Projection.Rows = nil
+	r.hidden = []string{hiddenRef}
+	var stops []bool
+	r.inspect = func(ctx context.Context) { stops = append(stops, quota.HiddenAccount(ctx, hiddenRef)) }
+	r.engine()
+	r.want(0)
+	if len(stops) != 1 || !stops[0] {
+		t.Fatalf("the reader was not told: %v", stops)
+	}
+	// It named the hidden account: the next read is withheld by the rows.
+	r.backend.view.Projection.Rows = known
+	r.at(6 * time.Minute)
+	r.want(0)
+
+	backend, paths, _, member := memberFixture(t)
+	told := make(chan bool, 1)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths,
+		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
+			told <- quota.HiddenAccount(ctx, member.SubscriptionRef)
+			return nil
+		}})
+	defer s.Close()
+	s.Exclude(excludeList(member.SubscriptionRef))
+	if _, _, err := s.RequestMember(context.Background(), member); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-told:
+		if got {
+			t.Fatal("the named refresh was told to stop")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the named refresh did not run")
+	}
+}

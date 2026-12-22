@@ -53,6 +53,8 @@ type scheduleRig struct {
 	networkChanged func()
 	// hidden is the do-not-read list of the next engine's handshake.
 	hidden []string
+	// inspect sees the context of each read.
+	inspect func(context.Context)
 }
 
 func newScheduleRig(t *testing.T) *scheduleRig {
@@ -105,6 +107,9 @@ func (r *scheduleRig) boot(signals ...wire.SystemSignal) {
 			}
 			since := at.Sub(r.start)
 			r.reads = append(r.reads, since)
+			if r.inspect != nil {
+				r.inspect(ctx)
+			}
 			r.next, r.last = at.Add(5*time.Minute), "succeeded"
 			if r.during != nil {
 				r.during()

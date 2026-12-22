@@ -97,6 +97,18 @@ func (s *RefreshScheduler) exclusions() (map[string]bool, uint64) {
 	return s.excluded, s.excludedRevision
 }
 
+// withHiddenAccounts lets the reader stop once it knows whose login it reads. The rows cannot tell on
+// a first read, after another sign-in or a new grant, and once a failed reading has aged out.
+func (s *RefreshScheduler) withHiddenAccounts(ctx context.Context, paths quota.Paths) context.Context {
+	if excluded, _ := s.exclusions(); len(excluded) == 0 {
+		return ctx
+	}
+	return quota.WithHiddenAccounts(ctx, paths.Cache, func(id string) bool {
+		excluded, _ := s.exclusions()
+		return excluded[id]
+	})
+}
+
 // scopeAccounts lists the accounts that a read of scope refreshes, with the ids the app knows them
 // by. A tool whose accounts all came by another route is judged by those: whose account this route
 // would find is not known before it is read.

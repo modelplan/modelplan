@@ -388,6 +388,14 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 		}
 		wallet = geminiCredits(creditValues, r.Now)
 	}
+	subject := geminiSubject(idToken, r.Now)
+	identity := ""
+	if subject != "" {
+		identity = subject + "\x00" + project.ID
+	}
+	if out, hidden := hiddenAccountsOf(ctx).managed(r, "gemini", "native:gemini", "gemini-cli-account-project", "gemini-cli-local-account-project", identity, meta); hidden {
+		return out
+	}
 	var quota geminiQuota
 	state, retry, code := geminiJSON(ctx, c, "retrieveUserQuota", bearer, map[string]string{"project": project.ID}, &quota, r.Now)
 	if state != "" {
@@ -411,10 +419,10 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 	for _, b := range quota.Buckets {
 		bucketModels = append(bucketModels, b.Model)
 	}
-	if subject := geminiSubject(idToken, r.Now); subject != "" {
+	if subject != "" {
 		meta.AccountKey = readerHash(r.Paths.Cache, "gemini:account", subject)
 		if !IdentityOff() {
-			if ref := assignSubscription(r.Paths.Cache, "gemini-cli-account-project", subject+"\x00"+project.ID, r.Now); ref != "" {
+			if ref := assignSubscription(r.Paths.Cache, "gemini-cli-account-project", identity, r.Now); ref != "" {
 				a.Subscription = &Binding{Ref: ref, Status: "verified", Basis: "gemini-cli-local-account-project", ObservedAt: r.Now.UTC()}
 			}
 		}

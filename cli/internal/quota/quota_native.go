@@ -546,6 +546,27 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
+		if named, stampScope, hidden := hiddenNative(ctx, p, x, state.Fence()); hidden {
+			if stampScope == "" {
+				stampScope = captureScope(p, x.Provider, false)
+			}
+			named.Provider, named.Source, named.ObservedAt = x.Provider, "api", now.UTC()
+			named.Region, named.KeyEnv = x.Region, x.KeyEnv
+			named.Admission, named.ReadingGeneration = state.CaptureStamp(stampScope), legacyReadingGeneration(p, x.Provider)
+			if ManualKeyProvider(x.Provider) {
+				named.ManualKeyGeneration = generations[x.Provider]
+			}
+			// The entry it replaces may still hold the next read back.
+			if next, err := legacyNativeNext(p.Cache, x.Provider, previous[x.Provider]); err != nil {
+				return err
+			} else if !next.IsZero() {
+				named.NativeNextAttemptAt = &next
+			}
+			delete(s.Balances, x.Provider)
+			delete(s.BalanceMarks, x.Provider)
+			s.Providers = append(s.Providers, named)
+			continue
+		}
 		roundCtx, bb := ctx, (*blackbox.Round)(nil)
 		if route := nativeBlackboxRoute(p, x); route != "" {
 			roundCtx, bb = blackbox.Begin(ctx, p.Cache, x.Provider, blackboxTrigger(ctx))
@@ -1229,7 +1250,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				!now.Before(bal.ObservedAt.Add(QuotaWindowKeep)) {
 				account.Credits = bal
 			}
-			if expired || account.Credits != nil {
+			if expired || account.Credits != nil || e.Withheld {
 				r.expiredAccounts = append(r.expiredAccounts, account)
 			}
 		}

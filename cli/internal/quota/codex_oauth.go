@@ -284,6 +284,10 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	if !IdentityOff() {
 		r.identity = in.email
 	}
+	if hiddenAccountsOf(ctx).codex(r.identity) {
+		r.withheld = true
+		return r, nil
+	}
 	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient)
 	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)
 	if err != nil {

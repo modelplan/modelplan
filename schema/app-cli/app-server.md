@@ -80,7 +80,7 @@ Notification:
 - A list that arrives before the request to the provider is sent stops the read. A request that was already sent is not withdrawn.
 - When a subscription leaves the list, the engine reads it at once, as a user's refresh: the provider's floor, back-off and `Retry-After` still apply. No new consent is needed.
 - **One login per tool.** While the known account is hidden, the tool is not read, so the engine does not notice that another account signed in. **The new account appears after the hidden subscription is shown again.** A tool with separate profiles skips only the hidden ones.
-- **No account in the rows.** The list is matched against the accounts in the rows. When a tool's rows name none (first read, a sign-in change seen locally, consent granted again, or a failed reading that aged out), the engine reads to learn whose login it is, and withholds the next read if that account is listed.
+- **No account in the rows.** The list is matched against the accounts in the rows. When a tool's rows name none (first read, a sign-in change seen locally, consent granted again, or a failed reading that aged out), one read finds out whose login it is. For a listed account it stops before the usage request and keeps only the `subscriptionRef`, so the row names the account without any value; the next read is withheld. [ADR 0002](../../docs/adr/0002-engine-owned-rows.md) lists what each tool needs for this.
 - Rows are never filtered by the list.
 
 ## Flow control

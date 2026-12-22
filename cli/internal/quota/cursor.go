@@ -492,6 +492,9 @@ func collectCursorAccount(ctx context.Context, c *http.Client, r readerContext) 
 	if credentialKey == "" || accountKey == "" {
 		return readerOutcome{Entry: readerEntry{Status: "unavailable", Notice: "Identity key unavailable"}, Invalidate: meta.CredentialKey != ""}
 	}
+	if out, hidden := hiddenAccountsOf(ctx).managed(r, "cursor", "native:cursor", "cursor-auth", "cursor-auth", session.user, readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey}); hidden {
+		return out
+	}
 	changed = changed || (meta.AccountKey != "" && meta.AccountKey != accountKey)
 	cold := meta.CredentialKey != credentialKey || meta.AccountKey != accountKey || meta.PlanDetails == nil || meta.VerifiedAt.After(r.Now) || r.Now.Sub(meta.VerifiedAt) >= 24*time.Hour
 	if meta.PlanDetails != nil && meta.PlanDetails.ResetAt != nil && !meta.PlanDetails.ResetAt.After(r.Now) {
