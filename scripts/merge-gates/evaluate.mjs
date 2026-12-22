@@ -744,7 +744,10 @@ async function headGroupWaits(sha) {
     ]);
     // A schedule has two gate jobs and the status does not say which one wrote it: take the earlier start. A rerun keeps
     // the run id, so the status itself must be as new.
-    const read = Math.min(Date.parse(gate.created_at), ...jobs.filter((job) => /^gates(?: \(|$)/.test(job.name)).map((job) => Date.parse(job.started_at)));
+    const gates = jobs.filter((job) => /^gates(?: \(|$)/.test(job.name));
+    // A rerun that the decide job filtered (#2696) evaluated nothing, and hides when the attempt that did had started.
+    if (gates.some((job) => job.conclusion === "skipped")) return true;
+    const read = Math.min(Date.parse(gate.created_at), ...gates.map((job) => Date.parse(job.started_at)));
     return !runs.every((run) => run.status !== "completed" || Date.parse(run.updated_at) <= read);
   } catch (e) {
     log({ group: sha, headGroupLookup: String(e).slice(0, 160) });

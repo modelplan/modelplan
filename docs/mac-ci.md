@@ -818,8 +818,10 @@ Recover only the affected jobs after confirming ownership and delivery state.
 ## Merge gate runner (owner, 2026-12-02)
 
 The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
-`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the required `modelplan-gates` status never waits on
-GitHub-hosted capacity. Its org runner group admits only
+`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the evaluation itself never waits on
+GitHub-hosted capacity. One small job, `decide` (#2696), runs on `ubuntu-latest` before it, only for a completed PR check: it
+makes one read with the workflow's own token and skips `gates` when the head belongs to no ready PR. While no hosted runner is
+available, those runs wait; the schedule, comments, merge groups and manual dispatches start `gates` without it. Its org runner group admits only
 `modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. The `issue_comment` and `workflow_run` triggers use the default branch's workflow definition. A manual
 `workflow_dispatch` uses its selected workflow ref; the route checks `github.ref == 'refs/heads/main'`, so a dispatch
 from another ref stays on `ubuntu-latest`. The evaluator checkout always uses the default branch. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and
