@@ -34,7 +34,8 @@ parameter table (P2-11) until it lands. Time comes from an injected `TEControlCl
 copy equal) and emits the same trace labels at the same time points (D843). The XCTest prints them as a
 `TECONTROL-TRACE` line.
 
-Check: `swift test` renders both themes at DPR 2 and prints the raw render (`TESHELL-RAW`); on Linux,
+Check: `swift test` renders both themes at DPR 2 and 1 and prints the raw render (`TESHELL-RAW`; take the raw job log,
+`gh api --allow-escape-sequences repos/<repo>/actions/jobs/<job id>/logs`, because `gh run view --log` drops lines this long); on Linux,
 `tools/compare.mjs <ref dir> <log> <out>` diffs it against the WebKit capture (`UNIFORM_PATCH` in `capture-reference.mjs` captures a pressed key or knob: the prototype's shader with `BP.w` or `uKnob.w` set) and reports Astra's material metrics
 (four-corner plate G, key edge profiles, LCD right lip, key face G) for both.
 

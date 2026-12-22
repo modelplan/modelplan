@@ -219,8 +219,8 @@ final class TEShellRenderTests: XCTestCase {
         XCTAssertEqual(img.width, Int(708 * dpr), name)
         XCTAssertEqual(img.pixel(img.width / 2, img.height / 2).a, 255, name)
         try dump(name, img)
-        lines.append("TESHELL-DECK \(name) " + (try TEDeckMeasure(img, scale: Int(dpr), scene: scene)).line)
-        lines.append(String(format: "TESHELL-GPU %@ %.3f ms per frame, median of 50 (%@)", name, try gpuMilliseconds(r, scene, dpr), r.device.name))
+        let gpu = String(format: "%.3f", try gpuMilliseconds(r, scene, dpr))
+        lines.append("TESHELL-DECK \(name) \(try TEDeckMeasure(img, scale: Int(dpr), scene: scene).line) gpu \(gpu) ms, median of 50 (\(r.device.name))")
       }
     }
     lines.forEach { emit($0) }
@@ -268,8 +268,9 @@ final class TEShellRenderTests: XCTestCase {
   private func dump(_ theme: String, _ img: TEShellImage) throws {
     let z = try (Data(img.rgba) as NSData).compressed(using: .zlib) as Data
     let b64 = z.base64EncodedString()
-    // Few long lines: mac-compile prints only the last 60 lines of the test log.
-    let chunk = 120_000
+    // Few long lines: mac-compile prints only the last 60 lines of the test log. Read them from the raw job log:
+    // `gh run view --log` stops at a line this long.
+    let chunk = 200_000
     let n = (b64.count + chunk - 1) / chunk
     var i = 0, idx = b64.startIndex
     while idx < b64.endIndex {

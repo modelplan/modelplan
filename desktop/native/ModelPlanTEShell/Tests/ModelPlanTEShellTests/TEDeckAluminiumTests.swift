@@ -4,10 +4,11 @@ import Metal
 import XCTest
 @testable import ModelPlanTEShell
 
-/// Measures the drawn key geometry of a Deck render: the page key at the left end of the last row.
+/// Measures the drawn key geometry of a Deck render: the first page key, whose face has no window, and the key
+/// one row below it for the pitch.
 struct TEDeckMeasure {
   static let sides = ["left", "top", "right", "bottom"]
-  static let key = (x: 20, y: 468, w: 76, h: 40)
+  static let key = (x: 20, y: 420, w: 76, h: 40)
   let cap: (w: Double, h: Double)
   let pitch: Double
   /// Points per side, in the order of `sides`.
@@ -47,14 +48,16 @@ struct TEDeckMeasure {
       return Double(width) / Double(scale)
     }
     func run(_ from: Int, _ step: Int, _ value: (Int) -> Double) -> Int {
+      let edge = 0.6 * value(from)
       var at = from
-      while value(at + step) > 0.6 * face { at += step }
+      while value(at + step) > edge { at += step }
       return at
     }
     let row: (Int) -> Double = { green($0, midY) }, column: (Int) -> Double = { green(midX, $0) }
     let first = run(midY, -1, column)
     cap = (Double(run(midX, 1, row) - run(midX, -1, row) + 1) / Double(scale), Double(run(midY, 1, column) - first + 1) / Double(scale))
-    pitch = Double(first - run(midY - 48 * scale, -1, column)) / Double(scale)
+    // Start 3 pt inside the lower key, above its window.
+    pitch = Double(run(top + 51 * scale, -1, column) - first) / Double(scale)
   }
 
   var line: String {
