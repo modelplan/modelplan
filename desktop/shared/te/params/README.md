@@ -14,13 +14,17 @@ fidelity harness all read it; nothing else may hold a copy.
 | `deckPrint` | native Deck ink: type sizes, positions, icon paths and ink colours per finish | D26 prototype; ink on the hull from the approved aluminium hull |
 | `knobAddendum` | b14-owner-99 knob rules; names in `tuneOnDevice` are first guesses to tune on a real Mac | declared |
 
-The prototype itself is not in the repository (unreleased design); `source.sha256` and `desktop/tests/cockpit/fidelity/snapshot/source.json`
-record which one the table was read from. `fidelity:snapshot` copies it in, locally and gitignored.
+The prototype itself is not in the repository (unreleased design). `desktop/tests/cockpit/fidelity/snapshot/source.json` names the approved
+reference ([docs/design-reference.md](../../../../docs/design-reference.md)) and records, under `parameterTable`, the hash and a digest of the
+prototype values this table was read with; the unit tests of `desktop/cockpit` fail when the table differs from that record, or carries the
+approved hash over the values of a void version. While `parameterTable.sha256` is not the reference's `sha256`, the table is still to be regenerated (#2640) and the
+nightly reports its token comparison as not made. `fidelity:snapshot` copies the file in, locally and gitignored.
 
 ## Generated files
 
 `node desktop/shared/te/params/generate.mjs` writes them, `--check` fails when one differs (part of `npm run check` and `npm test` in
-`desktop/cockpit`). To change a number: edit `params.json`, run the generator, commit both.
+`desktop/cockpit`). To change a number the prototype does not give: edit `params.json`, run the generator, commit both. Prototype values
+(`themes`, `constants`, `tok26`, `light89`, `lcdEdge.wall/seal/print`) change only by reading them again from the approved reference.
 
 - `desktop/cockpit/generated/te-params.ts`: `teParams`, for the web skin.
 - `desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift`: `TEDesignParams.<Section>.<Group>.<name>`, for the native shell.

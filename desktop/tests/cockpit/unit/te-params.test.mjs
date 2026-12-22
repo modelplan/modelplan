@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, check, TABLE_FILE, OUTPUTS } from '../../../shared/te/params/generate.mjs';
 import { readProtoParams, refreshDeclared } from '../fidelity/proto-params.mjs';
+import { assertApproved, recordedHashProblems } from '../fidelity/reference.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT = resolve(here, '../fidelity/snapshot/d26-proto.html');
@@ -178,13 +179,15 @@ test('D833: knob addendum: the tune-on-device values are listed and exist', () =
 
 test('D833: the table records the sha256 of the frozen prototype, which is not in the repository', () => {
   const src = JSON.parse(readFileSync(resolve(here, '../fidelity/snapshot/source.json'), 'utf8'));
-  assert.equal(table().source.sha256, src.sha256);
+  // #2640: source.json is the approved reference; its parameterTable records what the table was read from (reference.mjs says when it may lag).
+  assert.deepEqual(recordedHashProblems(table(), src), []);
   assert.match(table().source.sha256, /^[0-9a-f]{64}$/);
   assert.ok(!JSON.stringify(table()).includes('<html'));
 });
 
 const skip = existsSync(SNAPSHOT) ? false : 'no prototype snapshot';
 test('D833: the declared sections equal the prototype (timing table, light89, section 16)', { skip }, () => {
+  assertApproved(SNAPSHOT);
   const src = readFileSync(SNAPSHOT, 'utf8');
   assert.equal(createHash('sha256').update(src).digest('hex'), table().source.sha256);
   const p = readProtoParams(src), t = table();

@@ -11,6 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { assertApproved } from './reference.mjs';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const cockpit = resolve(here, '../../../cockpit');
@@ -48,6 +49,7 @@ const ADVANCE_SRC = `async ms => {
 
 export async function start({ build = true } = {}) {
   if (!existsSync(SNAPSHOT)) throw Object.assign(new Error('no prototype snapshot at ' + SNAPSHOT + ' (run: npm run fidelity:snapshot --prefix desktop/cockpit)'), { code: 'NO_SNAPSHOT' });
+  assertApproved(SNAPSHOT); // a snapshot left from another reference is refused
   const official = resolve(cockpit, '.tmp/official');
   if (build) {
     const done = await new Promise(ok => spawn('node', ['build.mjs', '--official'], { cwd: cockpit, stdio: 'inherit' }).on('close', ok));

@@ -1,7 +1,7 @@
 # ModelPlanTEShell (D822 Metal spike)
 
 Static TE Deck shell (aluminium plate, key holes, porcelain caps, knob, range slot, LCD inset wall) rendered with Metal,
-ported from the frozen D26 v2 prototype (`d26-final-v2.html`, D845: light89 and the section 16 LCD edge) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
+ported from an earlier frozen D26 prototype, since replaced as the design reference (D845: light89 and the section 16 LCD edge) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
 The hull is the approved blasted aluminium with milled edges (`uMetal`: `blastSlopes`, `anodised`, `mill`), ported from a later study of
 the same shader. A scene with `uMetal` 0 draws the D26 plate with the D26 maths.
 
