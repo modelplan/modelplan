@@ -865,3 +865,12 @@ test("first unattended red: revert has its own switch, environment and author to
     assert.ok(trainOkProblems(mutant).length);
   }
 });
+
+test("#2613 item 1: old reduced coverage does not hide a later full train failure", async () => {
+  const w = world({ runs: [trainRun(41, R1, 1, "completed", "success"), trainRun(42, R2, 1)] });
+  w.jobs["41#1"] = [{ ...attemptJobs(R1, 1)[0], steps: [{ name: "Scope selection: inert", conclusion: "success" }] }];
+  w.jobs["42#1"] = attemptJobs(R2, 1, { native: STEP });
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: false, readRange: () => [] });
+  assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/42/rerun-failed-jobs"]);
+  assert.deepEqual(posts(w, /^\/issues$/), []);
+});
