@@ -1707,10 +1707,7 @@
         {
           "opened": {
             "within": "window:ModelPlan",
-            "match": [
-              "value~:unread",
-              "label~:unread"
-            ]
+            "match": "value~:unread"
           }
         }
       ],

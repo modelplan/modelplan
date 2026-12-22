@@ -1242,6 +1242,7 @@ class NewChecks(unittest.TestCase):
             {"id": "key-sub-1", "label": "1 openai", "value": "1", "frame": [10, 80, 60, 40]},
             {"id": "key-alert", "label": "Alerts", "value": "1", "frame": [10, 340, 60, 40]},
             {"id": "knob", "label": "Tier knob", "value": "Current M", "frame": [460, 420, 100, 100]},
+            {"role": "AXStaticText", "value": "1 unread", "frame": [90, 300, 80, 20]},
         ]}
         host = FakeHost({"windows": [window]})
         walk = walker(host, self.out, [])
@@ -1257,6 +1258,10 @@ class NewChecks(unittest.TestCase):
         for step_id, count in (("j-tab-second", 1), ("j-alert-open", 2)):
             for check in steps[step_id]["checks"][:count]:
                 walk.check(check, self.out, {})
+        # The heading's title alone is not the panel's unread text.
+        window["children"].pop()
+        with self.assertRaises(w.WalkthroughError):
+            walk.check(steps["j-alert-open"]["checks"][1], self.out, {})
 
     def test_settings_dismisses_alerts_before_sending_the_shortcut(self):
         class AlertHost(FakeHost):
