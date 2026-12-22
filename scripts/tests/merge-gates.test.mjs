@@ -5165,10 +5165,43 @@ test("#2575 a resolved P0 or P1 is judged as before, with a resolved P2 beside i
     assert.equal(flagged([hard, p2], [resolvedBy(hard), resolvedBy(p2)], "qualified").state, "block", `${sev}`);
     // Unarmed: a resolved blocker never accounts for the summary flag on its own.
     assert.equal(flagged([hard], [resolvedBy(hard)], "any").state, "pending", `${sev}`);
-    // Resolving the P2 gives the answer that leaving it open gives, however the blocker stands.
-    for (const rule of ["qualified", "any"]) for (const thread of [openThreadOf(hard), resolvedBy(hard), resolvedBy(hard, "chatgpt-codex-connector", 199175422)]) {
-      assert.equal(flagged([hard, p2], [thread, resolvedBy(p2)], rule).state, flagged([hard, p2], [thread, openThreadOf(p2)], rule).state, `${sev} ${rule} ${JSON.stringify(thread)}`);
+  }
+});
+
+test("#2575 round 1: a blocker of the head without qualified clearance keeps a resolved P2/P3 from explaining the flag", async () => {
+  for (const sev of ["P0", "P1", null]) for (const advisory of ["P2", "P3"]) {
+    const hard = cxFinding(sev), soft = cxFinding(advisory);
+    for (const loopMode of ["off", "on"]) {
+      const node = (f) => ({ isResolved: true, resolvedBy: resolvedBy(f).resolvedBy, comments: { nodes: [{ databaseId: f.id }] } });
+      const gh = { pages: async () => ({ items: [hard, soft], complete: true }),
+        graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 2, nodes: [node(hard), node(soft)] } } } }) };
+      const codex = await C.readCodexForLoop({ gh, repo: "o/r", number: 7, comments: [cxState(H, { unresolved: true })], head: H, loopMode });
+      assert.equal(codex.state, loopMode === "off" ? "pending" : "block", `${sev}+${advisory}, loop ${loopMode}: ${codex.why}`);
+      assert.notEqual(R.evaluatePr({ pr: pr(), items: R.feed([]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex }).state, R.SUCCESS);
     }
+  }
+});
+
+test("#2575 round 1: a qualified clearance, or a blocker of an older head, leaves the resolved P2 explaining the flag", () => {
+  const APP = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
+  const p2 = cxFinding("P2"), p1 = cxFinding("P1"), old = cxFinding("P1", { commit: OLD });
+  const reply = { id: ++cxId, user: APP, in_reply_to_id: p1.id, body: C.clearedBody(p1.id, "cleared") };
+  for (const rule of ["qualified", "any"]) {
+    for (const [login, id] of [["chatgpt-codex-connector", 199175422], ["modelplan-reviewer", 364608488]]) {
+      assert.equal(flagged([p1, p2], [resolvedBy(p1, login, id), resolvedBy(p2)], rule).state, "pass", `${rule}: resolved by ${login}`);
+    }
+    assert.equal(flagged([p1, p2, reply], [resolvedBy(p1), resolvedBy(p2)], rule).state, "pass", `${rule}: the reviewer App's clearance reply`);
+  }
+  assert.equal(flagged([old, p2], [resolvedBy(old), resolvedBy(p2)], "any").state, "pass");
+});
+
+test("#2575 round 1: an open advisory explains the flag only when it was raised at the reviewed head", () => {
+  const old = cxFinding("P2", { commit: OLD }), p2 = cxFinding("P2");
+  for (const rule of ["qualified", "any"]) {
+    assert.equal(flagged([old], [openThreadOf(old)], rule).state, "pending", rule);
+    assert.equal(flagged([p2], [openThreadOf(p2)], rule).state, "pass", rule);
+    assert.equal(flagged([old, p2], [openThreadOf(old), openThreadOf(p2)], rule).why, "Codex reviewed the head; 2 P2/P3 finding(s) open", rule);
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [old], threads: [openThreadOf(old)], rule }).state, "pass", `${rule}: no flag, an older advisory never holds`);
   }
 });
 

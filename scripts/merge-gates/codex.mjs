@@ -11,7 +11,8 @@
 // - Findings: Codex's inline review comments, severity "[P0]".."[P3]" (AGENTS.md "Review guidelines") or its "![P1 Badge]"
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
-//   none of which can be found, is pending. P2/P3 findings never block; a resolved one raised at the head can be found (#2575).
+//   none of which can be found, is pending. P2/P3 findings never block; one raised at the head can be found, a resolved one only
+//   while every P0/P1 of the head has a qualified clearance (#2575).
 import { GLM_LANE, SOL_LANES, TERRA_LANES, dataSyncRunId, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
@@ -98,9 +99,14 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   // macrevb-1540-1: findings the reviewer App cleared (its authenticated CODEX-CLEARED reply, or its pinned resolver). Codex's summary flag
   // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it.
   // #2575: so does a resolved P2/P3 raised at the reviewed head, whoever resolved it. An older head's finding cannot explain this head's
-  // flag (the same rule as scripts/pr-review/app.mjs connectorDecision), and a resolved P0/P1 or unreadable severity never does.
+  // flag, and a resolved P0/P1 or unreadable severity never does. Nor does the P2/P3 while a P0/P1 (or unreadable-severity) finding of
+  // the head lacks a qualified clearance, in either loop mode: the flag may be that finding's, and pending is its last safeguard.
   let accounted = 0;
-  const resolvedAdvisory = (c) => c.original_commit_id === head && ["P2", "P3"].includes(findingSeverity(c.body));
+  const isAdvisory = (c) => ["P2", "P3"].includes(findingSeverity(c.body));
+  const qualifiedlyCleared = (c) => appCleared(c.id, reviewComments) ||
+    (Array.isArray(threads) && threads.some((t) => t?.resolved === true && t.firstCommentId === c.id && isQualifiedResolver(t.resolvedBy)));
+  const headBlockerUncleared = findings.some((c) => c.original_commit_id === head && !isAdvisory(c) && !qualifiedlyCleared(c));
+  const resolvedAdvisory = (c) => !headBlockerUncleared && c.original_commit_id === head && isAdvisory(c);
   if (findings.length && rule === "any") {
     if (!Array.isArray(threads)) return pending("Codex finding threads unreadable");
     const resolved = new Set(threads.filter((t) => t?.resolved === true).map((t) => t.firstCommentId));
@@ -139,9 +145,10 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
   const openThreadIds = new Set(Array.isArray(threads) ? threads.filter((t) => t?.resolved === false).map((t) => t.firstCommentId) : []);
-  const advisories = open.filter((c) => openThreadIds.has(c.id)).length;
-  if (st.unresolved && !advisories && !accounted) return pending("Codex reports unresolved findings that cannot be read");
-  return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
+  const advisories = open.filter((c) => openThreadIds.has(c.id));
+  // #2575: an older head's advisory cannot explain this head's flag, open or resolved.
+  if (st.unresolved && !accounted && !advisories.some((c) => c.original_commit_id === head)) return pending("Codex reports unresolved findings that cannot be read");
+  return { state: "pass", why: advisories.length ? `Codex reviewed the head; ${advisories.length} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
 export const REVIEW_THREADS_QUERY = "query($o:String!,$r:String!,$n:Int!,$cursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{id isOutdated isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
