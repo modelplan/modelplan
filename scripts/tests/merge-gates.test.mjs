@@ -1029,6 +1029,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
   const git = (...args) => G.git(dir, args).trim();
   const posts = new Map(), statuses = new Map(), requests = [], conditional = [];
+  let statusId = 0;
   let reply, failOnce, releases = () => ({ nodes: [], pageInfo: { hasPreviousPage: false } });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -1038,7 +1039,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       let body = "";
       for await (const chunk of req) body += chunk;
       const sha = path.split("/").at(-1);
-      const status = { ...JSON.parse(body), creator: { login: "modelplan-gates[bot]", id: 364911924 } };
+      const status = { ...JSON.parse(body), id: ++statusId, creator: { login: "modelplan-gates[bot]", id: 364911924 } };
       posts.set(sha, status.state);
       statuses.set(sha, status);
     }
@@ -1048,9 +1049,13 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     }
     if (failOnce?.(path)) { res.writeHead(502); res.end(); return; }
     // The release history is answered here, so a test that replaces /graphql for review threads need not know it.
-    const data = req.method === "POST" && path.startsWith("/statuses/") ? {}
+    let data = req.method === "POST" && path.startsWith("/statuses/") ? {}
+      : path.endsWith("/statuses") ? [statuses.get(path.split("/")[2])].filter(Boolean)
       : query.includes("query Releases") ? { data: { repository: { pullRequest: { releases: releases() } } } }
         : await reply(path, url.searchParams, req);
+    if (path.endsWith("/status") && Array.isArray(data?.statuses)) {
+      data = { ...data, statuses: data.statuses.map(({ creator, ...status }) => status) };
+    }
     const etag = '"' + createHash("sha256").update(JSON.stringify(data ?? null)).digest("hex") + '"';
     const matched = data != null && data !== "rate limit" && req.headers["if-none-match"] === etag;
     if (req.headers["if-none-match"]) conditional.push({ path, matched });
@@ -4826,18 +4831,19 @@ test("#2545: an event that starts no probe job cannot cancel the run that carrie
     let live = [];
     for (const [i, ev] of events.entries()) {
       const starts = probeIf(ev);
-      if (doc.concurrency || (starts && doc.jobs.probe.concurrency)) live = [];
+      if (doc.concurrency || (starts && doc.jobs.probe.concurrency?.["cancel-in-progress"])) live = [];
       if (starts) live.push(i);
     }
     return live;
   };
   for (const release of [labelled("unlabeled", "hold"), labelled("unlabeled", "overlap"), labelled("ready_for_review")]) {
     assert.deepEqual(survivors([release, labelled("labeled", "priority:P0"), labelled("unlabeled", "priority:P1")]), [0]);
-    // An event that starts the job replaces the run; its own completion carries the wake.
-    assert.deepEqual(survivors([release, labelled("edited")]), [1]);
+    // Even another started event cannot erase a lifecycle wake.
+    assert.deepEqual(survivors([release, labelled("edited")]), [0, 1]);
   }
-  assert.match(doc.jobs.probe.concurrency.group, /format\('pr-\{0\}', github\.event\.pull_request\.number\)/);
-  assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  assert.match(doc.jobs.probe.concurrency.group, /github\.run_id/);
+  assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], false);
+  assert.equal(doc.jobs.invalidate.concurrency, undefined);
 });
 const releasedBy = (...ids) => ({ nodes: ids.map((id) => ({ __typename: "UnlabeledEvent", id, label: { name: "hold" } })), pageInfo: { hasPreviousPage: false } });
 test("#2545: an unchanged green is published again, once, when the PR was released after its evaluation", async () => {
@@ -5875,7 +5881,7 @@ test("#2564: recovered App publisher replaces identical foreign green; failed mi
     });
     const go = (source) => replay(headRun, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99", GATE_TOKEN_SOURCE: source });
     assert.equal((await go("app")).code, 0);
-    statuses.get(first).creator = { login: "github-actions[bot]", id: 41898282 };
+    statuses.set(first, { ...statuses.get(first), id: 99, creator: { login: "github-actions[bot]", id: 41898282 } });
     const failed = await go("fallback");
     assert.equal(failed.code, 1);
     assert.equal(posts.size, 0);
@@ -5970,5 +5976,95 @@ test("#2564: a queued member held during publication voids the delayed group suc
     assert.equal(result.code, 0, result.out);
     assert.deepEqual(published, [R.SUCCESS, R.PENDING]);
     assert.equal(posts.get(group), R.PENDING);
+  });
+});
+
+test("#2564 round 2: invalidating event removes an existing queue and auto-merge request after readiness returns", () => {
+  const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8")).doc;
+  const job = doc.jobs.invalidate;
+  assert.equal(job.concurrency, undefined);
+  const expression = job.if.replace(/^\$\{\{/, "").replace(/\}\}$/, "")
+    .replace(/\bgithub\./g, "ctx.github.").replace(/==/g, "===");
+  const condition = new Function("ctx", "contains", "fromJSON", `return (${expression});`);
+  for (const [action, label, expected] of [
+    ["labeled", "hold", true], ["labeled", "overlap", true], ["converted_to_draft", "", true], ["closed", "", true],
+    ["unlabeled", "hold", false], ["ready_for_review", "", false], ["reopened", "", false], ["labeled", "priority:P0", false],
+  ]) {
+    assert.equal(condition({ github: { event_name: "pull_request", event: { action, label: { name: label } } } },
+      (values, value) => values.includes(value), JSON.parse), expected, action);
+  }
+  const step = job.steps[0];
+  assert.equal(step.env.PR_ID, "${{ github.event.pull_request.node_id }}");
+  assert.equal(job.permissions["pull-requests"], "write");
+  const dir = mkdtempSync(join(tmpdir(), "gate-event-void-"));
+  try {
+    const state = join(dir, "state"), log = join(dir, "calls");
+    writeFileSync(state, JSON.stringify({ isInMergeQueue: true, autoMergeRequest: { enabledAt: "now" }, isDraft: false, state: "OPEN" }));
+    writeFileSync(join(dir, "gh"), `#!/bin/bash
+case "$*" in
+  *dequeuePullRequest*) jq '.isInMergeQueue=false' "$STATE" > "$STATE.tmp"; mv "$STATE.tmp" "$STATE"; echo dequeue >> "$LOG";;
+  *disablePullRequestAutoMerge*) jq '.autoMergeRequest=null' "$STATE" > "$STATE.tmp"; mv "$STATE.tmp" "$STATE"; echo disable >> "$LOG";;
+  *) cat "$STATE";;
+esac
+`, { mode: 0o755 });
+    const env = { ...process.env, PATH: dir + ":" + process.env.PATH, STATE: state, LOG: log, PR_ID: "PR_fixture" };
+    const result = spawnSync("bash", ["-e", "-c", step.run], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["dequeue", "disable"]);
+    const current = JSON.parse(readFileSync(state, "utf8"));
+    assert.equal(current.isInMergeQueue, false, "old group no longer admits a delayed success");
+    assert.equal(current.autoMergeRequest, null, "old auto-merge request cannot survive rapid release");
+    assert.equal(spawnSync("bash", ["-e", "-c", step.run], { env }).status, 0, "duplicate event is idempotent");
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["dequeue", "disable"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2564 round 2: unknown queue ancestry never invalidates an unrelated group", async () => {
+  await gateReplay(async ({ replay, pulls, posts, statuses, refs, first, group, headRun, setRefs }) => {
+    const unknown = "f".repeat(40);
+    setRefs([refs[0], { ref: "refs/heads/gh-readonly-queue/main/pr-9", object: { sha: unknown } }]);
+    statuses.set(unknown, { context: R.CONTEXT, state: R.SUCCESS });
+    pulls[0].labels = [{ name: "hold" }];
+    const result = await replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml" });
+    assert.equal(result.code, 1, result.out);
+    assert.equal(posts.get(first), R.PENDING);
+    assert.equal(posts.get(group), R.PENDING);
+    assert.equal(posts.has(unknown), false);
+    assert.match(result.out, /independent recovery required/);
+    assert.match(result.out, /wake=recovery:f{40}/);
+  });
+});
+
+test("#2564 round 2: release voids an obsolete group even if head is pending and reserve prevents evaluation", async () => {
+  await gateReplay(async ({ replay, posts, statuses, setRefs, refs, first, group, headRun, setReleases, intercept }) => {
+    setRefs(refs.slice(0, 1));
+    statuses.set(first, { context: R.CONTEXT, state: R.PENDING });
+    statuses.set(group, { context: R.CONTEXT, state: R.SUCCESS, target_url: "https://github.com/modelplan/modelplan/actions/runs/1" });
+    setReleases(() => releasedBy("REL_RETRY"));
+    intercept((path) => {
+      if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+      if (path === "/rate_limit") return { resources: { core: { remaining: 1, reset: Math.ceil(Date.now() / 1000) + 600 } } };
+    });
+    const result = await replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml" });
+    assert.equal(result.code, 1, result.out);
+    assert.equal(posts.get(group), R.PENDING, result.out);
+    assert.match(result.out, /reserve/);
+  });
+});
+
+test("#2564 round 2: a held head deduplicates using the individual status publisher, absent from combined response", async () => {
+  await gateReplay(async ({ replay, pulls, posts, statuses, requests, first, headRun, setRefs, intercept }) => {
+    setRefs([]);
+    pulls[0].labels = [{ name: "hold" }];
+    intercept((path) => {
+      if (path === `/commits/${first}/status`) return { statuses: [statuses.get(first)].filter(Boolean) };
+    });
+    const go = () => replay(headRun, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99" });
+    assert.equal((await go()).code, 0);
+    assert.equal(posts.get(first), R.PENDING);
+    const result = await go();
+    assert.equal(result.code, 0, result.out);
+    assert.ok(requests.includes(`/commits/${first}/statuses`));
+    assert.equal(posts.size, 0, "same trusted pending is not published repeatedly");
   });
 });

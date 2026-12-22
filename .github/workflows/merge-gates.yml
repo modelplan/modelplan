@@ -166,7 +166,7 @@ jobs:
     # Group-only evaluations and runner probes retain their independent slots.
     # Keep concurrency on the job so skipped events cannot replace pending work.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.queue_recovery && 'queue-recovery' || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.event == 'pull_request' && format('pr-probe-{0}', github.event.workflow_run.head_sha)) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
+      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.queue_recovery && 'queue-recovery' || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.event == 'pull_request' && format('pr-probe-{0}', github.event.workflow_run.id)) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
       cancel-in-progress: false
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a

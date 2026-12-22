@@ -77,8 +77,7 @@ async function reportApiUsage() {
 if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs evidence` });
 
 // Repeated full batches must not fill GitHub's per-SHA status history with identical writes.
-const sameGate = ({ previousGate, state, why }) => runUrl && previousGate?.creator?.login === "modelplan-gates[bot]"
-  && previousGate.creator.id === 364911924 && previousGate.state === state && previousGate.description === description(why)
+const sameGate = ({ previousGate, state, why }) => runUrl && previousGate?.state === state && previousGate.description === description(why)
   && previousGate.target_url?.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1));
 
 // #2545: the PR's last release (release.mjs), or null when it cannot be read. The read before a publication is not retried: a
@@ -133,13 +132,29 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
       return { unchanged: true, state: currentGate?.state ?? PENDING };
     }
   }
+  // A green from before the last release is published again, naming the release: the lander waits for that.
+  let unchanged = false;
+  if (previousGate?.id != null && sameGate({ previousGate, ...result }) && (!release || gateCovers(previousGate, release))) {
+    // Combined statuses omit creator. Walk individual statuses in newest-first
+    // order until this context is found; the id binds it to the combined read.
+    for (let page = 1; ; page++) {
+      const statuses = await batchGh.get(`/commits/${sha}/statuses?per_page=100&page=${page}`);
+      if (!Array.isArray(statuses)) throw new Error("individual gate statuses unreadable");
+      const publisher = statuses.find((s) => s.context === CONTEXT);
+      if (publisher) {
+        unchanged = publisher.id === previousGate.id
+          && publisher.creator?.login === "modelplan-gates[bot]" && publisher.creator.id === 364911924;
+        break;
+      }
+      if (statuses.length < 100) break;
+    }
+  }
   if (result.state === SUCCESS && await stale()) {
     result = { ...result, state: PENDING, why: "PR eligibility or release changed before publication" };
+    unchanged = false;
     invalidateEvidence?.();
   }
   const text = description(result.why);
-  // A green from before the last release is published again, naming the release: the lander waits for that.
-  const unchanged = sameGate({ previousGate, ...result }) && (!release || gateCovers(previousGate, release));
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
   if (!dryRun && !unchanged) {
     const path = `/statuses/${sha}`;
@@ -561,15 +576,7 @@ async function evaluatePrAndPost(number, expectedHead, reserveAfterInvalidation 
   for (let i = 1; ; i++) {
     // Read before any evidence: a release after this read is not covered, however late the status is written.
     const release = await readRelease(number);
-    if (release !== NEVER_RELEASED) {
-      const active = await gh.get(`/commits/${current.head.sha}/status`);
-      if (!Array.isArray(active?.statuses)) throw new Error("PR status evidence unreadable");
-      const previousGate = gateStatus(active.statuses);
-      if (previousGate?.state === SUCCESS && !gateCovers(previousGate, release)) {
-        await voidHeadAndGroups(current, "fresh evaluation required after PR release", previousGate);
-        invalidateEvidence?.();
-      }
-    }
+    if (release !== NEVER_RELEASED) await voidReleasedApprovals(current, release);
     if (reserveAfterInvalidation) await admit();
     verdict = await evaluateOnce(number, expectedHead);
     if (!verdict) {
@@ -678,6 +685,13 @@ async function refreshGroupAndLater(groupSha) {
 
 // Match the exact PR head as the second parent of a queue step. Walk the first-parent
 // chain so a stacked head is found even after the lower step's queue ref disappears.
+const unknownGroups = new Set();
+function requireGroupRecovery() {
+  if (!unknownGroups.size) return;
+  wake.push({ recovery: recoveryOrder(unknownGroups) });
+  throw new Error("queue membership could not be established; independent recovery required");
+}
+
 async function groupsForPrHead(head) {
   const matches = new Map();
   for (const ref of await completeList(gh, `/git/matching-refs/heads/${QUEUE_BRANCH}`)) {
@@ -685,19 +699,23 @@ async function groupsForPrHead(head) {
     if (!SHA.test(sha ?? "")) throw new Error("live queue ref has no commit");
     if (matches.has(sha)) continue;
     if (!G.ensure(cwd, sha)) {
-      // A group whose ancestry is unavailable cannot establish eligibility.
-      matches.set(sha, 10);
+      // Recover this group independently, without attributing it to the PR.
+      unknownGroups.add(sha);
       continue;
     }
-    let step = sha;
-    for (let depth = 0; depth < 10 && !G.isAncestor(cwd, step, MAIN); depth++) {
-      const parents = G.parents(cwd, step);
-      if (parents.length !== 2) break;
-      if (parents[1] === head) {
-        matches.set(sha, depth);
-        break;
+    try {
+      let step = sha;
+      for (let depth = 0; depth < 10 && !G.isAncestor(cwd, step, MAIN); depth++) {
+        const parents = G.parents(cwd, step);
+        if (parents.length !== 2) break;
+        if (parents[1] === head) {
+          matches.set(sha, depth);
+          break;
+        }
+        step = parents[0];
       }
-      step = parents[0];
+    } catch {
+      unknownGroups.add(sha);
     }
   }
   return [...matches.keys()].sort((a, b) => matches.get(a) - matches.get(b));
@@ -705,6 +723,7 @@ async function groupsForPrHead(head) {
 
 async function refreshGroupsForPrHead(head) {
   await evaluateStack(await groupsForPrHead(head));
+  requireGroupRecovery();
 }
 
 async function voidHeadAndGroups(pr, why, previousGate) {
@@ -716,6 +735,35 @@ async function voidHeadAndGroups(pr, why, previousGate) {
     try { await post(sha, { state: PENDING, why }); }
     catch (e) { failure ??= e; }
   }
+  requireGroupRecovery();
+  if (failure) throw failure;
+}
+
+// A previous invalidation may have written the head and failed before reaching
+// its groups. Check each proven group's member release independently of the head.
+async function voidReleasedApprovals(pr, release) {
+  let failure;
+  try {
+    const active = await gh.get(`/commits/${pr.head.sha}/status`);
+    if (!Array.isArray(active?.statuses)) throw new Error("PR status evidence unreadable");
+    const previousGate = gateStatus(active.statuses);
+    if (previousGate?.state === SUCCESS && !gateCovers(previousGate, release)) {
+      await post(pr.head.sha, { state: PENDING, why: "fresh evaluation required after PR release", previousGate });
+      invalidateEvidence?.();
+    }
+  } catch (e) { failure = e; }
+  for (const sha of await groupsForPrHead(pr.head.sha)) {
+    try {
+      const combined = await gh.get(`/commits/${sha}/status`);
+      if (!Array.isArray(combined?.statuses)) throw new Error("group status evidence unreadable");
+      const gate = gateStatus(combined.statuses);
+      const marker = String(gate?.target_url ?? "").split("#release-")[1]?.split(".");
+      if (gate?.state === SUCCESS && (!release || !marker?.includes(`${pr.number}-${release}`))) {
+        await post(sha, { state: PENDING, why: "fresh evaluation required after member release", previousGate: gate });
+      }
+    } catch (e) { failure ??= e; }
+  }
+  requireGroupRecovery();
   if (failure) throw failure;
 }
 
