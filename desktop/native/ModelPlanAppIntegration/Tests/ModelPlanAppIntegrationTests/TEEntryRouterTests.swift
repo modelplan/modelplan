@@ -135,6 +135,26 @@ import XCTest
         XCTAssertEqual(TESurfaceRule.effects(.menuClose, open: state(true, .closed, .all)), [.closeGlance])
         XCTAssertEqual(TESurfaceRule.effects(.menuClose, open: state(false, .closed, .all)), [])
     }
+    /// From #2386: which rule each entry reaches with the Deck closed, and that the display of the press reaches the open.
+    func testP250EveryEntryReachesOneOfThePlacementRules() {
+        for glance in [false, true] {
+            let open = Self.state(glance: glance)
+            let leave: [TEEntryEffect] = glance ? [.closeGlance] : []
+            XCTAssertEqual(TESurfaceRule.effects(.widgetTile("a"), open: open), leave + [.openDeck(scope: Self.a)], "a widget entry is no growth")
+            XCTAssertEqual(TESurfaceRule.effects(.widgetTopKey, open: open), leave + [.openDeck(scope: .all)])
+            for entry in [TEEntry.widgetTile("a"), .widgetTopKey, .menuOpenDeck] {
+                XCTAssertEqual(TESurfaceRule.decide(entry, open: open)?.place, .deckPlace, "\(entry)")
+            }
+        }
+        for (entry, scope) in [(TEEntry.glanceToDeck, .all), (.glanceOpenMember("a"), Self.a), (.glanceTearOff, nil), (.menuOpenDeck, nil)] as [(TEEntry, TEDeckScope?)] {
+            XCTAssertEqual(TESurfaceRule.effects(entry, open: Self.state(glance: true)), [.expandGlance(scope: scope)], "\(entry)")
+        }
+        for entry in [TEEntry.widgetTile("a"), .widgetTopKey, .menuOpenDeck] {
+            let world = World(), router = coordinator(world)
+            router.handle(entry, display: right)
+            XCTAssertEqual(world.deckDisplay, right, "\(entry)")
+        }
+    }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
         .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is
