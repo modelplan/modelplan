@@ -1,1 +1,1 @@
-Codex history import now reads compressed rollout logs in sessions and archived sessions, including when both plain and compressed copies exist.
+Codex history import and the doctor's usage check now read rollout logs that Codex has compressed (`.jsonl.zst`), in sessions and archived sessions. When plain and compressed copies of a thread both exist, its usage is counted once.
