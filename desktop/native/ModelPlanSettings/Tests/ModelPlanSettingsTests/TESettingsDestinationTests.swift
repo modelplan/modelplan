@@ -19,7 +19,7 @@ final class TESettingsDestinationTests: XCTestCase {
         put("models", [.showAllModels])
         put("privacy", [.projectNames, .retention, .clearAppCache, .privacyStatement])
         put("diagnostics", [.source, .readerDetails, .refreshHistory, .diagnostics, .exportDiagnostics])
-        put("about", [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .updateChannelSummary, .websiteLink, .methodologyLink,
+        put("about", [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .websiteLink, .methodologyLink,
                       .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])
         for key in [SettingKey.theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin, .redBelow, .yellowBelow,
                     .sliverAlert, .magnification, .captureHiding, .dockPosition, .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI] {
@@ -30,7 +30,7 @@ final class TESettingsDestinationTests: XCTestCase {
 
     func testEveryKeyHasExactlyOneDestination() {
         XCTAssertEqual(Set(Self.table.keys), Set(SettingKey.allCases))
-        XCTAssertEqual(SettingKey.allCases.count, 75, "73 catalogue keys plus the run lamp and the About update channel readout")
+        XCTAssertEqual(SettingKey.allCases.count, 74, "73 catalogue keys plus the run lamp")
     }
 
     func testEachKeyIsInItsOwnPaneOrInNoPane() {

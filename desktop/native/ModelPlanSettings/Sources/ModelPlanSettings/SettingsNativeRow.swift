@@ -170,7 +170,9 @@ import AppKit
         case .privacyLink: action = .request(.openLink(.privacy))
         case .repositoryLink: action = .request(.openLink(.repository))
         case .updateStatus: action = .request(.checkForUpdates)
+        case .exportDiagnostics where row.availability == .readOnly: action = nil
         case .exportDiagnostics, .exportDiagnosticsAbout: action = .request(.exportDiagnostics)
+        case .consentHelp, .diskAccessHelp, .keychainHelp: action = hasHost ? .request(.openLink(.consentHelp)) : nil
         case .loginSystemSettings: action = .request(.openSystemSettings(.loginItems))
         case .notificationSystemSettings: action = .request(.openSystemSettings(.notifications))
         default: action = nil
@@ -189,8 +191,8 @@ import AppKit
             if key == .updateStatus {
                 let words: (String, String)
                 switch context.updateState {
+                case .checking: words = ("Checking for updates…", "正在检查更新…")
                 case .unavailable: words = ("Update service unavailable", "更新服务不可用")
-                case .checking: words = ("Checking…", "正在检查…")
                 case .notChecked: words = ("Not checked", "尚未检查")
                 case .current: words = ("Up to date", "已是最新版本")
                 case .available:
@@ -198,7 +200,16 @@ import AppKit
                     words = ("Available: " + version, "可用版本：" + version)
                 case .failed: words = ("Could not check for updates", "无法检查更新")
                 }
-                subtitle.stringValue = SettingsWords.text(words.0, words.1, language)
+                if !context.capabilities.updateServiceAvailable {
+                    subtitle.stringValue = SettingsWords.text("Update service unavailable", "更新服务不可用", language)
+                } else if !p.automaticUpdates && context.availableUpdateVersion == nil && context.updateState != .checking {
+                    subtitle.stringValue = SettingsWords.text("Automatic checks off", "自动检查已关闭", language)
+                } else {
+                    subtitle.stringValue = SettingsWords.text(words.0, words.1, language)
+                }
+                if context.availableUpdateVersion != nil && context.updateState != .checking {
+                    surfaceAction?.title = SettingsWords.text("Install update", "安装更新", language)
+                }
             }
             return
         }

@@ -466,7 +466,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
   }
   /// D88: forwarded from the presented page only.
-  public var onTEUpdateAcknowledged: ((UUID) -> Void)?
   public var onShellChanged: (() -> Void)?
   /// D88: the presented page's detach / put-back key, for the one-time hints.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? { presented ? page?.attachmentHintAnchor : nil }
@@ -494,6 +493,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onGlancePageChanged: (((any CockpitGlancePage)?) -> Void)?
   /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
   public var onGlanceIntent: ((CockpitIntent) -> Void)?
+  public var onTEUpdateAcknowledged: ((UUID) -> Void)?
   public private(set) var glancePage: (any CockpitGlancePage)?
   /// The theme the Glance page shows. The app answers with its plate's finish (black is night, silver is day), so the
   /// plate and the page cannot disagree; nil leaves the Deck's theme. Read at every send to the Glance page.
@@ -967,7 +967,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func stopWatchingMemoryPressure() { memorySource?.cancel(); memorySource = nil }
   private func receiveIntent(_ intent:CockpitIntent) {
-    if case .teAcknowledgeUpdate(let id) = intent { onTEUpdateAcknowledged?(id); return }
     if case .pluginsRunning(let ids) = intent {
       guard CockpitPluginWire.validRunning(ids) else { return }
       reportPluginsRunning(ids); return
@@ -975,6 +974,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
+    if case .teAcknowledgeUpdate(let id) = intent { onTEUpdateAcknowledged?(id); return }
     if case .unreadAck(let ids) = intent {
       guard let client, let delivery, let params = try? WireUnreadAcknowledgeParams(ids: ids) else { return }
       // A lost request can be tried again by the user. Rows from Go drive both lamps.

@@ -9,25 +9,31 @@
 // Env: GH_TOKEN (author token), GITHUB_REPOSITORY, AUTO_MERGE_ON_APPROVAL (off | on | canary:<pr>[,<pr>]),
 // AUTO_MERGE_STACKS (off | on | canary:<pr>[,<pr>]; native stacks, off when unset), RELEASE_FREEZE (off | on),
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head),
-// WAKE_HEAD (status and workflow_run events: the head the event concerns; the run evaluates only PRs at that head, plus
-// the higher priorities that could hold them). Each run logs its REST and GraphQL request counts (LANDER_API).
+// LANDER_READINESS_FILE (optional: not-ready evidence that the workflow carries between runs, evidence.mjs).
+// Every run without PR reconciles all PRs in scope, whatever event started it (#2553).
+// Each run logs its REST and GraphQL request counts (LANDER_API).
 import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
+import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
+import { evidenceFile } from "./evidence.mjs";
 import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
-    ... on StatusContext { context state }
+    ... on StatusContext { context state creator { login } }
     ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } }`;
 const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
+// The head commit with its first page of checks; completeRollup reads the rest.
+export const HEAD_ROLLUP = `commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } } } } }`;
 const fields = `id number state isDraft baseRefName headRefOid isCrossRepository isInMergeQueue mergeable mergeStateStatus reviewDecision
   headRepository { nameWithOwner }
   author { login ... on User { databaseId } }
   labels(first: 50) { nodes { name } }
   autoMergeRequest { enabledAt enabledBy { login } }
-  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${ROLLUP_PAGE_INFO} ${ROLLUP_NODES} } } } } }
-  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }`;
+  ${HEAD_ROLLUP}
+  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }
+  ${RELEASE_FIELDS}`;
 export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } } }`;
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
@@ -117,7 +123,7 @@ function sweepFailures(out, token) {
   };
 }
 
-async function reconcile(env, { gh, now, out, failures, requestCounts }) {
+async function reconcile(env, { gh, now, out, failures, requestCounts, store }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -130,9 +136,6 @@ async function reconcile(env, { gh, now, out, failures, requestCounts }) {
     out("::error::a manual run or force needs a PR number; nothing done");
     return { acted: [], failed: 1 };
   }
-  // An event wake names the head it concerns. Scheduled and manual runs carry none.
-  const rawWake = ["status", "workflow_run"].includes(env.GITHUB_EVENT_NAME) ? String(env.WAKE_HEAD ?? "").trim() : "";
-  if (rawWake && !/^[0-9a-f]{40}$/.test(rawWake)) { out("::error::WAKE_HEAD is not a commit SHA; nothing done"); return { acted: [], failed: 1 }; }
   const stacks = parseSwitch(env[STACK_SWITCH]);
   if (stacks.malformed) out(`::warning::${STACK_SWITCH}="${safe(stacks.malformed)}" is not off, on or canary:<pr>; treated as off`);
   gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, requestCounts, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
@@ -143,7 +146,7 @@ async function reconcile(env, { gh, now, out, failures, requestCounts }) {
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.
   const { runAsync, submitMerge } = await import("./async.mjs");
   return runAsync({ gh, submit: gh.put ?? submitMerge(env, requestCounts), now, out, repo, sw, stacks, loadRequired, only, force, owner, name,
-    releaseFreeze, failures, wake: only === null && rawWake ? rawWake : null });
+    releaseFreeze, failures, store });
 }
 
 // The client counts every request attempt by endpoint family; everything but GraphQL is REST.
@@ -153,12 +156,13 @@ export function apiUsage(requestCounts) {
   return `LANDER_API rest=${rest} graphql=${graphql}`;
 }
 
-export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map() } = {}) {
+export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map(),
+  store = evidenceFile(env.LANDER_READINESS_FILE) } = {}) {
   const failures = sweepFailures(out, env.GH_TOKEN);
   try {
-    const result = await reconcile(env, { gh, now, out, failures, requestCounts });
+    const result = await reconcile(env, { gh, now, out, failures, requestCounts, store });
     if (requestCounts && parseSwitch(env[SWITCH]).mode !== "off") out(apiUsage(requestCounts));
-    if (env.GITHUB_EVENT_NAME === "schedule" && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
+    if (["status", "workflow_run", "schedule"].includes(env.GITHUB_EVENT_NAME) && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
       out("LANDER_SWEEP completed");
     return result;
   } catch (e) {

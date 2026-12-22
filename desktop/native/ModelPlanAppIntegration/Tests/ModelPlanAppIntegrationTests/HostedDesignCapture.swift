@@ -15,6 +15,8 @@ func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGI
     config.height = Int(window.frame.height * scale)
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
+    // A panel's shadow is a larger child window; including it shrinks the subject to fit the frame.
+    if #available(macOS 14.2, *) { config.includeChildWindows = false }
     return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
 }
 
@@ -34,9 +36,11 @@ struct HostedDesignCapture {
         attempt = try XCTUnwrap(environment["GITHUB_RUN_ATTEMPT"].flatMap(Int.init))
     }
 
-    func capture(_ window: NSWindow, scenario: String, locale: String) async throws -> [String: Any] {
-        window.makeKeyAndOrderFront(nil)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+    func capture(_ window: NSWindow, scenario: String, locale: String, scale requestedScale: CGFloat? = nil, activate: Bool = true) async throws -> [String: Any] {
+        if activate {
+            window.makeKeyAndOrderFront(nil)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        }
         try await g1Wait("the \(scenario) window to become visible to WindowServer") {
             window.occlusionState.contains(.visible)
         }
@@ -48,7 +52,7 @@ struct HostedDesignCapture {
             XCTFail("\(scenario) window \(frame) extends beyond the display \(screen.frame)")
             throw CaptureError.invalidImage
         }
-        let scale = window.backingScaleFactor
+        let scale = requestedScale ?? window.backingScaleFactor
         let image: CGImage
         do {
             image = try await captureSingleWindow(window, scale: scale)

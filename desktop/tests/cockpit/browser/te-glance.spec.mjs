@@ -109,27 +109,6 @@ test('Glance sends the displayed record IDs on the second Alerts press and waits
   await expect(alerts).toHaveAttribute('data-unread', '0');
 });
 
-test('D667: an update adds one unread item and the second Alerts press acknowledges its offer', async ({ page }) => {
-  const { receive } = await open(page);
-  const offer = '00000000-0000-4000-8000-000000000041';
-  const alerts = page.locator('[data-role=te-alert]');
-  await expect(alerts).toHaveAttribute('data-unread', '1');
-  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
-  await expect(alerts).toHaveAttribute('data-unread', '2');
-  await alerts.press('Enter');
-  await expect(page.getByText('A ModelPlan update is available')).toHaveCount(1);
-  expect(await actions(page)).toEqual([]);
-  await alerts.press('Enter');
-  expect(await page.evaluate(() => window.sent.find(item => item.action === 'teAcknowledgeUpdate')?.key)).toBe(offer);
-  expect(await page.evaluate(() => window.sent.find(item => item.action === 'unreadAck')?.ids)).toEqual([unreadID]);
-  expect(await receive('appearance', appearance)).toBe(true);
-  await expect(alerts).toHaveAttribute('data-unread', '1');
-  const read = readings();
-  read.projection.unread.records = [];
-  expect(await receive('display', { data: read })).toBe(true);
-  await expect(alerts).toHaveAttribute('data-unread', '0');
-});
-
 test('F06: Glance Alerts follows the shared news clock for a published reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
@@ -686,4 +665,14 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
     await expect(scale).toHaveText(days);
   }
   await expect(tape).toHaveAttribute('data-read-only', '');
+});
+
+test('D831: the Glance keeps an acknowledged update as a read row with the lamp off', async ({ page }) => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const { receive } = await open(page);
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+  const key = page.locator('[data-role=te-alert]');
+  await key.press('Enter');
+  await expect(page.locator('[data-role=te-reminder-list] li', { hasText: 'App update available' })).toHaveAttribute('data-unread', 'false');
+  await expect(key).toHaveAttribute('data-unread', '1'); // the fixture's one unread quota record, not the update
 });

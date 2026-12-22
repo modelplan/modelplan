@@ -158,6 +158,8 @@ import ModelPlanTEWindowLayout
     func testAboutShowsTheFourUpdateStatesAndNeverOffersWhatItCannotDo() {
         typealias Row = TEAboutSection.UpdateRow
         XCTAssertEqual(Row.make(state: .notChecked, version: nil, automatic: true, serviceAvailable: true), .notChecked)
+        XCTAssertEqual(Row.make(state: .notChecked, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"),
+                       "an offer kept from the last launch can be installed before the next check")
         XCTAssertEqual(Row.make(state: .unavailable, version: nil, automatic: true, serviceAvailable: true), .unavailable)
         XCTAssertEqual(Row.make(state: .current, version: nil, automatic: true, serviceAvailable: true), .latest)
         XCTAssertEqual(Row.make(state: .checking, version: nil, automatic: true, serviceAvailable: true), .checking)
@@ -261,6 +263,19 @@ import ModelPlanTEWindowLayout
         context.refreshHistory = [.init(relativeTime: "10:43", scope: "Kimi", outcome: "正常", reason: "")]
         editor.update(context: context)
         XCTAssertTrue(labels().contains { $0.contains("10:43") && $0.contains("Kimi") })
+    }
+
+    func testDiagnosticsPageListsTheAppsOwnRefreshEntries() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var context = editor.context
+        context.refreshHistory = [.init(at: Date(), result: .init("Refresh started: 2", "开始刷新 2 项"))]
+        editor.update(context: context)
+        let section = TEDiagnosticsSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 600)
+        section.page.layoutSubtreeIfNeeded()
+        let labels = section.page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(labels.contains { $0.contains("Refresh started: 2") })
     }
 
     func testDiagnosticsPageDoesNotExposeAccountKeyPathOrDevice() async throws {

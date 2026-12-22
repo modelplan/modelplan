@@ -370,3 +370,36 @@ test('P2-28: a reminder predicts a run-out only from a trusted forecast', async 
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '0');
 });
+
+const offer = '00000000-0000-4000-8000-000000000123';
+for (const [locale, title, label] of [['en', 'All read', 'App update available'], ['zh-CN', '全部已读', '有可用的应用更新']]) {
+  test(`D831 (${locale}): an acknowledged update stays listed as read until it is no longer offered`, async ({ page }) => {
+    const data = reminderFixture();
+    data.projection.unread = { records: [] };
+    data.projection.rows[0].accounts[0].windows[0].remainingPercent = 80;
+    const receive = await openReminders(page, data);
+    const look = extra => receive('appearance', { ...appearance, locale, ...extra });
+    const key = reminderKey(page), list = page.locator('[data-role=te-reminder-list]');
+    const update = list.locator('li', { hasText: label });
+
+    expect(await look({ teUpdateReminder: offer })).toBe(true);
+    await expect(key).toHaveAttribute('data-unread', '1');
+    await key.press('Enter');
+    await expect(update).toHaveAttribute('data-unread', 'true');
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').map(m => m.key))).toEqual([offer]);
+
+    expect(await look({ teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+    await expect(key).toHaveAttribute('data-unread', '0');
+    await key.press('Enter');
+    await expect(list.locator('h2 .te-unread-count')).toHaveText(title);
+    await expect(update).toHaveAttribute('data-unread', 'false');
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').length)).toBe(1);
+
+    // Installed, current or not checked: the host stops naming the offer.
+    expect(await look({})).toBe(true);
+    await key.press('Enter');
+    await expect(update).toHaveCount(0);
+  });
+}

@@ -212,7 +212,7 @@ import ModelPlanTEWindowLayout
             Task { await application?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
         }
         owner.coordinator?.onTEUpdateAcknowledged = { [weak application] id in application?.acknowledgeTEUpdate(id) }
-        owner.teUpdateReminder = { [weak application] in application?.teUpdateReminder }
+        owner.teUpdateAlert = { [weak application] in application?.teUpdateAlert }
         application.onTEReminderChange = { [weak owner] in owner?.publishTEUpdateReminder() }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
@@ -384,13 +384,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
-    var teUpdateReminder: (() -> UUID?)?
+    var teUpdateAlert: (() -> TEUpdateAlert?)?
     private weak var currentGlancePage: TEGlancePage?
 
     func publishTEUpdateReminder() {
-        let id = teUpdateReminder?()
-        currentPage?.bridge.teUpdateReminder = id
-        currentGlancePage?.bridge.teUpdateReminder = id
+        let alert = teUpdateAlert?()
+        currentPage?.bridge.teUpdateAlert = alert
+        currentGlancePage?.bridge.teUpdateAlert = alert
         coordinator?.updateAppearance(appearance)
     }
 
@@ -582,7 +582,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
         guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
         let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
-        page.bridge.teUpdateReminder = teUpdateReminder?()
+        page.bridge.teUpdateAlert = teUpdateAlert?()
         currentGlancePage = page
         #if MODELPLAN_TEST_ONLY_SPI
         CommunityCockpitApplicationFactory.verificationGlancePage?(page)
@@ -616,7 +616,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
-        page.bridge.teUpdateReminder = teUpdateReminder?()
+        page.bridge.teUpdateAlert = teUpdateAlert?()
         page.hasSubscriptions = hasSubscriptions
         page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true

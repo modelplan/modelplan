@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanCockpitWeb
 import ModelPlanSettings
 #if MODELPLAN_SPARKLE && canImport(Sparkle)
 import Sparkle
@@ -13,8 +14,8 @@ import Sparkle
 /// (menu-bar) app the same way: the standard updater controller, EdDSA-signed archives, scheduled checks
 /// that offer and never install silently, and a Settings toggle instead of Sparkle's first-launch prompt.
 @MainActor public protocol AppUpdateServing: AnyObject {
-    /// Called on the main actor whenever the observed state changes; the version is set only for `.available`.
-    var onStateChange: ((SettingsUpdateState, String?) -> Void)? { get set }
+    /// Called on the main actor whenever the observed state changes; the offer is set only for `.available`.
+    var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)? { get set }
     /// The updater owns this timestamp. Never substitute the time the UI received its callback.
     var lastUpdateCheckDate: Date? { get }
     /// Starts the scheduler with the saved choices. Called once, after Settings has a snapshot.
@@ -23,6 +24,10 @@ import Sparkle
     func apply(automaticChecks: Bool, channel: UpdateChannel)
     /// Settings > About > "Check for updates": a user-initiated check that shows Sparkle's own window.
     func checkNow()
+}
+
+public extension AppUpdateServing {
+    var lastUpdateCheckDate: Date? { nil }
 }
 
 /// What the bundle must carry before any updater starts. Read from Info.plist, never from user input.
@@ -40,55 +45,6 @@ public struct AppUpdateConfiguration: Equatable, Sendable {
             where info[forbidden] as? Bool == true { return nil }
         feedURL = url; publicKey = key
     }
-}
-
-/// A TE offer outlives the updater session, but belongs to one installed build and selected feed.
-struct TEUpdateOfferStore {
-    struct Offer: Codable {
-        fileprivate let installedVersion: String
-        fileprivate let installedBuild: String
-        fileprivate let channel: UpdateChannel
-        let version: String
-        let acknowledged: Bool
-    }
-
-    private let file: URL
-    private let installedVersion: String
-    private let installedBuild: String
-
-    init?(directory: URL, info: [String: Any]) {
-        guard let version = info["CFBundleShortVersionString"] as? String, Self.validVersion(version),
-              let build = info["CFBundleVersion"] as? String, build.utf8.count <= 32,
-              build.range(of: #"\A[0-9]+(?:\.[0-9]+){0,2}\z"#, options: .regularExpression) != nil else { return nil }
-        file = directory.appendingPathComponent("te-update-offer.json")
-        installedVersion = version
-        installedBuild = build
-    }
-
-    static func validVersion(_ version: String) -> Bool {
-        !version.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
-            SettingsAbout(appVersion: version).version == version && version != "unknown"
-    }
-
-    func load(channel: UpdateChannel) -> Offer? {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 513), data.count <= 512,
-              let offer = try? JSONDecoder().decode(Offer.self, from: data),
-              offer.installedVersion == installedVersion, offer.installedBuild == installedBuild,
-              offer.channel == channel, Self.validVersion(offer.version) else { return nil }
-        return offer
-    }
-
-    func save(version: String, acknowledged: Bool, channel: UpdateChannel) {
-        guard Self.validVersion(version) else { return }
-        let offer = Offer(installedVersion: installedVersion, installedBuild: installedBuild, channel: channel,
-                          version: version, acknowledged: acknowledged)
-        guard let data = try? JSONEncoder().encode(offer) else { return }
-        try? data.write(to: file, options: .atomic)
-    }
-
-    func clear() { try? FileManager.default.removeItem(at: file) }
 }
 
 /// The schedule: once a day plus up to an hour of jitter, re-drawn at every launch, so copies installed at the
@@ -115,17 +71,120 @@ public enum AppUpdateFeed {
     }
 }
 
+public struct AppUpdateOffer: Equatable, Sendable {
+    public let buildVersion: String
+    public let displayVersion: String
+
+    public init(buildVersion: String, displayVersion: String) {
+        self.buildVersion = buildVersion
+        self.displayVersion = displayVersion
+    }
+}
+
 /// Maps updater outcomes to the About row. Pure so the rules can be pinned without Sparkle.
 public enum AppUpdateOutcome: Equatable, Sendable {
-    case found(version: String), noUpdate, unreachable, dismissed
-    public var settingsState: (SettingsUpdateState, String?)? {
+    case found(AppUpdateOffer), noUpdate, unreachable, dismissed
+    public var settingsState: (SettingsUpdateState, AppUpdateOffer?)? {
         switch self {
-        case .found(let version): return (.available, version)
+        case .found(let offer): return (.available, offer)
         case .noUpdate: return (.current, nil)
         case .unreachable: return (.failed, nil)
         // Closing Sparkle's window, cancelling or postponing is not a failed check: leave the row as it was.
         case .dismissed: return nil
         }
+    }
+}
+
+/// One logical offer, identified by its build (releases may share a display version), independent of whether its
+/// reminder has been read. D831: the reminder stays listed while the update is offered; reading only marks it.
+struct AppUpdateReminder {
+    var automaticChecks = false
+    /// The build whose reminder was last read; kept across restarts, so the same offer does not light again.
+    var acknowledgedBuild: String?
+    private(set) var offer: AppUpdateOffer?
+    private var offerID: UUID?
+
+    /// True while the offer comes from the last launch and the updater has not answered in this one.
+    private var restored = false
+
+    /// D831: a pending offer appears again after a restart, before the next scheduled check.
+    mutating func restore(_ offer: AppUpdateOffer) {
+        guard self.offer == nil else { return }
+        offerID = UUID(); self.offer = offer; restored = true
+    }
+
+    /// The offer belonged to another feed.
+    mutating func forget() { offerID = nil; offer = nil; restored = false }
+
+    var alert: TEUpdateAlert? {
+        guard automaticChecks, let offer, let offerID else { return nil }
+        return .init(id: offerID, read: offer.buildVersion == acknowledgedBuild)
+    }
+    var unreadID: UUID? { alert.flatMap { $0.read ? nil : $0.id } }
+
+    mutating func observe(_ state: SettingsUpdateState, offer: AppUpdateOffer?) {
+        switch state {
+        case .available:
+            guard let offer, !offer.buildVersion.isEmpty, !offer.displayVersion.isEmpty else { return }
+            if self.offer?.buildVersion != offer.buildVersion { offerID = UUID() }
+            self.offer = offer
+            restored = false
+        case .checking, .failed: break
+        case .notChecked where restored: break // the updater starting up is not an answer
+        case .current, .notChecked, .unavailable:
+            forget()
+        }
+    }
+
+    @discardableResult mutating func acknowledge(_ id: UUID) -> Bool {
+        guard unreadID == id else { return false }
+        acknowledgedBuild = offer?.buildVersion
+        return true
+    }
+}
+
+/// The read build in one small file beside the settings: a public build number, nothing else.
+struct AppUpdateReadMemory {
+    let url: URL
+    func load() -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 1024,
+              let data = try? Data(contentsOf: url),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return value["build"] as? String
+    }
+    func save(_ build: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["build": build], options: [.sortedKeys]) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
+/// The pending offer in one small file beside the settings: public version numbers only. It is read back only by the
+/// installed build that saw it, on the feed that made it.
+struct AppUpdateOfferMemory {
+    private struct Stored: Codable {
+        let installed: String
+        let channel: UpdateChannel
+        let build: String
+        let version: String
+    }
+    let url: URL
+    let installed: String
+
+    func load(channel: UpdateChannel) -> AppUpdateOffer? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 1024,
+              let data = try? Data(contentsOf: url),
+              let value = try? JSONDecoder().decode(Stored.self, from: data),
+              value.installed == installed, value.channel == channel, !value.build.isEmpty, value.build.utf8.count <= 32,
+              SettingsAbout(appVersion: value.version).version == value.version, value.version != "unknown" else { return nil }
+        return AppUpdateOffer(buildVersion: value.build, displayVersion: value.version)
+    }
+    func save(_ offer: AppUpdateOffer?, channel: UpdateChannel) {
+        guard let offer else { try? FileManager.default.removeItem(at: url); return }
+        let value = Stored(installed: installed, channel: channel, build: offer.buildVersion, version: offer.displayVersion)
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 }
 
@@ -206,7 +265,7 @@ public enum AppUpdateServiceFactory {
 /// Sparkle 2 behind `AppUpdateServing`. Offers updates, never installs behind the user (SUAutomaticallyUpdate is
 /// absent and forced off here), sends no system profile, and asks only for the feed URL in Info.plist.
 @MainActor final class SparkleAppUpdateService: AppUpdateServing {
-    var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     var lastUpdateCheckDate: Date? { controller.updater.lastUpdateCheckDate }
     private let relay = SparkleUpdaterRelay()
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
@@ -214,12 +273,12 @@ public enum AppUpdateServiceFactory {
     private var started = false
     private var channels = AppUpdateChannelGuard(selected: .stable)
     private var owedRetry: Task<Void, Never>?
-    private var lastState: (SettingsUpdateState, String?) = (.notChecked, nil)
-    private var stateBeforeCheck: (SettingsUpdateState, String?)?
+    private var lastState: (SettingsUpdateState, AppUpdateOffer?) = (.notChecked, nil)
+    private var stateBeforeCheck: (SettingsUpdateState, AppUpdateOffer?)?
 
-    private func report(_ state: SettingsUpdateState, version: String?) {
-        lastState = (state, version)
-        onStateChange?(state, version)
+    private func report(_ state: SettingsUpdateState, offer: AppUpdateOffer?) {
+        lastState = (state, offer)
+        onStateChange?(state, offer)
     }
 
     init(feedURL: URL) { relay.owner = self; relay.configuredFeed = feedURL }
@@ -235,7 +294,7 @@ public enum AppUpdateServiceFactory {
         updater.updateCheckInterval = AppUpdateSchedule.interval(unit: Double.random(in: 0..<1))
         updater.automaticallyChecksForUpdates = automaticChecks
         controller.startUpdater()
-        report(.notChecked, version: nil)
+        report(.notChecked, offer: nil)
     }
 
     func apply(automaticChecks: Bool, channel: UpdateChannel) {
@@ -245,7 +304,7 @@ public enum AppUpdateServiceFactory {
         if relay.channel != channel {
             relay.channel = channel
             // A found beta must not stay on the row after switching back to stable: ask again quietly.
-            report(.notChecked, version: nil)
+            report(.notChecked, offer: nil)
             // A07/b15: the new channel's check is owed; it runs now, when the running session ends, or once the updater
             // is ready again.
             if channels.select(channel) { runOwedCheck() }
@@ -276,14 +335,13 @@ public enum AppUpdateServiceFactory {
         guard channels.started == nil else { return }
         channels.sessionBegan()
         stateBeforeCheck = lastState
-        report(.checking, version: nil)
+        report(.checking, offer: nil)
     }
 
     fileprivate func sessionEnded() {
-        if var previous = stateBeforeCheck {
+        if let previous = stateBeforeCheck {
             stateBeforeCheck = nil
-            if !channels.acceptsResult { previous = (.notChecked, nil) }
-            report(previous.0, version: previous.1)
+            if channels.acceptsResult { report(previous.0, offer: previous.1) }
         }
         guard channels.sessionEnded() else { return }
         // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
@@ -297,9 +355,9 @@ public enum AppUpdateServiceFactory {
 
     fileprivate func observe(_ outcome: AppUpdateOutcome) {
         // A07: an answer from the previous channel's feed is not this channel's.
-        guard channels.acceptsResult, let (state, version) = outcome.settingsState else { return }
+        guard channels.acceptsResult, let (state, offer) = outcome.settingsState else { return }
         stateBeforeCheck = nil
-        report(state, version: version)
+        report(state, offer: offer)
     }
 }
 
@@ -325,8 +383,8 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     nonisolated func feedParameters(for updater: SPUUpdater, sendingSystemProfile sendingProfile: Bool) -> [[String: String]] { [] }
 
     nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        let version = item.displayVersionString
-        MainActor.assumeIsolated { owner?.observe(.found(version: version)) }
+        let offer = AppUpdateOffer(buildVersion: item.versionString, displayVersion: item.displayVersionString)
+        MainActor.assumeIsolated { owner?.observe(.found(offer)) }
     }
 
     nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {

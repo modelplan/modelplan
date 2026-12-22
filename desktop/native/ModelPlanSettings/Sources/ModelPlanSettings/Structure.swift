@@ -34,7 +34,7 @@ public struct SettingsStructure: Equatable, Sendable {
     public init(panes: [SettingsPaneDefinition]) throws {
         let keys = panes.flatMap { $0.groups.flatMap(\.keys) }
         // D709 retains the legacy preference on disk without requiring a settings control.
-        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin, .teRunLamp, .updateChannelSummary])
+        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin, .teRunLamp])
         guard !panes.isEmpty, panes.count <= 32, Set(panes.map(\.id)).count == panes.count,
               panes.allSatisfy({ pane in
                   validSettingsIdentifier(pane.id) && !pane.title.english.isEmpty && !pane.title.chinese.isEmpty &&
@@ -56,11 +56,12 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "plugins", title: .init("Plugins", "插件"), groups: []),
         .init(id: "notifications", title: .init("Notifications", "通知"), groups: [.init(id: "main", keys: [.notificationConsent,.notificationSystemSettings,.forecast,.reset,.official,.expiring,.stale])]),
         .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames,.retention,.clearCLI,.clearAppCache,.privacyStatement])]),
-        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.cliStatus,.consentHelp,.architecture,.updateStatus,.updateChannel,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.diskAccessHelp,.keychainHelp,.consentHelp,.exportDiagnostics])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.updateStatus,.updateChannelSummary,.cliStatus,.architecture,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
     ])
     // Retained in the preference decoder for existing profiles and the legacy surface.
     static let teRetiredKeys: Set<SettingKey> = [
+        .source, .diagnostics,
         .theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin,
         .redBelow, .yellowBelow, .sliverAlert, .magnification, .captureHiding, .dockPosition,
         .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
@@ -76,8 +77,8 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [.init(id: "subscriptions", keys: [.visible, .alias, .detectedReaders, .optionalReaders])]),
         .init(id: "models", title: .init("Models", "模型"), groups: [.init(id: "main", keys: [.showAllModels])]),
         .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames, .retention, .clearAppCache, .privacyStatement])]),
-        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source, .readerDetails, .refreshHistory, .diagnostics, .exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .updateChannelSummary, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.readerDetails, .refreshHistory, .diskAccessHelp, .keychainHelp, .consentHelp, .exportDiagnostics])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .updateStatus, .updateChannelSummary, .cliStatus, .architecture, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
         .init(id: "plugins", title: .init("Plugins", "插件"), groups: []),
     ])
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.
@@ -86,11 +87,11 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "main", keys: [.theme,.size,.motion,.transparency]), teAppearance]),
         .init(id: "rings", title: .init("Rings and numbers", "圈和数字"), groups: [.init(id: "main", keys: [.percentageMode,.showPercentages,.percentagePin,.redBelow,.yellowBelow,.sliverAlert,.showAllModels])]),
         .init(id: "position", title: .init("Position and behavior", "位置和行为"), groups: [.init(id: "main", keys: [.showDock,.autoHide,.reveal,.magnification,.fullscreen,.captureHiding,.activeDisplay,.dockDisplay,.dockEdge,.dockPosition,.order])]),
-        .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "main", keys: [.login,.automaticUpdates,.menuDisplay,.openShortcut,.dockShortcut,.language,.cockpitSize,.opening,.countdown,.resetHints,.loginSystemSettings])]),
+        .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "main", keys: [.login,.automaticUpdates,.updateChannel,.menuDisplay,.openShortcut,.dockShortcut,.language,.cockpitSize,.opening,.countdown,.resetHints,.loginSystemSettings])]),
         .init(id: "notifications", title: .init("Notifications", "通知"), groups: [.init(id: "main", keys: [.notificationConsent,.notificationSystemSettings,.forecast,.reset,.official,.expiring,.stale])]),
         .init(id: "subscriptions", title: .init("Subscriptions", "每个订阅"), groups: [.init(id: "main", keys: [.visible,.alias,.detectedReaders,.optionalReaders])]),
         .init(id: "privacy", title: .init("Data and privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames,.retention,.clearCLI,.clearAppCache,.privacyStatement])]),
-        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.cliStatus,.consentHelp,.architecture,.updateStatus,.updateChannel,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.diskAccessHelp,.keychainHelp,.consentHelp,.exportDiagnostics])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.updateStatus,.updateChannelSummary,.cliStatus,.architecture,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
     ])
 }

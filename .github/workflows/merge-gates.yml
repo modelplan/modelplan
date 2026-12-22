@@ -109,7 +109,7 @@ on:
 permissions:
   contents: read
   statuses: write
-  pull-requests: read
+  pull-requests: write
   actions: read
   checks: read
   issues: read
@@ -161,10 +161,12 @@ jobs:
       fail-fast: false
       matrix:
         mode: ${{ inputs.queue_recovery && fromJSON('["sweep"]') || github.event_name == 'schedule' && fromJSON('["sweep","pr"]') || fromJSON('["event"]') }}
+    # A probe may carry a closed PR's only wake: one PR's probe cannot replace
+    # another's pending lifecycle evaluation. Publication rechecks live evidence.
     # Group-only evaluations and runner probes retain their independent slots.
     # Keep concurrency on the job so skipped events cannot replace pending work.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.queue_recovery && 'queue-recovery' || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
+      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.queue_recovery && 'queue-recovery' || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.event == 'pull_request' && format('pr-probe-{0}', github.event.workflow_run.id)) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
       cancel-in-progress: false
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
@@ -220,7 +222,7 @@ jobs:
             ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v1-' || 'merge-gates-pr-evaluations-v1-' }}
             ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-v1-' || '' }}
       # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
-      # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
+      # action retries minting; if it still fails, the evaluator fails without publishing under another identity.
       - id: gates_app
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -231,9 +233,9 @@ jobs:
       - name: Report token source (App)
         if: ${{ steps.gates_app.outcome == 'success' }}
         run: 'echo "merge-gates token source - modelplan-gates App"'
-      - name: Report token source (fallback)
+      - name: Report token source (unavailable)
         if: ${{ steps.gates_app.outcome != 'success' }}
-        run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
+        run: 'echo "::warning::modelplan-gates App token not minted; gate publication deferred"'
       - run: node scripts/merge-gates/evaluate.mjs
         timeout-minutes: ${{ !inputs.queue_recovery && (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
         env:

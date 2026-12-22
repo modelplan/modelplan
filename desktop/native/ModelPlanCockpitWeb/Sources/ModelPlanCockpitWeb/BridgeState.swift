@@ -164,8 +164,15 @@ public struct CockpitVisibility: Equatable, Sendable {
   }
   var active: Bool { visible && !occluded && key }
 }
+/// D831: the offered app update as the pages list it. It stays listed once read; only `read` changes.
+public struct TEUpdateAlert: Equatable, Sendable {
+  public let id: UUID
+  public let read: Bool
+  public init(id: UUID, read: Bool) { self.id = id; self.read = read }
+  var fields: [String: Any] { ["teUpdateReminder": id.uuidString.lowercased(), "teUpdateRead": read] }
+}
+
 public enum CockpitIntent: Equatable, Sendable {
-  case teAcknowledgeUpdate(UUID)
   case historyConsent(String)
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, shutterToggle, openField
@@ -191,6 +198,7 @@ public enum CockpitIntent: Equatable, Sendable {
   /// G3-56: the caution identities the owner has acknowledged by pressing the lamp. The coordinator keeps them.
   case cautionAck([String])
   case unreadAck([String])
+  case teAcknowledgeUpdate(UUID)
   /// D136: the favourite (long-press pinned) model ids, most recent first. The coordinator keeps them across restarts.
   case pinnedModels([String])
   case openWebsite(CockpitWebsiteLink)
@@ -450,7 +458,7 @@ public final class CockpitBridgeState {
   public private(set) var appearanceVersion: Int?
   public var supportsAppearance: Bool { ready && readyCapabilities == Self.requiredCapabilities && appearanceVersion == 2 }
   private var authoritative = true
-  public var teUpdateReminder: UUID?
+  public var teUpdateAlert: TEUpdateAlert?
   /// G3-56: set before `load`; the page restores its acknowledged cautions from it.
   public var ackedCautions: [String] = []
   /// D136: favourite model ids restored from the app's own file; sent on load.
@@ -546,7 +554,7 @@ public final class CockpitBridgeState {
         "showProjectNames": appearance.showProjectNames,
     ]
     for (key, value) in appearance.teFields { presentation[key] = value }
-    if appearance.skin.usesTE, let teUpdateReminder { presentation["teUpdateReminder"] = teUpdateReminder.uuidString.lowercased() }
+    if appearance.skin.usesTE, let teUpdateAlert { presentation.merge(teUpdateAlert.fields) { _, new in new } }
     var extra: [String: Any] = [
       "appearance": presentation, "shell": shell.fields, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
@@ -569,7 +577,7 @@ public final class CockpitBridgeState {
       "showProjectNames": appearance.showProjectNames, "redBelow": appearance.redBelow, "yellowBelow": appearance.yellowBelow, "showUsedPercent": appearance.showUsedPercent, "showAllModels": appearance.showAllModels,
     ]
     for (key, value) in appearance.teFields { extra[key] = value }
-    if appearance.skin.usesTE, let teUpdateReminder { extra["teUpdateReminder"] = teUpdateReminder.uuidString.lowercased() }
+    if appearance.skin.usesTE, let teUpdateAlert { extra.merge(teUpdateAlert.fields) { _, new in new } }
     // D244: absent means the default order, so a reset in Settings reaches an open page too.
     if !appearance.memberOrder.isEmpty { extra["memberOrder"] = appearance.memberOrder }
     if !appearance.hiddenMembers.isEmpty { extra["hiddenMembers"] = appearance.hiddenMembers }
@@ -882,7 +890,8 @@ public final class CockpitBridgeState {
     let frame = try JSONDecoder().decode(HardwareFrame.self, from: JSONSerialization.data(withJSONObject: body))
     // The decoder ignores what it does not know; the same object must come back, so the frame is exactly v1.
     guard let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary,
-      again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
+      again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true,
+      frame.sliderPreview.map((0...3000).contains) ?? true
     else { throw CockpitBridgeError.invalidMessage }
     if let lock = frame.inputLock {
       guard !lock.reason.isEmpty, lock.allowedParts?.contains(where: \.isEmpty) != true else { throw CockpitBridgeError.invalidMessage }
@@ -1042,7 +1051,7 @@ public final class CockpitBridgeState {
       case "teTourDone": intent = .teTourDone
       case "teCheckUpdates": intent = .teCheckUpdates
       case "teAcknowledgeUpdate":
-        guard let key = m["key"] as? String, let id = UUID(uuidString: key), id == teUpdateReminder
+        guard let key = m["key"] as? String, let id = UUID(uuidString: key), id == teUpdateAlert?.id
         else { throw CockpitBridgeError.invalidMessage }
         intent = .teAcknowledgeUpdate(id)
       case "historyConsent":

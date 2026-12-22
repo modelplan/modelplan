@@ -10,9 +10,10 @@ import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
+import { scrollWhere } from './where.js';
 import type { TE } from './state.js';
-import { armTapeReturn, resetTape, scrub, widenTape } from './tape-input.js';
-import { tapeSpan, tapeStep } from './tape.js';
+import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
+import { tapeStep } from './tape.js';
 
 const knob = teParams.knobAddendum.values;
 type KnobPoint = { x: number; y: number };
@@ -61,6 +62,9 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
+  if (c.tapeDrag) return;
+  c.clearModelComparison?.();
+  if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.base ? null : effort;
@@ -100,6 +104,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
+  c.clearModelComparison?.();
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
@@ -136,10 +141,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     }
   } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
     const range = action as CockpitRange;
-    c.tapeBaseRange = null;
-    c.range = range;
-    if (c.tapeOffset > tapeSpan(range)) resetTape(c);
-    else armTapeReturn(c);
+    pickRange(c, range);
     if (c.root.dataset.tourStep === undefined) c.actions.action('rangeSelect', range);
     c.preview = null;
   } else if (/^page[0-3]$/.test(action)) {
@@ -149,11 +151,13 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
     if (c.alerts) {
-      if (c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
-      if (c.openedUpdateReminder) c.actions.action('teAcknowledgeUpdate', c.openedUpdateReminder);
-    } else {
-      c.openedUpdateReminder = c.appearance.teUpdateReminder;
-      if (!c.glance) c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
+      const ids = c.openedAlertIDs ?? [];
+      const records = ids.filter(id => id.length === 32);
+      if (records.length) c.actions.acknowledgeUnread(records);
+      const offer = c.appearance.teUpdateReminder;
+      if (offer && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
+    } else if (!c.glance) {
+      c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
     }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }
@@ -203,7 +207,15 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     }
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
-  else if (action === 'tape-now') resetTape(c);
+  else if (action === 'tape-now') resetTape(c, true);
+  else if (action === 'tape-member') {
+    const index = c.rows.findIndex(row => row.id === button?.dataset.member);
+    if (index < 0) return;
+    c.page = Math.floor(index / PAGE_SIZE);
+    select(c, index % PAGE_SIZE);
+    return;
+  }
+  else if (action === 'tape-previous' || action === 'tape-next') { moveToEvent(c, action === 'tape-next'); return; }
   else if (action === 'quota-gap' && button) {
     const row = c.rows.find(item => item.id === button.dataset.gapRow);
     const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);
@@ -218,10 +230,15 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (c.screenPage !== 3) c.pages.models.onLeave();
     c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
   }
+  else if (action.startsWith('chart-model:')) {
+    const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
+    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+  }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  keepTape(c);
   const before = snapshotGlass(c, action === 'next');
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
@@ -304,20 +321,25 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       const button = c.buttons('te-page-key')[Number(event.key) - 1];
       event.preventDefault();
       if (button.disabled) return;
+      const fromGlass = !c.hardware && c.screen.contains(target);
       pressKey(c, button); releaseKey(c, button); c.act(button.dataset.act!, button);
+      if (fromGlass) focusElement(c, button);
     }
     return;
   }
   const key = event.key.toLowerCase();
   if (target.closest('[data-role=quota-home-window-scroll]') &&
     ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
+  if (!c.glance && !event.altKey && !event.ctrlKey && !target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
+    scrollWhere(c.top, key, target)) { event.preventDefault(); return; }
   if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
   const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
     { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
   if (key === 'escape') {
     if (c.preview) c.preview = null;
     else if (c.gap) c.gap = null;
-    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
+    else if (c.alerts) c.alerts = false;
+    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
     else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
@@ -349,10 +371,9 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'arrowleft' || key === 'arrowright') {
     if (c.glance) return;
     const direction = key === 'arrowright' ? 1 : -1;
-    if (target.closest('[data-role=quota-tape]')) {
-      if (direction > 0 && event.shiftKey && c.tapeOffset === tapeSpan(c.range)) {
-        if (!event.repeat && widenTape(c)) scrub(c, c.tapeOffset);
-      } else scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
+    if (target.closest('[data-role=quota-tape], .te-tape-event-controls')) {
+      if (event.shiftKey) stepTape(c, direction * tapeStep(c.range), !event.repeat);
+      else moveToEvent(c, direction > 0);
     } else if (target === document.body || target === c.root) stepDial(c, direction);
     else return;
   }
@@ -455,6 +476,108 @@ export function wireInput(c: TE) {
   for (const type of ['contextmenu', 'dragstart']) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }
+  const chartPoint = (target: EventTarget | null) => target instanceof Element ?
+    target.closest<SVGElement>('[data-role=te-model-point]') : null;
+  let hovered: SVGElement | null = null;
+  let focused: SVGElement | null = null;
+  let settledHover: SVGElement | null = null;
+  let dwell: Animation | undefined;
+  let restore: Animation | undefined;
+  let fade: Animation | undefined;
+  c.clearModelComparison = () => {
+    dwell?.cancel();
+    restore?.cancel();
+    dwell = undefined;
+    restore = undefined;
+    fade?.cancel();
+    hovered = focused = settledHover = null;
+    c.modelComparison = undefined;
+  };
+  signal.addEventListener('abort', c.clearModelComparison, { once: true });
+  const updateComparison = () => {
+    const point = focused?.isConnected ? focused : settledHover?.isConnected ? settledHover : null;
+    const key = point && allowsAction(c, point.dataset.act) ?
+      c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
+    if (key && key.model.id !== c.modelID) {
+      restore?.cancel();
+      restore = undefined;
+      fade?.cancel();
+      if (c.modelComparison === key.model.id) return;
+      c.modelComparison = key.model.id;
+      c.refresh();
+    } else if (c.modelComparison && !hovered?.isConnected && restore === undefined) {
+      restore = after(c, c.top, 3000, () => {
+        restore = undefined;
+        c.modelComparison = undefined;
+        c.refresh();
+        if (!c.appearance.reduceMotion && !c.reduced.matches) {
+          fade = c.lower.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
+        }
+      });
+    }
+  };
+  c.modelChartRepainted = focusedModel => {
+    if (hovered && !hovered.isConnected) {
+      dwell?.cancel();
+      dwell = undefined;
+      hovered = settledHover = null;
+    }
+    if (focused && !focused.isConnected) focused = null;
+    if (focusedModel !== undefined) {
+      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`);
+      if (point) point.focus({ preventScroll: true });
+    }
+    updateComparison();
+  };
+  c.top.addEventListener('pointerover', event => {
+    const point = chartPoint(event.target);
+    if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;
+    hovered = point;
+    restore?.cancel();
+    restore = undefined;
+    dwell?.cancel();
+    dwell = after(c, c.top, 350, () => {
+      dwell = undefined;
+      settledHover = point;
+      updateComparison();
+    });
+  }, { signal });
+  c.top.addEventListener('pointerout', event => {
+    const point = chartPoint(event.target);
+    if (!point || point !== hovered || point === chartPoint(event.relatedTarget)) return;
+    dwell?.cancel();
+    dwell = undefined;
+    hovered = settledHover = null;
+    updateComparison();
+  }, { signal });
+  c.top.addEventListener('focusin', event => {
+    const point = chartPoint(event.target);
+    if (!point) return;
+    c.top.querySelector('[data-role=te-model-point][tabindex="0"]')?.setAttribute('tabindex', '-1');
+    point.setAttribute('tabindex', '0');
+    focused = point;
+    updateComparison();
+  }, { signal });
+  c.top.addEventListener('focusout', event => {
+    if (chartPoint(event.target) !== focused || !focused) return;
+    focused = chartPoint(event.relatedTarget);
+    if (!focused) updateComparison();
+  }, { signal });
+  c.top.addEventListener('keydown', event => {
+    const point = chartPoint(event.target);
+    if (!point) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      c.act(point.dataset.act!);
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      c.root.dataset.kbdNav = '';
+      const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')]
+        .sort((a, b) => Number(a.dataset.cost) - Number(b.dataset.cost));
+      const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+      points[(points.indexOf(point) + step + points.length) % points.length]?.focus();
+    }
+  }, { signal });
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);
@@ -463,7 +586,8 @@ export function wireInput(c: TE) {
     if (activatesOnPress(button) && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
-      c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
+      moveToEvent(c, true, Number(button.dataset.tapeEvent));
+      c.noteTimer?.cancel(); c.note = button.dataset.note ?? '';
       c.noteTimer = after(c, c.screen, 6000, () => { c.note = ''; c.refresh(); });
       c.refresh();
     } else c.act(button.dataset.act, button);

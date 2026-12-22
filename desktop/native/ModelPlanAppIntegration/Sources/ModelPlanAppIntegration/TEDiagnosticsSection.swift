@@ -97,7 +97,15 @@ import ModelPlanWire
     }
 
     /// Refresh entries are display strings. Admit only known labels and a clock time before drawing the table.
-    private static func safeAttempt(_ attempt: SettingsRefreshAttempt, text t: TESettingsText) -> [String]? {
+    private static func safeAttempt(_ attempt: SettingsRefreshAttempt, language: SettingsLanguage) -> [String]? {
+        let t = TESettingsText(english: language == .english)
+        // The app's own entries carry a moment and fixed wordings (counts and reasons only), for all subscriptions at once.
+        if let at = attempt.at, let result = attempt.result {
+            let time = DateFormatter()
+            time.locale = Locale(identifier: "en_US_POSIX")
+            time.dateFormat = Calendar.current.isDateInToday(at) ? "HH:mm" : "M/d"
+            return [t("刷新", "Refresh"), result.value(language), time.string(from: at)]
+        }
         let scopes = SettingsConnectionTool.allCases.map { readerName($0.rawValue).english }
             + ["DeepSeek", "All subscriptions", "全部订阅"]
         guard scopes.contains(attempt.scope),
@@ -135,7 +143,7 @@ import ModelPlanWire
             return [Self.readerName(sub.tool).value(p.language), Self.how(sub, language: p.language),
                     Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }
-        let attempts = Array((c.refreshHistory ?? []).compactMap { Self.safeAttempt($0, text: t) }.suffix(12).reversed())
+        let attempts = Array((c.refreshHistory ?? []).compactMap { Self.safeAttempt($0, language: p.language) }.suffix(12).reversed())
         let key = [[p.language.rawValue, summary]] + values + attempts
         guard key != structure else { return }
         structure = key

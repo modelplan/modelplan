@@ -133,7 +133,7 @@ The CLI returns readings supported by the installed release. Today Claude Code q
 
 | Source | File | Notes |
 | --- | --- | --- |
-| `claude-code` | `<cache>/observed/claude-code.json` | Written by `modelplan statusline` from the `rate_limits`, `effort` and `fast_mode` Claude Code passes to the status line. Present only for claude.ai Pro/Max (or a gateway spend limit) and once the status line has run |
+| `claude-code` | `<cache>/observed/claude-code.json` | Written by `modelplan statusline` from the `rate_limits`, `effort` and `fast_mode` Claude Code passes to the status line. Sessions on one endpoint share its windows: an idle session that repeats its last response never replaces a newer reading. The top level is the latest writer's endpoint; `pools` holds the others in use. `conflict: true` means open sessions report numbers that cannot be ordered yet, and no window is then `surplus`. Present only for claude.ai Pro/Max (or a gateway spend limit) and once the status line has run |
 | `codex` | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` (default `~/.codex`) | Only the `token_count` → `rate_limits` readings (used %, window minutes, reset time, plan type: the latest per window, and the last hour's for the recent rate) and `turn_context` model/effort. Message content is never decoded |
 | `user` | `~/.config/modelplan/local.json` | Maintained by the user; schema below |
 
