@@ -738,6 +738,7 @@ jobs:
       pool: ${{ steps.pick.outputs.pool }}
       owner_gui: ${{ steps.pick.outputs.owner_gui }}
       deferred: ${{ steps.pick.outputs.deferred }}
+      owner_gone: ${{ steps.pick.outputs.owner_gone }}
       hosted_slot: ${{ steps.pick.outputs.hosted_slot }}
       owner_admitted: ${{ steps.pick.outputs.owner_admitted }}
       partition_aligned: ${{ steps.pick.outputs.partition_aligned }}
@@ -794,12 +795,12 @@ jobs:
 
   gui-owner-unavailable:
     needs: gui-pool
-    if: ${{ !cancelled() && needs.gui-pool.result == 'success' && ((needs.gui-pool.outputs.owner_admitted != 'true' && (needs.gui-pool.outputs.pool == 'owner-mac' || (needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true'))) || (needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned != 'true')) }}
+    if: ${{ !cancelled() && needs.gui-pool.result == 'success' && (needs.gui-pool.outputs.owner_gone == 'true' || (needs.gui-pool.outputs.owner_admitted != 'true' && (needs.gui-pool.outputs.pool == 'owner-mac' || (needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true'))) || (needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned != 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Report missing owner GUI evidence
         run: |
-          echo "::error::Owner GUI evidence is required. Check owner runner admission and the selected classes against main's partition, then run the whole owner GUI leg."
+          echo "::error::Owner GUI evidence is required and was not measured on owner hardware. Check that a GUI Mac is online, then owner runner admission and the selected classes against main's partition, then run the whole owner GUI leg."
           exit 1
 
   gui-deferral-alert:
@@ -872,7 +873,7 @@ jobs:
     # paired with native-hosted above: together they are exactly the GUI leg. gui-pool skips it when the selected classes
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     needs: [gui-scope, gui-defer, gui-pool]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_gone != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-owner-gui
@@ -885,6 +886,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     uses: ./.github/workflows/nongui-pool.yml
 
   # D524 (owner 2026-11-30): in the merge queue it runs once per group window, on the group head, like the GUI leg: a

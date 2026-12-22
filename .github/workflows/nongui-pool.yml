@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       pool: ${{ steps.pick.outputs.pool }}
       attempt: ${{ github.run_attempt }}

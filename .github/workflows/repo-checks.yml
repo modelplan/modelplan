@@ -194,6 +194,9 @@ jobs:
       - name: "source-policy: main train GUI fallback (#2507)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train-gui-fallback.test.mjs
+      - name: "source-policy: hosted macOS capacity while trains wait"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train-capacity.test.mjs
       - name: "source-policy: red train attribution and revert (D587 WP3)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train-red.test.mjs

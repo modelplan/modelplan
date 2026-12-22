@@ -2,9 +2,11 @@
 // #2507: hosted fallback of the main train's GUI legs: selection, proof classification, the open obligation and recovery.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
-import { decide } from "../ci-pool/select.mjs";
+import { decide, main as selectPool } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence } from "../train/owner-evidence.mjs";
 import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome } from "../train/outcomes.mjs";
@@ -26,7 +28,7 @@ async function waited(states) {
     read: async () => { reads++; const value = states.findLast(([at]) => clock - NOW >= at)[1]; return value.pools ? { ...value, at: clock } : value; } });
   return { result, ms: clock - NOW, reads };
 }
-const pick = (inventory, jobs = [], over = {}) => decide({ label: GUI, inventory, jobs, now: inventory?.at ?? NOW, ownRunId: "9", waitHosted: true, ...over });
+const pick = (inventory, jobs = [], over = {}) => decide({ label: GUI, inventory, jobs, now: inventory?.at ?? NOW, ownRunId: "9", ...over });
 
 test("#2507: an unavailable GUI pool goes hosted at once, without a wait", async () => {
   for (const value of [stock(0, 0), { at: NOW, error: "runner group 3: HTTP 401" }]) {
@@ -61,7 +63,29 @@ test("#2507: the wait ends early when a Mac frees up or the pool goes away", asy
 test("#2507: full hosted capacity never sends a train to the owner pool", () => {
   const full = [21, 22].map((run_id) => ({ run_id, status: "in_progress", name: "native-hosted-gui (macos-15)", labels: ["macos-15"], created_at: new Date(NOW).toISOString() }));
   for (const value of [stock(1, 0), stock(0, 0)]) assert.equal(pick(value, full).pool, "hosted");
-  assert.equal(pick(stock(1, 0), full, { waitHosted: false }).pool, "owner", "other GUI runs keep their preference");
+});
+
+test("#2507: a required owner GUI leg never queues on Macs that the inventory shows to be gone", async (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "owner-gone-")), out = join(dir, "out");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ workflow_runs: [], total_count: 0 }) }));
+  const nightly = async (inventory, over = {}) => {
+    fs.writeFileSync(out, "");
+    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", EVENT_NAME: "schedule", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
+    const text = fs.readFileSync(out, "utf8"), value = (key) => new RegExp(`^${key}=(.*)$`, "m").exec(text)?.[1];
+    return [value("pool"), value("owner_gui"), value("owner_gone")];
+  };
+  assert.deepEqual(await nightly(stock(0, 0, Date.now())), ["hosted", "true", "true"], "every owner GUI Mac is offline");
+  assert.deepEqual(await nightly({ at: Date.now(), error: "runner group 3: HTTP 401" }), ["hosted", "true", "true"], "the read failed: not known to be online");
+  assert.deepEqual(await nightly(stock(1, 0, Date.now())), ["hosted", "true", "false"], "online but busy: the leg waits for its turn");
+  assert.deepEqual(await nightly(stock(1, 1, Date.now())), ["owner-mac", "true", "false"]);
+  assert.deepEqual(await nightly(null), ["hosted", "true", "false"], "switch off or merge queue: as before");
+  assert.deepEqual(await nightly(stock(0, 0, Date.now()), { GUI_CLASSES: "none" }), ["hosted", "false", "false"], "nothing required");
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
+  assert.equal(jobs["gui-pool"].outputs.owner_gone, "${{ steps.pick.outputs.owner_gone }}");
+  assert.match(jobs["native-owner-gui"].if, /&& needs\.gui-pool\.outputs\.owner_gone != 'true' &&/);
+  assert.match(jobs["gui-owner-unavailable"].if, /&& \(needs\.gui-pool\.outputs\.owner_gone == 'true' \|\| /);
+  assert.match(jobs["gui-deferral-alert"].if, /needs\.gui-owner-unavailable\.result == 'failure'/, "the nightly alert names the outage");
 });
 
 // --- proof -------------------------------------------------------------------------------------------------------------
@@ -368,7 +392,7 @@ test("#2507: train.yml decides before runs-on, and exactly one job serves each G
   assert.ok(parseWorkflowYaml(read(".github/workflows/runner-inventory.yml")).doc.jobs.read["timeout-minutes"] * 60_000 > WAIT_MS + 60_000);
   assert.deepEqual(jobs["gui-pool"].permissions, { contents: "read", actions: "read" });
   const { env, run } = jobs["gui-pool"].steps.at(-1);
-  assert.deepEqual([env.RUNNER_INVENTORY, env.WAIT_HOSTED, run], ["${{ needs.gui-inventory.outputs.inventory }}", "true", "node scripts/ci-pool/select.mjs"], "the #2430 selector, no second one");
+  assert.deepEqual([env.RUNNER_INVENTORY, run], ["${{ needs.gui-inventory.outputs.inventory }}", "node scripts/ci-pool/select.mjs"], "the #2430 selector, no second one");
   assert.equal(jobs.native.with.task, "${{ " + own + " && 'native' || 'native-hosted-gui' }}");
   assert.equal(jobs.native.with.os, "${{ " + own + " && 'macos-latest' || 'macos-15' }}");
   assert.ok(jobs.perf.if.includes("&& " + own + " &&"));

@@ -917,7 +917,7 @@ test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preser
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const mock = join(dir, "mock.mjs");
   const output = join(dir, "output");
-  const online = JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 1, idle: 0 } } });
+  const online = JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 1, idle: 1 } } });
   const select = (current, routes, inventory = online) => {
     fs.writeFileSync(mock, `globalThis.fetch = (${replayTrainHttp.toString()})(${JSON.stringify(routes)});\n`);
     fs.writeFileSync(output, "");
@@ -933,8 +933,8 @@ test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preser
   const firstSelection = select(first, initial.routes);
   assert.equal(firstSelection.status, 0, firstSelection.stderr);
   assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nretries=[]\nattempt=1\n', "#2507: the first confirmed miss, on an online pool");
-  // Without a pool that is known to be online the miss stays with the hosted retry.
-  for (const inventory of ["", JSON.stringify({ at: Date.now(), error: "HTTP 401" }), JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 0, idle: 0 } } })]) {
+  // Without an idle Mac in a pool that is known to be online the miss stays with the hosted retry.
+  for (const inventory of ["", JSON.stringify({ at: Date.now(), error: "HTTP 401" }), JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 0, idle: 0 } } }), JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 1, idle: 0 } } })]) {
     const kept = select(first, initial.routes, inventory);
     assert.equal(kept.status, 0, kept.stderr);
     assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nretries=[]\nattempt=1\n");

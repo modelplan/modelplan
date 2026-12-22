@@ -10,7 +10,6 @@
 //   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. A pool discovery failure selects hosted.
 //   RUNNER_INVENTORY (JSON from inventory.mjs through runner-inventory.yml: counts per pool from GitHub's live runner
 //   list). Missing, failed, malformed or over 90 s old: the pool is unavailable and work goes hosted (#2430).
-//   WAIT_HOSTED=true (the main train, #2507): full hosted GUI capacity never prefers a busy owner pool.
 //   PREVIEW=true prints what every pool's selector would pick and writes no output.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -19,6 +18,22 @@ const COMPILE_LABEL = "modelplan-compile";
 const NONGUI_LABEL = "modelplan-mac-nongui";
 const GUI_LABEL = "modelplan-mac-gui";
 export const INVENTORY_MAX_AGE_MS = 90_000;
+// GitHub runs at most five hosted macOS jobs at once for this account; more wait for a slot.
+export const HOSTED_MAC_LIMIT = 5;
+export const HOSTED_MISS_MS = 60 * 60_000;
+const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const hostedMac = (j) => (j.labels ?? []).some((l) => /^macos-/i.test(l)) && !(j.labels ?? []).some((l) => /^self-hosted$/i.test(l));
+
+// Non-GUI work runs on GitHub-hosted Macs first. Why they are short right now, or null: every hosted slot is running a job, or
+// GitHub reported in the last hour that a job of an active run never got one. annotated(id): the job's annotation messages.
+export async function hostedShortage({ jobs, now = Date.now(), annotated }) {
+  const running = jobs.filter((j) => j.status === "in_progress" && hostedMac(j)).length;
+  if (running >= HOSTED_MAC_LIMIT) return `all ${HOSTED_MAC_LIMIT} hosted Mac slots are in use`;
+  const missed = jobs.filter((j) => hostedMac(j) && j.status === "completed" && ["cancelled", "failure"].includes(j.conclusion) && !j.runner_name && !(j.steps ?? []).length
+    && now - Date.parse(j.completed_at) >= 0 && now - Date.parse(j.completed_at) <= HOSTED_MISS_MS).slice(0, 5);
+  for (const j of missed) if ((await annotated(j.id)).includes(NOT_ACQUIRED)) return `GitHub did not assign a hosted Mac to job ${j.id}`;
+  return null;
+}
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 
 // Why the owner pool cannot take work, or null when GitHub just listed an online runner for it. A pool without jobs may
@@ -44,7 +59,7 @@ const QUEUE_STATUSES = ["queued", "pending", "waiting", "requested"];
 // -> { pool, reason }. jobs: Actions jobs of active runs ({status, labels, created_at, started_at, run_id});
 // inventory: { at, pools: { label: { online, idle } } } or { at, error }. Work needs an idle runner in the inventory and a
 // slot under the configured capacity; queued jobs reserve both.
-function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], inventory = null, ownRunId = "" }) {
+function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], inventory = null, shortage = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by the maintenance dispatch input or MAC_CI_GUI_POOL=hosted" };
   const unavailable = poolUnavailable({ label, inventory, now });
   if (unavailable) return { pool: "hosted", down: true, reason: unavailable };
@@ -60,25 +75,13 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
   if (stale.length) return { pool: "hosted", down: true, reason: `${stale.length} job(s) waited over ${fallbackMinutes} min for ${label}: the pool is saturated or offline` };
   const { online, idle } = inventory.pools[label];
   const free = Math.min(idle - queued.length, capacity - running.length - queued.length);
-  return free > 0 ? { pool: ownerValue, reason: `${free} ${label} slot(s) free (${idle} of ${online} online runner(s) idle)` }
+  if (free > 0 && label === NONGUI_LABEL && !shortage) return { pool: "hosted", reason: "GitHub-hosted first: no confirmed shortage of hosted Macs" };
+  return free > 0 ? { pool: ownerValue, reason: `${free} ${label} slot(s) free (${idle} of ${online} online runner(s) idle)${shortage ? "; " + shortage : ""}` }
     : { pool: "hosted", reason: `${label} is occupied: ${idle} of ${online} online runner(s) idle, ${running.length} running + ${queued.length} queued jobs, capacity ${capacity}` };
 }
 
-// Hosted macOS GUI jobs (native-hosted-gui) of other runs that are running or queued: hosted Macs are shared with every
-// other job of the repository. This count steers routing; workflow concurrency enforces the hard ceiling.
-export const hostedGuiActive = (jobs, ownRunId = "") => jobs.filter((j) => /native-hosted-gui/.test(j.name ?? "") && (j.status === "queued" || j.status === "in_progress") && String(j.run_id) !== String(ownRunId)).length;
-
-export function decide(o) {
-  const r = pick(o);
-  const { jobs = [], ownRunId = "", ownerValue = "owner", force = "" } = o;
-  const hostedCap = o.hostedCap === 1 ? 1 : 2;
-  if (o.label !== "modelplan-mac-gui" || r.pool !== "hosted" || force === "hosted") return r;
-  if (o.waitHosted) return r; // the main train already waited for the owner pool
-  if (r.down) return r; // offline, unknown or stalled: wait for a hosted slot, never for a pool that may not come back
-  const active = hostedGuiActive(jobs, ownRunId);
-  if (active >= hostedCap) return { pool: ownerValue, capped: true, reason: `${active} hosted GUI job(s) already running or queued (cap ${hostedCap}); preferring the owner pool and waiting there (${r.reason})` };
-  return r;
-}
+// An online but busy owner Mac is never selected, whatever the hosted load or the GUI partition (#2430): the work waits hosted.
+export const decide = pick;
 
 // Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred to the nightly main GUI run when the owner GUI
 // Macs have started no GUI job for deferMinutes while GUI work waits (a queued GUI job older than that, or a
@@ -191,7 +194,7 @@ export function hostedSlot(runId, forced, cap = 2) {
 
 export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
-  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", hostedCap: Number(env.HOSTED_CAP || 2), inventory: parseInventory(env.RUNNER_INVENTORY), waitHosted: env.WAIT_HOSTED === "true", now: Date.now() };
+  const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", inventory: parseInventory(env.RUNNER_INVENTORY), now: Date.now() };
   const forced = opts.force === "hosted" || opts.force === ownerValue;
   const canUseOwner = label !== "modelplan-mac-gui" ||
     (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
@@ -206,7 +209,9 @@ export async function main(env) {
       result = decide(opts); // hosted whatever the occupancy: no Actions read
     } else {
       const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === NONGUI_LABEL ? undefined : label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
-      result = decide({ ...opts, jobs, now: Date.now() }); // the inventory can expire during the read
+      const shortage = label !== NONGUI_LABEL ? null : await hostedShortage({ jobs, annotated: async (id) =>
+        (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN)).map((a) => a?.message ?? "") });
+      result = decide({ ...opts, jobs, shortage, now: Date.now() }); // the inventory can expire during the reads
     }
   } catch (e) {
     result = { pool: "hosted", reason: `pool discovery failed, selecting hosted: ${String(e.message).slice(0, 160)}` };
@@ -221,10 +226,7 @@ export async function main(env) {
         partitionAligned = !!manifest?.packages && !!baseline?.packages &&
           env.GUI_CLASSES.split(",").every((name) => ownerGuiNeeded(name, manifest) === ownerGuiNeeded(name, baseline));
       } catch { partitionAligned = false; }
-      // An unavailable pool stays hosted: gui-owner-unavailable then fails the run instead of queueing it.
-      if (!partitionAligned && canUseOwner && !forced && !result.down && !poolUnavailable({ ...opts, now: Date.now() })) {
-        result = { pool: ownerValue, reason: "selected GUI partition differs from main or could not be verified" };
-      }
+      // A mismatch never moves the run to an owner Mac that is not idle: gui-owner-unavailable then fails it with the reason.
     }
   }
   console.log(`pool=${result.pool} (${result.reason})`);
@@ -235,7 +237,7 @@ export async function main(env) {
     const needed = ownerGuiNeeded(env.GUI_CLASSES, manifest);
     out.push(`owner_gui=${needed}`);
     summary.push(needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
-    out.push(`hosted_slot=${hostedSlot(opts.ownRunId, opts.force === "hosted", opts.hostedCap)}`);
+    out.push(`hosted_slot=${hostedSlot(opts.ownRunId, opts.force === "hosted", Number(env.HOSTED_CAP || 2))}`);
     let deferred = false;
     // Hosted GUI leg disabled: the owner leg is the only GUI coverage, so it is never deferred to the nightly run.
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
@@ -248,7 +250,12 @@ export async function main(env) {
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
     }
     out.push(`deferred=${deferred}`);
-    if (needed && result.pool === "hosted" && result.down && !deferred) {
+    // #2507: a required owner leg must not queue without a limit on Macs that the live inventory shows to be gone. Without
+    // an inventory (switch off, merge queue) nothing is known, and the leg waits as before.
+    const gone = needed && !deferred && result.pool === "hosted" && opts.inventory ? poolUnavailable({ ...opts, now: Date.now() }) : null;
+    out.push(`owner_gone=${!!gone}`);
+    if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-owner-unavailable fails this run.");
+    if (needed && result.pool === "hosted" && result.down && !deferred && !gone) {
       const w = "ownerGui classes are in scope but the self-hosted GUI Macs look down or saturated: native-owner-gui keeps waiting for one (no silent skip). " + result.reason;
       console.log("::warning::" + w); summary.push("**WARNING** " + w);
     }

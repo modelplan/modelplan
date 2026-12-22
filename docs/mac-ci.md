@@ -94,14 +94,14 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
-| `desktop.yml` | `native-headless` | pooled | PRs use the non-GUI pool when admitted and free after the pin rollout; hosted macos-latest otherwise. Queue coverage and train routing stay as before. |
+| `desktop.yml` | `native-headless` | pooled | Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
-| `u4b-engine-client.yml` | `transport` | pooled | Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs. |
-| `u6-engine-store-core.yml` | `sequences` | pooled | Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs. |
+| `u4b-engine-client.yml` | `transport` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
+| `u6-engine-store-core.yml` | `sequences` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
 
 The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
-`modelplan-mac-nongui`. They fall back to hosted when the pool is full, discovery fails or owner
+`modelplan-mac-nongui`. They run hosted first, and also when the pool is full, discovery fails or owner
 admission is unavailable. D94 lending applies. The standalone Claude Code job stays hosted because
 the current pin supplies that task only inside the protected main train fallback. Linux PR coverage keeps its existing routes.
 After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
@@ -116,13 +116,20 @@ online. `runner-inventory.yml` reads the runner groups once per selection and re
 
 | Inventory | Decision |
 | --- | --- |
-| A runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
-| Online but busy, or reserved by queued jobs | Occupied: hosted (a GUI run with hosted GUI capacity full waits for the owner pool) |
+| GUI or compile: a runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
+| Non-GUI: the same, and a confirmed shortage of hosted Macs | Owner pool; without the shortage, hosted |
+| Online but busy, or reserved by queued jobs | Occupied: hosted, also when hosted GUI capacity is full or the GUI partition differs from main |
 | Offline, missing, wrong labels, unreadable, incomplete, or over 90 seconds old at the decision | Hosted, also when hosted capacity is full |
+
+A hosted shortage is confirmed when all five hosted Mac slots are running a job, or when GitHub reported in the last hour
+that a job of an active run was never assigned a hosted Mac. The compile pool keeps its own order (D486).
 
 An online runner proves only that it is connected. The existing admission and GUI session rules still apply. A pool
 without jobs is not evidence of anything.
 
+- **Required owner GUI leg.** When a run read the inventory and no GUI Mac is online, `native-owner-gui` is not queued.
+  `gui-owner-unavailable` fails the run ("not measured on owner hardware"), and the nightly alert reports it. A busy Mac is
+  waited for. A run without an inventory (switch off, merge queue) waits as before.
 - **Credential.** The secret `RUNNER_INVENTORY_TOKEN` (fine-grained, organization permission "Self-hosted runners: read")
   lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
   `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
@@ -328,6 +335,19 @@ setup, the workload and uploads, that result alone cannot authorize an automatic
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
+### Hosted macOS capacity while trains wait
+
+Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
+
+- **Superseded trains.** A step of a pushed train's `plan` job cancels its own run when a newer main train is
+  already queued or running and contains its commit (GitHub's compare API). No leg has started, so the commit gets no
+  `train-ok` (void, like a coalesced run). The newer train's result covers the change, and `green` moves only to a
+  commit with its own passing train. A dispatch, a rerun and a reserved release candidate are never skipped. A candidate
+  keeps exact-commit proof through its reservation.
+- **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
+  is queued or running. The log says why. A dispatched walkthrough is release evidence and always
+  runs. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
+
 ### First unattended red
 
 Before activation, run `node --test scripts/tests/train-red.test.mjs`. With a
@@ -381,8 +401,8 @@ for Claude Code, the Dock host port and geometry, notices, U11, the U14 engine d
 credential contract and the pointer helper. GUI, packaging and helper production stay hosted. The policy tests keep the
 pinned workloads in step with their hosted commands.
 
-The fallback runs only while the live runner inventory shows a non-GUI owner Mac online. Otherwise the miss stays with
-the hosted retry, and the selector logs why. A shared job waits for its last hosted attempt, because some of its checks
+The fallback runs only while the live runner inventory shows an idle non-GUI owner Mac, one leg per idle Mac. Otherwise
+the miss stays with the hosted retry, and the selector logs why. A shared job waits for its last hosted attempt, because some of its checks
 have no owner task.
 
 Both recoveries run inside the same attempt, because the retry of a whole train waits until no other train is open.

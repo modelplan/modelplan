@@ -32,10 +32,10 @@ jobs:
   plan:
     if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read
-      actions: read
+      actions: write # only to cancel this run when a newer train covers it
       checks: read
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
@@ -50,6 +50,25 @@ jobs:
           # Expression == ignores case; only main itself is a train (a case-variant ref fails here, so no leg starts).
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Owner-approved train rule (2026-12-21): a pushed train that starts while a newer queued or running train contains its
+      # commit cancels its own run (scripts/train/busy.mjs) before any leg asks for a Mac. These are steps, not a job in
+      # front of plan: GitHub would skip every leg behind a skipped job. If they fail, the train runs.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts
+          path: .train-superseded
+          persist-credentials: false
+      - name: Cancel this train when a newer one contains its commit
+        if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .train-superseded/scripts/train/busy.mjs supersede
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         if: ${{ vars.TRAIN_SCOPE_PLANNER == 'on' }}
         continue-on-error: true
@@ -133,7 +152,6 @@ jobs:
         env:
           LABEL: modelplan-mac-gui
           RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
-          WAIT_HOSTED: 'true'
           OWNER_GUI_ELIGIBLE: ${{ vars.MAC_CI_GUI == 'enabled' }}
           OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
@@ -159,6 +177,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     uses: ./.github/workflows/nongui-pool.yml
 
   native-headless:
@@ -269,6 +288,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
       issues: write
     uses: ./.github/workflows/desktop.yml

@@ -115,13 +115,14 @@ async function main() {
   const families = selection?.families ?? affectedFamilies(env.TRAIN_EXECUTION_FAMILIES) ?? [];
   const allowed = scope === "affected" ? families.map((key) => FALLBACK_LEGS[key]) : [];
   const wanted = !scope || scope === "full" ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
-  // #2430: never queue on a pool that is not known to be online. The miss then stays with the hosted retry.
+  // #2430: an owner Mac takes a leg only while it is idle, one leg per idle Mac. Other misses stay with the hosted retry.
   // Imported here: other readers of this module check out scripts/train and scripts/merge-gates only.
   const { parseInventory, poolUnavailable } = await import("../ci-pool/select.mjs");
-  const unavailable = poolUnavailable({ label: "modelplan-mac-nongui", inventory: parseInventory(env.RUNNER_INVENTORY) });
-  const selected = unavailable ? [] : wanted;
+  const label = "modelplan-mac-nongui", inventory = parseInventory(env.RUNNER_INVENTORY);
+  const unavailable = poolUnavailable({ label, inventory }), idle = unavailable ? 0 : inventory.pools[label].idle;
+  const selected = wanted.slice(0, idle), kept = wanted.slice(idle);
   const retries = retryPlan({ run, jobs: jobs.items, notes }).filter((key) => !scope || scope === "full" || families.includes(key));
-  console.log(JSON.stringify({ run: id, attempt, fallback: selected, retries, ...(unavailable && wanted.length ? { kept: wanted, why: unavailable } : {}) }));
+  console.log(JSON.stringify({ run: id, attempt, fallback: selected, retries, ...(kept.length ? { kept, why: unavailable ?? `${idle} idle non-GUI owner Mac(s)` } : {}) }));
   appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nretries=" + JSON.stringify(retries) + "\nattempt=" + attempt + "\n");
 }
 
