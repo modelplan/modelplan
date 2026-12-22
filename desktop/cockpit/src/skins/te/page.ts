@@ -92,5 +92,5 @@ export function observe(c: TE, row: QuotaRow, now: number): string {
   if (row.failed) return c.text('failed') + readAt(c, row.observed, now);
   if (!row.stale) return '';
   const minutes = (now - row.observed) / 60_000;
-  return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + c.shortTime(row.observed);
+  return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + readAt(c, row.observed, now);
 }

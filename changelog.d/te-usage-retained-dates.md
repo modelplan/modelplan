@@ -1,0 +1,1 @@
+In the Deck, Usage now shows a measured total, including a measured zero, when there is no time breakdown, no longer says no usage was recorded beside listed model use, and dates retained seven- and thirty-day figures when none is linked to an account. A retained or failed reading from an earlier day now says which day, not only a time.

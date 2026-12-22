@@ -718,3 +718,32 @@ test('D691: the dot matrix keeps a full name that fits, and a long model key wra
   await key('Claude Sonnet 5.5').click();
   await expect(caption).toHaveText('Sonnet 5.5');
 });
+
+test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {
+  const data = usageSample();
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  for (const subscription of data.history.subscriptions) subscription.usage = { today: zero, recent7d: zero, recent30d: zero };
+  Object.assign(data.history.cost, { daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } });
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const chart = page.locator('[data-role=te-usage-chart]');
+  for (const name of ['Codex', 'Claude Code'])
+    await expect(rows.getByRole('row').filter({ hasText: name }).locator('[data-role=reading-number]')).toHaveText('0');
+  await expect(chart.locator('h2')).toContainText('0 tokens');
+  await expect(chart.locator('[data-role=te-usage-bar]')).toHaveCount(24);
+
+  const tokens = { total: 8000, input: 6000, output: 2000, cacheRead: 0, cacheWrite: 0, complete: true };
+  const other = { count: 0, share: 0, costUsd: null, costState: 'unpriced', tokens: { ...tokens, total: 0, input: 0, output: 0 } };
+  const window = { bindings: [{ source: 'codex', subscriptionRef: null, state: 'unbound', reason: 'two_accounts', sessions: 1,
+    tokens, costUsd: null, pricedTokens: 0 }], tokens, costUsd: null, costState: 'unpriced', sessionCount: 1, projectCount: 0,
+    projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
+  for (const subscription of data.history.subscriptions) delete subscription.usage;
+  data.history.usage = { measure: 'total-tokens', today: window, recent7d: window, recent30d: window };
+  expect(await receive('display', { data })).toBe(true);
+  await page.clock.setFixedTime(new Date('2026-11-05T12:30:00Z'));
+  expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:30:00Z')), reason: 'deadline' })).toBe(true);
+  await page.getByRole('button', { name: '7 days', exact: true }).click();
+  await expect(rows.getByRole('row').filter({ hasText: 'codex' }).locator('[data-role=reading-number]')).toHaveText('8K');
+  await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
+});
