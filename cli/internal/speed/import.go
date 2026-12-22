@@ -69,7 +69,7 @@ type Span struct {
 	// Complete: an import of the source finished under Epoch, also when the eligible interval was
 	// empty (the live ledger or a clear already reaches back past it), so there is no From.
 	Complete bool `json:"complete,omitempty"`
-	// ProjectsVersion: 1 once the span was read with project folder names (HIST-IMP-10, D168). A span
+	// ProjectsVersion: projectsVersion once the span was read with project names under the live naming rules (HIST-IMP-10, D168). A span
 	// without it is read once more in the background, within the range already granted.
 	ProjectsVersion int `json:"projectsVersion,omitempty"`
 }
@@ -286,7 +286,7 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == 1 && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived) {
+	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived) {
 		return time.Time{}, false // imported
 	}
 	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
@@ -450,7 +450,10 @@ type importJob struct {
 	noProjects        bool
 	projectLabelsFile string
 	projectRescan     span // covered time read solely for folder names
-	namesUnread       bool // a log could not be read while names were owed: the migration is not done
+	namer             func(source, cwd string, np nativeProject) (ref, label string)
+	namerReady        bool
+	names             map[string]string // cwd -> label, so a folder is resolved once per run
+	namesUnread       bool              // a log could not be read while names were owed: the migration is not done
 }
 
 var errGrantWithdrawn = errors.New("history grant withdrawn during the import")
@@ -538,7 +541,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			jfrom = j.cleared // a cleared history is not imported again
 		}
 		j.ranges = missing(c, jfrom, cutoff)
-		if c.ProjectsVersion < 1 && !j.noProjects && !j.db && !c.From.IsZero() {
+		if c.ProjectsVersion < projectsVersion && !j.noProjects && !j.db && !c.From.IsZero() {
 			// The existing span already owns its usage totals. Read it for names only, so
 			// vanished or rotated logs cannot erase or duplicate established usage.
 			j.projectRescan = span{c.From, c.Through}
@@ -1132,12 +1135,12 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		led.merge(r)
 	}
 	if !j.noProjects && (j.projectLabelsFile == "" || ProjectLabels(j.projectLabelsFile)) {
-		if j.projectRescan.lo.Before(j.projectRescan.hi) {
-			// A names rescan replaces what an earlier, partly failed one stored: merging would count a log twice.
-			lo, hi := day(j.projectRescan.lo), day(j.projectRescan.hi)
+		if c.ProjectsVersion < projectsVersion {
+			// The names are read again for the whole span: what is stored was named under older rules, or by
+			// an earlier rescan that failed in part. Keeping it would keep a wrong name or count a log twice.
 			kept := led.Projects[:0]
 			for _, p := range led.Projects {
-				if p.Source != j.source || p.Day < lo || p.Day > hi {
+				if p.Source != j.source {
 					kept = append(kept, p)
 				}
 			}
@@ -1163,7 +1166,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	c.Epoch = epoch
 	c.AccountingVersion = 1
 	if !j.namesUnread {
-		c.ProjectsVersion = 1
+		c.ProjectsVersion = projectsVersion
 	}
 	c.Archived = j.source == "codex"
 	c.Complete = true

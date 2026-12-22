@@ -40,8 +40,8 @@ func TestFirstRunUsageCopyFollowsTheOfferedScopes(t *testing.T) {
 			t.Fatalf("wrong provider-specific disclosure for %s: %+v", state, copy.ToolHistory)
 		}
 		if copy.AfterDone == nil || *copy.AfterDone != (rows.Text{
-			EN: fmt.Sprintf("After Done, ModelPlan can import up to %d days of allowed past usage in the background, including project folder names where available (only the folder name, kept per day on this Mac when project labels are on).", speed.ImportDefaultDays),
-			ZH: fmt.Sprintf("点完成后，可在后台导入最多 %d 天获准读取的过往用量（如有项目文件夹名称且开启项目名称显示，仅将文件夹名称按天保存在本机）", speed.ImportDefaultDays),
+			EN: fmt.Sprintf("After Done, ModelPlan can import up to %d days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).", speed.ImportDefaultDays),
+			ZH: fmt.Sprintf("点完成后，可在后台导入最多 %d 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机", speed.ImportDefaultDays),
 		}) {
 			t.Fatalf("wrong conditional import note for %s: %+v", state, copy.AfterDone)
 		}

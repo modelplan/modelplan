@@ -32,13 +32,23 @@ const (
 
 type importProjectKey struct{ day, name string }
 
+// projectsVersion: the version of the folder naming a span was read with. 2 is the live resolver's rules
+// (D470); a span read with 1 (the plain last component) is read once more for names.
+const projectsVersion = 2
+
 // FolderName is the last component of an absolute working directory, "" when there is none worth
-// keeping (relative, root, too long, or holding control characters).
+// keeping (relative, root, too long, or holding control characters). Imports do not use it to name a
+// project: they take the live resolver's label and only clean it with safeName.
 func FolderName(cwd string) string {
 	if cwd == "" || len(cwd) > 4096 || !filepath.IsAbs(cwd) {
 		return ""
 	}
-	name := filepath.Base(filepath.Clean(cwd))
+	return safeName(filepath.Base(filepath.Clean(cwd)))
+}
+
+// safeName keeps a folder name only when it is a name: not empty or a separator, valid text with no
+// control characters, at most maxFolderName characters.
+func safeName(name string) string {
 	if name == "" || name == "." || name == string(filepath.Separator) || !utf8.ValidString(name) {
 		return ""
 	}
@@ -51,12 +61,38 @@ func FolderName(cwd string) string {
 	return name
 }
 
+// projectName is the label the live resolver gives the turn's working directory (D470, the same code as the
+// ledger's sessions): never the home folder, the account name, a temp or id-like folder; a linked worktree
+// takes its repository's label, a generic checkout its origin's name. "" for a bucket or when no project key exists.
+func (j *importJob) projectName(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	if !j.namerReady {
+		j.namerReady = true
+		j.namer = projector(j.cache, true)
+	}
+	if j.namer == nil {
+		return ""
+	}
+	if name, ok := j.names[cwd]; ok {
+		return name
+	}
+	_, label := j.namer(j.source, cwd, nativeProject{})
+	name := safeName(label)
+	if j.names == nil {
+		j.names = map[string]string{}
+	}
+	j.names[cwd] = name
+	return name
+}
+
 // addProject adds one read turn to the run's per-day, per-folder sums.
 func (j *importJob) addProject(t turn) {
 	if j.noProjects {
 		return
 	}
-	name := FolderName(t.cwd)
+	name := j.projectName(t.cwd)
 	if name == "" {
 		return
 	}

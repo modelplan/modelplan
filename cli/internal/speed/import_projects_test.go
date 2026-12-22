@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestImportKeepsNoNamesWhenProjectLabelsAreOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, _ := LoadImported(f.cache)
-	if len(l.Projects) != 0 || len(l.Rows) == 0 || l.Coverage["claude-code"].ProjectsVersion != 1 {
+	if len(l.Projects) != 0 || len(l.Rows) == 0 || l.Coverage["claude-code"].ProjectsVersion != projectsVersion {
 		t.Fatalf("%+v", l)
 	}
 }
@@ -163,7 +164,7 @@ func TestImportRescansAnOlderImportOnce(t *testing.T) {
 	}
 	f.run(30, adm)
 	l, _ = LoadImported(f.cache)
-	if len(l.Projects) == 0 || l.Coverage["claude-code"].ProjectsVersion != 1 {
+	if len(l.Projects) == 0 || l.Coverage["claude-code"].ProjectsVersion != projectsVersion {
 		t.Fatalf("not rescanned: %+v", l)
 	}
 	if got := total2(l); got != rows {
@@ -198,7 +199,7 @@ func TestProjectRescanPreservesUsageWhenLogsDisappear(t *testing.T) {
 	}
 	f.run(30, both())
 	l, _ = LoadImported(f.cache)
-	if want == 0 || total2(l) != want || l.Coverage["claude-code"].ProjectsVersion != 1 {
+	if want == 0 || total2(l) != want || l.Coverage["claude-code"].ProjectsVersion != projectsVersion {
 		t.Fatalf("migration lost established usage: %+v", l)
 	}
 }
@@ -309,7 +310,7 @@ func TestFailedNamesOnlyRescanStaysOwed(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run(30, adm)
-	if l, _ = LoadImported(f.cache); l.Coverage["claude-code"].ProjectsVersion != 1 || len(l.Projects) == 0 {
+	if l, _ = LoadImported(f.cache); l.Coverage["claude-code"].ProjectsVersion != projectsVersion || len(l.Projects) == 0 {
 		t.Fatalf("the retry did not recover the names: %+v", l)
 	}
 }
@@ -356,7 +357,7 @@ func TestRepeatedNamesRescanDoesNotCountAReadableLogTwice(t *testing.T) {
 	for _, p := range l.Projects {
 		gotTokens, gotTurns = gotTokens+p.ObservedOutputTokens, gotTurns+p.Turns
 	}
-	if gotTokens != tokens || gotTurns != turns || l.Coverage["claude-code"].ProjectsVersion != 1 {
+	if gotTokens != tokens || gotTurns != turns || l.Coverage["claude-code"].ProjectsVersion != projectsVersion {
 		t.Fatalf("project sums %d tokens, %d turns, want %d, %d (version %d)", gotTokens, gotTurns, tokens, turns,
 			l.Coverage["claude-code"].ProjectsVersion)
 	}
@@ -389,7 +390,7 @@ func TestUnlistedFolderKeepsTheNamesMigrationOwed(t *testing.T) {
 		t.Fatalf("an unlisted folder finished the migration: %+v", l.Coverage["claude-code"])
 	}
 	f.run(30, adm)
-	if l, _ = LoadImported(f.cache); l.Coverage["claude-code"].ProjectsVersion != 1 || len(l.Projects) == 0 {
+	if l, _ = LoadImported(f.cache); l.Coverage["claude-code"].ProjectsVersion != projectsVersion || len(l.Projects) == 0 {
 		t.Fatalf("the retry did not recover the names: %+v", l)
 	}
 }
@@ -432,5 +433,77 @@ func TestImportedSharesCountTokensWithoutAFolder(t *testing.T) {
 	// Usage with no named folder at all still counts as unattributed.
 	if w := (PerfView{Now: now}).Projects().WithImportedProjects(cache, now, nil, rows).Recent7d; w.TotalObservedOutputTokens != 1000 || w.UnattributedOutputTokens != 1000 {
 		t.Fatalf("unnamed imported usage: %+v", w)
+	}
+}
+
+// Imported names follow the live resolver's rules (D470): no home, account, temp or id-like name is kept, a
+// linked worktree counts under its repository and a generic checkout takes its origin's name.
+func TestImportedNamesFollowTheLiveNamingRules(t *testing.T) {
+	f := newFixture(t)
+	root := t.TempDir()
+	home := filepath.Join(root, "alice-account")
+	t.Setenv("HOME", home)
+	mk := func(path, content string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := func(parts ...string) string {
+		d := filepath.Join(parts...)
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	repo := filepath.Join(root, "repos", "widgets")
+	dir(repo, ".git")
+	worktree := dir(root, "trees", "feature-x")
+	mk(filepath.Join(repo, ".git", "worktrees", "feature-x", "commondir"), "../..\n")
+	mk(filepath.Join(worktree, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", "feature-x")+"\n")
+	checkout := filepath.Join(root, "checkouts", "src")
+	mk(filepath.Join(checkout, ".git", "config"), "[remote \"origin\"]\n\turl = git@example.com:acme/gadgets.git\n")
+	// A temp base folder that happens to hold a .git is still no project.
+	scratch := dir(root, "scratch")
+	dir(scratch, ".git")
+	t.Setenv("TMPDIR", scratch)
+	cwds := []string{dir(home), dir(home, "Desktop"), "/tmp", scratch, dir(root, "3f2b8c1e-1111-2222-3333-444455556666"),
+		"/srv/gone/deadbeefcafe", "/srv/gone/alice-account", worktree, checkout}
+	for i, cwd := range cwds {
+		f.claudeLogIn(fmt.Sprintf("s%d.jsonl", i), cwd, -3)
+	}
+	adm := both()
+	f.run(30, adm)
+	l, _ := LoadImported(f.cache)
+	got := map[string]int{}
+	for _, p := range l.Projects {
+		got[p.Name] += p.Turns
+	}
+	if !reflect.DeepEqual(got, map[string]int{"widgets": 1, "gadgets": 1}) {
+		t.Fatalf("kept names: %v", got)
+	}
+	live := projector(f.cache, true)
+	for _, cwd := range cwds {
+		if _, label := live("claude-code", cwd, nativeProject{}); label != "" && got[label] == 0 {
+			t.Fatalf("the live label %q of %s is not the imported name: %v", label, cwd, got)
+		}
+	}
+
+	// An import named under the older rule is read once more and its wrong names go.
+	span := l.Coverage["claude-code"]
+	span.ProjectsVersion = 1
+	l.Coverage["claude-code"] = span
+	l.Projects = append(l.Projects, ImportProject{Day: day(span.From), Source: "claude-code", Name: "alice-account",
+		ObservedOutputTokens: 1, Turns: 1, GrantEpoch: l.Projects[0].GrantEpoch})
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, adm)
+	l, _ = LoadImported(f.cache)
+	b, _ := json.Marshal(l.Projects)
+	if strings.Contains(string(b), "alice-account") || len(l.Projects) != 2 || l.Coverage["claude-code"].ProjectsVersion != projectsVersion {
+		t.Fatalf("the rescan kept an old name: %s (version %d)", b, l.Coverage["claude-code"].ProjectsVersion)
 	}
 }
