@@ -19,7 +19,7 @@ function list(cwd, project, baseRef) {
   const report = execFileSync(process.execPath, [
     'node_modules/@playwright/test/cli.js', 'test', '--config', '../tests/cockpit/playwright.config.mjs',
     '--list', '--reporter=json', '--project=' + project,
-  ], { cwd, env, encoding: 'utf8' });
+  ], { cwd, env, encoding: 'utf8', maxBuffer: 1 << 24 }); // the list of every spec is past the 1 MiB default
   return JSON.parse(report).suites.map(suite => suite.file).sort();
 }
 
