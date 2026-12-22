@@ -14,11 +14,13 @@ import (
 type comparisonEvidence struct {
 	effort, source, basis string
 	at                    time.Time
+	since                 time.Time // set when the request is only known to have ended between since and at
 	minuteOnly            bool
 }
 
 // newestEffort chooses the latest request across both sources of evidence. Live is the basis when both hold the same
-// request. Different efforts at one exact time, or in overlapping legacy minutes, leave it unknown.
+// request. Different efforts at one exact time, in overlapping legacy minutes, or within the span of an older live record
+// leave it unknown.
 func newestEffort(live, history []comparisonEvidence) *comparisonEvidence {
 	var winner *comparisonEvidence
 	for _, group := range [][]comparisonEvidence{live, history} {
@@ -41,7 +43,7 @@ func newestEffort(live, history []comparisonEvidence) *comparisonEvidence {
 			if (e.minuteOnly || winner.minuteOnly) && e.at.Truncate(time.Minute).Equal(winner.at.Truncate(time.Minute)) {
 				return nil
 			}
-			if e.at.Equal(winner.at) {
+			if e.at.Equal(winner.at) || (!winner.since.IsZero() && !e.at.Before(winner.since)) {
 				return nil
 			}
 		}
@@ -60,7 +62,7 @@ type effortEvidence struct {
 func collectEffortEvidence(view speed.PerfView, live []speed.LiveSession, verified map[string]bool,
 	resolve func(raw, source string) (string, *string, *digest.Model), trusted func(m *digest.Model, effort, status string) string) effortEvidence {
 	out := effortEvidence{live: map[string]map[string][]comparisonEvidence{}, history: map[string]map[string][]comparisonEvidence{}}
-	add := func(into map[string]map[string][]comparisonEvidence, basis, ref, model, source, effort string, at time.Time, minuteOnly bool) {
+	add := func(into map[string]map[string][]comparisonEvidence, basis, ref, model, source, effort string, at, since time.Time, minuteOnly bool) {
 		id, _, m := resolve(model, source)
 		if m == nil || at.IsZero() || at.After(view.Now) {
 			return
@@ -73,15 +75,15 @@ func collectEffortEvidence(view speed.PerfView, live []speed.LiveSession, verifi
 			if into[scope] == nil {
 				into[scope] = map[string][]comparisonEvidence{}
 			}
-			into[scope][id] = append(into[scope][id], comparisonEvidence{effort: trusted(m, effort, status), source: source, basis: basis, at: at, minuteOnly: minuteOnly})
+			into[scope][id] = append(into[scope][id], comparisonEvidence{effort: trusted(m, effort, status), source: source, basis: basis, at: at, since: since, minuteOnly: minuteOnly})
 		}
 	}
 	for _, s := range live {
-		add(out.live, "live", subscriptionOf(s), s.Model, s.Source, s.Effort, s.LastAt, false)
+		add(out.live, "live", subscriptionOf(s), s.Model, s.Source, s.LastRequest.Effort, s.LastRequest.At, s.RequestSince, false)
 	}
 	for _, s := range view.Ledger.Sessions {
 		for _, r := range s.LastRequests {
-			add(out.history, "history", s.SubscriptionRef, r.Model, s.Source, r.Effort, r.At, r.MinuteOnly())
+			add(out.history, "history", s.SubscriptionRef, r.Model, s.Source, r.Effort, r.At, time.Time{}, r.MinuteOnly())
 		}
 	}
 	return out

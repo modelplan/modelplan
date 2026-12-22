@@ -49,6 +49,7 @@ type liveProbe struct {
 	start, last time.Time
 	running     bool
 	requests    []request
+	asked       []request // requests that only date the effort: one still open, or one whose turn was cut off
 	cwd         string
 	np          nativeProject
 }
@@ -76,6 +77,29 @@ type LiveRecord struct {
 	LastAt          time.Time     `json:"lastAt"`
 	Running         bool          `json:"running"`
 	Samples         []liveSample  `json:"samples,omitempty"`
+	// LastRequest is the session's newest request of Model, under the effort that request ran at. LastAt also moves
+	// with a turn's completion, so it dates no request (#2288). It is empty when no request is known, and nil in a
+	// record from an engine that did not keep it.
+	LastRequest *SessionRequest `json:"lastRequest,omitempty"`
+}
+
+// newestRequest is the record's newest request. A record from before LastRequest was kept is dated by its newest
+// sample, which is a request of its configuration. Without one the request ended between since and At.
+func (r LiveRecord) newestRequest() (q SessionRequest, since time.Time) {
+	if r.LastRequest != nil {
+		return *r.LastRequest, time.Time{}
+	}
+	q = SessionRequest{Model: r.Model, Effort: r.Effort}
+	for _, s := range r.Samples {
+		if s.At.After(q.At) {
+			q.At, q.Exact = s.At, true
+		}
+	}
+	if q.Exact {
+		return q, time.Time{}
+	}
+	q.At = r.LastAt
+	return q, r.StartedAt
 }
 
 // LiveSession contains only local opaque references, configuration and timing evidence.
@@ -98,6 +122,11 @@ type LiveSession struct {
 	// so. It can stay true after Status reads "idle" (activity expiry without a completion event). Totals read from
 	// the completed-turn ledger would undercount then, so consumers use this, never the Status word.
 	InProgress bool `json:"-"`
+	// LastRequest is the newest request of Model and the effort it ran at; its At is zero when none is known. Order
+	// efforts by it, never by LastAt. RequestSince is set when an older record cannot date the request exactly: it
+	// ended between RequestSince and LastRequest.At.
+	LastRequest  SessionRequest `json:"-"`
+	RequestSince time.Time      `json:"-"`
 }
 
 // turnOpen is the one definition of "a turn is in progress" for a live record at now (macrevb-1024-1).
@@ -140,7 +169,27 @@ func (p *codexParser) liveProbe() liveProbe {
 		x.last = later(x.last, t.start)
 		x.cwd = t.cwd
 	}
+	// The newest recorded request stands when its turn was aborted or cut off by a restart. A request still open was
+	// asked under the turn's configuration when it started.
+	x.asked = append(x.asked, p.asked)
+	if t := p.cur; t != nil && !t.used {
+		x.asked = append(x.asked, request{cfg: t.cfg, end: t.start})
+	}
 	return x
+}
+
+// lastRequest is the newest request of the probe's model from start to now, empty when there is none.
+func (x liveProbe) lastRequest(start, now time.Time) *SessionRequest {
+	last := &SessionRequest{}
+	for _, qs := range [][]request{x.requests, x.asked} {
+		for _, q := range qs {
+			if q.cfg.model != x.cfg.model || q.end.IsZero() || q.end.Before(start) || q.end.After(now) || q.end.Before(last.At) {
+				continue
+			}
+			last = &SessionRequest{Model: clip(q.cfg.model), Effort: clip(q.cfg.effort), At: q.end.UTC(), Exact: true}
+		}
+	}
+	return last
 }
 func probeTurns(turns []turn) liveProbe {
 	x := liveProbe{}
@@ -525,7 +574,7 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 	if x.cfg.model == "" || autoReview(x.cfg.model) || x.last.IsZero() || x.last.Before(start) || !x.last.After(now.Add(-window)) || x.last.After(now) || x.start.IsZero() {
 		return false
 	}
-	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription}
+	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription, LastRequest: x.lastRequest(start, now)}
 	recorded := false // the recorded session is the authority on its project, even when it has none
 	unbound := false  // ZC-1b: a session filed under no account for good keeps its live record unbound too
 	for _, s := range l.Sessions {
@@ -634,6 +683,7 @@ func (v PerfView) liveSessions(idleMax int, requestTime bool) []LiveSession {
 			r.Running, r.Activity = false, nil // past the live window: idle by definition
 		}
 		x := LiveSession{Ref: r.Ref, Source: r.Source, Model: r.Model, Effort: r.Effort, EffortStatus: "unreported", Speed: r.Speed, StartedAt: r.StartedAt, LastAt: r.LastAt, Status: "idle", ProjectRef: refOrNil(r.ProjectRef), ProjectLabel: r.ProjectLabel, SubscriptionRef: refOrNil(r.SubscriptionRef), InProgress: r.turnOpen(v.Now)}
+		x.LastRequest, x.RequestSince = r.newestRequest()
 		if r.Effort != "" {
 			x.EffortStatus = "reported"
 		}
