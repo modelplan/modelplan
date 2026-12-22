@@ -11,12 +11,11 @@
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head),
 // LANDER_READINESS_FILE (optional: not-ready evidence that the workflow carries between runs, evidence.mjs).
 // Every run without PR reconciles all PRs in scope, whatever event started it (#2553).
-// A PR that used up its submissions of a day without a hosted Mac gets one comment with the next time (#2724, mac-retry.mjs).
 // Each run logs its REST and GraphQL request counts (LANDER_API).
 import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
-import { serveMacRetries } from "./mac-retry.mjs";
+import { recordSubmissions } from "./mac-retry.mjs";
 import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile } from "./evidence.mjs";
@@ -151,7 +150,8 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store }) 
   gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, requestCounts, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const only = rawPr ? Number(rawPr) : null;
   const force = only !== null && env.FORCE === "true";
-  serveMacRetries(gh, { out, sw, only });
+  // #2724: a retry after a missing hosted Mac waits for the Mac PRs that this run submitted. runAsync submits through gh.put.
+  gh.put = recordSubmissions(gh, gh.put ?? (await import("./async.mjs")).submitMerge(env, requestCounts));
   const releaseFreeze = typeof env.RELEASE_FREEZE !== "string" || releaseFrozen(env.RELEASE_FREEZE);
   const loadRequired = async () => releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.

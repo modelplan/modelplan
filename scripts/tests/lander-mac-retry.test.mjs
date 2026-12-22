@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { run } from "../auto-merge/arm.mjs";
 import { MAC_SUBMISSIONS, queueHold, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
-import { MAC_PATHS, needsMac } from "../auto-merge/mac-retry.mjs";
+import { MAC_PATHS, needsMac, recordSubmissions } from "../auto-merge/mac-retry.mjs";
 import { queueEvidence } from "../auto-merge/shadow.mjs";
 import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { queueSmokeLayout } from "../merge-gates/queue-mac.mjs";
@@ -44,13 +44,13 @@ function pr(removals = [], over = {}) {
       nodes: [{ __typename: "StatusContext", context: "modelplan-gates", state: "SUCCESS" }] } } } }] },
     timelineItems: { nodes: removals.map((r) => r.event) }, releases: { nodes: [], pageInfo: { hasPreviousPage: false } }, ...rest };
 }
-// queue: the PR numbers in the merge queue; files: the changed paths by PR; comments: what the PRs carry, kept across runs.
-function github(prs, removals, { queue = [], files = {}, comments = [], unreadable = () => false, onSubmit = () => {}, postError = null } = {}) {
-  const writes = [], posts = [];
+// queue: the PR numbers in the merge queue; files: the changed paths by PR.
+function github(prs, removals, { queue = [], files = {}, unreadable = () => false, onSubmit = () => {} } = {}) {
+  const writes = [];
   const read = (path) => { if (unreadable(path)) throw new Error("HTTP 502 fixture"); };
   const find = (number) => prs.find((p) => p.number === number) ?? null;
   return {
-    writes, posts, comments,
+    writes,
     async get(path) {
       read(path);
       if (path === "/rules/branches/main") return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }];
@@ -68,15 +68,9 @@ function github(prs, removals, { queue = [], files = {}, comments = [], unreadab
       if (path.endsWith("/statuses")) return page(group ? group.statuses : [GREEN]);
       const changed = /^\/pulls\/(\d+)\/files$/.exec(path);
       if (changed) return page((files[changed[1]] ?? ["docs/a.txt"]).map((filename) => ({ filename, status: "modified" })));
-      if (/^\/issues\/\d+\/comments\?since=/.test(path)) return page(comments.filter((c) => path.startsWith(`/issues/${c.number}/`)));
       throw new Error(`unexpected pages ${path}`);
     },
     async runJobs(r) { read(`/actions/runs/${r.id}/jobs`); return removals.find((x) => x.id === r.id)?.jobs ?? [ran(r.id + 1, "Linux", r.conclusion)]; },
-    async post(path, body) {
-      if (postError) throw postError;
-      posts.push([path, body.body]);
-      comments.push({ number: Number(path.split("/")[2]), user: { id: 11829005 }, body: body.body });
-    },
     async graphql(query, { number } = {}) {
       if (query.includes("mergeQueue(")) { read("queue"); return { repository: { mergeQueue: { entries: { nodes: queue.map((n) => ({ pullRequest: { number: n } })) } } } }; }
       if (query.includes("disablePullRequestAutoMerge")) { writes.push("disarm"); return {}; }
@@ -95,6 +89,12 @@ async function sweep(t, at, gh, env = {}) {
   assert.equal(result.failed, 0, lines.join("\n"));
   return { lines: lines.join("\n"), submitted: gh.writes.splice(0) };
 }
+const OTHER = "b".repeat(40);
+// Two Mac PRs, #7 and #8, that lost their Mac at the same time.
+const pair = (change = {}) => {
+  const lost = [removal(1), removal(2, { head: OTHER, number: 8 })];
+  return { lost, files: { 7: ["desktop/native/A.swift"], 8: ["desktop/native/B.swift"] }, world: [pr([lost[0]], change), pr([lost[1]], { number: 8, head: OTHER })] };
+};
 const SUBMIT = [["/pulls/7/merge-async", HEAD]];
 const HELD = /#7: none \(merge queue checks failed at this head \(new head or dispatch with force\)\)/;
 
@@ -107,7 +107,6 @@ test("only a missing Mac: the same head is submitted once, 20 minutes after the 
   assert.match(early.lines, /#7: none \(no hosted Mac in the merge queue, next try in 1 min\)/);
   assert.deepEqual((await sweep(t, REMOVED + RETRY_AFTER_MS, gh)).submitted, SUBMIT);
   assert.deepEqual((await sweep(t, REMOVED + RETRY_AFTER_MS + 5 * MIN, gh)).submitted, []);
-  assert.deepEqual(gh.posts, []);
 });
 
 test("a missing Mac plus one real failure is held", async (t) => {
@@ -158,7 +157,7 @@ test("a removal by hand is held, also next to a missing Mac", async (t) => {
   }
 });
 
-test("the fifth attempt of a day is held, with one line on the PR that names the next time", async (t) => {
+test("the fifth attempt of a day is held, and the log names the next time", async (t) => {
   const lost = [0, 1, 2, 3].map((i) => removal(i + 1, { at: REMOVED + i * HOUR }));
   assert.equal(lost.length, MAC_SUBMISSIONS);
   const last = REMOVED + 3 * HOUR, next = REMOVED + 24 * HOUR;
@@ -169,37 +168,17 @@ test("the fifth attempt of a day is held, with one line on the PR that names the
     assert.deepEqual(submitted, []);
     assert.ok(lines.includes(`#7: none (no hosted Mac, 4 submissions in 24 hours, next try after ${iso(next)})`), lines);
   }
-  assert.equal(gh.posts.length, 1);
-  const [path, body] = gh.posts[0];
-  assert.equal(path, "/issues/7/comments");
-  assert.equal(body.split("\n")[0], `The merge queue got no hosted Mac for this head, and this PR had 4 submissions in 24 hours. The lander may try ${HEAD.slice(0, 12)} again after ${iso(next)}.`);
-  // Someone else's comment with the same marker silences nothing.
-  const forged = github([pr(lost)], lost, { comments: [{ number: 7, user: { id: 1 }, body }] });
-  await sweep(t, last + MIN, forged);
-  assert.equal(forged.posts.length, 1);
   assert.deepEqual((await sweep(t, next, gh)).submitted, SUBMIT);
 });
 
-test("the day counts the submissions of the PR, not of the head, and a failed comment is tried again", async (t) => {
+test("the day counts the submissions of the PR, not of the head", async (t) => {
   const old = "b".repeat(40);
   const lost = [0, 1, 2, 3].map((i) => removal(i + 1, { at: REMOVED + i * HOUR, head: i < 2 ? old : HEAD }));
   const at = REMOVED + 4 * HOUR;
-  const broken = github([pr(lost)], lost, { postError: new Error("HTTP 502") });
-  const { submitted, lines } = await sweep(t, at, broken);
-  assert.deepEqual(submitted, []);
-  assert.match(lines, /::warning::#7: the comment on the missing hosted Mac was not posted/);
-  const gh = github([pr(lost)], lost);
-  await sweep(t, at, gh);
-  assert.equal(gh.posts.length, 1);
+  assert.deepEqual((await sweep(t, at, github([pr(lost)], lost))).submitted, []);
   // A new head is no retry: it follows the ordinary rules.
   const fresh = "c".repeat(40);
   assert.deepEqual((await sweep(t, at, github([pr(lost, { head: fresh })], lost))).submitted, [["/pulls/7/merge-async", fresh]]);
-  // A run for another PR, or a canary without this one, does not write to it.
-  for (const env of [{ PR: "8", GITHUB_EVENT_NAME: "workflow_dispatch" }, { AUTO_MERGE_ON_APPROVAL: "canary:8" }]) {
-    const other = github([pr(lost), pr([], { number: 8, labels: ["priority:P2"] })], lost);
-    await sweep(t, at, other, env);
-    assert.deepEqual(other.posts, []);
-  }
 });
 
 test("a second Mac PR in the queue: the retry waits, and other PRs do not stop it", async (t) => {
@@ -222,13 +201,42 @@ test("a second Mac PR in the queue: the retry waits, and other PRs do not stop i
   assert.deepEqual((await sweep(t, at, github(world, [lost], { queue: [8], files }), { PR: "7", FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" })).submitted, SUBMIT);
 });
 
-test("two PRs whose Mac was missing go one run after the other, and one that cannot land does not block the next", async (t) => {
-  const other = "b".repeat(40);
-  const lost = [removal(1), removal(2, { head: other, number: 8 })];
-  const at = REMOVED + HOUR;
-  for (const [change, expected] of [[{}, HEAD], [{ labels: ["priority:P1", "hold"] }, other], [{ labels: ["priority:P1", "overlap"] }, other]]) {
-    const { submitted } = await sweep(t, at, github([pr([lost[0]], change), pr([lost[1]], { number: 8, head: other })], lost));
-    assert.deepEqual(submitted.map(([, head]) => head), [expected], JSON.stringify(change));
+test("two PRs whose Mac was missing go one run after the other", async (t) => {
+  const { world, lost, files } = pair();
+  const { submitted, lines } = await sweep(t, REMOVED + HOUR, github(world, lost, { files }));
+  assert.deepEqual(submitted, SUBMIT);
+  assert.match(lines, /#8: action dropped on fresh read \(no hosted Mac before, waits for the Mac PR #7 in the merge queue\)/);
+  // So does a retry after the first submission of another Mac PR in the same run.
+  const first = await sweep(t, REMOVED + HOUR, github([pr(), world[1]], lost, { files }));
+  assert.deepEqual(first.submitted, SUBMIT);
+});
+
+test("a PR that cannot be submitted does not stop the next one, run after run", async (t) => {
+  // The first case: green checks, but the gate was evaluated before the last release (#2545).
+  const released = { releases: { nodes: [{ __typename: "UnlabeledEvent", id: "UE_1", label: { name: "hold" } }], pageInfo: { hasPreviousPage: false } } };
+  for (const [change, reason] of [[released, /#7: none \(modelplan-gates was not evaluated after the last release\)/], [{ labels: ["priority:P1", "hold"] }, /label hold/],
+    [{ labels: ["priority:P1", "overlap"] }, /overlap label/], [{ mergeable: "CONFLICTING" }, /merge conflict/]]) {
+    const { world, lost, files } = pair(change);
+    const gh = github(world, lost, { files });
+    for (const at of [REMOVED + HOUR, REMOVED + HOUR + 5 * MIN]) {
+      const { submitted, lines } = await sweep(t, at, gh);
+      assert.deepEqual(submitted, [["/pulls/8/merge-async", OTHER]], lines);
+      assert.match(lines, reason);
+    }
+  }
+  // Nor does one outside the canary.
+  const { world, lost, files } = pair();
+  assert.deepEqual((await sweep(t, REMOVED + HOUR, github(world, lost, { files }), { AUTO_MERGE_ON_APPROVAL: "canary:8" })).submitted, [["/pulls/8/merge-async", OTHER]]);
+});
+
+test("a submission that GitHub refused does not count, one without an answer does", async () => {
+  for (const [message, waits] of [["HTTP 422 refused", null], ["fetch failed", /#7/], ["HTTP 502 fixture", /#7/]]) {
+    const { world, lost, files } = pair();
+    const gh = github(world, lost, { files });
+    const send = recordSubmissions(gh, async () => { throw new Error(message); });
+    await assert.rejects(send("/pulls/7/merge-async", {}), { message });
+    const { pr: judged } = await queueEvidence(gh, world[1], REPO, REMOVED + HOUR);
+    waits ? assert.match(judged.macRetry.waits, waits, message) : assert.equal(judged.macRetry.waits, null, message);
   }
 });
 
@@ -244,15 +252,6 @@ test("a wait for the queue is never carried to a later run as not-ready evidence
   const store = { load: () => new Map(), save: (entries) => { kept = new Map(entries); } };
   await run({ GITHUB_REPOSITORY: REPO, AUTO_MERGE_ON_APPROVAL: "on", RELEASE_FREEZE: "", GITHUB_EVENT_NAME: "schedule" }, { gh, now: at, out: () => {}, store });
   assert.deepEqual([kept.has(8), kept.has(7)], [true, false]);
-});
-
-test("the read-only report shares the evidence and never comments", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: REMOVED + 4 * HOUR });
-  const lost = [0, 1, 2, 3].map((i) => removal(i + 1, { at: REMOVED + i * HOUR }));
-  const gh = github([pr(lost)], lost);
-  const evidence = await queueEvidence(gh, pr(lost), REPO);
-  assert.match(evidence.pr.macRetry.waits, /next try after/);
-  assert.deepEqual(gh.posts, []);
 });
 
 test("queueHold: without the confirmed evidence every failed check holds as before", () => {
