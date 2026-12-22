@@ -22,7 +22,7 @@
 import { appendFileSync } from "node:fs";
 import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { judgeTrain, POLICY } from "./train.mjs";
+import { judgeTrain, POLICY, matchesRequestedSha } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
 import { MAX_ATTEMPTS } from "./shared-mac.mjs";
@@ -63,7 +63,7 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
 export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   const train = trainRuns(runs, policy);
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { run: null, why: "a full candidate SHA is required" };
-  const candidate = train.find((r) => r.head_sha === sha);
+  const candidate = train.find((r) => matchesRequestedSha(r) && r.head_sha === sha);
   if (!candidate) return { run: null, dispatch: true, sha };
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
   if (candidate.conclusion === "success" && verdict?.state === "pass") return { run: null, why: "candidate already has full proof" };
@@ -83,7 +83,7 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
     return [...runs.values()];
   };
   const runs = await read();
-  const candidate = trainRuns(runs).find((r) => r.head_sha === sha);
+  const candidate = trainRuns(runs).find((r) => matchesRequestedSha(r) && r.head_sha === sha);
   let verdict;
   if (candidate?.status === "completed" && candidate.conclusion === "success") {
     const page = await gh.pages("/actions/runs/" + candidate.id + "/jobs?filter=all", "jobs", 1000);

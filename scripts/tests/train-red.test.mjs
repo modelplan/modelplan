@@ -357,6 +357,27 @@ test("cancelled push is no longer automatically restarted", async () => {
   assert.deepEqual(w.writes, []);
 });
 
+test("a cancelled train with a product failure investigates the real failure", async () => {
+  const run = trainRun(41, R1, 1, "completed", "cancelled");
+  const mixed = attemptJobs(R1, 1, { native: STEP });
+  const cancelled = mixed.find((job) => job.name === POLICY.legs.find((leg) => leg.key === "transport").job);
+  cancelled.conclusion = "cancelled";
+  const w = world({ runs: [run], jobs: { "41#1": mixed } });
+  const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true, readRange: () => [] };
+  await runRed(input);
+  assert.deepEqual(posts(w, /\/rerun-failed-jobs$/).map(([, url]) => url), ["/actions/runs/41/rerun-failed-jobs"]);
+  assert.equal(posts(w, /^\/issues$/).length, 0);
+  // Mixed failures on the retry must open an incident without authorizing a revert.
+  w.runs[0] = { ...run, run_attempt: 2 };
+  w.jobs["41#2"] = attemptJobs(R1, 2, { native: STEP }).map((job) =>
+    job.name === cancelled.name ? { ...job, conclusion: "cancelled" } : job);
+  assert.equal(await runRed(input), null);
+  assert.equal(posts(w, /^\/issues$/).length, 1);
+  const incident = parseState(Object.values(w.issues)[0].body);
+  assert.ok(incident.failed.some(({ key, cls }) => key === "native" && cls === "product"));
+  assert.equal(incident.attribution.kind, "ambiguous");
+});
+
 // The seeded GUI regression: R1 = the culprit's merge (with an unrelated docs PR before it), failing native twice.
 function seeded({ fail1 = { native: STEP }, fail2 = { native: STEP }, skip2 = LEG_JOBS.map((l) => l.key).filter((k) => !fail1[k] && !fail2[k]) } = {}) {
   const w = world();

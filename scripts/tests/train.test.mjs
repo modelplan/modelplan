@@ -424,6 +424,15 @@ test("latestPerSha keeps the newest main train run per commit and nothing else",
   assert.equal(m.get(A).id, newer.id);
 });
 
+test("a raced reservation cannot poison a valid train at its actual head or earn proof", async () => {
+  const valid = run(B, { event: "workflow_dispatch", display_title: "main train " + B });
+  const raced = run(B, { event: "workflow_dispatch", display_title: "main train " + A, conclusion: "failure" });
+  assert.equal(latestPerSha([valid, raced]).get(B).id, valid.id);
+  assert.equal(trainVerdict({ run: raced, jobs: jobs(raced), sha: B }).state, "void");
+  const gh = fakeGitHub({ trainRuns: [valid, raced], jobsByRun: { [valid.id]: jobs(valid), [raced.id]: [] }, green: B, runsById: { 77: walkOf(B) } });
+  assert.equal((await buildCheck({ gh, git: lineGit([B, G0]), sha: B, walkthroughRun: "77" })).ok, true);
+});
+
 test("green moves forward only: newest passing descendant, never backwards or sideways", () => {
   const line = [D, C, B, A, G0]; // main first-parent, newest first
   const isAncestor = (x, y) => line.indexOf(x) >= line.indexOf(y);

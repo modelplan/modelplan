@@ -65,11 +65,26 @@ test("(b) wiring: a dispatch, a rerun and a reserved candidate keep every leg", 
   assert.equal(jobs.plan.needs, undefined, "no job in front of plan: a skipped one would skip every leg");
   assert.deepEqual(silentlySkipped(jobs), []);
   assert.equal(jobs.plan.steps.length, 1);
+  assert.equal(jobs["native-headless"].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
   assert.equal(doc("train.yml").on.push, undefined);
   assert.equal(jobs["shadow-scope"], undefined);
   const guarded = structuredClone(jobs);
   guarded.superseded = { if: "push only" }; guarded.plan.needs = "superseded"; guarded.plan.if = "${{ !cancelled() }}";
   assert.ok(silentlySkipped(guarded).includes("hosted-ci"), "the review finding of 2026-12-22 is caught");
+});
+
+test("train names the requested SHA and its plan rejects a raced dispatch before any leg starts", () => {
+  const workflow = doc("train.yml");
+  assert.equal(workflow["run-name"], "main train ${{ inputs.expected_sha || github.sha }}");
+  const step = workflow.jobs.plan.steps[0];
+  assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
+  for (const [expected, status] of [[A, 0], [B, 1], ["", 0]]) {
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      env: { ...process.env, GITHUB_REF: "refs/heads/main", GITHUB_SHA: A, EXPECTED_SHA: expected,
+        GITHUB_STEP_SUMMARY: "/dev/null" },
+    });
+    assert.equal(result.status, status, result.stderr.toString());
+  }
 });
 
 test("(a) wiring: only a scheduled run waits; a failed check runs the job; a release dispatch runs every job", (t) => {

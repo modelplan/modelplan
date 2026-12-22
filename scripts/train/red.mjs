@@ -312,9 +312,13 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   for (const sha of commits) {
     if (sha === green) break;
     const run = runs.get(sha);
-    if (!run || (run.status === "completed" && run.conclusion === "cancelled")) continue;
-    records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
-      : { sha, train: { state: "pending", run: run.id, status: run.status } });
+    if (!run) continue;
+    const record = run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
+      : { sha, train: { state: "pending", run: run.id, status: run.status } };
+    // A cancelled run alone is not a product incident, but cancellation must
+    // not hide a product failure that already ran on this exact commit.
+    if (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product")) continue;
+    records.push(record);
   }
   const firstRed = records.findLast(isRed);
   if (firstRed?.train.attempt > 1) {

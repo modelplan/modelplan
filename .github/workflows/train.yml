@@ -65,7 +65,7 @@ jobs:
   native-headless:
     name: train-native-headless
     needs: [plan, nongui-pool]
-    if: ${{ !cancelled() && needs.plan.result == 'success') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-headless

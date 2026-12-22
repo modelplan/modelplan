@@ -91,8 +91,12 @@ const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs
 export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
   const done = { pending: false };
   const runs = await trainRuns(gh);
-  const run = runs[0];
-  if (!run || !canHaveCapacityMiss(run) || runs.some((r) => r.status !== "completed")
+  // Select the newest completed train before inspecting its conclusion. Native
+  // queue: max lets first attempts wait alongside one outstanding rerun.
+  const latestFinished = (list) => list.find((r) => r.status === "completed");
+  const rerunOutstanding = (list) => list.some((r) => r.status !== "completed" && r.run_attempt !== 1);
+  const run = latestFinished(runs);
+  if (!run || !canHaveCapacityMiss(run) || rerunOutstanding(runs)
       || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return done;
 
   const attempts = [];
@@ -119,18 +123,24 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
     return confirmed.length < limit;
   });
   if (!eligible.length) return done;
-
-  const current = attempts.at(-1);
-  const bad = retryJobs(current);
-  const ids = new Set(eligible.map((j) => j.id));
-  // A single failed-jobs request is safe only if its entire failed set consists
-  // of eligible misses. Otherwise request one specific job and let the next
-  // completed event reconsider the other jobs against the new attempt history.
-  const batch = bad.length === eligible.length && bad.every((j) => ids.has(j.id));
+  // With newer trains waiting, only a single capacity-only failed-jobs retry
+  // is allowed. On idle main, an eligible miss can still be retried alone.
+  const bad = retryJobs(latest);
+  const batch = bad.length === eligible.length;
+  const newerWaiting = (list) => list.some((r) => r.id > run.id && r.status !== "completed");
+  if (!batch && newerWaiting(runs)) return done;
   const jobs = batch ? bad : eligible.slice(0, 1);
+
+  const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
+  if (!head) return done;
+  if (head !== run.head_sha) {
+    const comparison = await gh.get(`/compare/${run.head_sha}...${head}`);
+    if (comparison?.status !== "ahead" && comparison?.status !== "identical") return done;
+  }
   const fresh = await trainRuns(gh);
-  if (fresh[0]?.id !== run.id || fresh[0].run_attempt !== run.run_attempt || fresh.some((r) => r.status !== "completed")
-      || (await gh.get("/git/ref/heads/main"))?.object?.sha !== run.head_sha) return done;
+  const current = latestFinished(fresh);
+  if (current?.id !== run.id || current.head_sha !== run.head_sha || current.run_attempt !== run.run_attempt
+      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))) return done;
   const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
   if (dryRun) {
     say({ wouldAutoRetry: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });

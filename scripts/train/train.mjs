@@ -37,6 +37,13 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 const FENCE = "\x60\x60\x60";
 const file = (p) => String(p ?? "").split("@")[0];
 
+// The train's run-name records the requested SHA, or its own head when
+// no SHA was requested. A raced dispatch is not a train of its actual head.
+// Older records without this title remain eligible for ordinary proof checks.
+export function matchesRequestedSha(run) {
+  return !run.display_title?.startsWith("main train ") || run.display_title === "main train " + run.head_sha;
+}
+
 // --- where a job ran -------------------------------------------------------------------------------------------------
 // owner-gui / owner-nongui: GitHub's job record must show an owner Mac: a self-hosted label, the matching pool label, an
 // assigned runner and a runner group that is not GitHub's hosted one. Native-headless also accepts its hosted fallback.
@@ -84,7 +91,7 @@ const OK = new Set(["success", "skipped", "neutral"]);
 // earlier passes and the failures of untouched legs that actually ran.
 export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { notes: new Set(), tasks: new Set() }, carried = [] }) {
   const v = { state: "void", sha, run: run?.id ?? null, attempt: run?.run_attempt ?? null, reasons: [], legs: [], failed: [] };
-  if (!run || file(run.path) !== policy.workflow || run.head_sha !== sha || run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)) {
+  if (!run || !matchesRequestedSha(run) || file(run.path) !== policy.workflow || run.head_sha !== sha || run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)) {
     v.reasons.push("not a main train run for " + sha);
     return v;
   }
@@ -274,7 +281,7 @@ export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = 
 export function latestPerSha(runs, policy = POLICY) {
   const best = new Map();
   for (const r of runs) {
-    if (file(r.path) !== policy.workflow || r.head_branch !== "main" || !["push", "workflow_dispatch"].includes(r.event)) continue;
+    if (!matchesRequestedSha(r) || file(r.path) !== policy.workflow || r.head_branch !== "main" || !["push", "workflow_dispatch"].includes(r.event)) continue;
     const prev = best.get(r.head_sha);
     if (!prev || r.id > prev.id) best.set(r.head_sha, r);
   }

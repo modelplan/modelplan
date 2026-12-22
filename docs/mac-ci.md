@@ -240,9 +240,10 @@ The dispatch is also available manually. Only main's protected ref joins the ser
 
 The hourly read-only watchdog at :47 reports a failure if main changed and no train has started for four hours.
 GitHub schedule delivery is unreliable (#2481), so the GitHub three-hour schedule is the primary trigger and
-the AO automation is the independent missed-tick check. Configure the AO check to run hourly from reviewed main
-with a read-only Actions/contents token using `node scripts/train/cadence.mjs check`. It reports a finding on a
-nonzero exit. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
+the AO automation is the independent missed-tick check. Configure the AO check to run hourly in a reviewed
+protected-main checkout of modelplan/modelplan, with Node.js 24 and a read-only Actions/contents token injected
+as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train/cadence.mjs check` from the
+repository root. Cancelled attempts with zero jobs cannot satisfy either watchdog. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac and `native-headless` on the ordinary
@@ -337,7 +338,7 @@ Maintainers can activate in stages:
 
 1. Leave `TRAIN_REVERT` unset. Set the repository variable `TRAIN_RED_INCIDENT`
    to `on`. The next red completion will retry failed jobs once on the same
-   SHA when no train is waiting. A passing retry opens no incident.
+   SHA even while newer first attempts wait in the serialized queue. A passing retry opens no incident.
 2. If the retry stays red, inspect the single `train-red` issue for the green
    and first-red SHAs, attempt numbers, failed leg keys, classes and first
    failing steps, merge range, attribution and explanation. Check any
@@ -359,11 +360,12 @@ queue limit (formerly one pending run could be replaced), and every called workf
 `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
 GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
 not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08: every cancelled leg of every started
-train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
-newest train run on the same commit when those are its only failures, no train is waiting or running, and the run is below
-attempt 3. Those jobs used no minutes; the passed jobs carry into the new attempt. A product failure, a job that ran,
-or a cancel without that annotation is never requeued. Automatic requeue also stops once the current attempt uses
-an owner fallback, since rerunning all failed jobs would reopen the original hosted miss. Switch: `TRAIN_REQUEUE=off` stops it.
+train). Before publication, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) retries confirmed
+acquisition misses on the newest completed train at the same commit. #2562 allows an all-miss failed-jobs retry
+while newer first attempts wait, provided no other rerun is outstanding. When main is idle, an eligible miss can
+also be retried individually alongside a real failure or an exhausted miss. The retry budget is one retry per
+ordinary job and two per shared Mac job. Passed jobs carry into the new attempt. Product failures, jobs that ran,
+and cancellations without the acquisition annotation are ineligible for acquisition retry. Switch: `TRAIN_REQUEUE=off` stops it.
 
 D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. When the current leg and
 an earlier job for that leg at the exact commit both have the hosted acquisition annotation, the train can ask the
@@ -375,7 +377,7 @@ for Claude Code, the Dock host port and geometry, notices, U11, the U14 engine d
 credential contract and the pointer helper. GUI, packaging and helper production stay hosted. The policy tests keep the
 pinned workloads in step with their hosted commands.
 
-If D648 defers the retry while a newer train waits, a capacity-only train publishes a neutral `train-ok` and stays
+If D648 cannot retry because the budget is exhausted or another rerun is outstanding, a capacity-only train publishes a neutral `train-ok` and stays
 unverified. An owner result can substitute for the missed hosted result only in the judged run and attempt, with
 proof of both misses and the owner runner. If a shared job does not acquire a runner, the selector leaves the
 third hosted attempt available before starting any owner substitutions. Every other required leg still has to pass before the train advances

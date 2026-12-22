@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { client } from "../merge-gates/github.mjs";
 import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
+import { matchesRequestedSha } from "./train.mjs";
 
 export const MISSED_MS = 4 * 60 * 60 * 1000;
 
@@ -8,13 +9,23 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
   const sha = (await gh.get("/git/ref/heads/main"))?.object?.sha;
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("main SHA unavailable");
   const runs = trainRuns(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100))
-    .filter((run) => !/^main train [0-9a-f]{40}$/.test(run.display_title ?? "") ||
-      run.display_title === "main train " + run.head_sha);
-  // A queued dispatch counts as requested, but only a run that actually started
-  // can satisfy the watchdog. A failed exact-SHA plan cannot satisfy either.
-  const latest = runs.find((run) => run.status !== "completed" || run.conclusion !== "cancelled" || run.run_started_at);
+    .filter(matchesRequestedSha);
+  // GitHub sets run_started_at even on a queued run cancelled before producing
+  // any jobs. Read the exact cancelled attempt's job count before treating it
+  // as a request to retain or as start evidence for either watchdog.
+  const requested = [];
+  for (const run of runs) {
+    if (run.status === "completed" && run.conclusion === "cancelled") {
+      const page = await gh.get(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=1`);
+      if (!Number.isSafeInteger(page?.total_count) || page.total_count < 0 || !Array.isArray(page.jobs)
+        || (page.total_count > 0 && !page.jobs.length)) throw new Error("cannot establish whether cancelled train started: " + run.id);
+      if (!page.total_count) continue;
+    }
+    requested.push(run);
+  }
+  const latest = requested[0];
   const changed = latest?.head_sha !== sha;
-  const startedRuns = runs.filter((run) => run.run_started_at && !["queued", "pending", "waiting", "requested"].includes(run.status));
+  const startedRuns = requested.filter((run) => run.run_started_at && !["queued", "pending", "waiting", "requested"].includes(run.status));
   const started = startedRuns[0];
   let missed = false;
   if (started?.head_sha !== sha) {

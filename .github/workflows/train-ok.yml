@@ -6,7 +6,8 @@
 # workflow_run and workflow_dispatch both run the default branch's copy of this file and of the script, so no pull request
 # can change what it accepts. A newer evaluation rereads everything, so a replaced pending one loses nothing.
 # Switch: vars.MAIN_TRAIN == 'on'. Rollback: set it off; green stays where it is (the last verified commit).
-# Requeue retries confirmed acquisition misses before publishing (once per job, twice for shared Mac jobs), while no newer train waits or runs.
+# Requeue retries confirmed acquisition misses before publishing (once per job, twice for shared Mac jobs).
+# #2562 allows a capacity-only retry alongside newer first attempts, with at most one outstanding rerun.
 # Rollback: vars.TRAIN_REQUEUE = off.
 # D857 records a capacity-only miss as neutral until the required work passes. It never authorizes a build.
 # D587 WP3 (only with vars.TRAIN_RED_INCIDENT == 'on'; unset = no red or revert job runs): red reruns the first red train's failed legs once, keeps one train-red incident per red range and attributes a
