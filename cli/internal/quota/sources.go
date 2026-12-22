@@ -81,6 +81,10 @@ type ccSnapshot struct {
 	Readings []ccSessionReading    `json:"readings,omitempty"`
 	Evidence map[string]ccEvidence `json:"evidence,omitempty"`
 	Conflict bool                  `json:"conflict,omitempty"`
+	// WindowsRef is the subscription the windows belong to. Pools holds the shared readings of the
+	// other endpoints in use; Windows, Recent, Evidence and Conflict are the latest writer's.
+	WindowsRef string   `json:"windowsRef,omitempty"`
+	Pools      []ccPool `json:"pools,omitempty"`
 }
 
 type ccSession struct {
@@ -179,8 +183,8 @@ func (in StatuslineInput) Account(now time.Time) Account {
 
 // RecordClaudeCode saves the sanitised snapshot. The status line renders often, so an
 // unchanged snapshot is rewritten at most once a minute. The previous day of readings
-// is kept sparsely, with a dense recent hour, for quota-rate estimates. The windows saved are the
-// subscription's, not simply the latest writer's (shareReading).
+// is kept sparsely, with a dense recent hour, for quota-rate estimates. The windows saved are
+// the endpoint's shared reading, not simply the latest writer's (shareReading).
 func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 	a := in.Account(now)
 	if a.Harness.Model == "" && len(a.Windows) == 0 {
@@ -205,8 +209,16 @@ func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	return writeAtomic(p, marshal(snap))
+	b := marshal(snap)
+	for len(b) > snapshotBudget && len(snap.Pools) > 0 {
+		snap.Pools = snap.Pools[:len(snap.Pools)-1] // the endpoint unused for longest
+		b = marshal(snap)
+	}
+	return writeAtomic(p, b)
 }
+
+// snapshotBudget stays under the 64 KB every reader accepts.
+const snapshotBudget = 62 << 10
 
 // AttachRecent gives a Claude Code account read from status-line input the shared reading the
 // snapshot keeps for the windows it reports, with their earlier readings, so every session's status
@@ -225,7 +237,11 @@ func AttachRecent(cache string, a *Account) {
 	if !state.CaptureAllowed(s.Admission, consent.ScopeClaudeLocalHistory) {
 		return
 	}
-	shared := s.sharedWindows()
+	endpoint := ""
+	if a.Harness != nil {
+		endpoint = a.Harness.Endpoint
+	}
+	shared := s.pool(endpoint).shared()
 	kept := make([]Window, 0, len(a.Windows))
 	for _, w := range a.Windows {
 		if x := windowOf(shared, w.Kind); x != nil {
@@ -233,20 +249,6 @@ func AttachRecent(cache string, a *Account) {
 		}
 	}
 	a.Windows = kept
-}
-
-// sharedWindows is the saved reading with its history attached, for a reader.
-func (s ccSnapshot) sharedWindows() []Window {
-	out := append([]Window(nil), s.Windows...)
-	for i := range out {
-		out[i].Origin = "local_history" // PRIV-09: the status-line snapshot (Origin is not saved)
-		out[i].disputed = s.Conflict
-		for _, x := range s.Recent[out[i].Kind] {
-			out[i].addSample(x)
-		}
-		out[i].recent = trueSamples(out[i]) // a snapshot saved before readings were settled
-	}
-	return out
 }
 
 // content is the snapshot without its observation times and history.
@@ -265,17 +267,6 @@ func content(s ccSnapshot) []byte {
 		s.Windows[i].ObservedAt = time.Time{}
 	}
 	return marshal(s)
-}
-
-// reported: the session has passed usage windows of its own on its present endpoint. A snapshot saved before readings were
-// kept holds only its writer's.
-func (s ccSnapshot) reported(key string) bool {
-	for _, r := range s.Readings {
-		if r.Key == key {
-			return len(r.Windows) > 0 && !r.NoLimits
-		}
-	}
-	return s.Evidence == nil
 }
 
 // readClaudeCode: session, when known (the hook's or CLAUDE_CODE_SESSION_ID), marks whose
@@ -302,8 +293,7 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 		st.Reason = "no reading under current consent"
 		return nil, st
 	}
-	a := Account{Source: "claude-code", ObservedAt: s.ObservedAt, Harness: &s.Harness, Windows: s.sharedWindows()}
-	harnessKey := s.SessionKey
+	a := Account{Source: "claude-code", ObservedAt: s.ObservedAt, Harness: &s.Harness}
 	if session != "" {
 		// The latest writer may be another session, or one without an id; then this session's
 		// own kept reading, while under a day old, gives its model and effort.
@@ -313,7 +303,7 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 			if !own && x.Key == key && !x.ObservedAt.IsZero() && now.Sub(x.ObservedAt) < ccSessionAge {
 				h, at := x.Harness, x.ObservedAt
 				h.ObservedAt = &at
-				a.Harness, own, harnessKey = &h, true, key
+				a.Harness, own = &h, true
 				break
 			}
 		}
@@ -324,9 +314,8 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 			a.Harness.Attribution = "recent-thread"
 		}
 	}
-	if a.Harness.Endpoint != "" && !s.reported(harnessKey) {
-		a.Windows = nil // another vendor pays for this session: Claude's shared windows are not its own
-	}
+	pool := s.pool(a.Harness.Endpoint)
+	a.ObservedAt, a.Windows = pool.ObservedAt, pool.shared()
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}

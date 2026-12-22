@@ -21,6 +21,7 @@ type sharedReading struct {
 	weekly   time.Time
 	five     time.Time
 	endpoint string
+	spend    float64 // reported as spend_limit when above 0
 }
 
 func newSharedReading(t *testing.T) *sharedReading {
@@ -40,6 +41,9 @@ func (s *sharedReading) render(session string, weekly, five float64) {
 	if five >= 0 {
 		limits["five_hour"] = map[string]any{"used_percentage": five, "resets_at": s.five.Unix()}
 	}
+	if s.spend > 0 {
+		limits["spend_limit"] = map[string]any{"used_percentage": s.spend, "resets_at": s.weekly.Unix(), "period": "monthly"}
+	}
 	doc := map[string]any{"session_id": session, "model": map[string]string{"id": "synthetic"}}
 	if len(limits) > 0 {
 		doc["rate_limits"] = limits
@@ -55,9 +59,12 @@ func (s *sharedReading) render(session string, weekly, five float64) {
 	}
 }
 
-func (s *sharedReading) window(kind string) *Window {
+func (s *sharedReading) window(kind string) *Window { return s.windowFor("", kind) }
+
+// windowFor is the window as a named session's hook reads it; "" is the latest writer.
+func (s *sharedReading) windowFor(session, kind string) *Window {
 	s.t.Helper()
-	as, st := readClaudeCode(s.cache, "", s.at)
+	as, st := readClaudeCode(s.cache, session, s.at)
 	if len(as) != 1 {
 		s.t.Fatal(st)
 	}
@@ -541,6 +548,24 @@ func TestSharedReadingFollowsTheLastResponseInRandomOrder(t *testing.T) {
 		var last *numbers
 		names := 0
 		for step := 0; step < 250; step++ {
+			if other := r.Intn(12); other < 2 {
+				// A gateway with its own numbers, or a vendor without any, renders in between; it may
+				// reuse a Claude session's id. It sees its own windows and leaves Claude's alone.
+				id := []string{"gateway", "vendor"}[other]
+				if ids[0] != "" && r.Intn(3) == 0 {
+					id = ids[0]
+				}
+				s.endpoint = "https://" + []string{"gateway", "vendor"}[other] + ".example/v1"
+				week := -1.0
+				if other == 0 {
+					week = 12.5
+				}
+				s.weekly = now.Add(60 * 24 * time.Hour)
+				s.render(id, week, -1)
+				s.want(fmt.Sprintf("seed %d step %d: other endpoint", seed, step), week, -1)
+				s.endpoint = ""
+				continue
+			}
 			i := r.Intn(10)
 			if ids[i] == "" {
 				names++
@@ -602,4 +627,98 @@ func TestSharedReadingFollowsTheLastResponseInRandomOrder(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Sessions on different endpoints draw on different allowances: neither sees the other's windows.
+func TestEachEndpointKeepsItsOwnSharedReading(t *testing.T) {
+	python, _ := exec.LookPath("python3")
+	root, _ := filepath.Abs("../../..")
+	s := newSharedReading(t)
+	for i, used := range []float64{70, 72, 75, 78, 80, 100} {
+		s.at = now.Add(time.Duration(i*5) * time.Minute)
+		s.render("claude", used, used-40)
+	}
+	before := *s.window("weekly")
+	s.endpoint, s.spend = "https://gateway.example/v1", 5
+	s.render("gateway", -1, -1)
+	check := func(step string) {
+		t.Helper()
+		if w := s.windowFor("gateway", "spend"); w == nil || *w.UsedPercent != 5 {
+			t.Fatalf("%s: gateway spend %+v", step, w)
+		}
+		for _, kind := range []string{"weekly", "five_hour"} {
+			if w := s.windowFor("gateway", kind); w != nil {
+				t.Fatalf("%s: the gateway got Claude's %s", step, kind)
+			}
+		}
+		if w := s.windowFor("claude", "weekly"); w == nil || *w.UsedPercent != 100 || w.Pace != "exhausted" || len(w.recent) < len(before.recent) {
+			t.Fatalf("%s: Claude weekly %+v, want 100 with at least %d samples", step, w, len(before.recent))
+		}
+		if w := s.windowFor("claude", "spend"); w != nil {
+			t.Fatalf("%s: Claude got the gateway's spend", step)
+		}
+		if python == "" {
+			return
+		}
+		script := `import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+now = q.parse_time(sys.argv[4])
+accounts, status = q.read_claude_code(sys.argv[2], sys.argv[3], now)
+ws = accounts[0]["windows"]
+for w in ws: q.eval_window(w, now)
+print(json.dumps({w["kind"]: [w["usedPercent"], w["recentPercentPerHour"], w["pace"]] for w in ws}))
+`
+		for _, path := range []string{"skills/model-plan/scripts/quota.py", "claude-code/skills/model-plan/scripts/quota.py", "codex/skills/model-plan/scripts/quota.py"} {
+			for _, session := range []string{"claude", "gateway"} {
+				raw, err := exec.Command(python, "-B", "-c", script, filepath.Join(root, path), s.cache, session, s.at.Format(time.RFC3339)).CombinedOutput()
+				if err != nil {
+					t.Fatalf("%v: %s", err, raw)
+				}
+				want := map[string][]any{}
+				for _, kind := range []string{"five_hour", "weekly", "spend"} {
+					if w := s.windowFor(session, kind); w != nil {
+						var rate any
+						if w.RecentPercentPerHour != nil {
+							rate = *w.RecentPercentPerHour
+						}
+						want[kind] = []any{*w.UsedPercent, rate, w.Pace}
+					}
+				}
+				expected, _ := json.Marshal(want)
+				var got map[string][]any
+				if err := json.Unmarshal(raw, &got); err != nil {
+					t.Fatal(err)
+				}
+				if actual, _ := json.Marshal(got); string(actual) != string(expected) {
+					t.Fatalf("%s: %s, session %s: Python %s, Go %s", step, path, session, actual, expected)
+				}
+			}
+		}
+	}
+	check("gateway rendered last")
+	s.endpoint, s.spend = "", 0
+	s.render("claude", 100, 60)
+	check("Claude rendered last")
+}
+
+// Histories of several endpoints must not push the snapshot over the readers' bound.
+func TestOtherEndpointsNeverPushTheSnapshotOverItsBudget(t *testing.T) {
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(4*24*time.Hour), now.Add(30*time.Hour)
+	for i := 0; i < 24*60; i += 3 {
+		s.at = now.Add(time.Duration(i) * time.Minute)
+		used := 20 + 40*float64(i)/(25*60)
+		s.spend = used
+		s.endpoint = fmt.Sprintf("https://gateway%d.example/v1", i/3%5)
+		if i/3%5 == 0 {
+			s.endpoint = ""
+		}
+		s.render(fmt.Sprint("session", i%60), used, used)
+		if fi, err := os.Stat(snapshotPath(s.cache)); err != nil || fi.Size() > 64<<10 {
+			t.Fatalf("step %d: %v, %d bytes", i, err, fi.Size())
+		}
+	}
+	s.want("the latest writer", 20+40*float64(24*60-3)/(25*60), 20+40*float64(24*60-3)/(25*60))
 }

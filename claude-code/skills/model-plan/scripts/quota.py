@@ -193,13 +193,12 @@ def read_claude_code(cache, session="", now=None):
         # "sessions" keeps each recent session's own reading, used while under a day old.
         key = s.get("sessionKey") if isinstance(s.get("sessionKey"), str) else ""
         own, own_at = bool(session) and session_key(session) == key, None
-        key_used = key
         if session and not own:
             for x in s.get("sessions") or []:
                 at = parse_time(x.get("observedAt")) if isinstance(x, dict) else None
                 if at and x.get("sessionKey") == session_key(session) and isinstance(x.get("harness"), dict) \
                         and (now - at).total_seconds() < 24 * 3600:
-                    h, own, own_at, key_used = x["harness"], True, at, session_key(session)
+                    h, own, own_at = x["harness"], True, at
                     break
         harness = {k: clip(h.get(k)) for k in ("model", "effort") if clip(h.get(k))}
         if isinstance(h.get("fastMode"), bool):
@@ -212,29 +211,33 @@ def read_claude_code(cache, session="", now=None):
             harness["attribution"] = "current-thread"
         elif session and key:
             harness["attribution"] = "recent-thread"
+        # Sessions share windows only on one endpoint: the top level is the latest writer's, "pools"
+        # holds the others in use (history as "unix=used,..." in each window's cycle).
+        top = s.get("harness") if isinstance(s.get("harness"), dict) else {}
+        src, endpoint = s, h.get("endpoint") or ""
+        if endpoint != (top.get("endpoint") or ""):
+            src = next((p for p in s.get("pools") or [] if isinstance(p, dict) and (p.get("endpoint") or "") == endpoint), {})
+            observed = parse_time(src.get("observedAt")) or observed
         windows = []
-        for w in s.get("windows") or []:
+        for w in src.get("windows") or []:
             kind = w.get("kind") if w.get("kind") in ("five_hour", "weekly", "spend") else "unknown"
             x = window(kind, finite(w.get("usedPercent"), 0, 1000), parse_time(w.get("resetsAt")),
                        parse_time(w.get("observedAt")) or observed, finite(w.get("windowMinutes"), 1, 10**6) or 0)
             for k in ("usedUsd", "limitUsd"):
                 if finite(w.get(k), 0, 1e9) is not None:
                     x[k] = w[k]
-            recent = s.get("recent") if isinstance(s.get("recent"), dict) else {}
+            recent = src.get("recent") if isinstance(src.get("recent"), dict) else {}
             samples = recent.get(kind) if isinstance(recent.get(kind), list) else []
+            history = src.get("history") if isinstance(src.get("history"), dict) else {}
+            if isinstance(history.get(kind), str) and history[kind]:
+                pairs = [f.split("=") for f in history[kind].split(",")]
+                samples = [{"at": from_unix(int(f[0])).isoformat(), "used": float(f[1]), "resetsAt": w.get("resetsAt")} for f in pairs]
             # Snapshots also retain a sparse day; keep the newest readings for the burst rate.
             x["_recent"] = [{"at": parse_time(r.get("at")), "used": finite(r.get("used"), 0, 1000), "resetsAt": parse_time(r.get("resetsAt"))}
                             for r in samples[-64:] if isinstance(r, dict) and parse_time(r.get("at")) and finite(r.get("used"), 0, 1000) is not None]
             # Another open session reports other numbers that cannot be ordered against these.
-            x["_disputed"] = s.get("conflict") is True
+            x["_disputed"] = src.get("conflict") is True
             windows.append(x)
-        # Another vendor pays for a session on a custom endpoint that reported no windows of its
-        # own: the shared ones are Claude's. A snapshot without evidence holds its writer's only.
-        if h.get("endpoint") and s.get("evidence"):
-            # key|since|observed|subscription|endpoint|flags|windows; flag n: none on this endpoint
-            mine = [f for f in (r.split("|") for r in s.get("readings") or [] if isinstance(r, str)) if len(f) == 7 and f[0] == key_used]
-            if not mine or not mine[0][6] or "n" in mine[0][5]:
-                windows = []
     except (ValueError, AssertionError, AttributeError, TypeError):
         st["status"] = "invalid"
         return [], st
