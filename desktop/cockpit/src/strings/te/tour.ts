@@ -14,7 +14,7 @@ export const teTourWords = {
   },
   'zh-CN': {
     label: '完整面板导览', progress: '第 {n} 步，共 {total} 步',
-    back: '上一步', next: '下一步', skip: '跳过', finish: '完成', replay: '重放引导', firstRun: '第一次打开', addHint: '+ 接入订阅 · 在设置 › 订阅里加',
+    back: '上一步', next: '下一步', skip: '跳过', finish: '完成', replay: '重放导览', firstRun: '第一次打开', addHint: '+ 接入订阅 · 在设置 › 订阅里加',
     steps: [
       ['编号键 = 选订阅', '按 1–4 选一家，「全部」回总览，「翻页」换下一组', '橙灯是你在哪，编号键上的白灯是这家正在运行'],
       ['页面键 = 换内容', '额度、用量、去向、模型，键盘按 ⌘1–⌘4', '亮橙灯的就是现在这一页'],

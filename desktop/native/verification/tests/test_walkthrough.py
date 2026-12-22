@@ -314,7 +314,7 @@ class DogfoodSeed(unittest.TestCase):
                          {"within": "subscriptions-window", "match": "label:接入…"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
-        self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
+        self.assertIn("重放导览", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
 
     def test_zh_quit_title_is_the_apps_menu_item(self):
         """ghglm-1298-1: the zh-Hans status menu says 退出 ModelPlan (EngineRowsText.quit)."""
