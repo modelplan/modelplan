@@ -48,6 +48,10 @@ type ccEvidence struct {
 	// that cycle more used no longer means newer.
 	Lowered      bool       `json:"lowered,omitempty"`
 	LoweredReset *time.Time `json:"loweredReset,omitempty"`
+	// Dropped: a response omitted this window at Since, so it is not running. DroppedReset is the
+	// reset it had; numbers from before the response do not bring it back.
+	Dropped      bool       `json:"dropped,omitempty"`
+	DroppedReset *time.Time `json:"droppedReset,omitempty"`
 }
 
 const (
@@ -101,6 +105,14 @@ func (r ccSessionReading) repeats(us []ccReportedUsage) bool {
 	return true
 }
 
+// omits: us, not empty, lacks a window r reported that was still running. Claude Code can leave out
+// an expired window by itself; leaving out a running one takes a response.
+func (r ccSessionReading) omits(us []ccReportedUsage, now time.Time) bool {
+	return len(us) > 0 && slices.ContainsFunc(r.Windows, func(old ccReportedUsage) bool {
+		return !expired(old.ResetsAt, now) && !slices.ContainsFunc(us, func(u ccReportedUsage) bool { return u.Kind == old.Kind })
+	})
+}
+
 func windowOf(ws []Window, kind string) *Window {
 	for i := range ws {
 		if ws[i].Kind == kind {
@@ -145,6 +157,14 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	}
 	reading := ccSessionReading{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Since: now.UTC(), Ref: ref, Windows: usage}
 	repeat := mine != nil && mine.repeats(usage)
+	if repeat && mine.omits(usage, now) && !slices.ContainsFunc(own, func(w Window) bool {
+		cur := windowOf(base.Windows, w.Kind)
+		return cur == nil || !reportedUsage(w).same(reportedUsage(*cur))
+	}) {
+		// Trusted only while its other numbers are the shared ones: an idle session's old numbers
+		// must not become current because a window went missing beside them.
+		repeat = false
+	}
 	fresh := mine != nil && !repeat
 	if repeat { // also a render without windows: what the session reported before still stands
 		reading.Since, reading.Unproven, reading.Ref, reading.Windows = mine.Since, mine.Unproven, mine.Ref, mine.Windows
@@ -174,14 +194,34 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		case w == nil:
 			// A session without this window (no response yet, another endpoint) says nothing about
 			// it; a new response that omits it says the window is not running.
-			if cur == nil || fresh && len(own) > 0 || expired(cur.ResetsAt, now) || now.Sub(cur.ObservedAt) > ccSessionAge {
+			if fresh && len(own) > 0 {
+				if cur != nil {
+					ev = ccEvidence{Dropped: true, DroppedReset: cur.ResetsAt}
+				}
+				if ev.Dropped {
+					ev.Since = now.UTC()
+				}
+			}
+			if ev.Dropped {
+				evidence[kind] = ev
+			}
+			if cur == nil || ev.Dropped || expired(cur.ResetsAt, now) || now.Sub(cur.ObservedAt) > ccSessionAge {
 				continue
 			}
 		case cur == nil:
-			if !current {
-				continue // the previous subscription's numbers, repeated after the change
+			// current is false for the previous subscription's numbers, repeated after the change.
+			take = current
+			if ev.Dropped && !fresh {
+				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
+				take = take && (repeat && reading.Since.After(ev.Since) || !repeat && later && !expired(w.ResetsAt, now))
 			}
-			take = true
+			if !take {
+				if ev.Dropped {
+					evidence[kind] = ev
+				}
+				continue
+			}
+			ev = ccEvidence{Since: ev.Since}
 		case reportedUsage(*w).same(reportedUsage(*cur)):
 			take = current
 		case fresh:

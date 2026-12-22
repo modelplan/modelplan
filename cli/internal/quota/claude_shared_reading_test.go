@@ -430,3 +430,54 @@ print(len(accounts[0]["windows"]))
 	s.render("gateway", 92, 75)
 	check("gateway with limits", map[string]int{"gateway": 2, "claude": 2, "vendor": 0})
 }
+
+// Claude Code reports each window apart. A response that omits one says it is not running.
+func TestOmittedWindowIsRemovedWithoutTrustingAnIdleSession(t *testing.T) {
+	t.Run("only the omission changed", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("a", 92, 100)
+		s.render("b", 92, 100)
+		s.render("a", 92, -1)
+		s.want("omitted", 92, -1)
+		s.render("b", 92, 100)
+		s.want("another session repeats the removed window", 92, -1)
+		s.render("unseen", 92, 100)
+		s.want("an unseen session repeats it", 92, -1)
+		s.render("a", 92, -1)
+		s.want("still omitted", 92, -1)
+		s.five = s.five.Add(5 * time.Hour)
+		s.render("a", 93, 1)
+		s.want("the next window", 93, 1)
+	})
+	t.Run("a new window from an unseen session", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("a", 92, 100)
+		s.render("a", 92, -1)
+		s.five = s.five.Add(5 * time.Hour)
+		s.render("unseen", 92, 2)
+		s.want("later reset", 92, 2)
+	})
+	t.Run("an idle session loses its expired window", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("idle", 55, 20)
+		s.render("current", 92, 75)
+		s.at = s.five
+		s.five = s.five.Add(5 * time.Hour)
+		s.render("current", 93, 4)
+		s.render("idle", 55, -1)
+		s.want("expired", 93, 4)
+	})
+	t.Run("an idle session loses a running window", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("idle", 55, 20)
+		s.render("current", 92, 75)
+		s.render("idle", 55, -1)
+		s.want("its other numbers are old", 92, 75)
+	})
+	t.Run("no windows at all", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("a", 92, 75)
+		s.render("a", -1, -1)
+		s.want("restarted", 92, 75)
+	})
+}
