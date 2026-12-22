@@ -6262,3 +6262,33 @@ test("#2638: a wake of a merged or dequeued group ends without evaluating it", a
     assert.deepEqual([...posts], []);
   });
 });
+
+test("#2638: the creation probe survives later wakes of a group the ref listing does not show yet", async () => {
+  const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
+  const key = new Function("github", "inputs", "format", "contains", "startsWith",
+    `return (${doc.concurrency.group.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
+  const contains = (a, b) => String(a ?? "").toLowerCase().includes(b.toLowerCase());
+  const startsWith = (a, b) => String(a ?? "").startsWith(b);
+  await gateReplay(async ({ replay, posts, headRun, setRefs, refs, group }) => {
+    setRefs([]);
+    const completion = { ...headRun, event: "merge_group", status: "completed", head_sha: group, pull_requests: [],
+      head_repository: { full_name: R.REPO }, head_branch: refs[0].ref.slice("refs/heads/".length) };
+    const probe = { ...completion, id: 99, name: "merge-gates probe", path: ".github/workflows/merge-gates-probe.yml" };
+    // One run holds a key, one waits; a newer arrival replaces the waiting one.
+    const slots = new Map();
+    for (const wr of [completion, probe, { ...completion, id: 100 }]) {
+      const slot = key({ event_name: "workflow_run", run_id: wr.id, repository: R.REPO,
+        event: { action: "completed", workflow_run: wr } }, {}, format, contains, startsWith);
+      const [running, waiting] = slots.get(slot) ?? [];
+      slots.set(slot, running ? [running, wr] : [wr, waiting]);
+    }
+    const states = [];
+    for (const wr of [...slots.values()].flat().filter(Boolean)) {
+      const result = await replay(wr);
+      assert.equal(result.code, 0, result.out);
+      states.push(...posts);
+    }
+    assert.deepEqual(states, [[group, "success"]]);
+  });
+});

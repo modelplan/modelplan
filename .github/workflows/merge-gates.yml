@@ -125,7 +125,7 @@ concurrency:
     && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.status == 'completed'
     && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_sha
     && startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/main/')
-    && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped')
+    && github.event.workflow_run.name != 'merge-gates probe'
     && format('merge-gates-group-{0}', github.event.workflow_run.head_sha))
     || ((github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
     && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
