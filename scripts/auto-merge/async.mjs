@@ -283,6 +283,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   }
   const proofOf = pr => requiredEvidence(pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [], required);
   // The last read before a write: the exact snapshot that was judged, and the required checks on every page of it.
+  // #2648: a label or hold that appears after this read and before GitHub handles the submission is not seen, and nothing
+  // here can close that window: the merge endpoint accepts only the head (sha) as a precondition, not labels or a
+  // repository variable. A person who adds a hold this late has to dequeue the PR. A release freeze does not depend on
+  // this read: its activation (arm.mjs --freeze) waits for every run that may have started before it.
   async function confirm({ snapshot, proof }) {
     const pr = await failures.withPr(snapshot.number, () => readOne(snapshot.number));
     if (JSON.stringify(pr) !== JSON.stringify(snapshot)) return { pr, why: "GitHub snapshot changed" };

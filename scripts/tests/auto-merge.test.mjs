@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
 import { GATE_CREATOR } from "../auto-merge/shadow.mjs";
-import { errorCode, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
+import { errorCode, FREEZE_POLL_MS, FREEZE_SETTLE_MS, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
 import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence } from "../auto-merge/evidence.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -2279,13 +2279,40 @@ test("#2565 revoked stack member withdraws its own request even if stack landing
   }
 });
 
+const FREEZE_VARIABLE = "/actions/variables/RELEASE_FREEZE";
+const iso = ms => new Date(ms).toISOString();
+// GitHub's Actions side of a freeze: the variable with its change time, and the lander's runs. Time moves only in wait.
+// tick(n): called after the nth wait, to change what GitHub reports next.
+function landerActions({ runs = [], jobs = {}, value = "off", changedAt = NOW - 3_600_000, tick = () => {} } = {}) {
+  let time = NOW, waits = 0;
+  return {
+    runs, waits: () => waits, clock: () => time,
+    variable: () => ({ name: "RELEASE_FREEZE", value, updated_at: iso(changedAt) }),
+    set(next) { value = next; changedAt = time; },
+    async wait(ms) { time += ms; await tick(++waits); },
+    async pages(path) {
+      const job = /^\/actions\/runs\/(\d+)\/jobs\?filter=all$/.exec(path);
+      if (job) return { complete: true, items: jobs[job[1]] ?? [] };
+      const query = /^\/actions\/workflows\/auto-merge-on-approval\.yml\/runs\?(status|created)=(.+)$/.exec(path);
+      assert.ok(query, `unexpected pages ${path}`);
+      const [from, to] = query[1] === "created" ? query[2].split("..").map(Date.parse) : [];
+      return { complete: true, items: structuredClone(runs.filter(r => query[1] === "status" ? r.status === query[2]
+        : Date.parse(r.created_at) >= from && Date.parse(r.created_at) <= to)) };
+    },
+  };
+}
+const landerRun = (over = {}) => ({ id: 1, run_attempt: 1, status: "completed", conclusion: "success", created_at: iso(NOW - 60_000), updated_at: iso(NOW - 30_000), ...over });
+
 // The operator's freeze command uses the live repository and PR state, independent of the lander switch.
 function freezeFixture(over = {}) {
   const candidates = [2224, 2308, 2548, 2228, 1908].map(number => pr({ number, id: `PR_${number}`, ...armed, ...over[number] }));
   const calls = [], lines = [];
+  const actions = landerActions(over);
   let allowAutoMerge = true;
   const gh = {
+    pages: actions.pages,
     async get(path) {
+      if (path === FREEZE_VARIABLE) return actions.variable();
       assert.equal(path, "");
       calls.push(["settings read", allowAutoMerge]);
       return { allow_auto_merge: allowAutoMerge };
@@ -2293,6 +2320,7 @@ function freezeFixture(over = {}) {
     async patch(path, body) {
       calls.push(["patch", path, body]);
       if (path === "") allowAutoMerge = body.allow_auto_merge;
+      else { assert.equal(path, FREEZE_VARIABLE); actions.set(body.value); }
     },
     async graphql(query, vars) {
       if (query.includes("disablePullRequestAutoMerge")) {
@@ -2306,8 +2334,8 @@ function freezeFixture(over = {}) {
       return { repository: { pullRequest: structuredClone(p) } };
     },
   };
-  const activate = sw => run(env(sw), { gh, activateFreeze: true, out: line => lines.push(line) });
-  return { activate, calls, lines };
+  const activate = sw => run(env(sw), { gh, activateFreeze: true, out: line => lines.push(line), clock: actions.clock, wait: actions.wait });
+  return { activate, calls, lines, actions };
 }
 
 test("#2603 freeze activation withdraws and reads back every trial before setting the variable", async () => {
@@ -2315,8 +2343,12 @@ test("#2603 freeze activation withdraws and reads back every trial before settin
     const { activate, calls } = freezeFixture();
     assert.equal((await activate(sw)).failed, 0);
     assert.deepEqual(calls.filter(([kind]) => kind === "withdraw").map(([, id]) => id), [2224, 2308, 2548, 2228, 1908].map(n => `PR_${n}`));
-    assert.deepEqual(calls.filter(([kind, , armed]) => kind === "read" && !armed).map(([, n]) => n), [2224, 2308, 2548, 2228, 1908]);
-    assert.deepEqual(calls.at(-1), ["patch", "/actions/variables/RELEASE_FREEZE", { name: "RELEASE_FREEZE", value: "on" }]);
+    const set = calls.findIndex(([, path]) => path === FREEZE_VARIABLE);
+    assert.deepEqual(calls[set], ["patch", FREEZE_VARIABLE, { name: "RELEASE_FREEZE", value: "on" }]);
+    const unarmed = list => list.filter(([kind, , armed]) => kind === "read" && !armed).map(([, n]) => n);
+    assert.deepEqual(unarmed(calls.slice(0, set)), [2224, 2308, 2548, 2228, 1908]);
+    // #2648: and once more after the lander runs from before the freeze have ended.
+    assert.deepEqual([...new Set(unarmed(calls.slice(set)))], [2224, 2308, 2548, 2228, 1908]);
   }
   const { activate, calls } = freezeFixture({ keepArmed: true });
   assert.notEqual((await activate("off")).failed, 0);
@@ -2343,4 +2375,100 @@ test("#2565 removed #2511 is an ordinary lander candidate again", async () => {
   const original = pr({ number: 2511, id: "PR_2511" });
   assert.deepEqual(submissions((await lander([original], "on")).gh), [["/pulls/2511/merge-async", H]]);
   assert.deepEqual(disarms((await lander([pr({ number: 2511, id: "PR_2511", ...armed, labels: ["hold"] })], "on")).gh), ["PR_2511"]);
+});
+
+test("#2648 freeze activation never reports success while a sweep that read freeze off is still submitting", async () => {
+  const lostEligibility = { [H]: [{ filename: "schema/app-cli/app-server.json", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  for (const number of [2224, 7]) {
+    const candidate = pr({ number, id: `PR_${number}` });
+    const others = [2224, 2308, 2548, 2228, 1908].filter(n => n !== number).map(n => pr({ number: n, id: `PR_${n}`, state: "CLOSED" }));
+    const base = fakeGh([candidate, ...others], { trialFiles: lostEligibility });
+    const lines = [];
+    let landed = false, submitting, release, sweep;
+    const atSubmit = new Promise(ok => { submitting = ok; }), released = new Promise(ok => { release = ok; });
+    const run1 = landerRun({ status: "in_progress", conclusion: null });
+    const actions = landerActions({ runs: [run1], async tick(n) {
+      if (n !== 2) return;
+      release();
+      await sweep;
+      Object.assign(run1, { status: "completed", conclusion: "success", updated_at: iso(NOW) });
+    } });
+    let allowAutoMerge = true;
+    const gh = { ...base,
+      get: async path => path === "" ? { allow_auto_merge: allowAutoMerge } : path === FREEZE_VARIABLE ? actions.variable() : base.get(path),
+      pages: async path => path.startsWith("/actions/") ? actions.pages(path) : base.pages(path),
+      async patch(path, body) { if (path === "") allowAutoMerge = body.allow_auto_merge; else actions.set(body.value); },
+      async put(...args) {
+        submitting();
+        await released;
+        candidate.isInMergeQueue = landed = true;
+        return base.put(...args);
+      },
+    };
+    // The sweep reads freeze off and stops right at its submission; then the freeze is activated.
+    sweep = run(env("on"), { gh, now: NOW, out: quiet });
+    await Promise.race([atSubmit, sweep.then(() => assert.fail("the sweep ended without a submission"))]);
+    const result = await run(env("on"), { gh, activateFreeze: true, out: line => lines.push(line), clock: actions.clock, wait: actions.wait });
+    const landedFirst = landed;
+    release();
+    await sweep;
+    assert.ok(landedFirst, `#${number}: activation ended before the submission did`);
+    assert.deepEqual(submissions(base), [[`/pulls/${number}/merge-async`, H]]);
+    assert.equal(actions.variable().value, "on");
+    const active = lines.some(line => line.startsWith("Release freeze active"));
+    // A trial PR that this submission queued stops the confirmation; an ordinary queued PR belongs to GitHub.
+    assert.deepEqual([result.failed > 0, active], number === 2224 ? [true, false] : [false, true], lines.join("\n"));
+    if (number === 2224) assert.ok(lines.some(line => line.includes("#2224: in the merge queue")));
+  }
+});
+
+test("#2648 freeze activation waits for every run that may still have a submission on its way", async () => {
+  const started = [{ id: 9, runner_id: 4, steps: [{ name: "Set up job" }] }];
+  const settle = FREEZE_SETTLE_MS / FREEZE_POLL_MS;
+  // [label, run, jobs, waits]: one wait always separates the two clear reads.
+  for (const [label, over, jobs, atLeast, atMost] of [
+    ["succeeded", {}, {}, 1, 1],
+    ["skipped", { conclusion: "skipped" }, {}, 1, 1],
+    ["replaced while waiting", { conclusion: "cancelled" }, {}, 1, 1],
+    ["cancelled while running", { conclusion: "cancelled" }, { 1: started }, settle - 5, settle + 1],
+    ["failed", { conclusion: "failure" }, {}, settle - 5, settle + 1],
+    ["timed out", { conclusion: "timed_out" }, {}, settle - 5, settle + 1],
+    ["rerun", { run_attempt: 2 }, {}, settle - 5, settle + 1],
+    ["failed long ago", { conclusion: "failure", updated_at: iso(NOW - FREEZE_SETTLE_MS) }, {}, 1, 1],
+    ["created after the freeze", { status: "in_progress", conclusion: null, created_at: iso(NOW + 1000) }, {}, 1, 1],
+  ]) {
+    const { activate, actions } = freezeFixture({ runs: [landerRun(over)], jobs });
+    assert.equal((await activate("on")).failed, 0, label);
+    assert.ok(actions.waits() >= atLeast && actions.waits() <= atMost, `${label}: ${actions.waits()} waits`);
+  }
+  for (const status of ["requested", "waiting", "pending", "queued", "in_progress"]) {
+    const old = landerRun({ status, conclusion: null, created_at: iso(NOW - 7_200_000) });
+    const { activate, actions } = freezeFixture({ runs: [old], tick: n => { if (n === 3) old.status = "completed"; } });
+    assert.equal((await activate("on")).failed, 0, status);
+    assert.equal(actions.waits(), 4, status);
+  }
+  // A run that the listing shows late resets the count of clear reads.
+  const runs = [];
+  const late = freezeFixture({ runs, tick: n => { if (n === 1) runs.push(landerRun({ status: "in_progress", conclusion: null })); if (n === 2) runs.pop(); } });
+  assert.equal((await late.activate("on")).failed, 0);
+  assert.equal(late.actions.waits(), 3);
+});
+
+test("#2648 a freeze that cannot account for a run stays set and is not confirmed; a retry keeps its change time", async () => {
+  const stuck = freezeFixture({ runs: [landerRun({ id: 77, status: "in_progress", conclusion: null })] });
+  assert.notEqual((await stuck.activate("on")).failed, 0);
+  assert.equal(stuck.actions.variable().value, "on");
+  assert.ok(stuck.lines.some(line => line.includes("not settled: 77")));
+  assert.ok(!stuck.lines.some(line => line.startsWith("Release freeze active")));
+
+  const unreadable = freezeFixture();
+  unreadable.actions.runs.push({ id: 5, status: "queued", created_at: null });
+  assert.notEqual((await unreadable.activate("on")).failed, 0);
+  assert.ok(!unreadable.lines.some(line => line.startsWith("Release freeze active")));
+
+  // Created after the first activation set the variable, so it read the freeze.
+  const later = landerRun({ status: "in_progress", conclusion: null, created_at: iso(NOW - 60_000) });
+  const retry = freezeFixture({ value: "on", changedAt: NOW - 120_000, runs: [later] });
+  assert.equal((await retry.activate("on")).failed, 0);
+  assert.ok(!retry.calls.some(([, path]) => path === FREEZE_VARIABLE));
 });
