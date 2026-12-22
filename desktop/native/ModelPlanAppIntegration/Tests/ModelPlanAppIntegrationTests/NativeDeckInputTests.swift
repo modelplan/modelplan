@@ -169,6 +169,34 @@ extension NativeDeckInputTests {
         XCTAssertFalse(knob.accessibilityPerformIncrement())
     }
 
+    func testUnknownCurrentTierRestsAndTurnsFromPublishedFallback() throws {
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full,
+                                                       reduceMotion: true, skin: .teSilver))
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        func frame(preview: String? = nil) throws -> HardwareFrame {
+            var fields: [String: Any] = ["context": "deck", "viewRevision": 1, "lamps": [], "disabled": [],
+                                         "fallbackTier": "XH", "a11ySummary": "Models"]
+            fields["previewTier"] = preview
+            return try JSONDecoder().decode(HardwareFrame.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+
+        deck.apply(try frame())
+        let angles = TEControlParameters.d26.knob
+        XCTAssertEqual(deck.metal.displayedKnobAngle, angles.angle(of: .xhigh))
+        XCTAssertNil(deck.controls.currentTier)
+        XCTAssertNil(deck.controls.recommendedTier)
+        XCTAssertEqual(knob.accessibilityValue() as? String, "Current tier unknown")
+        XCTAssertTrue(knob.accessibilityPerformIncrement())
+        XCTAssertTrue(events.contains(.knobStep(.init(partId: "knob", tier: .max))))
+
+        deck.apply(try frame(preview: "MAX"))
+        XCTAssertEqual(deck.metal.displayedKnobAngle, angles.angle(of: .max))
+        deck.apply(try frame())
+        XCTAssertEqual(deck.metal.displayedKnobAngle, angles.angle(of: .xhigh))
+    }
+
     func testKeyboardHelpOwnsNativeRespondersAndHardwareActions() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))

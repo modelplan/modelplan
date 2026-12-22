@@ -2222,6 +2222,69 @@ test('model comparison: five used and six unused fill three rings and keep the s
   await expect(chart.locator('g.focus .model-name')).toContainText(before[0]);
 });
 
+test('model comparison: a selected unused ring reads like a used model and its knob rests on ★ and turns', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5), 'day');
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  const badge = page.locator('.te-compare-head .te-badge');
+  const values = page.locator('[data-role=comparison-value]');
+  const face = page.locator('.te-dial-face');
+  // The selected model is drawn as the white line, not as a point, so the points before and after differ by that one model.
+  const costs = async () => new Map((await chart.locator('[data-role=te-model-point]').evaluateAll(nodes =>
+    nodes.map(node => [node.getAttribute('aria-label').split(' · ')[0], Number(node.dataset.cost)]))));
+  const sameCosts = (left, right) => {
+    const shared = [...left.keys()].filter(id => right.has(id));
+    expect(shared.length).toBeGreaterThan(3);
+    for (const id of shared) expect(right.get(id), id).toBe(left.get(id));
+    const byCost = map => shared.sort((x, y) => map.get(x) - map.get(y));
+    assertChartOrder(byCost(right).map(id => ({ id, pos: right.get(id) })), byCost(left), 'cost order of the points after selecting a ring');
+  };
+  const before = await costs();
+  const settled = async () => {
+    await expect(page.locator('.te-compare-name')).toHaveText('Model 11');
+    await expect(badge).toHaveText('★M');
+    await expect(badge).not.toContainText(/Now|Current/i);
+    await expect(values).toHaveText(['±0%', '×1.0', '×1.0']);
+    await expect(page.locator('.te-comparison .te-bar')).toHaveCount(3);
+    await expect(page.locator('.te-comparison .te-bar i.lit')).not.toHaveCount(0);
+    await expect(page.locator('.te-comparison .te-bar i.needle')).toHaveCount(3);
+    for (const bar of await page.locator('.te-comparison .te-bar').all()) expect(await bar.locator('i.lit').count()).toBeGreaterThan(0);
+    await expect(page.locator('.te-comparison [data-role=comparison-now]')).toHaveText(['Recommended ★M', 'Recommended ★M', 'Recommended ★M']);
+    expect(await face.evaluate(node => node.style.getPropertyValue('--te-detent'))).toBe('-60deg');
+  };
+  // The fixture lists no ladder for Model 11 in a scope, as for any model nobody used: only the engine's fallback ladder.
+  await chart.locator('.unused-model').first().click();
+  await expect(chart.locator('[data-role=te-selected-model-ring]')).toHaveCount(1);
+  await settled();
+  // Turning the knob previews the next tier with the engine's own step.
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowRight');
+  await expect(badge).toHaveText('Preview H');
+  await expect(values).not.toHaveText(['±0%', '×1.0', '×1.0']);
+  expect(await face.evaluate(node => node.style.getPropertyValue('--te-detent'))).toBe('0deg');
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
+  await settled();
+  sameCosts(before, await costs());
+  // The page round trip keeps the plate and the numbers; selecting changed neither the points nor their cost order.
+  await page.locator('[data-act=page1]').press('Enter');
+  await models.press('Enter');
+  await settled();
+  sameCosts(before, await costs());
+});
+
+test('model comparison: Enter on a ring and More select an unused model the same way', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5), 'day');
+  await page.locator('[data-act=page3]').press('Enter');
+  const badge = page.locator('.te-compare-head .te-badge');
+  const values = page.locator('[data-role=comparison-value]');
+  const ring = page.getByRole('button', { name: /^Model 11 · Unused/ });
+  await ring.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.te-compare-name')).toHaveText('Model 11');
+  await expect(badge).toHaveText('★M');
+  await expect(values).toHaveText(['±0%', '×1.0', '×1.0']);
+});
+
 // Advance the real, element-scoped animations deterministically without waiting for WebKit frames.
 async function pauseComparisonDelays(page) {
   await page.locator('.te-top').evaluate(node => {
@@ -2549,4 +2612,93 @@ for (const scale of [1, 3]) {
       await context.close();
     }
   });
+}
+
+// Exercise the same synthetic wire snapshots and states as the native registry capture.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`2525 Models capture fixtures ${finish} ${locale}`, async ({ page }) => {
+      const receive = await openOwnerModels(page, teEdgeFixture('models-nine'), theme);
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      const models = page.locator('[data-act=page3]');
+      const chart = page.locator('[data-role=te-effort-map]');
+      const temporary = page.locator('[data-role=te-model-comparison]');
+      // The SVG group's box includes its label; hover the painted point itself.
+      const used = chart.locator('[data-role=te-model-point] .used-model').first();
+      const ring = chart.locator('[data-role=te-model-point]:has(.unused-model)').first();
+      const more = page.locator('[data-act=model3]');
+      await models.press('Enter');
+      await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(8);
+      await expect(chart.locator('.unused-model')).toHaveCount(0);
+      await more.press('Enter');
+      await expect(page.locator('[data-act="extra:5"]')).toHaveText('Model 9');
+      await page.locator('[data-act="extra:5"]').press('Enter');
+      await expect(chart.locator('g.focus .model-name')).toContainText('Model 9');
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true, showAllModels: true })).toBe(true);
+      await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(9);
+      await expect(chart.locator('.unused-model')).toHaveCount(6);
+      await expect(chart.locator('[data-model-id=comparison-14]')).toHaveCount(1);
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true, showAllModels: false })).toBe(true);
+      await expect(chart.locator('.unused-model')).toHaveCount(0);
+      await page.locator('[data-act=model0]').press('Enter');
+      expect(await receive('display', { data: teEdgeFixture('models-five') })).toBe(true);
+      await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(5);
+      await expect(chart.locator('.unused-model')).toHaveCount(3);
+      await page.locator('[data-role=te-dial]').press('End');
+      const badge = page.locator('.te-compare-head .te-badge');
+      await expect(badge).toContainText('MAX');
+      if (locale === 'en') await expect(page.locator('.te-compare-head small')).toHaveText('compare only, nothing changes');
+      await pauseComparisonDelays(page);
+      // At MAX the preview marker can cover the first peer. Hover a visible peer farther along the chart.
+      await chart.locator('[data-role=te-model-point] .used-model').last().hover();
+      await advanceComparisonDelay(page, 350);
+      await expect(temporary).toBeVisible();
+      await expect(page.locator('[data-role=comparison-now]')).toHaveCount(3);
+      await page.mouse.move(0, 0);
+      await advanceComparisonDelay(page, 3000);
+      await expect(temporary).toHaveCount(0);
+      await expect(badge).toContainText('MAX');
+      await page.locator('[data-act=model0]').press('Enter');
+      await used.hover();
+      await advanceComparisonDelay(page, 350);
+      await expect(temporary).toBeVisible();
+      await page.mouse.move(0, 0);
+      await ring.focus();
+      await expect(temporary.locator('.te-compare-unused')).toBeVisible();
+      await ring.press('Enter');
+      await expect(chart.locator('[data-role=te-selected-model-ring]')).toBeVisible();
+      await page.locator('[data-act=model0]').press('Enter');
+      await models.press('Enter');
+      await expect(chart).toHaveAttribute('data-view', 'wireframe');
+      await models.press('Enter');
+      expect(await receive('display', { data: teEdgeFixture('models-capped') })).toBe(true);
+      await expect(chart.locator('.unused-model')).toHaveCount(0);
+      expect(await receive('display', { data: teEdgeFixture('models-close') })).toBe(true);
+      await expect(chart.locator('.unused-model')).toHaveCount(3);
+      await used.hover();
+      await advanceComparisonDelay(page, 350);
+      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
+      expect(await receive('display', { data: teEdgeFixture('models-unlisted') })).toBe(true);
+      await page.locator('[data-act=model0]').press('Enter');
+      await expect(chart).toHaveAttribute('aria-label', /Experimental Deep Reasoning 6.2/);
+      await page.locator('[data-act=model1]').press('Enter');
+      await expect(page.locator('.te-lower .te-unlisted')).toHaveText(locale === 'en' ? '· Unlisted' : '· 未收录');
+      await expect(page.locator('.te-dot text.note')).toBeVisible();
+      await more.press('Enter');
+      await expect(page.locator('[data-act^="extra:"] .te-unlisted')).toHaveCount(1);
+      await more.press('Enter');
+      expect(await receive('display', { data: teEdgeFixture('models-provisional') })).toBe(true);
+      await page.locator('[data-act=model0]').press('Enter');
+      await expect(page.locator('.te-comparison')).toContainText(locale === 'en' ? 'provisional' : '暂定');
+      expect(await receive('display', { data: teEdgeFixture('models-recommended') })).toBe(true);
+      await expect(page.locator('[data-role=comparison-now]').first()).toContainText(locale === 'en' ? 'Recommended' : '推荐');
+      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText('±0%');
+      expect(await receive('display', { data: teEdgeFixture('models-empty-range') })).toBe(true);
+      await expect(chart).toHaveText(locale === 'en' ? 'No models used in this range' : '范围内没有型号记录');
+      expect(await receive('display', { data: teEdgeFixture('models-unscored-range') })).toBe(true);
+      await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这个范围内用过的型号没有已发布的档位');
+      expect(await receive('display', { data: teEdgeFixture('models-no-chart') })).toBe(true);
+      await expect(chart).toHaveText(locale === 'en' ? 'No chart data for these tiers' : '这些档位没有图表数据');
+    });
+  }
 }

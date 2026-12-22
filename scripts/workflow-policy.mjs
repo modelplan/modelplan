@@ -43,6 +43,11 @@ export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
 export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
 export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
+// #2696: the one other job decides whether a run takes the publisher slot: hosted, read-only token, inline steps only.
+const DECIDE_KEYS = new Set(["if", "runs-on", "timeout-minutes", "continue-on-error", "permissions", "outputs", "steps"]);
+const slotDecision = (job) => job?.["runs-on"] === "ubuntu-latest" && Object.keys(job).every((k) => DECIDE_KEYS.has(k))
+  && Object.entries(job.permissions ?? {}).sort().join() === "contents,read,pull-requests,read"
+  && Array.isArray(job.steps) && job.steps.every((s) => typeof s?.run === "string" && !Object.hasOwn(s, "uses"));
 
 // The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
 export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
@@ -58,7 +63,8 @@ export function mergeGatesProblems(text) {
     const keys = onKeys(text);
     if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
     if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
-    if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
+    const others = text.split("\n").filter((l) => /^\s*runs-on:/.test(l) && l.trim() !== MERGE_GATES_ROUTE).map((l) => l.trim());
+    if (others.length > 1 || others.some((l) => l !== "runs-on: ubuntu-latest")) problems.push("merge-gates.yml has no other runs-on");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
     if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
@@ -74,8 +80,8 @@ export function mergeGatesProblems(text) {
   const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
   if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
   const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
-  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
-  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");
+  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on") && !(job === doc.jobs.decide && slotDecision(job)));
+  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on but the read-only decide job's");
   for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
     if (typeof step?.uses === "string" && /^actions\/checkout@/i.test(step.uses) && step.with?.["persist-credentials"] !== false)
       problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,9 +96,12 @@ func TestConsentAPIPendingForgetReceiptSurvivesRejectedSchemaOneWriter(t *testin
 		t.Fatal(err)
 	}
 	lock := filepath.Join(observed, "native.lock")
-	if err := os.WriteFile(lock, nil, 0600); err != nil {
-		t.Fatal(err)
+	unlock, ok := consent.TryCacheLock(lock)
+	if !ok {
+		t.Fatal("could not hold the cache lock")
 	}
+	release := sync.OnceFunc(unlock)
+	defer release()
 	input := apiRequest(t, 2, 1, nil, []string{"claude"}, nil)
 	code, result, stderr := consentRun([]string{"consent", "grant", "--json"}, input)
 	var response consentResult
@@ -109,9 +113,7 @@ func TestConsentAPIPendingForgetReceiptSurvivesRejectedSchemaOneWriter(t *testin
 	if err != nil || s.Generation != 2 || s.Tools["claude"].Allowed || len(s.Requests[consent.ReceiptKey(s.StoreEpoch, response.RequestID)].PendingForget) != 1 {
 		t.Fatal("pre-API writer lost revocation/Forget obligation", s, err)
 	}
-	if err := os.Remove(lock); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	// A replay must not retry cleanup even though the old lock is now gone.
 	capture := filepath.Join(observed, "claude-code.json")
 	if err := os.WriteFile(capture, []byte("SYNTHETIC REPLAY MUST NOT DELETE"), 0600); err != nil {
