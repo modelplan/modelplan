@@ -351,8 +351,9 @@ func ForgetProductionHistoryLocked(cache, tool string) error {
 }
 
 // CheckUsage runs the production history decoder with a fresh, in-memory
-// checkpoint. The caller receives only session counts and observed model IDs.
-func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
+// checkpoint; cache is read only for the verified publication's model aliases.
+// The caller receives only session counts and observed model IDs.
+func CheckUsage(ctx context.Context, home, cache, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
 	if admission.CleanupPending(tool) || admission.CleanupPending(tool+".local_history") || !consent.CurrentFence(admission.Fence()) {
 		return 0, nil, "SKIP"
 	}
@@ -391,6 +392,7 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 			}
 		}
 	} else if tool == antigravityTool {
+		access.agLabels = agLoadPublishedLabels(cache)
 		result := readAntigravityUsage(ctx, antigravityDatabases(root, access.StillValid), access, now, 30)
 		status = result.Availability
 		for _, session := range result.Sessions {
