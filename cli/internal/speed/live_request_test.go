@@ -82,15 +82,20 @@ func TestLiveRequestStaysInsideTheObservedTime(t *testing.T) {
 	}
 }
 
-// Records written before request times were kept: the newest sample is a request; without one only a span is known.
+// Records written before request times were kept: only a span is known, from the newest sample or the start.
 func TestLiveRequestOfAnOlderRecord(t *testing.T) {
 	r := LiveRecord{Model: "m", Effort: "high", StartedAt: t0, LastAt: t0.Add(time.Minute)}
 	if q, since := r.newestRequest(); q != (SessionRequest{Model: "m", Effort: "high", At: r.LastAt}) || !since.Equal(t0) {
 		t.Fatalf("without samples: %+v since %s", q, since)
 	}
+	// A sample only bounds it from below: a request still open under the same effort moved LastAt without leaving one.
 	r.Samples = []liveSample{{At: t0.Add(20 * time.Second)}, {At: t0.Add(10 * time.Second)}}
-	if q, since := r.newestRequest(); !q.Exact || !q.At.Equal(t0.Add(20*time.Second)) || q.Effort != "high" || !since.IsZero() {
+	if q, since := r.newestRequest(); !q.At.Equal(r.LastAt) || q.Effort != "high" || !since.Equal(t0.Add(20*time.Second)) {
 		t.Fatalf("with samples: %+v since %s", q, since)
+	}
+	r.LastAt = t0.Add(20 * time.Second)
+	if q, since := r.newestRequest(); !q.At.Equal(r.LastAt) || !since.Equal(r.LastAt) {
+		t.Fatalf("a sample at the last activity is the request: %+v since %s", q, since)
 	}
 	r.LastRequest = &SessionRequest{}
 	if q, since := r.newestRequest(); q != (SessionRequest{}) || !since.IsZero() {

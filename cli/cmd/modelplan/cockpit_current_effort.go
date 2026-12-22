@@ -18,32 +18,40 @@ type comparisonEvidence struct {
 	minuteOnly            bool
 }
 
-// newestEffort chooses the latest request across both sources of evidence. Live is the basis when both hold the same
-// request. Different efforts at one exact time, in overlapping legacy minutes, or within the span of an older live record
-// leave it unknown.
+// span is when the request can have ended, first to last: one instant for an exact time, the minute an older engine
+// rounded down, or what an older live record leaves open.
+func (e *comparisonEvidence) span() (first, last time.Time) {
+	switch {
+	case !e.since.IsZero():
+		return e.since, e.at
+	case e.minuteOnly:
+		return e.at, e.at.Add(time.Minute - time.Nanosecond)
+	}
+	return e.at, e.at
+}
+
+// newestEffort is the evidence whose effort surely ran last: every request of another effort ended before the
+// winner's span began. Overlapping spans of different efforts, one exact time included, leave it unknown. The evidence
+// that begins last is the only candidate, since no other can be surely newer than it. Of several that begin together
+// the most precise is the basis, then live.
 func newestEffort(live, history []comparisonEvidence) *comparisonEvidence {
 	var winner *comparisonEvidence
-	for _, group := range [][]comparisonEvidence{live, history} {
+	var first, last time.Time
+	groups := [][]comparisonEvidence{live, history}
+	for _, group := range groups {
 		for i := range group {
-			e := &group[i]
-			if winner == nil || e.at.After(winner.at) ||
-				(e.at.Equal(winner.at) && winner.minuteOnly && !e.minuteOnly) {
-				winner = e
+			f, l := group[i].span()
+			if winner == nil || f.After(first) || (f.Equal(first) && l.Before(last)) {
+				winner, first, last = &group[i], f, l
 			}
 		}
 	}
 	if winner == nil || winner.effort == "" {
 		return nil
 	}
-	for _, group := range [][]comparisonEvidence{live, history} {
-		for _, e := range group {
-			if e.effort == winner.effort {
-				continue
-			}
-			if (e.minuteOnly || winner.minuteOnly) && e.at.Truncate(time.Minute).Equal(winner.at.Truncate(time.Minute)) {
-				return nil
-			}
-			if e.at.Equal(winner.at) || (!winner.since.IsZero() && !e.at.Before(winner.since)) {
+	for _, group := range groups {
+		for i := range group {
+			if _, l := group[i].span(); group[i].effort != winner.effort && !l.Before(first) {
 				return nil
 			}
 		}
@@ -108,10 +116,13 @@ func evidenceScopes(ref string, verified map[string]bool) []string {
 }
 
 // current is the model's current effort in scope. A newer recorded day establishes that there
-// was a more recent request whose effort is unknown.
+// was a more recent request whose effort is unknown, also when the winner's span only may reach into that day.
 func (e effortEvidence) current(scope, id string, used time.Time) *comparisonEvidence {
 	winner := newestEffort(e.live[scope][id], e.history[scope][id])
-	if winner == nil || winner.at.Local().Format(time.DateOnly) < used.Local().Format(time.DateOnly) {
+	if winner == nil {
+		return nil
+	}
+	if first, _ := winner.span(); first.Local().Format(time.DateOnly) < used.Local().Format(time.DateOnly) {
 		return nil
 	}
 	return winner

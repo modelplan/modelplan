@@ -83,23 +83,20 @@ type LiveRecord struct {
 	LastRequest *SessionRequest `json:"lastRequest,omitempty"`
 }
 
-// newestRequest is the record's newest request. A record from before LastRequest was kept is dated by its newest
-// sample, which is a request of its configuration. Without one the request ended between since and At.
+// newestRequest is the record's newest request. A record from before LastRequest was kept does not date it: it ended
+// between since and At. Its newest sample is a request of its configuration, but a request still open can be newer and
+// leaves only LastAt, so a sample narrows the span and does not close it.
 func (r LiveRecord) newestRequest() (q SessionRequest, since time.Time) {
 	if r.LastRequest != nil {
 		return *r.LastRequest, time.Time{}
 	}
-	q = SessionRequest{Model: r.Model, Effort: r.Effort}
+	since = r.StartedAt
 	for _, s := range r.Samples {
-		if s.At.After(q.At) {
-			q.At, q.Exact = s.At, true
+		if s.At.After(since) && !s.At.After(r.LastAt) {
+			since = s.At
 		}
 	}
-	if q.Exact {
-		return q, time.Time{}
-	}
-	q.At = r.LastAt
-	return q, r.StartedAt
+	return SessionRequest{Model: r.Model, Effort: r.Effort, At: r.LastAt}, since
 }
 
 // LiveSession contains only local opaque references, configuration and timing evidence.

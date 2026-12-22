@@ -555,6 +555,74 @@ func TestKnobLiveRecordFromBeforeRequestTimes(t *testing.T) {
 	}
 }
 
+// Every imprecise time is a span, and spans of different efforts that overlap order nothing (#2288).
+func TestNewestEffortComparesSpans(t *testing.T) {
+	noon := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	at := func(s int) time.Time { return noon.Add(time.Duration(s) * time.Second) }
+	exact := func(effort string, s int) comparisonEvidence { return comparisonEvidence{effort: effort, at: at(s)} }
+	minute := func(effort string, m int) comparisonEvidence {
+		return comparisonEvidence{effort: effort, at: at(60 * m), minuteOnly: true}
+	}
+	span := func(effort string, from, to int) comparisonEvidence {
+		return comparisonEvidence{effort: effort, since: at(from), at: at(to)}
+	}
+	type list = []comparisonEvidence
+	for _, c := range []struct {
+		name, want    string
+		live, history list
+	}{
+		{"span overlaps a rounded minute", "", list{span("high", 45, 70)}, list{minute("low", 0)}},
+		{"span starts as the rounded minute is over", "high", list{span("high", 60, 70)}, list{minute("low", 0)}},
+		{"rounded minute is after the span", "low", list{span("high", 45, 59)}, list{minute("low", 1)}},
+		{"rounded minute overlaps the end of a span", "", list{span("high", 45, 60)}, list{minute("low", 1)}},
+		{"spans touch", "", list{span("high", 45, 70), span("low", 10, 45)}, nil},
+		{"span inside another", "", list{span("high", 10, 90), span("low", 40, 50)}, nil},
+		{"a later exact request of the same effort settles an overlap", "high", list{span("high", 10, 90), exact("low", 50)}, list{exact("high", 60)}},
+		{"a later rounded minute of the same effort settles an overlap", "high", list{span("high", 10, 90), exact("low", 50)}, list{minute("high", 1)}},
+		{"an earlier request of the same effort settles nothing", "", list{span("high", 10, 90), exact("low", 50)}, list{exact("high", 40)}},
+		{"an unknown effort inside the span", "", list{span("high", 10, 90), exact("", 50)}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := ""
+			if e := newestEffort(c.live, c.history); e != nil {
+				got = e.effort
+			}
+			if got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A span that began before the newest recorded day may date a request of the day before, so that day's request can be
+// newer than it.
+func TestKnobSpanAcrossMidnightDoesNotAnswerForTheNewDay(t *testing.T) {
+	midnight := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		since time.Time
+		known bool
+	}{{midnight.Add(-time.Hour), false}, {midnight.Add(time.Minute), true}} {
+		e := effortEvidence{live: map[string]map[string][]comparisonEvidence{"all": {"alpha": {{effort: "high", since: c.since, at: midnight.Add(time.Hour)}}}}}
+		if got := e.current("all", "alpha", midnight.Add(30*time.Minute)); (got != nil) != c.known {
+			t.Fatalf("since %s: %+v", c.since, got)
+		}
+	}
+}
+
+// The stored records of the review of #2663: a High live span over 12:00:45 to 12:01:10 and a Low request rounded down
+// to 12:00.
+func TestKnobOldLiveRecordAgainstARoundedRequest(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 5, 0, 0, time.Local)
+	noon := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	s := k2Session("2", "codex", k2X, "alpha-alias", "low", noon, 100)
+	s.LastRequests = []speed.SessionRequest{{Model: "alpha-alias", Effort: "low", At: noon}}
+	view := k2View(now, s)
+	live := k2Live("1", k2X, "alpha-alias", "high", noon.Add(70*time.Second))
+	live.StartedAt = noon.Add(45 * time.Second)
+	view.Ledger.Live = []speed.LiveRecord{live}
+	k2Current(t, k2Scope(t, cockpitComparisons(view, k2Digest(), k2Sources, k2Verified).Today, "all"), "alpha", "", "")
+}
+
 func TestKnobLegacyMinuteRemainsReadableUntilItCannotOrderConflictingEfforts(t *testing.T) {
 	r := newKnobRig(t, 10*24*time.Hour)
 	minute := r.now.Add(-30 * time.Hour).Truncate(time.Minute)
