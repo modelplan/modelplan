@@ -132,7 +132,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...(inputLock ? { inputLock } : {}),
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
-      sliderPosition: COCKPIT_RANGES.indexOf(c.tapeHome ?? c.range),
+      sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
     };

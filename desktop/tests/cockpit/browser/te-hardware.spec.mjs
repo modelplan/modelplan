@@ -871,9 +871,11 @@ test('TS-08 native range replay receives the same faint line through a scale han
   await expect(page.locator('.te-tape-more')).toBeVisible();
   const frame = () => page.evaluate(() => window.frames.at(-1).frame);
   expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  // B1: the push widens the scale and the native slider goes with it; back to now restores the user's range.
   await page.mouse.move(band.x + band.width + 25, band.y + 12);
-  expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
   await page.mouse.up();
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
   await tape.press('Escape');
   expect(await frame()).toMatchObject({ sliderPosition: 0 });
   expect((await frame()).sliderPreview).toBeUndefined();
