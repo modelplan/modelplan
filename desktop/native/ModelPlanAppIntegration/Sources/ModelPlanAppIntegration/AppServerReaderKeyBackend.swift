@@ -72,13 +72,9 @@ import ModelPlanWire
         return reply(result)
     }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply {
-        if let key { return reply(await call(.test, provider, key: key, region: region)) }
-        let stored = await status(provider)
-        guard let vault, stored.inKeychain else { return reply(await call(.test, provider, key: "", region: region)) }
-        guard case .key(let held) = await vault.read(wire(provider).rawValue) else {
-            return .init(outcome: .keychainUnavailable, status: stored)
-        }
-        return reply(await call(.test, provider, key: held, region: region))
+        // A saved key is never read here: the engine checks the live consent first, then takes the key from its
+        // file or asks for the Keychain item with `credentials/request`.
+        reply(await call(.test, provider, key: key ?? "", region: region))
     }
     func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply {
         guard let vault else { return reply(await call(.remove, provider, key: "", region: nil)) }
@@ -103,8 +99,11 @@ import ModelPlanWire
     }
     private func moveFileKey(_ provider: ReaderKeyProvider, to vault: ReaderKeyVault) async {
         guard let held = await takeFileKey(provider),
-              await vault.keep(held, for: wire(provider).rawValue, replacesUnreadable: false) != nil else { return }
-        _ = await call(.moved, provider, key: "", region: nil)
+              let before = await vault.keep(held, for: wire(provider).rawValue, replacesUnreadable: false),
+              let result = await call(.moved, provider, key: "", region: nil) else { return }
+        // Refused, for example because reading was denied after the handoff: the file still has the key, so the
+        // item goes back to what it was. When the engine records a key held here, the item may be its only copy.
+        if outcome(result.outcome) != .saved, !result.inKeychain { await vault.restore(before, for: wire(provider).rawValue) }
     }
     private func takeFileKey(_ provider: ReaderKeyProvider) async -> String? {
         guard let params = try? WireReaderKeyParams(provider: wire(provider), region: .none, key: "") else { return nil }

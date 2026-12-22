@@ -21,7 +21,8 @@ import (
 // stores it in a 0600 file. A result carries one fixed outcome word.
 //
 // P2-54: an app that can keep the key in its own Keychain item declares CapabilityReaderKeyVault.
-// readerkey/handoff gives it the file's key once per session; after it wrote the item, read it back
+// readerkey/handoff gives it the file's key once per session, and only while the key's own scope is
+// allowed (readerkey/moved checks it again); after it wrote the item, read it back
 // and compared it, readerkey/moved drops the file's key. For a newly pasted key the app does the
 // same first and then calls readerkey/kept; that key never passes through here.
 
@@ -36,6 +37,8 @@ type ReaderKeyConfig struct {
 	ReadOnly bool
 	Offline  bool
 	Now      func() time.Time
+	// AskApp asks the app for a key it keeps in the Keychain (CredentialBroker.ManualKey), for a test of it.
+	AskApp func(ctx context.Context, provider string) (key, status string)
 }
 
 func (c ReaderKeyConfig) now() time.Time {
@@ -157,9 +160,9 @@ func ReaderKeyHandlers(c ReaderKeyConfig) map[string]Handler {
 			if c.Offline || c.ReadOnly {
 				return wire.ReaderKeyUnreachable
 			}
-			// With no key in the call, the stored key is tested.
+			// With no key in the call, the stored key is tested, wherever it is kept, while its scope is allowed.
 			if p.Key == "" {
-				return wire.ReaderKeyOutcome(quota.TestStoredManualKey(ctx, c.Client, c.Dir, string(p.Provider), c.now()))
+				return wire.ReaderKeyOutcome(quota.TestStoredManualKey(ctx, c.Client, c.Dir, string(p.Provider), c.now(), c.AskApp))
 			}
 			return wire.ReaderKeyOutcome(quota.TestManualKey(ctx, c.Client, string(p.Provider), p.Key, region, c.now()))
 		}),

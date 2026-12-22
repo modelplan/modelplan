@@ -9,6 +9,8 @@ import ModelPlanWire
 
 /// Synthetic keys only, and an in-memory store: no test here or anywhere else reaches a real Keychain.
 private let keyA = "fake-vault-key-aaaa", keyB = "fake-vault-key-bbbb"
+/// The second item name a replacement of an unreadable item is written to.
+private let spare = "zai.replacement"
 
 /// What the store and the engine did, in one order, without any key text.
 private final class Journal: @unchecked Sendable {
@@ -22,44 +24,52 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     private let lock = NSLock()
     private let journal: Journal
     private var keys: [String: String] = [:]
-    private var blocked: WireCredentialOutcome?, spoilsWrites = false, deleteStatus = errSecSuccess
+    private var blocked: [String: WireCredentialOutcome] = [:], spoilsWrites = false, deleteStatus = errSecSuccess
     init(_ journal: Journal, _ keys: [String: String] = [:]) { self.journal = journal; self.keys = keys }
-    func key(_ provider: String) -> String? { lock.withLock { keys[provider] } }
-    func block(_ outcome: WireCredentialOutcome?) { lock.withLock { blocked = outcome } }
+    func key(_ account: String) -> String? { lock.withLock { keys[account] } }
+    /// Every item that is there now cannot be read; an item written later can.
+    func block(_ outcome: WireCredentialOutcome) { lock.withLock { blocked = keys.mapValues { _ in outcome } } }
     func spoilWrites() { lock.withLock { spoilsWrites = true } }
+    /// The provider's first item cannot be deleted.
     func failDeletes() { lock.withLock { deleteStatus = errSecInteractionNotAllowed } }
+    private func note(_ work: String, _ account: String) { journal.add(account == spare ? work + " spare" : work) }
 
-    func read(_ provider: String) -> ReaderKeyItem {
-        journal.add("read")
-        return lock.withLock { blocked.map(ReaderKeyItem.unreadable) ?? keys[provider].map(ReaderKeyItem.key) ?? .absent }
+    func read(_ account: String) -> ReaderKeyItem {
+        note("read", account)
+        return lock.withLock { blocked[account].map(ReaderKeyItem.unreadable) ?? keys[account].map(ReaderKeyItem.key) ?? .absent }
     }
-    func write(_ key: String, for provider: String) -> OSStatus {
-        journal.add("write")
-        lock.withLock { keys[provider] = spoilsWrites && key == keyA ? "fake-spoiled" : key }
-        return errSecSuccess
-    }
-    func delete(_ provider: String) -> OSStatus {
-        journal.add("delete")
+    func write(_ key: String, for account: String) -> OSStatus {
+        note("write", account)
         return lock.withLock {
-            guard deleteStatus == errSecSuccess else { return deleteStatus }
-            blocked = nil
-            return keys.removeValue(forKey: provider) == nil ? errSecItemNotFound : errSecSuccess
+            guard blocked[account] == nil else { return errSecAuthFailed }
+            keys[account] = spoilsWrites && key == keyA ? "fake-spoiled" : key
+            return errSecSuccess
+        }
+    }
+    func delete(_ account: String) -> OSStatus {
+        note("delete", account)
+        return lock.withLock {
+            guard deleteStatus == errSecSuccess || account == spare else { return deleteStatus }
+            blocked[account] = nil
+            return keys.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess
         }
     }
 }
 
 /// The engine's side of `readerkey/*` for one provider (zai): a key in its file, or a record that the app has it.
 private actor VaultEngine: EngineClient {
-    enum Refusal { case none, refused, noAnswer }
+    enum Refusal { case none, refused, noAnswer, movedElsewhere }
     private let store: EngineStore, journal: Journal
     private(set) var fileKey: String?
     private(set) var inKeychain = false
     private var handed = false, refusal = Refusal.none
     private(set) var testedKey: String?
+    private var testOutcome = WireReaderKeyOutcome.ok
     private var calls = 0
     private let context = EngineDeliveryContext(sessionID: "synthetic-vault", floor: .init(storeEpoch: "synthetic-vault", generation: 1), revision: 1)
     init(_ store: EngineStore, _ journal: Journal, fileKey: String? = nil) { self.store = store; self.journal = journal; self.fileKey = fileKey }
     func refuse(_ value: Refusal) { refusal = value }
+    func answerTest(_ value: WireReaderKeyOutcome) { testOutcome = value }
 
     func readerKey(_ method: EngineReaderKeyMethod, _ params: WireReaderKeyParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         let zai = params.provider == .zai
@@ -77,12 +87,12 @@ private actor VaultEngine: EngineClient {
         if method == .moved || method == .kept {
             XCTAssertEqual(params.key, "", "a key the app keeps never travels to the engine to be stored")
             if refusal == .noAnswer { throw EngineClientError.interrupted(.connectionLost) }
-            outcome = refusal == .refused ? .failed : .saved
-            if outcome == .saved { fileKey = nil; inKeychain = true }
+            outcome = refusal == .none ? .saved : .failed
+            if refusal != .refused { fileKey = nil; inKeychain = true }
         }
         if method == .set { fileKey = params.key; inKeychain = false; outcome = .saved }
         if method == .remove { fileKey = nil; inKeychain = false; outcome = .removed }
-        if method == .test { testedKey = params.key }
+        if method == .test { testedKey = params.key; outcome = testOutcome }
         let present = zai && (fileKey != nil || inKeychain)
         let value = try WireReaderKeyResult(schemaVersion: 1, provider: params.provider, region: present ? .global : .none, present: present,
                                             inKeychain: zai && inKeychain, otherKeyFound: false, outcome: outcome)
@@ -128,7 +138,7 @@ private actor VaultEngine: EngineClient {
     func testMigrationWritesReadsBackAndOnlyThenDropsTheFileKey() async {
         let s = setup(fileKey: keyA)
         await s.backend.moveFileKeys()
-        XCTAssertEqual(s.journal.take(), ["readerkey/handoff", "read", "write", "read", "readerkey/moved"])
+        XCTAssertEqual(s.journal.take(), ["readerkey/handoff", "read", "read spare", "write", "read", "readerkey/moved"])
         XCTAssertEqual(s.items.key("zai"), keyA)
         let left = await s.engine.fileKey
         XCTAssertNil(left)
@@ -155,7 +165,7 @@ private actor VaultEngine: EngineClient {
             let s = setup(fileKey: keyA, item: keyB)
             s.items.block(outcome)
             await s.backend.moveFileKeys()
-            XCTAssertEqual(s.journal.take(), ["readerkey/handoff", "read"], outcome.rawValue)
+            XCTAssertEqual(s.journal.take(), ["readerkey/handoff", "read", "read spare"], outcome.rawValue)
             XCTAssertEqual(s.items.key("zai"), keyB, outcome.rawValue)
             let left = await s.engine.fileKey
             XCTAssertEqual(left, keyA, outcome.rawValue)
@@ -175,6 +185,21 @@ private actor VaultEngine: EngineClient {
         XCTAssertEqual(next.items.key("zai"), keyA)
         let left = await next.engine.fileKey
         XCTAssertNil(left)
+    }
+    /// The engine refuses the drop when consent was revoked after the handoff: the key is then only in the file again.
+    func testARefusedMoveTakesTheNewItemBack() async {
+        let s = setup(fileKey: keyA)
+        await s.engine.refuse(.refused)
+        await s.backend.moveFileKeys()
+        XCTAssertNil(s.items.key("zai"))
+        let left = await s.engine.fileKey
+        XCTAssertEqual(left, keyA)
+    }
+    func testARefusedMoveKeepsTheItemWhenTheFileNoLongerHoldsTheKey() async {
+        let s = setup(fileKey: keyA)
+        await s.engine.refuse(.movedElsewhere) // another session finished the same move first
+        await s.backend.moveFileKeys()
+        XCTAssertEqual(s.items.key("zai"), keyA, "the item is the only copy")
     }
     func testNothingInTheFileTouchesNoItem() async {
         let s = setup()
@@ -200,7 +225,7 @@ private actor VaultEngine: EngineClient {
         let reply = await s.backend.set(.zai, key: keyA, region: .global)
         XCTAssertEqual(reply.outcome, .saved)
         XCTAssertTrue(reply.status.inKeychain)
-        XCTAssertEqual(s.journal.take(), ["read", "write", "read", "readerkey/kept"])
+        XCTAssertEqual(s.journal.take(), ["read", "read spare", "write", "read", "readerkey/kept"])
         XCTAssertEqual(s.items.key("zai"), keyA)
         let file = await s.engine.fileKey
         XCTAssertNil(file)
@@ -232,20 +257,65 @@ private actor VaultEngine: EngineClient {
         s.items.block(.denied)
         let reply = await s.backend.set(.zai, key: keyA, region: .global)
         XCTAssertEqual(reply.outcome, .saved)
-        XCTAssertEqual(s.items.key("zai"), keyA)
+        XCTAssertEqual(s.journal.take(), ["read", "read spare", "read spare", "write spare", "read spare", "delete", "readerkey/kept"],
+                       "the old item goes only after the new one was read back")
+        XCTAssertNil(s.items.key("zai"))
+        let held = await s.vault.read("zai")
+        XCTAssertEqual(held, .key(keyA))
+        // The next paste replaces the live item where it is, and a removal leaves neither.
+        _ = await s.backend.set(.zai, key: keyB, region: .global)
+        let next = await s.vault.read("zai")
+        XCTAssertEqual(next, .key(keyB))
+        _ = await s.backend.remove(.zai)
+        let gone = await s.vault.read("zai")
+        XCTAssertEqual(gone, .absent)
     }
-    func testTheStoredKeyIsTestedFromItsItemAndAnUnreadableOneShowsTheRecoveryText() async {
+    func testAReplacementThatFailsItsReadBackLeavesTheUnreadableItem() async {
+        let s = setup(item: keyB)
+        s.items.block(.denied)
+        s.items.spoilWrites()
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .keychainUnavailable)
+        XCTAssertEqual(s.items.key("zai"), keyB, "the old item survives")
+        XCTAssertNil(s.items.key(spare))
+        let journal = s.journal.take()
+        XCTAssertFalse(journal.contains("delete"))
+        XCTAssertFalse(journal.contains("readerkey/kept"))
+    }
+    func testAnUnreadableItemThatCannotBeDeletedLeavesNoReplacement() async {
+        let s = setup(item: keyB)
+        s.items.block(.denied)
+        s.items.failDeletes()
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .keychainUnavailable)
+        XCTAssertEqual(s.items.key("zai"), keyB)
+        XCTAssertNil(s.items.key(spare))
+    }
+    func testTheStoredKeyIsTestedByTheEngineAndAnUnreadableOneShowsTheRecoveryText() async {
         let s = setup()
-        _ = await s.backend.set(.zai, key: keyA, region: .global)
+        _ = await s.backend.set(.zai, key: keyA, region: .global); _ = s.journal.take()
         let ok = await s.backend.test(.zai, key: nil, region: .global)
         XCTAssertEqual(ok.outcome, .ok)
         let tested = await s.engine.testedKey
-        XCTAssertEqual(tested, keyA)
-        s.items.block(.interactionRequired)
+        XCTAssertEqual(tested, "", "the engine asks for the item itself, after its consent check")
+        XCTAssertEqual(s.journal.take(), ["readerkey/test"], "the backend reads no item")
+        await s.engine.answerTest(.keychainUnavailable)
         let blocked = await s.backend.test(.zai, key: nil, region: .global)
         XCTAssertEqual(blocked.outcome, .keychainUnavailable)
         XCTAssertTrue(blocked.outcome.message.english.hasPrefix("Keychain access needed"))
         XCTAssertTrue(blocked.outcome.message.chinese.hasPrefix("需要允许读取钥匙串"))
+    }
+
+    func testWithoutConsentTheStoredKeyIsNeitherReadNorSentAndTheTextSaysWhatToDo() async {
+        let s = setup()
+        _ = await s.backend.set(.zai, key: keyA, region: .global); _ = s.journal.take()
+        await s.engine.answerTest(.notAllowed)
+        let refused = await s.backend.test(.zai, key: nil, region: .global)
+        XCTAssertEqual(refused.outcome, .notAllowed)
+        XCTAssertTrue(refused.outcome.message.english.contains("Allow it under Permissions"))
+        XCTAssertEqual(s.journal.take(), ["readerkey/test"], "no item is read")
+        let tested = await s.engine.testedKey
+        XCTAssertEqual(tested, "")
     }
 
     // MARK: removal
@@ -256,7 +326,7 @@ private actor VaultEngine: EngineClient {
         let reply = await s.backend.remove(.zai)
         XCTAssertEqual(reply.outcome, .removed)
         XCTAssertFalse(reply.status.present)
-        XCTAssertEqual(s.journal.take(), ["delete", "readerkey/remove"])
+        XCTAssertEqual(s.journal.take(), ["delete", "delete spare", "readerkey/remove"])
         let read = await s.vault.handle(try operation())
         XCTAssertEqual(read.outcome, .notFound)
         let again = await s.backend.remove(.zai)
@@ -296,7 +366,7 @@ private actor VaultEngine: EngineClient {
             XCTAssertEqual(result.outcome, outcome)
             XCTAssertNil(result.accessToken)
         }
-        XCTAssertEqual(Set(s.journal.take()), ["read"])
+        XCTAssertEqual(Set(s.journal.take()), ["read", "read spare"])
         XCTAssertEqual(s.items.key("zai"), keyA)
     }
     func testKeychainStatusesBecomeTheWireOutcomes() {

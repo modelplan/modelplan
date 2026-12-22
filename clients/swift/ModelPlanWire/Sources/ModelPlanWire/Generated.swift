@@ -7346,6 +7346,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
     case `failed`
     case `notAccepted`
     case `fileUnsafe`
+    case `notAllowed`
+    case `keychainUnavailable`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7359,6 +7361,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
         case "failed": self = .`failed`
         case "not_accepted": self = .`notAccepted`
         case "file_unsafe": self = .`fileUnsafe`
+        case "not_allowed": self = .`notAllowed`
+        case "keychain_unavailable": self = .`keychainUnavailable`
         default: self = .unknown(rawValue)
         }
     }
@@ -7374,6 +7378,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
         case .`failed`: return "failed"
         case .`notAccepted`: return "not_accepted"
         case .`fileUnsafe`: return "file_unsafe"
+        case .`notAllowed`: return "not_allowed"
+        case .`keychainUnavailable`: return "keychain_unavailable"
         case .unknown(let value): return value
         }
     }

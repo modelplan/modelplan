@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 )
 
 // Manual key (owner decision D90, 2026-11-09). A key the user pastes for a key-only provider is
@@ -419,7 +420,9 @@ const (
 	ManualKeyNoKey       = "no_key"
 	ManualKeyUnreachable = "unreachable"
 	ManualKeyFailed      = "failed"
-	ManualKeyNotAccepted = "not_accepted" // the text cannot be a key, or the provider/region is unknown
+	ManualKeyNotAccepted = "not_accepted"         // the text cannot be a key, or the provider/region is unknown
+	ManualKeyNotAllowed  = "not_allowed"          // reading is refused or revoked: the saved key was neither read nor sent
+	ManualKeyKeychain    = "keychain_unavailable" // the app could not give the key it keeps in the Keychain
 )
 
 // fetchManualKey reads quota with a stored key, through the same official-host fetchers the
@@ -524,14 +527,38 @@ func TestManualKey(ctx context.Context, c *http.Client, provider, key, region st
 	return manualKeyOutcome(provider, fetchManualKey(ctx, &client, provider, k, now))
 }
 
-// TestStoredManualKey tests the key already saved for provider.
-func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider string, now time.Time) string {
+// TestStoredManualKey tests the key already saved for provider, in the file or in the app's Keychain item
+// (askApp, nil when no app is there). It is a use of a saved key, so the key's own scope decides: it is
+// asked live before the key is read, again after it was read, and at the dispatch.
+func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider string, now time.Time, askApp func(context.Context, string) (key, status string)) string {
+	allowed := func() bool {
+		state, mode := consent.Current()
+		return pastedKeyScopeAllowed(provider, state, mode)
+	}
+	if !allowed() {
+		return ManualKeyNotAllowed
+	}
 	k, ok := loadManualKey(dir, provider)
 	if !ok {
 		return ManualKeyNoKey
 	}
-	if k.Keychain {
-		return ManualKeyFailed // the app reads its own item and sends that key to test
+	if k.Keychain && askApp == nil {
+		return ManualKeyFailed
 	}
-	return TestManualKey(ctx, c, provider, k.Key, k.Region, now)
+	k, code := manualKeyForRead(ctx, Paths{ManualKeychain: askApp}, provider, k)
+	if !allowed() {
+		return ManualKeyNotAllowed
+	}
+	switch code {
+	case "":
+	case manualKeychainCode:
+		return ManualKeyKeychain
+	default:
+		return ManualKeyFailed
+	}
+	outcome := TestManualKey(readers.WithLiveAdmission(ctx, allowed), c, provider, k.Key, k.Region, now)
+	if outcome != ManualKeyOK && !allowed() {
+		return ManualKeyNotAllowed
+	}
+	return outcome
 }

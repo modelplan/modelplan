@@ -59,34 +59,59 @@ protocol ReaderKeyItems: Sendable {
         return await task.value
     }
 
-    nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { $0.read(provider) } }
+    nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { Self.current(provider, in: $0).item } }
+
+    /// The second item name of a provider. A replacement of an unreadable item is written under the free
+    /// name, so the old item stays until the new one was read back.
+    private nonisolated static func spare(_ provider: String) -> String { provider + ".replacement" }
+    /// The item in use and its name: the readable one, else the one that is there. A provider's own name
+    /// goes first: with two readable items, the other one is a replacement that was never finished.
+    private nonisolated static func current(_ provider: String, in items: any ReaderKeyItems) -> (account: String, item: ReaderKeyItem) {
+        let first = items.read(provider)
+        if case .key = first { return (provider, first) }
+        let second = items.read(spare(provider))
+        if case .key = second { return (spare(provider), second) }
+        return first == .absent && second != .absent ? (spare(provider), second) : (provider, first)
+    }
 
     /// Writes the item, reads it back and compares. nil: the key is not kept and the item is as it was.
     /// Otherwise the item's earlier value, for `restore`. `replacesUnreadable` is for a newly pasted key only.
     nonisolated func keep(_ key: String, for provider: String, replacesUnreadable: Bool) async -> ReaderKeyItem? {
         await run { items in
-            var before = items.read(provider)
+            let (account, before) = Self.current(provider, in: items)
             if before == .key(key) { return before }
             if case .unreadable = before {
-                guard replacesUnreadable, Self.gone(items.delete(provider)) else { return nil }
-                before = .absent
+                guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items) else { return nil }
+                return .absent // the old item cannot be put back
             }
-            if items.write(key, for: provider) == errSecSuccess, items.read(provider) == .key(key) { return before }
-            Self.restore(before, for: provider, in: items)
+            if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) { return before }
+            Self.restore(before, account, in: items)
             return nil
         }
     }
+    /// The new item is written and read back under the free name; only then is the unreadable one deleted.
+    /// On any failure the old item is still there and the new one is taken back.
+    private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems) -> Bool {
+        let free = old == provider ? spare(provider) : provider
+        // `current` read the other name already: a key there would be in use, so it is absent or unreadable.
+        if old == provider, case .unreadable = items.read(free) { return false }
+        if items.write(key, for: free) == errSecSuccess, items.read(free) == .key(key), gone(items.delete(old)) { return true }
+        _ = items.delete(free)
+        return false
+    }
     nonisolated func restore(_ before: ReaderKeyItem, for provider: String) async {
-        await run { Self.restore(before, for: provider, in: $0) }
+        await run { Self.restore(before, Self.current(provider, in: $0).account, in: $0) }
     }
     /// True when no item is left.
-    nonisolated func forget(_ provider: String) async -> Bool { await run { Self.gone($0.delete(provider)) } }
+    nonisolated func forget(_ provider: String) async -> Bool {
+        await run { Self.gone($0.delete(provider)) && Self.gone($0.delete(Self.spare(provider))) }
+    }
 
     private nonisolated static func gone(_ status: OSStatus) -> Bool { status == errSecSuccess || status == errSecItemNotFound }
-    private nonisolated static func restore(_ before: ReaderKeyItem, for provider: String, in items: any ReaderKeyItems) {
+    private nonisolated static func restore(_ before: ReaderKeyItem, _ account: String, in items: any ReaderKeyItems) {
         switch before {
-        case .key(let key): _ = items.write(key, for: provider)
-        case .absent: _ = items.delete(provider)
+        case .key(let key): _ = items.write(key, for: account)
+        case .absent: _ = items.delete(account)
         case .unreadable: break
         }
     }

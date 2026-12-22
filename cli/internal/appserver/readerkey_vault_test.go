@@ -41,6 +41,58 @@ func allowKeyScope(t *testing.T, scope string) {
 	}
 }
 
+// decideKeyScope records one more choice in the store allowKeyScope made.
+func decideKeyScope(t *testing.T, scope string, allow bool) {
+	t.Helper()
+	state, err := consent.Load(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := consent.Grant{RequestID: fmt.Sprintf("decide-%d", state.Generation), ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{}, Deny: []string{scope}}
+	if allow {
+		grant.Allow, grant.Deny = grant.Deny, grant.Allow
+	}
+	if _, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{Backend: "native"}, nil
+	}, Cleanup: func(string, bool) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Live consent decides at both steps: a denied scope hands nothing over, and a revocation after the
+// handoff keeps the file's key. A refusal does not use up the session's one handoff.
+func TestDeniedScopeMigratesNothing(t *testing.T) {
+	for provider, scope := range manualKeyScopes {
+		t.Run(provider, func(t *testing.T) {
+			allowKeyScope(t, scope)
+			dir := t.TempDir()
+			if err := quota.SetManualKey(dir, provider, readerKeyFake, ""); err != nil {
+				t.Fatal(err)
+			}
+			fileHasKey := func() bool {
+				b, _ := os.ReadFile(quota.ManualKeyPath(dir))
+				return strings.Contains(string(b), readerKeyFake)
+			}
+			h := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+			decideKeyScope(t, scope, false)
+			if handoff(t, h, provider).Key != "" {
+				t.Error("a denied scope handed the key over")
+			}
+			h = ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+			_ = handoff(t, h, provider)
+			decideKeyScope(t, scope, true)
+			if handoff(t, h, provider).Key != readerKeyFake {
+				t.Error("allowed again: the same session hands the key over")
+			}
+			decideKeyScope(t, scope, false)
+			r, _, err := callReaderKey(t, h, "readerkey/moved", `{"provider":"`+provider+`","region":"none","key":""}`)
+			if err != nil || r.Outcome != wire.ReaderKeyFailed || r.InKeychain || !fileHasKey() {
+				t.Errorf("moved after the revocation = %+v %v", r, err)
+			}
+		})
+	}
+}
+
 func TestFileKeyIsHandedOverOnceAndDroppedOnlyWhenMoved(t *testing.T) {
 	allowKeyScope(t, consent.ScopeZaiAccountUsageAPIKey)
 	dir := t.TempDir()

@@ -4,6 +4,8 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,13 +42,14 @@ func keyFileText(t *testing.T, dir string) string {
 	return string(b)
 }
 
+// moveKey makes the file as a finished move leaves it; the consent rule has its own tests.
 func moveKey(t *testing.T, dir, provider string) {
 	t.Helper()
 	k, ok := loadManualKey(dir, provider)
 	if !ok || k.Keychain {
 		t.Fatal("no file key to move")
 	}
-	if err := DropMovedManualKey(dir, provider, k.Digest()); err != nil {
+	if err := dropMovedManualKey(dir, provider, k.Digest()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -84,6 +87,9 @@ func TestMovedKeyLeavesTheFileButNotItsEntry(t *testing.T) {
 }
 
 func TestOnlyTheKeyThatWasHandedOutIsDropped(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	decideZaiKeyScope(t, true)
 	dir := t.TempDir()
 	if err := SetManualKey(dir, "zai", fakeZaiKey, "global"); err != nil {
 		t.Fatal(err)
@@ -127,23 +133,109 @@ func TestFileKeyIsHandedOutOnlyWhileTheFileHoldsItAndConsentIsDecided(t *testing
 	if err := SetManualKey(p.Cache, "zai", fakeZaiKey, "china"); err != nil {
 		t.Fatal(err)
 	}
-	state, err := consent.EnsureStore(consent.Path())
-	if err != nil {
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := FileManualKey(p.Cache, "zai"); ok {
 		t.Fatal("no consent choice covers this key yet: it stays in the file")
 	}
-	grant := consent.Grant{RequestID: "deny", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{}, Deny: []string{consent.ScopeZaiAccountUsageAPIKey}}
-	if _, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{}); err != nil {
-		t.Fatal(err)
+	decideZaiKeyScope(t, false)
+	if k, ok, _ := FileManualKey(p.Cache, "zai"); ok || k != (ManualKey{}) {
+		t.Fatal("a denied scope hands out no key")
 	}
+	decideZaiKeyScope(t, true)
 	if k, ok, _ := FileManualKey(p.Cache, "zai"); !ok || k.Region != "china" {
-		t.Fatal("a refused read still has a key to protect")
+		t.Fatal("an allowed scope hands the key out")
 	}
 	moveKey(t, p.Cache, "zai")
 	if _, ok, _ := FileManualKey(p.Cache, "zai"); ok {
 		t.Fatal("a moved key is not in the file")
+	}
+}
+
+// decideZaiKeyScope records the user's choice for the GLM key scope in the isolated consent store.
+func decideZaiKeyScope(t *testing.T, allow bool) {
+	t.Helper()
+	decideZaiKeyScopeCleanup(t, allow, nil)
+}
+
+// decideZaiKeyScopeCleanup is decideZaiKeyScope with the result of the erasure a denial owes.
+func decideZaiKeyScopeCleanup(t *testing.T, allow bool, cleanup error) {
+	t.Helper()
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := []string{consent.ScopeZaiAccountUsageAPIKey}
+	grant := consent.Grant{RequestID: fmt.Sprintf("decide-%d", state.Generation), ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{}, Deny: scopes}
+	if allow {
+		grant.Allow, grant.Deny = scopes, []string{}
+	}
+	if _, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{Backend: "native"}, nil
+	}, Cleanup: func(string, bool) error { return cleanup }}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The scope is checked before the key file is looked at: with a denied scope even an unsafe file is not reported.
+func TestADeniedScopeIsCheckedBeforeTheKeyFile(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	dir := t.TempDir()
+	if err := SetManualKey(dir, "zai", fakeZaiKey, "global"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ManualKeyPath(dir), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	decideZaiKeyScope(t, false)
+	if _, ok, err := FileManualKey(dir, "zai"); ok || err != nil {
+		t.Fatalf("the file was inspected under a denied scope: %v %v", ok, err)
+	}
+}
+
+// A scope allowed again while the erasure of its denial is still owed is not readable, so no key moves yet.
+func TestAnOwedCleanupHoldsTheMigration(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	dir := t.TempDir()
+	if err := SetManualKey(dir, "zai", fakeZaiKey, "global"); err != nil {
+		t.Fatal(err)
+	}
+	decideZaiKeyScopeCleanup(t, false, errors.New("busy"))
+	decideZaiKeyScopeCleanup(t, true, errors.New("busy"))
+	if _, ok, _ := FileManualKey(dir, "zai"); ok {
+		t.Fatal("handed out while the cleanup is owed")
+	}
+}
+
+// Readers turned off stop the migration too, and a revocation between the handoff and the drop keeps the file's key.
+func TestARevokedScopeDropsNoFileKey(t *testing.T) {
+	for name, revoke := range map[string]func(*testing.T){
+		"denied":      func(t *testing.T) { decideZaiKeyScope(t, false) },
+		"readers off": func(t *testing.T) { t.Setenv("MODELPLAN_READERS", "off") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_READERS", "")
+			dir := t.TempDir()
+			if err := SetManualKey(dir, "zai", fakeZaiKey, "global"); err != nil {
+				t.Fatal(err)
+			}
+			decideZaiKeyScope(t, true)
+			k, ok, err := FileManualKey(dir, "zai")
+			if !ok || err != nil {
+				t.Fatalf("allowed: %v %v", ok, err)
+			}
+			revoke(t)
+			if _, ok, _ := FileManualKey(dir, "zai"); ok {
+				t.Error("handed out after the revocation")
+			}
+			if err := DropMovedManualKey(dir, "zai", k.Digest()); err == nil || !strings.Contains(keyFileText(t, dir), fakeZaiKey) {
+				t.Error("the file's key was dropped after the revocation")
+			}
+		})
 	}
 }
 
@@ -349,7 +441,7 @@ func TestKeychainEntryHasNoKeyFieldAndABadRegionIsRefused(t *testing.T) {
 	if _, has := f.Providers["zai"]["key"]; has || f.Providers["zai"]["keychain"] != true {
 		t.Fatalf("entry fields = %d", len(f.Providers["zai"]))
 	}
-	if got := TestStoredManualKey(context.Background(), nil, dir, "zai", time.Now()); got != ManualKeyFailed {
+	if got := TestStoredManualKey(context.Background(), nil, dir, "zai", time.Now(), nil); got != ManualKeyFailed {
 		t.Fatalf("test of a key the engine does not hold = %s", got)
 	}
 }

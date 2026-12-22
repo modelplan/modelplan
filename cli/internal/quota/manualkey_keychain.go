@@ -76,16 +76,27 @@ func manualKeyChanged(dir, provider string, before, after ManualKey, generation 
 	return before != after
 }
 
+// manualKeyMovable: the live consent choice names the key's own scope and allows it. An undecided
+// scope may still allow a read by default, but the app channel serves only a scope the user decided.
+// The fence binds what follows to this choice.
+func manualKeyMovable(provider string) (consent.Fence, bool) {
+	state, mode := consent.Current()
+	return state.Fence(), state.ScopeDecided(provider, consent.ExplicitKey) && state.Allows(provider, consent.ExplicitKey, mode)
+}
+
 // FileManualKey returns the key the file still holds, for the app to move into the Keychain. ok is
-// false when there is none, or when no consent choice names its scope yet. A read may then still be
-// allowed by default, but the app channel serves only a scope the user decided, so the key stays.
+// false when there is none or its scope is not allowed. The scope is checked before the file is
+// opened and again after it was read; without it the key stays where it is.
 func FileManualKey(dir, provider string) (ManualKey, bool, error) {
+	fence, allowed := manualKeyMovable(provider)
+	if !allowed {
+		return ManualKey{}, false, nil
+	}
 	k, ok, err := loadManualKeyChecked(dir, provider)
 	if err != nil {
 		return ManualKey{}, false, ErrManualKeyFileUnsafe
 	}
-	state, _ := consent.Current()
-	if !ok || k.Keychain || !state.ScopeDecided(provider, consent.ExplicitKey) {
+	if !ok || k.Keychain || !consent.CurrentFence(fence) {
 		return ManualKey{}, false, nil
 	}
 	return k, true, nil
@@ -96,7 +107,16 @@ func (k ManualKey) Digest() [sha256.Size]byte { return sha256.Sum256([]byte(k.Re
 
 // DropMovedManualKey drops the file's key after the app verified its own copy. moved is the digest
 // of the entry the app was given; any other entry (replaced, removed, already moved) is left alone.
+// The scope must still be allowed, and no consent change can commit between that check and the write.
 func DropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
+	fence, allowed := manualKeyMovable(provider)
+	if !allowed {
+		return errors.New("manual key scope not allowed")
+	}
+	return consent.Publish(fence, func() error { return dropMovedManualKey(dir, provider, moved) })
+}
+
+func dropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
 	unlock, err := lockManualKeys(dir)
 	if err != nil {
 		return errors.New("manual key file not written")

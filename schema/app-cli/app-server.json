@@ -5409,7 +5409,9 @@
             "unreachable",
             "failed",
             "not_accepted",
-            "file_unsafe"
+            "file_unsafe",
+            "not_allowed",
+            "keychain_unavailable"
           ],
           "type": "string"
         },
