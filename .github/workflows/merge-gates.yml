@@ -114,7 +114,7 @@ on:
 # Dispatches, schedules, lifecycle probes and recovery keep unique keys: a
 # comment batch skips recently validated heads, so it must not replace them.
 # They still queue ahead of a group wake, so each of them also evaluates the
-# groups whose wakes are pending (evaluate.mjs serveWaitingGroups, #2652).
+# head group of the merge queue (evaluate.mjs serveHeadGroup, #2652).
 concurrency:
   group: >-
     ${{ github.event_name == 'workflow_run' && github.event.action == 'completed'

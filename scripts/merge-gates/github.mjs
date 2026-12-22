@@ -31,7 +31,8 @@ const ENDPOINT_FAMILIES = [
   ["git-evidence", /^\/(?:git|commits|compare)(?:\/|$)/],
 ];
 
-export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry }) {
+// guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; mayWait() may refuse a retry wait.
+export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry, guard }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
   const stats = { requests: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
@@ -46,10 +47,12 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     for (let attempt = 0, waited = false; ; attempt++) {
       const requestHeaders = etag ? { ...headers, "if-none-match": etag } : headers;
       const requestBody = body ? JSON.stringify(body) : undefined;
+      const signal = guard?.before(method, path);
+      const mayWait = (ms) => guard?.mayWait(method, path, ms) ?? true;
       stats.requests++;
       if (family) requestCounts.set(family, (requestCounts.get(family) ?? 0) + 1);
-      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody });
-      if (retry && r.status >= 500 && attempt < 2) {
+      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody, signal });
+      if (retry && r.status >= 500 && attempt < 2 && mayWait(2000 * (attempt + 1))) {
         onRetry?.(r.status);
         await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1)));
         continue;
@@ -59,7 +62,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
         const text = (await r.text()).slice(0, 200);
         if (isRateLimit(r.status, r.headers, text)) {
           const secs = resetSeconds(r.headers);
-          if (retry && !waited && shouldWait(secs)) {
+          if (retry && !waited && shouldWait(secs) && mayWait((secs + 1) * 1000)) {
             waited = true;
             onRetry?.(r.status);
             await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000));
