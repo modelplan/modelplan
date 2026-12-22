@@ -590,9 +590,10 @@ func canOnlyBeNewer(w, cur Window, ev ccEvidence, now time.Time) bool {
 	return reportedUsage(cur).below(reportedUsage(w))
 }
 
-// disputes: an open session's unproven numbers differ from the shared ones, by however little.
+// disputes: an open session's numbers for the same window and reset differ from the shared ones, by
+// however little and also when they are known to be older. An unproven one disputes another reset too.
 func disputes(r ccSessionReading, shared []Window, ref string, now time.Time) bool {
-	if !r.Unproven || now.Sub(r.ObservedAt) > ccSessionLive || r.Ref != "" && ref != "" && r.Ref != ref {
+	if now.Sub(r.ObservedAt) > ccSessionLive || r.Ref != "" && ref != "" && r.Ref != ref {
 		return false
 	}
 	for _, w := range shared {
@@ -601,7 +602,8 @@ func disputes(r ccSessionReading, shared []Window, ref string, now time.Time) bo
 			continue
 		}
 		s := reportedUsage(w)
-		if s.Used == nil || !sameOrUnknownCycle(u.ResetsAt, s.ResetsAt) || *u.Used != *s.Used {
+		same := sameOrUnknownCycle(u.ResetsAt, s.ResetsAt)
+		if s.Used == nil || same && *u.Used != *s.Used || !same && r.Unproven {
 			return true
 		}
 	}

@@ -85,6 +85,20 @@ func (s *sharedReading) want(step string, weekly, five float64) {
 	}
 }
 
+// surplusOnlyOnceOthersClose: a session that still shows other numbers withholds surplus, also when
+// they are known to be older; ten minutes after its last render it counts as closed.
+func (s *sharedReading) surplusOnlyOnceOthersClose(session string, weekly, five float64) {
+	s.t.Helper()
+	if w := s.window("weekly"); w.Pace == "surplus" {
+		s.t.Fatal("surplus while an open session shows other numbers")
+	}
+	s.at = s.at.Add(ccSessionLive)
+	s.render(session, weekly, five)
+	if w := s.window("weekly"); *w.UsedPercent != weekly || w.Pace != "surplus" {
+		s.t.Fatalf("after the others closed: %v, pace %s", *w.UsedPercent, w.Pace)
+	}
+}
+
 func TestRepeatedSessionReadingNeverReplacesACurrentOne(t *testing.T) {
 	for _, first := range []string{"current", "idle"} {
 		t.Run(first+" first", func(t *testing.T) {
@@ -163,9 +177,7 @@ func TestResetsStillLowerTheSharedReadingAtOnce(t *testing.T) {
 		}
 		s.render("b", 4, 2)
 		s.want("the next response", 4, 2)
-		if w := s.window("weekly"); w.Pace != "surplus" {
-			t.Fatalf("pace %s: the response settled the dispute", w.Pace)
-		}
+		s.surplusOnlyOnceOthersClose("b", 4, 2)
 	})
 	t.Run("new session's first response", func(t *testing.T) {
 		s := newSharedReading(t)
@@ -198,9 +210,7 @@ func TestUnprovenLowerReadingWithholdsSurplus(t *testing.T) {
 	s.render("a", 40, 31)
 	s.render("unseen", 10, 5)
 	s.want("settled", 40, 31)
-	if w := s.window("weekly"); w.Pace != "surplus" {
-		t.Fatalf("settled pace %s", w.Pace)
-	}
+	s.surplusOnlyOnceOthersClose("a", 40, 31)
 }
 
 func TestSessionThatChangesItsIdCarriesNoNewEvidence(t *testing.T) {
@@ -367,6 +377,12 @@ print(json.dumps({w["kind"]: [w["usedPercent"], w["pace"]] for w in ws}))
 		}
 	}
 	s.render("a", 41, 31)
+	for _, path := range paths {
+		if got := read(path, s.at)["weekly"]; got[0] != 41.0 || got[1] == "surplus" {
+			t.Fatalf("%s with the other session still open: %v", path, got)
+		}
+	}
+	s.surplusOnlyOnceOthersClose("a", 41, 31)
 	for _, path := range paths {
 		if got := read(path, s.at)["weekly"]; got[0] != 41.0 || got[1] != "surplus" {
 			t.Fatalf("%s after a response: %v", path, got)
@@ -929,9 +945,7 @@ func TestSmallUnresolvedDisagreementWithholdsSurplus(t *testing.T) {
 		t.Fatal("surplus while two sessions disagree by a point")
 	}
 	s.render("a", 41, 30)
-	if w := s.window("weekly"); w.Pace != "surplus" {
-		t.Fatalf("pace %s after a response settled it", w.Pace)
-	}
+	s.surplusOnlyOnceOthersClose("a", 41, 30)
 }
 
 // One rule for every surface: a stale, disputed or other account's reading gives no surplus.

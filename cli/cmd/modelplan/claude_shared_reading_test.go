@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -115,5 +116,64 @@ func TestStatuslineShowsEverySharedWindowToASessionThatReportsSome(t *testing.T)
 	// Without any limits it may be starting up or on an API key: not told apart, so no quota is shown.
 	if out := line("starting", ""); strings.Contains(out, "5h") || strings.Contains(out, "week") {
 		t.Fatalf("a session without limits: %s", out)
+	}
+}
+
+// Formal review round 2: the hint as the status line, hooks and `advise` give it.
+func TestNoSurplusHintFromRepeatedOrDifferingSessions(t *testing.T) {
+	type report struct {
+		session string
+		used    float64
+		ago     time.Duration
+	}
+	repeated := []report{}
+	for m := 70; m >= 0; m-- {
+		repeated = append(repeated, report{"idle", 55, time.Duration(m) * time.Minute})
+	}
+	for _, tc := range []struct {
+		name    string
+		reports []report
+		hint    bool
+	}{
+		{"one current reading", []report{{"a", 55, 0}}, true},
+		{"55 repeated every minute for 70 minutes", repeated, false},
+		{"55 then 51", []report{{"a", 55, 2 * time.Minute}, {"b", 51, time.Minute}, {"a", 55, 0}}, false},
+		{"51 then 55", []report{{"b", 51, 2 * time.Minute}, {"a", 55, time.Minute}, {"b", 51, 0}}, false},
+		{"51 then 55, current session last", []report{{"b", 51, time.Minute}, {"a", 55, 0}}, false},
+		{"the same number in both", []report{{"b", 55, time.Minute}, {"a", 55, 0}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := time.Now().UTC().Truncate(time.Second)
+			st, _ := paceWarningFixture(t, at, "codex", false)
+			reset := at.Add(33 * time.Hour).Unix()
+			input := func(r report) string {
+				return fmt.Sprintf(`{"session_id":%q,"model":{"id":"native-z"},"effort":{"level":"medium"},"rate_limits":{"seven_day":{"used_percentage":%g,"resets_at":%d}}}`, r.session, r.used, reset)
+			}
+			for _, r := range tc.reports[:len(tc.reports)-1] {
+				var in quota.StatuslineInput
+				if err := json.Unmarshal([]byte(input(r)), &in); err != nil {
+					t.Fatal(err)
+				}
+				if err := quota.RecordClaudeCode(st.Dir, in, at.Add(-r.ago)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out strings.Builder
+			if code := statusline(strings.NewReader(input(tc.reports[len(tc.reports)-1])), &out, render.Style{T: render.EN}, st, common{offline: true}, "claude-code", "", "", false); code != 0 {
+				t.Fatal(code)
+			}
+			if strings.Contains(out.String(), "↑") != tc.hint {
+				t.Fatalf("status line, want hint %v: %s", tc.hint, out.String())
+			}
+			p := quotaPaths(st)
+			p.CodexHome = ""
+			got := false
+			for _, e := range advise.Derive(advise.Input{Report: quota.ReadPermitted(p, time.Now()), Digest: mustEffortDigest(t), State: advise.Load(t.TempDir()), Now: time.Now()}) {
+				got = got || e.Type == advise.ResetSoonSurplus && e.Source == "claude-code"
+			}
+			if got != tc.hint {
+				t.Fatalf("advice gives a surplus hint: %v, want %v", got, tc.hint)
+			}
+		})
 	}
 }
