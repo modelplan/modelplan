@@ -15,7 +15,13 @@ import ModelPlanWire
         var shows = 0
         private(set) var isShowing = false
         var onShowingChanged: (() -> Void)?
-        func show() { shows += 1; isShowing = true }
+        func show() { shows += 1; isShowing = true; onShow?() }
+        var onShow: (() -> Void)?
+        var isDetached = false
+        var grown = false
+        var isAwayFromMark: Bool { isDetached || grown }
+        private(set) var attachRequests: [Bool] = []
+        func setAttached(_ attached: Bool) { attachRequests.append(attached) }
         /// P2-50: what each open was told about Glance's place (nil: not from Glance).
         private(set) var glanceFrames: [CGRect?] = []
         func growFromGlance(_ frame: CGRect?) { glanceFrames.append(frame) }
@@ -126,6 +132,58 @@ import ModelPlanWire
         // P2-50 rule 3: the Deck is told Glance's own place, so it grows there and does not read a remembered one.
         XCTAssertEqual(console.glanceFrames.last ?? nil, glanceFrame, "the open from Glance carries Glance's frame")
         XCTAssertEqual(content.hides, 3)
+    }
+
+    /// D881: the menu opens the Deck on the display where it was used, whether the Deck was left detached (that display
+    /// has a place) or attached (under the mark there); the widget's entries and the shortcut keep the widget's display.
+    func testP250TheMenuOpensOnTheDisplayItWasUsedOn() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-menu-display-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
+            helper: helper, official: nil)
+        let console = DeckConsole()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: bundle.appendingPathComponent("Contents/Helpers/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
+            createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            makeConsole: { _ in console }, activateSettings: {})
+        await app.prepare()
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        // Two synthetic displays right of every real one.
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 1)
+        let b = StatusItemAnchor.Display(frame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1055), id: 2)
+        app.statusDisplays = { [a, b] }
+        let widget = CGRect(x: left + 2200, y: 300, width: 120, height: 120)
+        app.statusWidgetFrame = { widget }
+        app.statusPointerLocation = { CGPoint(x: left + 2500, y: 500) }
+        app.statusMenuBarItems = { [] }; app.statusHostedItems = { [] }
+        app.teStatusDisplayOverride = a.frame
+        var openedOn: [CGRect?] = []
+        console.onShow = { [weak app] in openedOn.append(app?.cockpitStatusScreen) }
+        for detached in [false, true] {
+            console.isDetached = detached
+            app.teEntry.handle(.menuOpenDeck, display: a.frame)
+            XCTAssertEqual(openedOn.last ?? nil, a.frame, "menu, detached \(detached)")
+            console.requestClose()
+            app.showTEHelp()
+            XCTAssertEqual(openedOn.last ?? nil, a.frame, "the menu's help entry, detached \(detached)")
+            console.requestClose()
+        }
+        XCTAssertEqual(openedOn.count, 4)
+        console.isDetached = false
+        app.teEntry.handle(.widgetTopKey)
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "the widget's key stays on the widget's display")
+        console.requestClose()
+        app.performShortcut(.openCockpit)
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "the shortcut stays on the widget's display")
+        // The status menu's attach item puts a panel grown from Glance back.
+        console.grown = true
+        app.toggleCockpitAttachment()
+        XCTAssertEqual(console.attachRequests, [true])
     }
 
     /// Six subscriptions, read now: one Glance bank of four and a second page.

@@ -35,7 +35,7 @@ import XCTest
         performers.expandGlance = { scope in
             world.deckDisplay = world.glanceDisplay; world.glanceDisplay = nil
             world.deckShowing = true; world.deckVisible = world.settles; world.log.append("expand(\(name(scope)))") }
-        performers.openDeck = { origin, scope, _ in
+        performers.openDeck = { origin, scope, _, _ in
             world.deckShowing = true; world.deckVisible = world.settles
             world.log.append("open(\(origin),\(name(scope)))") }
         performers.revealDeck = { scope in world.deckVisible = true; world.log.append("reveal(\(name(scope)))") }
@@ -261,7 +261,7 @@ import XCTest
         var order: [String] = []
         // Closing Glance makes its host report the dismissal synchronously (a re-entrant entry).
         entry.performers.closeGlance = { order.append("closeGlance"); entry.handle(.glanceDismiss) ; order.append("closeGlance.end") }
-        entry.performers.openDeck = { _, _, _ in order.append("openDeck") }
+        entry.performers.openDeck = { _, _, _, _ in order.append("openDeck") }
         entry.handle(.markClick, display: left)
         entry.handle(.widgetTopKey, display: left)
         XCTAssertEqual(order, ["closeGlance", "closeGlance.end", "openDeck"])
@@ -269,9 +269,12 @@ import XCTest
     }
     func testD695WithoutAGlanceSurfaceTheMarkClickIsConsumedAndDeckEntriesStillWork() {
         let world = World(), entry = coordinator(world, glance: false)
+        var opened: [CGRect?] = []
+        entry.performers.openDeck = { _, _, _, display in opened.append(display) }
         XCTAssertEqual(entry.handle(.markClick, display: left), [])
         XCTAssertFalse(entry.canHandle(.menuOpenGlance))
         XCTAssertEqual(entry.handle(.menuOpenDeck, display: left), [.openDeck(.mark, scope: nil)])
+        XCTAssertEqual(opened, [left], "the menu's display reaches the open")
         XCTAssertEqual(entry.handle(.deckToGlance, display: left), [])
     }
     func testD695GlanceClosedByItselfIsForgotten() {

@@ -952,6 +952,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         owner.coordinator?.updateAppearance(owner.appearance)
     }
     var isDetached: Bool { owner.shell.detached }
+    var isAwayFromMark: Bool { owner.shell.detached || owner.shell.glanceGrown != nil }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
     var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }

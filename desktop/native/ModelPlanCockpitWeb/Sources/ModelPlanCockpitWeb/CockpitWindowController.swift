@@ -2238,6 +2238,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     shellSession.shutterClosed.toggle(); applyLayout(shutter: true)
   }
   public var isAttached: Bool { !shellSession.detached }
+  /// P2-50 rule 5: the panel is not under the mark (dragged out, or grown from Glance), so Put back applies to it.
+  public var isAwayFromMark: Bool { shellSession.detached || shellSession.glanceGrown != nil }
   /// The detach key (attached) or the put-back key (detached) in the same strip slot, and the right-click item.
   /// CKP-SHELL-33 (D181/D187): a detach burns the nozzles briefly and moves the cockpit out of the catch zone to the
   /// first spot fully on screen while the rack retracts into the icon; a put back lights the nozzles at the press, the
@@ -2245,7 +2247,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// latched.
   public func setAttached(_ attached: Bool) {
     guard !deckInputOwned else { return }
-    guard let window, shellSession.detached == attached else { return }
+    guard let window, shellSession.detached == attached || (attached && shellSession.glanceGrown != nil) else { return }
     finishEntrance()
     if !attached { keyDetach(window) } else { keyPutBack(window) }
   }
@@ -2310,6 +2312,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private func keyPutBack(_ window: NSWindow) {
     putBackActivation.beginPutBack()
     forgetPlace(window.frame) // P2-50 rule 5: the record of the display it leaves goes; a relayout during the flight follows the window
+    // A panel grown from Glance is not detached: it only goes back under the mark.
+    guard shellSession.detached else { latch(); return }
     // G3-102: with no fitting display the frame stays, but the level and the page's shell state still follow the session.
     guard let home = attachedHome() else { latch(); return }
     if window.frame.size != home.size || layout?.frame.size != home.size {
@@ -2381,7 +2385,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     verificationLayoutAnimationCompleted?()
     #endif
   }
-  private func toggleAttachment() { if !deckInputOwned { setAttached(shellSession.detached) } }
+  private func toggleAttachment() { if !deckInputOwned { setAttached(isAwayFromMark) } }
   /// macrev2-1104-3: a secondary click on a plugin key belongs to the page (its Remove menu, plugin-host.ts); anywhere
   /// else the app's own menu shows. Asked only once the host sent plugin state; any doubt shows the app's menu.
   private func pluginKeyAt(_ point: CGPoint, _ answer: @escaping @MainActor (Bool) -> Void) {
@@ -2398,7 +2402,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// D88: the app's own right-click menu: one item that detaches or puts back. No Reload.
   func contextMenu() -> NSMenu? {
     guard window != nil, !ending, closeTask == nil, !deckInputOwned else { return nil }
-    let zh = appearance.locale == .zhCN, detached = shellSession.detached
+    let zh = appearance.locale == .zhCN, detached = isAwayFromMark
     // The host's menu (Settings, Reset Position, size, Help) with the detach / put-back item on top.
     let menu = contextMenuProvider?() ?? NSMenu(); menu.autoenablesItems = false
     let item = NSMenuItem(title: detached ? (zh ? "贴在菜单栏" : "Attach to menu bar") : (zh ? "独立窗口" : "Float as window"),
@@ -2517,6 +2521,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         })
       } else {
         if dragCatching { dragCatching = false; retractRack(); ignite(false) }
+        shellSession.glanceGrown = nil // the user's own place now
         // macrev2-845-1: a drop on a shorter display refits there; the drag kept the old size, which can overhang it.
         fitToDropDisplay(window); onShellChanged?()
         // Spec item 4: applied once at the drop, never mid-drag (a policy flip changes the app menu and can drop key).

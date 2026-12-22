@@ -842,7 +842,7 @@ struct StatusNoticePresentation {
     /// Test seam for the widget's frame on screen (production: the widget panel's, nil while it is hidden).
     var statusWidgetFrame: (@MainActor () -> CGRect?)?
     /// D627 (owner 12-08): where an open that is neither a click on the icon nor the widget's red button acts (shortcut,
-    /// menu item, auto open, reopen, put back): the widget's display, at the widget's centre. Only with no widget on any
+    /// auto open, reopen, put back; a menu names its own display, `showConsole(menuDisplay:)`): the widget's display, at the widget's centre. Only with no widget on any
     /// display (turned off or hidden) the pointer's display. Never the key window's or the active menu bar's display.
     private func widgetActedPoint() -> CGPoint {
         let frame: CGRect?
@@ -885,12 +885,20 @@ struct StatusNoticePresentation {
         openConsole(rackEntrance: fromStatusItem, openPoint: fromStatusItem ? nil : openPoint)
     }
 
+    /// D881: an open from a menu (or from the mark with no Glance) acts on the display where it was used, whether the
+    /// Deck was left attached or detached: that display's last place, else under the mark there. Nil: the D627 display.
+    func showConsole(menuDisplay: CGRect?) {
+        statusClickAnchor = nil
+        let acted = menuDisplay.map { StatusItemAnchor.Acted.at(CGPoint(x: $0.midX, y: $0.midY), displays: statusDisplays()) }
+        openConsole(rackEntrance: false, openPoint: nil, kept: acted)
+    }
+
     private func openConsole(rackEntrance: Bool, openPoint: CGPoint?, kept: StatusItemAnchor.Acted? = nil) {
         guard cockpitEntryEnabled, !terminating else { return }
         if lifecyclePaused {
             // An OS pause (sleep, lock, displays off) keeps refusing; only the launch keeps the click.
             guard inLaunchPause else { return }
-            launchOpen = (rackEntrance, openPoint); launchActed = actedNow(openPoint: openPoint)
+            launchOpen = (rackEntrance, openPoint); launchActed = kept ?? actedNow(openPoint: openPoint)
             refreshStatusTooltip()
             return
         }
@@ -898,7 +906,7 @@ struct StatusNoticePresentation {
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
         cockpitOpenPoint = openPoint
-        if console?.isDetached == true {
+        if console?.isDetached == true, kept == nil || console?.isShowing == true {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
             // opened it.
             cockpitActed = nil
@@ -964,7 +972,7 @@ struct StatusNoticePresentation {
     /// b8-owner-27: the menu bar menu's attach item; the same switch as the cockpit's own detach / put-back key.
     func toggleCockpitAttachment() {
         guard let console, console.isShowing else { return }
-        console.setAttached(console.isDetached)
+        console.setAttached(console.isAwayFromMark)
     }
     /// G3-40: the status icon toggles the cockpit where it is, attached or detached. Every other
     /// entry (menu item, shortcut, reopening the app) only ever opens; the ignition follows D204 (`pressIgnition`).
@@ -1745,8 +1753,10 @@ struct StatusNoticePresentation {
     }
     /// The display of the status item copy AppKit reports (the menu opened from it).
     private var teStatusDisplay: CGRect? {
-        teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+        teStatusDisplayOverride ?? teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
     }
+    /// Test seam for the display a status menu was used on (production: the status item copy's).
+    var teStatusDisplayOverride: CGRect?
     /// The TE skin has a Glance; any other skin has none (and an open one goes away at once).
     private func syncTEGlance() {
         let wanted = usesTEMenuBar && !terminating
@@ -1811,9 +1821,11 @@ struct StatusNoticePresentation {
             self.showConsole()
             if let scope { self.selectTEDeckScope?(scope) }
         }
-        performers.openDeck = { [weak self] origin, scope, point in
+        performers.openDeck = { [weak self] origin, scope, point, display in
             guard let self else { return }
-            if origin == .widget, let point { self.showConsole(openPoint: point) } else { self.showConsole() }
+            if origin == .widget, let point { self.showConsole(openPoint: point) }
+            else if origin == .mark { self.showConsole(menuDisplay: display) }
+            else { self.showConsole() }
             if let scope { self.selectTEDeckScope?(scope) }
         }
         performers.revealDeck = { [weak self] scope in
@@ -2049,7 +2061,7 @@ struct StatusNoticePresentation {
         // strip's detach / put-back key. A constant title; the checkmark is the state.
         if cockpitEntryEnabled, available, let console, console.isShowing {
             menuItems.append(.init(title: EngineRowsText.attachToMenuBar.value(language), accessibilityID: "status.attachToMenuBar",
-                                   checked: !console.isDetached,
+                                   checked: !console.isAwayFromMark,
                                    action: { [weak self] in self?.toggleCockpitAttachment() }))
         }
         // D635: find, centre or move the cockpit, attached or detached.
@@ -2320,7 +2332,7 @@ struct StatusNoticePresentation {
     var teHelpPageReady: (() -> Bool)?
     private var teHelpPending = false
 
-    private func showTEHelp() {
+    func showTEHelp() {
         guard teStatusInputOwner == nil else { return }
         teHelpPending = true
         teEntry.handle(.menuOpenDeck, display: teStatusDisplay)
@@ -2468,7 +2480,7 @@ struct StatusNoticePresentation {
             catch { await settings.editor.reload() }
         }
     }
-    @objc private func showConsoleMenu() { showConsole() }
+    @objc private func showConsoleMenu() { showConsole(menuDisplay: teStatusDisplay) }
     @objc private func openPublicLink(_ sender:NSMenuItem) {
         guard !terminating,let raw=sender.representedObject as? String,let link=SettingsPublicLink(rawValue:raw) else { return }
         if link == .feedback { openFeedback() } else { openPublicURL(link.url) }

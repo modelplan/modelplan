@@ -617,4 +617,37 @@ import XCTest
     next.prepareOpenPlacement()
     XCTAssertFalse(session.detached, "B has no place any more: under the mark")
   }
+
+  /// Rule 5: Reset Position, the context menu item and the keyboard put back apply to a panel grown from Glance: the
+  /// record of its display goes, it lands under the mark, and the next open there is under the mark too.
+  func testEveryPutBackReturnsAGrownPanelUnderTheMark() throws {
+    let glance = CGRect(x: 600, y: a.visibleFrame.maxY - 406, width: 352, height: 396)
+    let putBacks: [(String, @MainActor (CockpitWindowController) throws -> Void)] = [
+      ("Reset Position", { $0.resetPosition() }),
+      ("keyboard", { $0.setAttached(true) }),
+      ("context menu", { page in
+        let item = try XCTUnwrap(page.contextMenu()?.items.first)
+        XCTAssertEqual(item.title, "Attach to menu bar")
+        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+      }),
+    ]
+    for (name, putBack) in putBacks {
+      let session = CockpitShellSession()
+      session.remember(CGPoint(x: 200, y: 20), arrangement: key(a))
+      session.nextGlance = glance
+      let page = try page(session: session, click: nil, target: a.frame, reduceMotion: true)
+      defer { page.discard() }
+      page.open()
+      XCTAssertEqual(session.glanceGrown, glance, name)
+      XCTAssertTrue(page.isAwayFromMark, name)
+      try putBack(page)
+      XCTAssertNil(session.glanceGrown, name)
+      XCTAssertNil(session.origin(for: key(a)), name)
+      XCTAssertFalse(session.detached, name)
+      XCTAssertEqual(try XCTUnwrap(page.placement()).frame, page.attachedHome(), name)
+      page.prepareOpenPlacement()
+      XCTAssertFalse(session.detached, "\(name): the next open is under the mark")
+      XCTAssertNil(session.glanceGrown, name)
+    }
+  }
 }

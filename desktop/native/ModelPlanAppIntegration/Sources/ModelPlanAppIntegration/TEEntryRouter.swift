@@ -165,7 +165,7 @@ enum TEEntryRouter {
         var showGlance: @MainActor (TEEntryOrigin, Bool, CGRect?) -> Void = { _, _, _ in }
         var closeGlance: @MainActor () -> Void = {}
         var expandGlance: @MainActor (TEDeckScope?) -> Void = { _ in }
-        var openDeck: @MainActor (TEEntryOrigin, TEDeckScope?, CGPoint?) -> Void = { _, _, _ in }
+        var openDeck: @MainActor (TEEntryOrigin, TEDeckScope?, CGPoint?, CGRect?) -> Void = { _, _, _, _ in }
         var revealDeck: @MainActor (TEDeckScope?) -> Void = { _ in }
         var flashDeck: @MainActor (TEDeckScope?) -> Void = { _ in }
         var shrinkDeck: @MainActor (CGRect?) -> Void = { _ in }
@@ -265,7 +265,7 @@ enum TEEntryRouter {
             case .showGlance(let origin, let offers): performers.showGlance(origin, offers, display)
             case .closeGlance: performers.closeGlance()
             case .expandGlance(let scope): performers.expandGlance(scope)
-            case .openDeck(let origin, let scope): performers.openDeck(origin, scope, point)
+            case .openDeck(let origin, let scope): performers.openDeck(origin, scope, point, display)
             case .revealDeck(let scope): performers.revealDeck(scope)
             case .flashDeck(let scope): performers.flashDeck(scope)
             case .shrinkDeck: performers.shrinkDeck(display)
