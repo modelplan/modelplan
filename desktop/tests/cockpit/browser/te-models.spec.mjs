@@ -2230,9 +2230,17 @@ test('model comparison: a selected unused ring reads like a used model and its k
   const badge = page.locator('.te-compare-head .te-badge');
   const values = page.locator('[data-role=comparison-value]');
   const face = page.locator('.te-dial-face');
-  const costs = () => chart.locator('[data-role=te-model-point]').evaluateAll(nodes => nodes.map(node => [node.dataset.cost, node.getAttribute('aria-label')]));
-  const order = async () => (await costs()).sort((a, b) => a[0] - b[0]).map(([, label]) => label.split(' · ')[0]);
-  const before = await order();
+  // The selected model is drawn as the white line, not as a point, so the points before and after differ by that one model.
+  const costs = async () => new Map((await chart.locator('[data-role=te-model-point]').evaluateAll(nodes =>
+    nodes.map(node => [node.getAttribute('aria-label').split(' · ')[0], Number(node.dataset.cost)]))));
+  const sameCosts = (left, right) => {
+    const shared = [...left.keys()].filter(id => right.has(id));
+    expect(shared.length).toBeGreaterThan(3);
+    for (const id of shared) expect(right.get(id), id).toBe(left.get(id));
+    const byCost = map => shared.sort((x, y) => map.get(x) - map.get(y));
+    assertChartOrder(byCost(right).map(id => ({ id, pos: right.get(id) })), byCost(left), 'cost order of the points after selecting a ring');
+  };
+  const before = await costs();
   const settled = async () => {
     await expect(page.locator('.te-compare-name')).toHaveText('Model 11');
     await expect(badge).toHaveText('★M');
@@ -2256,12 +2264,12 @@ test('model comparison: a selected unused ring reads like a used model and its k
   expect(await face.evaluate(node => node.style.getPropertyValue('--te-detent'))).toBe('0deg');
   await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
   await settled();
+  sameCosts(before, await costs());
   // The page round trip keeps the plate and the numbers; selecting changed neither the points nor their cost order.
   await page.locator('[data-act=page1]').press('Enter');
   await models.press('Enter');
   await settled();
-  expect(await order()).toEqual(before);
-  assertChartOrder((await costs()).map(([cost, label]) => ({ id: label.split(' · ')[0], pos: Number(cost) })), before, 'cost order of the points after selecting a ring');
+  sameCosts(before, await costs());
 });
 
 test('model comparison: Enter on a ring and More select an unused model the same way', async ({ page }) => {
