@@ -320,6 +320,20 @@ test("#2568: two acquisition misses with a newer train waiting: the shared job i
   assert.deepEqual(posts, [`/actions/runs/${r.id}/rerun-failed-jobs`]);
 });
 
+test("#2568: hosted-mac-evidence-v3 misses twice with a newer train waiting and is still retried by the batch rule", async () => {
+  // Attempt 1 also leaves unstarted every other train job that would build neutral-build; attempt 2 reruns the failed jobs.
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  const others = Object.entries(jobs).filter(([, j]) => j.uses === "./.github/workflows/macos-distribution.yml").map(([key]) => key + " / neutral-build");
+  const r = trainRun(A, { conclusion: "failure", run_attempt: 2 }), waiting = trainRun(A, { status: "pending", conclusion: null });
+  const miss = (name, run_attempt) => missed({ ...HOSTED, id: id++, name, head_sha: A, run_id: r.id, run_attempt, status: "completed" });
+  const attempts = { 1: ["hosted-mac-evidence-v3", ...others].map((name) => miss(name, 1)), 2: [miss("hosted-mac-evidence-v3", 2)] };
+  const posts = [];
+  const gh = { all: async () => [r, waiting], runJobs: async (run) => attempts[run.run_attempt], post: async (path) => { posts.push(path); },
+    get: async (path) => (path === "/git/ref/heads/main" ? { object: { sha: A } } : [{ message: NOT_ACQUIRED }]) };
+  assert.equal((await retryTrainAcquisition({ gh })).pending, true);
+  assert.deepEqual(posts, [`/actions/runs/${r.id}/rerun-failed-jobs`]);
+});
+
 // Attempt 1: u11-native missed and its replacement ran; app-smoke missed too. Attempt 2 reran app-smoke.
 function laterAttempt({ smoke }) {
   const { r, jobs } = sameAttempt(), other = "hosted-desktop / app-smoke";
