@@ -1279,7 +1279,25 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
       assert.match(doc.jobs.probe.concurrency.group, /github\.run_id/);
       assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], false);
       assert.equal(doc.jobs.invalidate.concurrency, undefined);
-      assert.deepEqual(doc.jobs.invalidate.permissions, { "pull-requests": "write" });
+      // #2570: owner-approved write permissions belong only to this inline,
+      // checkout-free invalidator. Pin the execution surface and reviewed script.
+      assert.deepEqual(Object.keys(doc).sort(), ["jobs", "name", "on", "permissions"]);
+      assert.deepEqual(doc.permissions, {});
+      assert.equal(doc.jobs.probe.permissions, undefined);
+      const invalidate = doc.jobs.invalidate;
+      assert.deepEqual(invalidate.permissions, { "pull-requests": "write", contents: "write" });
+      assert.deepEqual(Object.keys(invalidate).sort(), ["if", "permissions", "runs-on", "steps", "timeout-minutes"]);
+      assert.equal(invalidate["runs-on"], "ubuntu-latest");
+      assert.equal(invalidate["timeout-minutes"], 2);
+      assert.equal(invalidate.steps.length, 1);
+      const step = invalidate.steps[0];
+      assert.deepEqual(Object.keys(step).sort(), ["env", "name", "run"]);
+      assert.equal(step.name, "Remove queue admission and disable auto-merge");
+      assert.deepEqual(step.env, {
+        GH_TOKEN: "${{ github.token }}",
+        PR_ID: "${{ github.event.pull_request.node_id }}",
+      });
+      assert.equal(stepRunHash(step.run), "d6999f50283367f3", "only the reviewed inline GraphQL script may run");
       continue;
     }
     const concurrency = probe ? doc.jobs.probe.concurrency : doc.concurrency;
