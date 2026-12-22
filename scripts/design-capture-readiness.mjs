@@ -10,6 +10,8 @@
 //    images still stored counts, and only for the set its latest attempt proved with
 //    design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>. Results for an older head never count.
 //  - MAX_ATTEMPTS failed runs end a key; MAX_IN_FLIGHT caps the captures queued or running.
+//  - A dispatch is sent once, right after the head is read again. When the request fails, the run is looked for; with none
+//    to show, nothing else is sent until the next sweep.
 //  - Capture failures of two PRs with no success between them are a shared harness fault: one issue is opened (that run
 //    fails), and nothing is dispatched until somebody closes it.
 // `node scripts/design-capture-readiness.mjs dedupe` is design-captures.yml's own check of the same key.
@@ -75,6 +77,17 @@ export async function dedupe({ gh, repo, pr, sha, ids, runId }) {
     if (await captured(gh, repo, run, paths, pr, sha, ids)) return true;
   }
   return false;
+}
+
+// Every capture run that has not completed, however old: asked for by status, because the latest runs are only one page.
+// head_sha cannot find them (a dispatched run's is main's; only its title names the PR head). The statuses are read in
+// lifecycle order, so a run that advances between two reads is still seen.
+async function activeRuns(gh) {
+  const runs = new Map();
+  for (const status of ["requested", "waiting", "pending", "queued", "in_progress"]) {
+    for (const run of await gh.all(`${RUNS}/runs?status=${status}`, "workflow_runs")) runs.set(run.id, run);
+  }
+  return [...runs.values()];
 }
 
 // The scenario ids this PR needs captured, or null. A draft is captured only when it declares scenarios.
@@ -177,7 +190,8 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
       : "design captures: dispatch is suspended while the harness-failure issue is open");
     return result;
   }
-  let active = recent.filter((r) => r.status !== "completed").length;
+  const running = await activeRuns(gh);
+  let active = running.length;
   for (const pr of await gh.all("/pulls?state=open&base=main")) {
     if (only && !(only.pr === pr.number || only.sha === pr.head.sha)) continue;
     if (!isTrusted(pr.user) || pr.head.repo?.full_name !== repo) continue;
@@ -191,7 +205,7 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
       const proof = await buildProof(gh, repo, pr, paths);
       if (!proof.ok) { say(`waiting for ${proof.of}`); continue; }
       const title = `design-captures PR #${pr.number} @ ${sha}`;
-      if (recent.some((r) => r.display_title === title && r.status !== "completed")) { say("a capture run is queued or running"); continue; }
+      if (running.some((r) => r.display_title === title)) { say("a capture run is queued or running"); continue; }
       let done = false;
       for (const id of await recordedRuns(gh, setName(pr.number, sha, ids))) {
         done ||= await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr.number, sha, ids);
@@ -200,7 +214,23 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
       const tried = await attempts(gh, repo, recent, paths, pr.number, sha, ids);
       if (tried >= MAX_ATTEMPTS) { say(`::warning::${setKey(ids)} failed ${tried} times; push a fix or dispatch design-captures by hand`); continue; }
       if (active >= MAX_IN_FLIGHT) { say(`waiting: ${active} captures are queued or running`); continue; }
-      if (!dryRun) await gh.post(`${RUNS}/dispatches`, { ref: "main", inputs: { pr: String(pr.number), sha } });
+      // The list of PRs is as old as this sweep.
+      const now = await gh.get(`/pulls/${pr.number}`);
+      if (now.state !== "open" || now.head.sha !== sha) { say("the head moved or the PR closed; nothing sent"); continue; }
+      if (!dryRun) {
+        try {
+          // No retry: a gateway failure can answer a request GitHub already accepted.
+          await gh.post(`${RUNS}/dispatches`, { ref: "main", inputs: { pr: String(pr.number), sha } }, { retry: false });
+        } catch (e) {
+          const accepted = await activeRuns(gh).then((runs) => runs.some((r) => r.display_title === title), () => false);
+          if (!accepted) {
+            result.failed++;
+            log(`::error::design-captures: #${pr.number}: the dispatch failed and no run shows at this head; ` +
+              `nothing else is sent in this sweep, the next one looks again (${e.message})`);
+            return result;
+          }
+        }
+      }
       active++;
       result.dispatched.push({ pr: pr.number, sha, ids });
       say(`${dryRun ? "would dispatch" : "dispatched"} ${setKey(ids)} (attempt ${tried + 1})`);

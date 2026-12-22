@@ -16,10 +16,12 @@ owner-authored, same-repository PR into `main` whose current head has no stored 
   U11, so a cockpit-only draft waits until it is ready or is dispatched by hand. Events start it, and a sweep every 30
   minutes covers missed ones.
 - **Once.** The key is PR, head SHA and scenario set, recorded by every capture run as the artifact
-  `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for. A run that finds its
+  `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for, however old. A run that finds its
   set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
   A stored capture counts for a set only when the run's latest attempt uploaded
   `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
+- **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
+  the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
 - **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
   run that read it and found another head does not. At most two captures are queued or running when it
   dispatches.
