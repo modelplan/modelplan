@@ -90,6 +90,13 @@ test('#2640: the parameter table is read from v5, and the version 2 values fail 
   assert.match(recordedHashProblems(t, { ...ref, parameterTable: { sha256: ref.sha256, valuesSha256: valuesDigest(t) } }).join('\n'), /void version/);
 });
 
+test('#2640: a change to the parameter table alone runs the hash checks in CI, on a PR and in the queue', () => {
+  const workflow = readFileSync(resolve(root, '.github/workflows/u11-cockpit.yml'), 'utf8');
+  const changed = 'desktop/shared/te/params/params.json';
+  assert.match(changed, new RegExp(/QUEUE_PATHS: (.+)$/m.exec(workflow)[1]));
+  assert.ok(workflow.includes("      - 'desktop/shared/te/params/**'\n"), 'the push trigger watches it too');
+});
+
 test('#2640: a table behind the reference may only hold the void values it was recorded with', () => {
   const t = table(), other = 'a'.repeat(64);
   t.source.sha256 = t.declared.sha256 = other;
