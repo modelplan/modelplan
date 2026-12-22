@@ -250,7 +250,13 @@ export async function main(env) {
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
     }
     out.push(`deferred=${deferred}`);
-    if (needed && result.pool === "hosted" && result.down && !deferred) {
+    // #2507: a required owner leg must not queue without a limit on Macs that the live inventory shows to be gone. The
+    // nightly run also needs that proof while the switch is on: no inventory at all means not measured. With the switch off,
+    // and in the merge queue, no inventory is read and the leg waits as before.
+    const gone = needed && !deferred && result.pool === "hosted" && (opts.inventory || (env.EVENT_NAME === "schedule" && env.INVENTORY_SWITCH?.toLowerCase() === "on")) ? poolUnavailable({ ...opts, now: Date.now() }) : null;
+    out.push(`owner_gone=${!!gone}`);
+    if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-owner-unavailable fails this run.");
+    if (needed && result.pool === "hosted" && result.down && !deferred && !gone) {
       const w = "ownerGui classes are in scope but the self-hosted GUI Macs look down or saturated: native-owner-gui keeps waiting for one (no silent skip). " + result.reason;
       console.log("::warning::" + w); summary.push("**WARNING** " + w);
     }

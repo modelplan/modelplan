@@ -15,7 +15,7 @@ import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
 
-import { SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
+import { SHARED_MAC_LEGS, HOSTED_RETRY, stem } from "../train/shared-mac.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -23,16 +23,22 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
+  "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
   "train.yml:select-fallback": TRAIN_WHY,
+  "train.yml:select-hosted-retry": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
+  "train.yml:gui-inventory": "Reads the live runner list for gui-pool in the post-merge train; no merge-queue gate depends on it",
+  "train.yml:gui-pool": "Selects the GUI runner for the post-merge train; no merge-queue gate depends on it",
   "train.yml:perf": TRAIN_WHY,
+  "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
   "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
+  "train.yml:hosted-macos-distribution-retry": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -380,12 +386,13 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
 test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
+  const count = (inventory) => {
   const starts = [];
   const visit = (graph, prefix = "") => {
     for (const [key, job] of graph) {
       const name = prefix + key;
-      if (key === "fallback") continue; // only after a confirmed acquisition miss
-      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
+      if (["fallback", "hosted-macos-distribution-retry"].includes(key)) continue; // only after a confirmed acquisition miss
+      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
       if (evalIf(condition, "push") === false) continue;
       if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
       const called = /^    uses: \.\/(\.github\/workflows\/[^\n]+)$/m.exec(job.text);
@@ -394,10 +401,17 @@ test("#2540: the full main train graph requests four hosted Macs with no headles
       // macos-latest for native-headless when its owner reservation is absent.
       if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
           /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
+      // #2507: both GUI legs use the owner GUI Mac unless the switch is on and that pool is unavailable.
+      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text) && evalIf(/^      os: (.+) && 'macos-latest' \|\| 'macos-15' \}\}$/m.exec(job.text)[1].replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`), "push") !== true) starts.push(name);
     }
   };
   visit(train);
-  assert.deepEqual(starts.sort(), ["hosted-mac-checks-v2", "hosted-mac-evidence-v3", "hosted-u11-native / native", "native-headless"].sort());
+  return starts.sort();
+  };
+  const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
+    "hosted-u11-native / native", "native-headless"].sort();
+  assert.deepEqual(count("off"), four, "the switch is off: the owner GUI Mac runs native and perf");
+  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
 });
 
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
@@ -419,7 +433,12 @@ test("#1477: every macOS leg a push skips runs in the train, and comes back to t
       if (leg.trainLinux) {
         for (const event of ["push", "workflow_dispatch"]) assert.equal(legRuns(leg, event, { ref: TRAIN_REF }), false, id);
         assert.ok(train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the train calls its Linux jobs`);
-      } else assert.ok(!train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the shared job runs its only check`);
+      } else {
+        // #2507: a second start after a confirmed miss is the only other caller a shared leg may have.
+        const callers = [...jobs(train)].filter(([, j]) => j.text.includes(`    uses: ./${leg.workflow}\n`)).map(([key]) => key);
+        const retry = HOSTED_RETRY[stem(leg.workflow) + ":" + leg.key];
+        assert.deepEqual(callers, retry ? [retry] : [], `${id}: the shared job runs its only check`);
+      }
       continue;
     }
     assert.ok(legRuns(leg, "push", { ref: TRAIN_REF }), `${id}: the train (event push) runs it`);

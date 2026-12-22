@@ -2,7 +2,8 @@
 # D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
 # commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
 # scripts/workflow-policy.mjs) to the owner Macs. Native-headless restores the mac-compile seed there when the non-GUI
-# pool is available and falls back to GitHub-hosted macOS. The full GUI share and cockpit measurement use the GUI Mac.
+# pool is available and falls back to GitHub-hosted macOS. The full GUI share and cockpit measurement use the GUI Mac;
+# while it is unavailable they fall back to hosted Macs and train-ok keeps the owner evidence outstanding (#2507).
 # Two hosted jobs share runners across the short checks and U10/U14 evidence. The remaining hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on a main dispatch only.
 #
@@ -10,7 +11,8 @@
 # GitHub's maximum queue size so a newer dispatch does not replace an earlier pending train (#2199).
 # Every called workflow's own group is keyed by run_id outside pull requests, so a newer train never cancels a running
 # train's legs. D648 requeues hosted legs GitHub never started when there is space. After two recorded misses on a
-# commit, D857 allows one attempt of the same non-GUI workload on the owner pool.
+# commit, D857 allows one attempt of the same non-GUI workload on the owner pool. With MAC_POOL_INVENTORY on, one miss is enough
+# and the pool must have an idle Mac (#2507).
 #
 # This workflow decides nothing. train-ok.yml reads the jobs of each finished run (scripts/train/train.mjs, policy.json:
 # exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
@@ -45,13 +47,59 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
           [ -z "$EXPECTED_SHA" ] || [ "$GITHUB_SHA" = "$EXPECTED_SHA" ] || { echo "::error::main moved before dispatch"; exit 1; }
           echo "main train: commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT ($EVENT); legs and runners are judged by train-ok.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # vars.MAC_POOL_INVENTORY not 'on': both GUI legs go straight to the owner GUI Mac, as before #2507. The rest applies with it on.
+  # #2507: decide where both GUI legs run before either asks for a runner (GitHub keeps a job for an owner Mac queued for up to 24
+  # hours). The live runner inventory (#2430) selects hosted at once for an
+  # unavailable pool and after five minutes for an occupied one. The choice counts only for the
+  # attempt that made it: a failed-jobs rerun does not run this job again, so its GUI legs go hosted.
+  gui-inventory:
+    needs: plan
+    if: ${{ vars.MAC_POOL_INVENTORY == 'on' }}
+    uses: ./.github/workflows/runner-inventory.yml
+    with:
+      wait_label: modelplan-mac-gui
+  gui-pool:
+    needs: [plan, gui-inventory]
+    if: ${{ !cancelled() && vars.MAC_POOL_INVENTORY == 'on' && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      pool: ${{ steps.pick.outputs.pool }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci-pool
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: pick
+        env:
+          LABEL: modelplan-mac-gui
+          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
+          OWNER_GUI_ELIGIBLE: ${{ vars.MAC_CI_GUI == 'enabled' }}
+          OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
+          CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
+          OWN_RUN_ID: ${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-pool/select.mjs
+
+  # Hosted: the native XCTests, Settings, Dock, AppKit, window/input and primitive checks. The app-integration GUI step of
+  # native-hosted-gui is disabled and exits 0 without running a test; policy.json lists those classes as deferred.
   native:
     name: train-native
-    needs: plan
+    needs: [plan, gui-pool]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
-      task: native
-      os: macos-latest
+      task: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'native' || 'native-hosted-gui' }}
+      os: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'macos-latest' || 'macos-15' }}
       gui_classes: full
 
   nongui-pool:
@@ -74,11 +122,82 @@ jobs:
 
   perf:
     name: train-perf
-    needs: plan
+    needs: [plan, gui-pool]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: perf
       os: macos-latest
+
+  # The same WP-17 measurement as desktop.yml perf. A hosted VM is only indicative, so the budgets are report-only here and
+  # stay deferred owner evidence. It needs perf so that a failed-jobs rerun of an owner perf leg evaluates it again.
+  perf-hosted:
+    name: train-perf-hosted
+    needs: [plan, gui-pool, perf]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && vars.MAC_POOL_INVENTORY == 'on' && !(needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt) }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      MODELPLAN_PERF_OUT: ${{ github.workspace }}/.tmp/wp17-perf
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the official cockpit and its pins
+        run: |
+          npm ci --prefix desktop/cockpit --ignore-scripts
+          npm run build --prefix desktop/cockpit
+          npm run build:official --prefix desktop/cockpit
+          python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+      - name: Build the actual public CLI
+        working-directory: cli
+        run: |
+          mkdir -p ../.tmp
+          go build -o ../.tmp/u11-cli ./cmd/modelplan
+      - name: Measurement tool tests
+        run: python3 -m unittest discover -s desktop/native/tools/perf -p 'test_*.py'
+      - name: Measure the cockpit (cold start, attached and detached open/close, idle CPU)
+        timeout-minutes: 30
+        env:
+          MODELPLAN_U11_TEST_CLI: ${{ github.workspace }}/.tmp/u11-cli
+        run: |
+          set -o pipefail
+          mkdir -p "$MODELPLAN_PERF_OUT"
+          {
+            echo "commit=$GITHUB_SHA ref=$GITHUB_REF_NAME run=$GITHUB_RUN_ID runner=$RUNNER_NAME/$RUNNER_ENVIRONMENT"
+            echo "model=$(sysctl -n hw.model) cores=$(sysctl -n hw.ncpu) macOS=$(sw_vers -productVersion)"
+          } > "$MODELPLAN_PERF_OUT/meta.txt"
+          swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/perf-build --jobs 2 \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter 'CommunityCockpitEntryTests/testWP17CockpitMeasurement' 2>&1 | tee .tmp/perf-test.log
+          # An allowed-to-skip test would pass without measuring anything: it must have run and passed.
+          grep -Eq "Test Case '-\[ModelPlanAppIntegrationTests\.CommunityCockpitEntryTests testWP17CockpitMeasurement\]' passed" .tmp/perf-test.log \
+            || { echo "::error::testWP17CockpitMeasurement did not run and pass"; exit 1; }
+      - name: Summarize (JSON and markdown) against the budgets
+        if: ${{ always() }}
+        run: |
+          [ -d "$MODELPLAN_PERF_OUT" ] || { echo "No measurement files were written." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+          meta=$(tr '\n' ' ' < "$MODELPLAN_PERF_OUT/meta.txt" 2>/dev/null || true)
+          set +e
+          python3 desktop/native/tools/perf/perf_report.py --report-only --dir "$MODELPLAN_PERF_OUT" --cores "$(sysctl -n hw.ncpu)" --meta "run=$GITHUB_RUN_ID" "sha=${GITHUB_SHA:0:8}" "runner=$RUNNER_ENVIRONMENT" > "$RUNNER_TEMP/perf-summary.md"
+          status=$?
+          cat "$RUNNER_TEMP/perf-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          { echo; echo '```json'; cat "$MODELPLAN_PERF_OUT/perf-summary.json"; echo '```'; echo; echo "$meta"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: wp17-perf-hosted-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.MODELPLAN_PERF_OUT }}
+          if-no-files-found: warn
+          retention-days: 14
 
   # Separate hosted jobs and reusable workflows with Linux jobs the train still runs.
   hosted-ci:
@@ -265,8 +384,18 @@ jobs:
           U14_CASE: coexistence
           U14_SCENARIOS: all
 
-  select-fallback:
+  # The live runner list, read after a hosted miss: a fallback never queues on an owner pool that is not online (#2430).
+  fallback-inventory:
     needs: [plan, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
+    if: >-
+      ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' &&
+      (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v3.result != 'success' ||
+      needs.hosted-u11-native.result != 'success') }}
+    uses: ./.github/workflows/runner-inventory.yml
+
+  # vars.MAC_POOL_INVENTORY not 'on': D857 as before #2507, two misses and no inventory.
+  select-fallback:
+    needs: [plan, fallback-inventory, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
     # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
     # App smoke stays on hosted runners; only eligible named checks have owner fallbacks.
     if: >-
@@ -294,7 +423,51 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
+          RUNNER_INVENTORY: ${{ needs.fallback-inventory.outputs.inventory }}
         run: node scripts/train/fallback.mjs
+
+  # #2507: neutral-build packages the app, so it has no owner task. With MAC_POOL_INVENTORY on, one confirmed miss of the shared
+  # evidence job that holds it (#2568) starts neutral-build alone once more on a hosted Mac in this attempt, because the retry of a train starts only after the whole attempt ended. Its own
+  # selector: the owner fallback above never waits for this build.
+  select-hosted-retry:
+    needs: [plan, hosted-mac-evidence-v3]
+    if: ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' && needs.hosted-mac-evidence-v3.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      retries: ${{ steps.select.outputs.retries }}
+      attempt: ${{ steps.select.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read hosted runner acquisition evidence
+        id: select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
+          SELECT: hosted-retry
+        run: node scripts/train/fallback.mjs
+
+  hosted-macos-distribution-retry:
+    name: hosted-macos-distribution-retry
+    needs: select-hosted-retry
+    if: ${{ always() && needs.select-hosted-retry.result == 'success' && needs.select-hosted-retry.outputs.attempt == github.run_attempt && contains(needs.select-hosted-retry.outputs.retries, '"macos-distribution:neutral-build"') }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/macos-distribution.yml
 
   fallback:
     name: train-fallback (${{ matrix.leg }})

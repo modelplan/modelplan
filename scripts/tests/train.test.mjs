@@ -160,7 +160,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   const plan = parsed.doc.jobs;
   const groups = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE];
   const standalone = HOSTED_MAC_LEGS.filter((l) => !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]);
-  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), groups);
+  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), ["perf-hosted", ...groups]);
   for (const { workflow } of standalone) assert.equal(plan["hosted-" + stem(workflow)].uses, "./" + workflow);
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
@@ -341,8 +341,12 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: (?:plan|\[plan, nongui-pool\])\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+)\n      os: ([a-z0-9.-]+)\n/g)];
+  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: \[plan, (?:nongui|gui)-pool\]\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+|\$\{\{ [^\n]+ && 'native' \|\| 'native-hosted-gui' \}\})\n      os: ([a-z0-9.-]+|\$\{\{ [^\n]+ && 'macos-latest' \|\| 'macos-15' \}\})\n/g)];
   const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
+  const native = calls.find((m) => m[1] === "native");
+  assert.match(native[4], /&& 'native' \|\|/, "#2507: the owner task, or its hosted replacement");
+  assert.match(native[5], /&& 'macos-latest' \|\|/);
+  native[4] = "native"; native[5] = "macos-latest";
   assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
   for (const m of calls) assert.equal(m[5], "macos-latest", m[1]);
   assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
@@ -350,13 +354,13 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
-  assert.equal(calls.length + hostedCalls.length + 2, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call and one pool selector");
+  assert.equal(calls.length + hostedCalls.length + 5, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, two inventory reads and one hosted retry");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
-  assert.match(text, /task: native\n      os: macos-latest\n      gui_classes: full\n/);
+  assert.match(text, /'native-hosted-gui' \}\}\n      os: [^\n]+\n      gui_classes: full\n/);
 });
 
 test("train-ok.yml listens to the train and to every hosted-leg workflow, and runs main's script with only what it writes", () => {
@@ -879,9 +883,9 @@ test("D857: two hosted misses on the same commit allow one non-GUI fallback", as
   const notes = new Set([previous.id, current.id]);
   const plan = (history = [previous], job = current) => fallbackPlan({ run: second, jobs: [job], history, notes });
   assert.deepEqual(plan(), ["geometry"]);
-  assert.deepEqual(plan([]), [], "hosted first");
-  assert.deepEqual(plan([{ ...previous, head_sha: B }]), [], "no evidence from another commit");
-  assert.deepEqual(plan([current]), [], "one job record is one miss");
+  assert.deepEqual(plan([]), ["geometry"], "#2507: one confirmed miss is enough");
+  assert.deepEqual(fallbackPlan({ run: second, jobs: [current], history: [previous], notes: new Set([previous.id]) }), [], "the current miss must be confirmed");
+  assert.deepEqual(plan([], { ...current, head_sha: B }), [], "no evidence from another commit");
   assert.deepEqual(plan([previous], { ...current, labels: ["ubuntu-latest"] }), [], "macOS only");
   assert.deepEqual(plan([previous], { ...current, steps: [{ name: "Set up job" }] }), [], "the job started");
   const owner = { ...previous, ...OWNER_NONGUI, name: "train-fallback (geometry) / geometry", conclusion: "failure" };
@@ -1012,21 +1016,29 @@ test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preser
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const mock = join(dir, "mock.mjs");
   const output = join(dir, "output");
-  const select = (current, routes) => {
+  const online = JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 1, idle: 1 } } });
+  const select = (current, routes, inventory = online, over = { INVENTORY_SWITCH: "on" }) => {
     fs.writeFileSync(mock, `globalThis.fetch = (${replayTrainHttp.toString()})(${JSON.stringify(routes)});\n`);
     fs.writeFileSync(output, "");
     return spawnSync(process.execPath, ["--import", mock, fileURLToPath(new URL("../train/fallback.mjs", import.meta.url))], {
       encoding: "utf8", timeout: 10000,
       env: { GITHUB_RUN_ID: String(current.id), GITHUB_RUN_ATTEMPT: String(current.run_attempt), GITHUB_SHA: current.head_sha,
         GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_REF: "refs/heads/main",
-        GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", GITHUB_OUTPUT: output },
+        GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", GITHUB_OUTPUT: output, RUNNER_INVENTORY: inventory, ...over },
     });
   };
   const first = run(A, { conclusion: "failure" });
   const initial = replayTrain(first);
   const firstSelection = select(first, initial.routes);
   assert.equal(firstSelection.status, 0, firstSelection.stderr);
-  assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=1\n");
+  assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=1\n', "#2507: the first confirmed miss, on an online pool");
+  // Without an idle Mac in a pool that is known to be online the miss stays with the hosted retry.
+  for (const inventory of ["", JSON.stringify({ at: Date.now(), error: "HTTP 401" }), JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 0, idle: 0 } } }), JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 1, idle: 0 } } })]) {
+    const kept = select(first, initial.routes, inventory);
+    assert.equal(kept.status, 0, kept.stderr);
+    assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=1\n");
+    assert.match(kept.stdout, /"kept":\["geometry"\],"why":".+"/, "the reason is logged");
+  }
   t.mock.method(globalThis, "fetch", replayTrainHttp(initial.routes));
   const requeue = await runRequeue({ gh: client({ repo: "modelplan/modelplan" }), dryRun: true });
   assert.equal(requeue.run, first.id);
@@ -1037,6 +1049,21 @@ test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preser
   const secondSelection = select(second, routes);
   assert.equal(secondSelection.status, 0, secondSelection.stderr);
   assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=2\n');
+
+  // MAC_POOL_INVENTORY off or unset: exactly the selector of main before #2507. Two misses, no inventory, no "retries" output.
+  for (const over of [{}, { INVENTORY_SWITCH: "" }, { INVENTORY_SWITCH: "off" }]) for (const inventory of ["", online]) {
+    const one = select(first, initial.routes, inventory, over);
+    assert.equal(one.status, 0, one.stderr);
+    assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=1\n", "one miss: the hosted retry comes first");
+    const two = select(second, routes, inventory, over);
+    assert.equal(two.status, 0, two.stderr);
+    assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=2\n', "two misses: the owner fallback, without an inventory");
+    assert.equal(two.stdout, JSON.stringify({ run: second.id, attempt: 2, fallback: ["geometry"] }) + "\n");
+  }
+  assert.notEqual(select(first, initial.routes, online, { SELECT: "hosted-retry" }).status, 0, "no second hosted start with the switch off");
+  const again = select(first, initial.routes, online, { SELECT: "hosted-retry", INVENTORY_SWITCH: "on" });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(fs.readFileSync(output, "utf8"), "retries=[]\nattempt=1\n");
 
   const priorJobs = routes[`GET /actions/runs/${first.id}/jobs?filter=all&per_page=100`][0].jobs;
   priorJobs.push({ ...priorJobs[0], id: nextId++, name: "train-fallback (geometry) / geometry", conclusion: "failure" });
@@ -1107,7 +1134,7 @@ test("#2430: a failed pool selector does not invalidate full evidence; any other
   const job = (name, conclusion = "success") => ({ name, head_sha: A, run_attempt: 1, status: "completed", conclusion });
   const items = jobs(r, { "native-headless": HOSTED });
   const state = (...extra) => trainVerdict({ run: r, jobs: [...items, ...extra], sha: A }).state;
-  for (const name of ["nongui-pool / pick", "nongui-pool / inventory / read"]) for (const c of ["failure", "cancelled", "timed_out"]) assert.equal(state(job(name, c)), "pass", name + " " + c);
+  for (const name of ["nongui-pool / pick", "nongui-pool / inventory / read", "fallback-inventory / read"]) for (const c of ["failure", "cancelled", "timed_out"]) assert.equal(state(job(name, c)), "pass", name + " " + c);
   assert.equal(state(job("nongui-pool / pick", "failure"), job("hosted-ci / cli", "failure")), "fail", "another job failed as well");
   assert.equal(state(), "fail", "the failure has no recorded job");
   assert.equal(state(job("nongui-pool-x / pick", "failure")), "fail", "only the selector");

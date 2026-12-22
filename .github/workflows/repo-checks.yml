@@ -204,6 +204,9 @@ jobs:
       - name: "source-policy: main train evidence and green ref (D587 WP2)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train.test.mjs
+      - name: "source-policy: main train GUI fallback (#2507)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train-gui-fallback.test.mjs
       - name: "source-policy: hosted macOS capacity while trains wait"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train-capacity.test.mjs scripts/tests/train-cadence.test.mjs

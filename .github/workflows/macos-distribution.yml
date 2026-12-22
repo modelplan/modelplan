@@ -156,6 +156,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: modelplan-macos-neutral-unsigned
+          # A train's second start (#2507) may follow an attempt whose shared job already uploaded this name (#2568).
+          overwrite: true
           path: ${{ runner.temp }}/neutral-artifact/
           if-no-files-found: error
           retention-days: 7
