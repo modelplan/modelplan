@@ -150,18 +150,18 @@ func projectUnreadCandidates(projection rows.Projection, now time.Time) []wire.U
 				if !now.Before(expires) {
 					continue
 				}
-				forecast := window.Forecast != nil && window.Forecast.RunsOutAt != nil && now.Before(*window.Forecast.RunsOutAt) &&
-					(window.ResetsAt == nil || window.Forecast.RunsOutAt.Before(*window.ResetsAt))
+				// D26 §7.4: only the trusted early run-out of the display object counts (reset known, reading not old).
+				forecastUntil := account.TrustedRunOutUntil(window.ID, now)
 				var severity wire.UnreadSeverity
 				switch {
 				case remaining <= 25:
 					severity = wire.UnreadCritical
 				case remaining <= 50:
 					severity = wire.UnreadWarning
-				case forecast:
+				case forecastUntil != nil:
 					severity = wire.UnreadWarning
-					if window.Forecast.RunsOutAt.Before(expires) {
-						expires = *window.Forecast.RunsOutAt
+					if forecastUntil.Before(expires) {
+						expires = *forecastUntil
 					}
 				default:
 					continue

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
+import { displayEffort, shortModelName } from '../../../shared/runtime/model-display.js';
 import { fitName } from './label.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
-import type { ModelKey } from './quota.js';
+import { unusedEffort, type ModelKey } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teModelWords;
-type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null };
+type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null; provisional?: boolean };
 type Position = readonly [number, number];
 type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end'; leader?: Segment; forced?: true };
 type Bounds = { left: number; right: number; top: number; bottom: number };
@@ -68,15 +69,37 @@ function modelPoints(key: ModelKey): Point[] {
   return key.model.efforts.flatMap(effort => {
     if (effort.ability === null || effort.cost === null || effort.cost <= 0 || !tiers.includes(effort.effort)) return [];
     const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
-    return [{ effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed }];
+    return [{ effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed, provisional: effort.provisional }];
   }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string) {
+/** The range fixes the grey points and rings. Selection only reserves a name. */
+export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll = false) {
+  const eligible = models.filter(key => !key.chartExcluded).flatMap(key => {
+    const reference = displayEffort(key.model.efforts, key.model.recommended).effort;
+    const point = modelPoints(key).find(point => point.effort === reference?.effort);
+    return point ? [{ key, point }] : [];
+  });
+  const allUsed = eligible.filter(({ key }) => !key.unused);
+  const used = showAll ? allUsed : allUsed.slice(0, 8);
+  const dominates = (a: Point, b: Point) => a.cost <= b.cost && a.ability >= b.ability - .815;
+  const allUnused = eligible.filter(({ key }) => key.unused);
+  const candidates = showAll ? [] : allUnused.filter(({ point }) => !allUsed.some(other => dominates(other.point, point)));
+  const frontier = candidates.filter(({ point }) => !candidates.some(other =>
+    other.point !== point && dominates(other.point, point) && (other.point.cost < point.cost || other.point.ability > point.ability)));
+  const rings = showAll ? allUnused : [...frontier, ...candidates.filter(candidate => !frontier.includes(candidate))]
+    .slice(0, Math.max(0, 8 - allUsed.length));
+  const named = allUsed.filter(({ key }) => key !== chosen).slice(0, chosen ? 7 : 8);
+  return { used, rings, named: new Set(named.map(({ key }) => key)), count: models.filter(key => !key.unused && !key.chartExcluded).length };
+}
+
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false) {
   const words = teModelWords[locale];
-  const ladders = models.map(key => {
+  const peerNames = models.map(key => key.model.name);
+  const ladders = models.filter(key => !key.chartExcluded && (!wantWireframe || !key.unused || key === chosen)).map(key => {
     const points = modelPoints(key);
-    const current = points.find(point => point.effort === key.current);
+    const catalogueEffort = key.unused ? displayEffort(key.model.efforts, key.model.recommended).effort?.effort : null;
+    const current = points.find(point => point.effort === (key.current ?? unusedEffort(key) ?? catalogueEffort));
     const tip = current?.speed != null ? current : undefined;
     return { key, points, current, tip };
   });
@@ -97,11 +120,17 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
   };
   // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
-  if (!available.length) return { ...metadata, legend: '', hint: '',
-    html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? words.empty)}</p>` };
+  if (!available.length || emptyNotice) {
+    const empty = !models.length ? words.noModels : models.some(key => key.model.efforts.length) ? words.noChart : words.empty;
+    return { ...metadata, legend: '', hint: '',
+      html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? empty)}</p>` };
+  }
 
-  const points = wireframe ? withSpeed : available;
-  const base = focused?.current?.cost;
+  const comparison = comparisonPoints(models, chosen, showAll);
+  const flatPoints = [...comparison.rings, ...comparison.used.filter(({ key }) => key !== chosen)];
+  const points = wireframe ? withSpeed : [...flatPoints.map(({ point }) => point), ...focused?.points ?? []];
+  if (!points.length) return { ...metadata, legend: '', hint: '', html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? words.empty)}</p>` };
+  const base = wireframe ? focused?.current?.cost : chosen && displayEffort(chosen.model.efforts, chosen.model.recommended).effort?.cost;
   const reference = base ?? Math.min(...points.map(point => point.cost));
   const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);
   const tickCost = costTicks.map(Math.log2);
@@ -149,10 +178,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   let frontier = '';
   let frontierPositions: Position[] = [];
   // Ruling 1216 A7: with one model on the chart its best-value boundary is the model's own line, so none is drawn or named.
-  const plotted = ladders.filter(group => group.points.length > 0).length;
+  const plotted = comparison.used.filter(({ key }) => key !== chosen).length + Number(!!focused?.points.length);
   if (!wireframe && plotted > 1) {
     let best = -Infinity;
-    const boundary = [...points].sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
+    const boundary = [...comparison.used.filter(({ key }) => key !== chosen).map(({ point }) => point), ...focused?.points ?? []]
+      .filter(point => !point.provisional)
+      .sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
       if (point.ability <= best) return false;
       best = point.ability;
       return true;
@@ -162,7 +193,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     frontierPositions = positions;
   }
   const seriesData = ladders.map(({ key, points, tip }) => ({
-    key, shown: wireframe ? points.filter(point => point.speed !== null) : points, tip: wireframe ? tip : undefined,
+    key, shown: wireframe ? points.filter(point => point.speed !== null) : key === chosen ? points : [], tip: wireframe ? tip : undefined,
   }))
     .filter(group => group.shown.length > 0)
     .sort((a, b) => Number(b.key === chosen) - Number(a.key === chosen));
@@ -184,14 +215,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const axisWords = [...occupied];
   for (const point of points) {
     const [x, y] = at(point);
-    const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
+    const radius = focused?.points.includes(point) && (point.effort === (chosen?.current ?? unusedEffort(chosen)) || point.effort === preview) ? 7 : 5;
     occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
   }
   // The signed 3D view (D26 map3d19) sets a small rocket on the top of each model's pole, at its current tier.
-  for (const { tip } of seriesData) {
+  for (const { key, tip } of seriesData) {
     if (!tip) continue;
     const [x, y] = at(tip);
-    occupied.push({ left: x - 7, right: x + 7, top: y - 18, bottom: y - 2 });
+    if (!unusedEffort(key)) occupied.push({ left: x - 7, right: x + 7, top: y - 18, bottom: y - 2 });
     const [floorX, floorY] = at(tip, 0);
     occupied.push({ left: floorX - 6, right: floorX + 6, top: floorY - 3, bottom: floorY + 3 });
   }
@@ -206,10 +237,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const ascent = tight ? metrics.ascent : 11;
     const descent = tight ? metrics.descent : 4;
     const focus = key === chosen;
-    const radius = focus && (point.effort === key.current || point.effort === preview) ? 7 : 5;
+    const radius = focus && (point.effort === (key.current ?? unusedEffort(key)) || point.effort === preview) ? 7 : 5;
     const own = tracks.get(key) ?? [];
     const foreign = [...tracks].filter(([other]) => other !== key).flatMap(([, trace]) => trace);
-    if (name && !focus && (own.every(([start, end]) => distance(start, end) < .15) ||
+    if (name && !focus && wireframe && (own.every(([start, end]) => distance(start, end) < .15) ||
         foreign.some(line => distanceToSegment(origin, line) < 3))) return;
     // An exactly overlaid trace is visually the same trace for a selected tier. It has no separate name.
     const distinct = !name && focus ? foreign.filter(line => !own.some(other =>
@@ -276,12 +307,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor, ...(freePlace ? {} : { forced: true as const }) };
   }
   // 3D: each model names itself beside the top of its pole with its current tier (D26 map3d19, focus first).
-  const tierSuffix = (key: ModelKey) => wireframe ?
-    ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current) : '';
+  const tierSuffix = (key: ModelKey) => {
+    const effort = unusedEffort(key) ?? (wireframe ? key.current : null);
+    return effort ? ' ' + (effort === key.model.recommended ? '★' : '') + effortMark(effort) : '';
+  };
   // Leave room on either side of a marker for the label gap.
   const labelWidth = (409 - 32) / 2 - 12;
   const labels = new Map(seriesData.map(({ key }) => [
-    key, fitName(key.model.name, tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
+    key, fitName(shortModelName(key.model.name, peerNames), tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
   ]));
   const names = new Map<ModelKey, Annotation>();
   for (const { key, tip } of seriesData) {
@@ -312,9 +345,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Ruling 1216 A4: the selected model's name is always on the flat chart. The line's tail first, then every other point from the back,
   // and when nothing is free a place that crosses a line but touches no text is taken (a grey line's name then gives way, because the place is reserved).
   let selectedName: Annotation | undefined;
-  let selectedLabel = chosen?.model.name ?? '';
+  let selectedLabel = chosen ? shortModelName(chosen.model.name, peerNames) + tierSuffix(chosen) : '';
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
+    const fallbackPoint = selectedShown.find(point => point.effort === unusedEffort(chosen));
+    if (fallbackPoint) selectedName = place(selectedLabel, fallbackPoint, chosen, true);
     for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(selectedLabel, selectedShown[index], chosen, true);
     if (!selectedName) {
       const forcedPlaces = [...selectedShown].reverse().flatMap((point): Candidate[] => {
@@ -348,19 +383,21 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
       const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + effortMark(point.effort);
       const layout = focus ? tiersByPoint.get(point) : undefined;
+      const selectedPoint = !wireframe && focus && comparison.used.some(entry => entry.key === key && entry.point.effort === point.effort);
       const annotation = layout ? leaderHTML(layout) +
         label(layout.x, layout.y, caption, anchorHTML(layout) + ' data-role="te-tier-label"') : '';
       // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring.
-      if (wireframe && !focus) return '';
-      const ring = wireframe ? previewed : current || previewed;
+      const unused = point.effort === unusedEffort(key);
+      if (wireframe && !focus && !unused) return '';
+      const ring = wireframe ? previewed || unused : current || previewed || unused;
       return `<g><title>${html(detail)}</title>
         <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : wireframe ? 2.2 : 2.7}"
-          class="${current && !wireframe ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
+          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
     const printed = !wireframe && focus ? selectedLabel : labels.get(key)!;
     const full = key.model.name + tierSuffix(key);
-    const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown[shown.length - 1], key, true);
+    const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown.find(point => point.effort === unusedEffort(key)) ?? shown[shown.length - 1], key, true);
     const name = position ? leaderHTML(position) + label(position.x, position.y, html(printed) +
       (printed === full ? '' : `<title>${html(full)}</title>`),
       'class="model-name"' + (printed === full ? '' : ` aria-label="${html(full)}"`) +
@@ -369,19 +406,47 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];
     const pole = tip ? `<polyline class="te-pole" points="${number(floorX)},${number(floorY)} ${number(tipX)},${number(tipY)}"/>
       <ellipse class="te-floor" cx="${number(floorX)}" cy="${number(floorY)}" rx="6" ry="2.2"/>` : '';
-    const rocket = tip ? `<g class="te-rocket" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
+    const rocket = tip && !unusedEffort(key) ? `<g class="te-rocket" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
       <path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/>
       <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
     return `<g class="${focus ? 'focus' : 'secondary'}">${pole}${path(shown.map(point => at(point)))}${nodes}${rocket}${name}</g>`;
   }).join('');
+  const firstTarget = flatPoints.filter(({ key }) => key !== chosen)
+    .reduce<typeof flatPoints[number] | undefined>((first, entry) => !first || entry.point.cost < first.point.cost ? entry : first, undefined);
+  const markers = wireframe ? '' : flatPoints.map(entry => {
+    const { key, point } = entry;
+    const [x, y] = at(point);
+    let caption = fitName(shortModelName(key.model.name, peerNames), '', text => labelMetrics(text, true).width <= labelWidth);
+    let layout: Annotation | undefined;
+    if (!key.unused && comparison.named.has(key)) {
+      const candidates: Candidate[] = [[x + 8, y - 7, 'start'], [x - 8, y + 14, 'end'], [x, y - 14, 'middle'],
+        [x - 8, y - 7, 'end'], [x + 8, y + 14, 'start'], [x, y + 20, 'middle'],
+        ...[-10, -5, 0, 5, 10].flatMap((offset): Candidate[] =>
+          [[x + 10, y + offset, 'start'], [x - 10, y + offset, 'end'], [x + offset, y - 9, 'middle'], [x + offset, y + 17, 'middle']])];
+      layout = place(caption, point, key, true) ?? placeBox(caption, candidates, true, 'clear');
+      const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
+      while (!layout && graphemes.length > 1) {
+        graphemes.pop();
+        caption = graphemes.join('').trimEnd() + '…';
+        layout = placeBox(caption, candidates, true, 'clear');
+      }
+    }
+    const name = layout ? leaderHTML(layout) + label(layout.x, layout.y, html(caption), 'class="model-name" aria-label="' + html(key.model.name) + '" ' + (layout.forced ? 'data-forced="true" ' : '') + anchorHTML(layout)) : '';
+    const detail = key.model.name + ' · ' + (key.unused ? words.unused : words.used) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
+    const interaction = key === chosen ? 'data-role="te-selected-model-ring"' :
+      `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${entry === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
+    return `<g class="secondary" ${interaction}><g><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="2.5"/></g>${name}</g>`;
+  }).join('');
+  const selectedReference = focused?.points.find(point => point.effort === displayEffort(chosen!.model.efforts, chosen!.model.recommended).effort?.effort);
+  const cross = !wireframe && selectedReference ? path([[30, at(selectedReference)[1]], [400, at(selectedReference)[1]]], 'class="axis" data-role="te-selected-cross"') : '';
   if (frontierPositions.length) {
     // The label sits on the line, at the best-value end first (D26 map19).
     const candidates = [...frontierPositions].reverse().flatMap(([x, y]): Candidate[] => [[x - 6, y - 8, 'end'], [x + 6, y + 14, 'start'], [x - 6, y + 14, 'end']]);
-    const layout = placeBox(words.frontier, candidates, false);
+    const layout = placeBox(words.frontier, candidates, false) ?? placeBox(words.frontier, [[395, 24, 'end'], [395, 40, 'end'], [395, 56, 'end']], false, 'clear');
     frontier = `<g data-role="te-frontier">${path(frontierPositions, 'class="frontier"')}${layout ?
       label(layout.x, layout.y, words.frontier, anchorHTML(layout) + ' data-role="te-frontier-label"') : ''}</g>`;
   }
 
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
-    role="img" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? '', chosen?.model.recommended ?? ''))}">${grid}${axes}${frontier}${series}</svg>` };
+    role="${wireframe || !firstTarget ? 'img' : 'group'}" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') + (wireframe ? '' : ' · ' + words.pointSummary(comparison.count, comparison.rings.length)))}">${grid}${axes}${cross}${frontier}${markers}${series}</svg>` };
 }

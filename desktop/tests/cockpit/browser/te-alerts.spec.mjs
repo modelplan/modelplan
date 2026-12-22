@@ -148,6 +148,10 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
     runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
   expect(await receive('display', { data })).toBe(true);
+  // D26 §7.4: the reading is from 10:42, too old to predict with. A fresh one predicts.
+  await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
+  account.observedAt = '2026-11-04T12:25:00Z';
+  expect(await receive('display', { data })).toBe(true);
   await expect(list.locator('li[data-forecast=true] i')).toHaveText('!');
   await expect(list.locator('li[data-forecast=true]')).toContainText('1时30分后用完');
   const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
@@ -347,3 +351,55 @@ test('D712 round 2: Alerts labels an all-read list and keeps empty quota reading
   await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(1);
   await expect(page.locator('.te-top > p')).toHaveCount(0, { timeout: 1500 });
 });
+
+test('P2-28: a reminder predicts a run-out only from a trusted forecast', async ({ page }) => {
+  const data = reminderFixture();
+  const [account] = data.projection.rows[0].accounts;
+  const [week] = account.windows;
+  week.remainingPercent = 90;
+  data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
+    runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+  const receive = await openReminders(page, data);
+  const key = reminderKey(page);
+  await expect(key).toHaveAttribute('data-unread', '1');
+  week.resetsAt = null; // no reset to run out before
+  expect(await receive('display', { data })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  week.resetsAt = '2026-11-08T12:30:00Z';
+  account.observedAt = '2026-11-04T12:20:00Z'; // ten minutes old
+  expect(await receive('display', { data })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+});
+
+const offer = '00000000-0000-4000-8000-000000000123';
+for (const [locale, title, label] of [['en', 'All read', 'App update available'], ['zh-CN', '全部已读', '有可用的应用更新']]) {
+  test(`D831 (${locale}): an acknowledged update stays listed as read until it is no longer offered`, async ({ page }) => {
+    const data = reminderFixture();
+    data.projection.unread = { records: [] };
+    data.projection.rows[0].accounts[0].windows[0].remainingPercent = 80;
+    const receive = await openReminders(page, data);
+    const look = extra => receive('appearance', { ...appearance, locale, ...extra });
+    const key = reminderKey(page), list = page.locator('[data-role=te-reminder-list]');
+    const update = list.locator('li', { hasText: label });
+
+    expect(await look({ teUpdateReminder: offer })).toBe(true);
+    await expect(key).toHaveAttribute('data-unread', '1');
+    await key.press('Enter');
+    await expect(update).toHaveAttribute('data-unread', 'true');
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').map(m => m.key))).toEqual([offer]);
+
+    expect(await look({ teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+    await expect(key).toHaveAttribute('data-unread', '0');
+    await key.press('Enter');
+    await expect(list.locator('h2 .te-unread-count')).toHaveText(title);
+    await expect(update).toHaveAttribute('data-unread', 'false');
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').length)).toBe(1);
+
+    // Installed, current or not checked: the host stops naming the offer.
+    expect(await look({})).toBe(true);
+    await key.press('Enter');
+    await expect(update).toHaveCount(0);
+  });
+}

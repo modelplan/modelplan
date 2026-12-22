@@ -50,7 +50,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
       <div class="te-tour-controls">
         <button type="button" data-tour="next">${step === highlights.length ? 'Enter' : '→'} ${forward}</button>
         ${step > 1 ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
-        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>
+        ${step < highlights.length ? `<span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>` : ''}
       </div>`;
     for (const node of [shade, border]) {
       [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);

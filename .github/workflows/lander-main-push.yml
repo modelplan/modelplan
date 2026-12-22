@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+name: lander main push
+# Preserve the push payload's compare base in the run metadata.
+run-name: "${{ format('lander main push from {0}', github.event.before) }}"
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  metadata:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: ':'

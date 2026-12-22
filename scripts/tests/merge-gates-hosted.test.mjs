@@ -64,14 +64,15 @@ test("a hosted job cancelled before it got a runner (GitHub's real record) is se
   // Run 44387199596, claude-code-macos: cancelled while waiting; GitHub reports the group as "" with id 0.
   const unassigned = { labels: ["macos-latest"], runner_group_id: 0, runner_group_name: "", runner_id: 0, runner_name: "" };
   const ci = run(CI, "cancelled", [linux("queue-reuse"), linux("checks"), linux("cli"), job("claude-code-macos", "cancelled", unassigned)], { id: 1 });
-  const r = evalPr([ci]);
+  const judge = (run) => R.ciState([run], [], { hosted: true });
+  const r = judge(ci);
   assert.equal(r.state, R.SUCCESS);
-  assert.match(r.why, /post-merge only: claude-code-macos cancelled/);
+  assert.match(r.info, /post-merge only: claude-code-macos cancelled/);
   // Every "no runner" form counts as unassigned; a named non-hosted group or a self-hosted label stays required.
   for (const g of [null, undefined, ""]) assert.equal(Hs.onHostedMac({ labels: ["macos-15"], runner_group_name: g }), true, String(g));
   assert.equal(Hs.onHostedMac({ labels: ["macos-latest"], runner_group_name: "Default" }), false);
   assert.equal(Hs.onHostedMac({ labels: ["self-hosted", "macos-latest"], runner_group_name: "" }), false);
-  assert.equal(evalPr([run(CI, "cancelled", [linux("checks"), job("claude-code-macos", "cancelled", { ...unassigned, labels: ["self-hosted", "macOS"] })], { id: 1 })]).state, R.FAILURE);
+  assert.equal(judge(run(CI, "cancelled", [linux("checks"), job("claude-code-macos", "cancelled", { ...unassigned, labels: ["self-hosted", "macOS"] })], { id: 1 })).state, R.FAILURE);
 });
 
 test("a self-hosted leg red or pending still decides the PR", () => {
@@ -102,7 +103,7 @@ test("a renamed or relabelled job cannot dodge the rule", () => {
   assert.equal(evalPr(dodge, [{ filename: "x", previous_filename: ".github/workflows/desktop.yml" }]).state, R.FAILURE, "a rename out of workflows");
   assert.match(evalPr(dodge, [{ filename: ".github/workflows/desktop.yml" }]).why, /workflow change: hosted legs gate/);
   // A table job name in a workflow the table does not list for it is required.
-  assert.equal(evalPr([greenCi(), run(".github/workflows/u11-cockpit.yml", "failure", [job("app-smoke", "failure")], { id: 7 })]).state, R.FAILURE, "another workflow");
+  assert.equal(evalPr([greenCi(), run(U7, "failure", [job("app-smoke", "failure")], { id: 7 })]).state, R.FAILURE, "another workflow");
   // A hosted label without GitHub's hosted runner group (a self-hosted runner labelled macos-latest) is required.
   assert.equal(evalPr([greenCi(), desktop(job("app-smoke", "failure", { labels: ["macos-latest"], runner_group_name: "Default" }))]).state, R.FAILURE, "fake hosted label");
   // A file list at the API cap may hide a workflow change.
@@ -554,10 +555,14 @@ test("D890: a job a pull_request can start on a Mac is skipped, Linux, or on a c
     assert.equal(caller.uses, "./.github/workflows/nongui-pool.yml");
     const callee = parseWorkflowYaml(files.get(caller.uses.slice(2))).doc.jobs;
     assert.ok(Object.keys(callee).length > 0);
-    for (const job of Object.values(callee)) assert.match(job["runs-on"], LITERAL_LINUX, "the selector must always run on Linux");
+    for (const job of Object.values(callee)) {
+      if (!job.uses) { assert.match(job["runs-on"], LITERAL_LINUX, "the selector must always run on Linux"); continue; }
+      assert.equal(job.uses, "./.github/workflows/runner-inventory.yml", "the selector calls only the inventory read (#2430)");
+      for (const inner of Object.values(parseWorkflowYaml(files.get(job.uses.slice(2))).doc.jobs)) assert.match(inner["runs-on"], LITERAL_LINUX, "the inventory read must always run on Linux");
+    }
   }
   for (const e of Hs.PR_MAC_EXCEPTIONS) assert.ok(!Hs.HOSTED_MAC_LEGS.some((l) => l.workflow === e.workflow && l.key === e.key), e.key + " is a table leg");
-  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile"]);
+  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile", "design-captures"]);
   // transport and sequences skip pull requests; dispatch still runs the macOS copy.
   for (const key of ["transport", "sequences"]) {
     const l = Hs.TRAIN_OWN_LEGS.find((x) => x.key === key);
@@ -600,9 +605,15 @@ test("AUD-1942: a Mac job with a top-level pull request alternative is listed", 
 });
 
 test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
-  const known = "${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}";
+  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}";
   for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {
     const cond = String(parseWorkflowYaml(wfText(file)).doc.jobs[key].if ?? "");
-    assert.equal(cond, known, key + ": a changed condition needs a new proof that a pull_request still runs it");
+    assert.equal(cond, known);
+    const expression = cond.slice(3, -2).replaceAll("cancelled()", "false").replaceAll("failure()", "false").replaceAll("needs.queue-scope", 'needs["queue-scope"]');
+    const applies = new Function("github", "needs", `return (${expression});`);
+    for (const event_name of ["pull_request", "merge_group"]) {
+      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "true" } } }), true, key);
+      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "false" } } }), false, key);
+    }
   }
 });

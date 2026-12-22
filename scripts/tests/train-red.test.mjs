@@ -11,10 +11,12 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
-import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
+import { sharedMacMembers } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
+import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
+import { familyTokens, NATIVE_SMOKE } from "../train/scope-policy.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const ex = (s) => "$" + "{{ " + s + " }}";
@@ -190,7 +192,18 @@ test("macrevb-1544-2: the range is verified against GitHub's merged-PR record, n
 
 // --- a fake GitHub ------------------------------------------------------------------------------------------------------
 const WF = "/actions/workflows/" + POLICY.workflow.split("/").pop();
-const LEG_JOBS = POLICY.legs.map((l) => ({ key: l.key, name: l.job, labels: l.runner === "owner-gui" ? ["self-hosted", "modelplan-mac-gui"] : l.runner === "owner-nongui" ? ["self-hosted", "modelplan-mac-nongui"] : ["macos-15"] }));
+const ownerNonguiLabels = ["self-hosted", "modelplan-mac-nongui"];
+const labelsByRunner = {
+  "owner-gui": ["self-hosted", "modelplan-mac-gui"],
+  "owner-nongui": ownerNonguiLabels,
+  "pooled-headless": ownerNonguiLabels,
+  any: ["macos-15"],
+};
+const LEG_JOBS = POLICY.legs.map((leg) => {
+  const labels = labelsByRunner[leg.runner];
+  assert.ok(labels, `missing fixture labels for ${leg.runner}`);
+  return { key: leg.key, name: leg.job, labels };
+});
 let jobId = 1000;
 // fail: {legKey: step name}; a leg in skip has no job in this attempt (rerun-failed-jobs did not rerun it).
 function attemptJobs(sha, n, fail = {}, skip = []) {
@@ -249,6 +262,106 @@ function world(over = {}) {
 const trainRun = (id, s, attempt, status = "completed", conclusion = "failure") => ({ id, path: POLICY.workflow, head_sha: s, head_branch: "main", event: "push", status, conclusion, run_attempt: attempt });
 const tools = (shas) => ({ firstParent: (_ref, n) => shas.slice(0, n), isAncestor, tree: () => "t" });
 const posts = (w, re) => w.writes.filter(([m, p]) => m === "POST" && re.test(p));
+
+test("a job-specific acquisition retry preserves the untouched test failure and its ordinary retry", async () => {
+  const run = (n, conclusion = "failure") => trainRun(41, R1, n, "completed", conclusion);
+  const job = (key, n, failure = {}) => attemptJobs(R1, n, failure).find((j) => j.name === POLICY.legs.find((l) => l.key === key).job);
+  const miss = { ...job("transport", 1), conclusion: "cancelled", runner_name: null, runner_group_name: null, labels: ["macos-15"], steps: [] };
+  const first = attemptJobs(R1, 1, { native: STEP }).map((j) => j.name === miss.name ? miss : j);
+  const native = first.find((j) => j.name === POLICY.legs[0].job);
+  const transportRetry = job("transport", 2);
+  const withRun = (jobs) => jobs.map((j) => ({ ...j, run_id: 41 }));
+
+  for (const outcome of ["pass", "reproduced", "unconfirmed acquisition"]) {
+    const failsAgain = outcome === "reproduced";
+    const w = world({ runs: [run(2)], jobs: { "41#1": withRun(first), "41#2": withRun([transportRetry]) },
+      commitPulls: { [R1]: [merged(12, R1, "seed-gui-regression")] } });
+    const get = w.gh.get;
+    if (outcome !== "unconfirmed acquisition") {
+      w.gh.get = (url) => url === "/check-runs/" + miss.id + "/annotations" ? [{ message: NOT_ACQUIRED }] : get(url);
+    }
+    const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true,
+      readRange: () => [{ sha: R1, files: culpritPr.files }] };
+
+    assert.equal(await runRed(input), null);
+    if (outcome === "unconfirmed acquisition") {
+      assert.equal(posts(w, /\/rerun-failed-jobs$/).length, 0, "an unconfirmed rerun does not restore the budget");
+      const incident = parseState(Object.values(w.issues)[0].body);
+      assert.deepEqual(incident.failed.map(({ key, cls }) => [key, cls]), [["native", "product"]]);
+      assert.equal(incident.attribution.kind, "ambiguous", "the two attempt listings carry one physical failure");
+      continue;
+    }
+    assert.deepEqual(posts(w, /\/rerun-failed-jobs$/).map(([, url]) => url), ["/actions/runs/41/rerun-failed-jobs"]);
+    assert.equal(posts(w, /^\/issues$/).length, 0, "the acquisition rerun did not reproduce the test failure");
+    const { train } = await evaluateSha({ gh: w.gh, git: input.tools, sha: R1, run: run(2), policy: RED_POLICY });
+    assert.deepEqual(train.failed.map(({ key, cls }) => [key, cls]), [["native", "product"]]);
+    assert.equal(train.legs.find((leg) => leg.key === "native").id, native.id);
+
+    w.runs[0] = run(3, failsAgain ? "failure" : "success");
+    w.jobs["41#3"] = withRun([job("native", 3, failsAgain ? { native: STEP } : {})]);
+    const result = await runRed(input);
+    assert.equal(posts(w, /\/rerun-failed-jobs$/).length, 1);
+    assert.equal(posts(w, /^\/issues$/).length, failsAgain ? 1 : 0);
+    assert.equal(result?.pr ?? null, failsAgain ? 12 : null, "only a reproduced product failure can attribute a revert");
+  }
+});
+
+test("repeated failure-conclusion acquisition misses do not restore the ordinary retry", async () => {
+  const miss = (n) => {
+    const job = attemptJobs(R1, n).find((j) => j.name === POLICY.legs.find((leg) => leg.key === "transport").job);
+    return { ...job, run_id: 41, conclusion: "failure", runner_name: null, runner_group_name: null, labels: ["macos-15"], steps: [] };
+  };
+  const first = miss(1), second = miss(2);
+  const w = world({ runs: [trainRun(41, R1, 2)], jobs: {
+    "41#1": [...attemptJobs(R1, 1).filter((j) => j.name !== first.name).map((j) => ({ ...j, run_id: 41 })), first],
+    "41#2": [second],
+  } });
+  const get = w.gh.get;
+  w.gh.get = (url) => url === "/check-runs/" + first.id + "/annotations" || url === "/check-runs/" + second.id + "/annotations"
+    ? [{ message: NOT_ACQUIRED }] : get(url);
+  assert.equal(await runRed({ gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true, readRange: () => [] }), null);
+  assert.deepEqual(posts(w, /\/rerun-failed-jobs$/), []);
+});
+
+test("capacity cancellation suppresses recovery only for the matching run and attempt", async () => {
+  const newest = trainRun(42, R2, 2, "completed", "cancelled");
+  const older = trainRun(41, R1, 1);
+  const w = world({ main: R2, runs: [newest, older], jobs: { "41#1": attemptJobs(R1, 1, { native: STEP }) } });
+  const input = { gh: w.gh, tools: tools([R2, R1, G]), incidentOn: true, capacityCancelled: "42#2" };
+  await runRed(input);
+  assert.deepEqual(w.writes, [["POST", "/actions/runs/41/rerun-failed-jobs", {}]], "the older product failure still gets its retry");
+
+  w.runs = [newest];
+  w.writes.length = 0;
+  await runRed(input);
+  assert.deepEqual(w.writes, []);
+  w.runs = [{ ...newest, run_attempt: 3 }];
+  await runRed(input);
+  assert.deepEqual(w.writes, [["POST", "/actions/runs/42/rerun", {}]], "a different attempt retains cancellation recovery");
+});
+
+test("a scoped product failure gets its reproduction retry and incident without a revert", async () => {
+  const status = (name) => ({ name, id: ++jobId, head_sha: R1, run_attempt: 1, status: "completed", conclusion: "success" });
+  const failure = { "native-headless": "Headless integration assertions" };
+  const first = attemptJobs(R1, 1, failure);
+  first[0].steps = [
+    { name: "Scope selection: affected", conclusion: "success" },
+    { name: "Scope families: " + familyTokens([...NATIVE_SMOKE, "ci:claude-code-macos"]), conclusion: "success" },
+  ];
+  first.push(...["hosted-repo-checks / result", "hosted-ci / result", "hosted-ci / claude-code-macos",
+    "hosted-desktop / cockpit-spi-tests", "hosted-desktop / app-smoke"].map(status));
+  const second = attemptJobs(R1, 2, failure).filter((job) => job.name.includes("native-headless"));
+  const w = world({ runs: [trainRun(41, R1, 1)], jobs: { "41#1": first, "41#2": second },
+    commitPulls: { [R1]: [{ number: 12, merge_commit_sha: R1, merged_at: "today", base: { ref: "main" } }] } });
+  const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true,
+    readRange: () => [{ sha: R1, files: ["claude-code/hooks/example.sh"] }] };
+  assert.equal(await runRed(input), null);
+  assert.equal(posts(w, /\/rerun-failed-jobs$/).length, 1);
+  w.runs[0] = trainRun(41, R1, 2);
+  assert.equal(await runRed(input), null, "scoped evidence cannot authorize a revert");
+  assert.equal(posts(w, /^\/issues$/).length, 1);
+  assert.match(posts(w, /^\/issues$/)[0][2].body, /native-headless/);
+});
 
 test("macrevb-1544-4: a train that starts waiting after the first read keeps its slot; the rerun follows later", async () => {
   const w = world();
@@ -472,6 +585,8 @@ test("train-ok.yml: the revert token is named once, in the revert step, behind t
   assert.deepEqual(trainOkProblems(text), []);
   assert.ok(text.includes(TRAIN_REVERT_RUN));
   assert.ok(text.includes("\n  red:\n    needs: [publish, requeue]\n"), "D648: red runs after requeue, so its own rerun sees a requeued run as changed and defers");
+  assert.match(text, /\n        id: red\n        env:\n/);
+  assert.ok(text.includes("TRAIN_CAPACITY_CANCELLED: " + ex("needs.requeue.outputs.capacity-cancelled")));
   assert.ok(text.includes("\n  revert:\n    needs: red\n    if: " + ex("!cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'") + "\n"));
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: write\n      issues: write\n"), "red reruns and keeps the incident, nothing else");
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n"), "the revert job's own token only reads");
@@ -669,7 +784,7 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
 for (const [fixture, kind, keys] of [
   ["perf-build", "culprit", ["perf"]],
   ["shared-engine-drive", "infrastructure", ["u14-engine-drive:engine-drive"]],
-  ["shared-interrupted", "infrastructure", Object.keys(SHARED_MAC_LEGS)],
+  ["shared-interrupted", "infrastructure", [...sharedMacMembers("hosted-mac-checks"), ...sharedMacMembers("hosted-mac-evidence")].map(([key]) => key)],
 ]) {
   test(`first unattended red replay: ${fixture}`, async (t) => {
     const { run, failedJobs } = JSON.parse(fs.readFileSync(new URL(`./fixtures/train-red-${fixture}.json`, import.meta.url)));
@@ -681,8 +796,7 @@ for (const [fixture, kind, keys] of [
         const f = failures.get(name);
         result.push({ id: ++jobId, name, run_attempt: attempt, head_sha: R1, status: "completed",
           conclusion: f?.conclusion ?? "success", labels: ["macos-15"], runner_name: f?.unstarted ? null : "synthetic-hosted",
-          runner_group_name: f?.unstarted ? null : "GitHub Actions", steps: f?.unstarted ? [] : Object.values(SHARED_MAC_LEGS)
-            .filter((l) => l.job === name).map(({ step }) => ({ name: step, status: f?.unfinished ? "queued" : "completed",
+          runner_group_name: f?.unstarted ? null : "GitHub Actions", steps: f?.unstarted ? [] : sharedMacMembers(name).map(([, leg]) => leg).map(({ step }) => ({ name: step, status: f?.unfinished ? "queued" : "completed",
               conclusion: f?.unfinished ? null : f?.steps.includes(step) ? "failure" : "success" })) });
       }
       for (const j of result) {

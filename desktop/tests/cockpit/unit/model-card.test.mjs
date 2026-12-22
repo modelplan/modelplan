@@ -64,6 +64,19 @@ test('CKP-FAD-52 a trial reads "试 XHigh / 当前 High" with no multiple; every
  assert.deepEqual(effortLine('High','Med'),{cur:'High',rec:'Med'});
 });
 
+test('CKP-FAD-52 Rocket cards keep distinct model versions within nine characters',()=>{
+ setLanguage('en');
+ for(const [name,label] of [
+  ['Claude Sonnet 5.5','Sonnet5.5'],
+  ['Claude Sonnet 5.1','Sonnet5.1'],
+  ['Claude Opus 5.5','Opus 5.5'],
+ ]){
+  const c=channel(fader({name}));
+  assert.equal(cardText(c.card)[0],label);
+  assert.ok(stripAria(c).startsWith(name + ':'));
+ }
+});
+
 test('macrevb-1052-1 an unaliased long name and "1000B 100%" are bounded on the card; the accessible name keeps the full text',()=>{
  setLanguage('en');
  const c=channel(fader({name:'Future Research Model',short:'Future Research Model',use:{tokens:1000e9,share:1}}));

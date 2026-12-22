@@ -61,15 +61,20 @@ export function snapshot() {
   }));
   out.readings = root.querySelectorAll('[data-reading]').length;
   out.modelKeys = [...root.querySelectorAll('[data-role=te-model-key]')].filter(b => !b.disabled).map(b => b.title || b.getAttribute('aria-label') || '?');
-  const shown = (selector, inElement = root) => [...inElement.querySelectorAll(selector)]
-    .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 &&
-      getComputedStyle(el).visibility === 'visible' && !el.closest('[aria-hidden="true"], [inert]'));
+  const shown = (selector, inElement = root, horizontalLine = false) => [...inElement.querySelectorAll(selector)]
+    .filter(el => {
+      const { width, height } = el.getBoundingClientRect();
+      return width > 0 && (height > 0 || horizontalLine) &&
+        getComputedStyle(el).visibility === 'visible' && !el.closest('[aria-hidden="true"], [inert]');
+    });
   const readings = (selector, inElement = screen) => shown(selector, inElement)
     .filter(el => el.textContent.trim() && Number.isFinite(Number(el.dataset.readingValue)) && el.hasAttribute('data-reading-value'));
+  const chartPoints = shown('svg[data-role=te-effort-map] circle', screen);
   out.comparison = {
     used: shown('.used-model', screen).length,
     focus: shown('[data-role=te-effort-map] g.focus', screen).length,
-    selected: shown('[data-role=te-selected-cross]', screen).length,
+    // The horizontal SVG cross has width but zero height in its bounding rect.
+    selected: shown('[data-role=te-selected-cross]', screen, true).length,
     names: shown('[data-role=te-effort-map] g.focus title', screen).map(el => el.textContent),
     text: screen.textContent,
   };
@@ -80,8 +85,10 @@ export function snapshot() {
     usage: readings('[data-role=te-usage-rows] [data-reading]').map(el => [el.dataset.reading, Number(el.dataset.readingValue)]),
     sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
     projects: shown('[data-role=te-where-projects] li', screen).filter(el => el.querySelector('strong')?.textContent.trim()).length,
+    usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
     whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
-    chart: shown('svg[data-role=te-effort-map] circle', screen).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    nonRingPoints: chartPoints.filter(el => !el.classList.contains('unused-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
@@ -236,14 +243,17 @@ export function providerWithData(data, provider, range) {
     totals.filter(entry => entry.source === provider.source && entry.model === provider.model)
       .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0) : 0;
   const sessions = history?.usage?.[windowKey[range]]?.sessions ?? [];
-  return { ref, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+  const attribution = history?.usage?.[windowKey[range]]?.bindings;
+  const unbound = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === null).reduce((sum, b) => sum + b.tokens.total, 0);
+  const attributed = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === ref).reduce((sum, b) => sum + b.tokens.total, 0);
+  return { ref, unbound, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
     scopedOnly: !!account?.windows.length && account.windows.every(window => !!window.modelScope),
     wallet: account?.kind === 'api' && account.credits?.balance,
-    usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
+    usage: attributed ?? usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
 }
 
 function checkProvider(facts, { expect: { provider, variant, readerModel }, view, who: { withData } }, add) {
-  const { ref, quota, usage, bound, wallet, scopedOnly } = withData;
+  const { ref, quota, usage, bound, unbound, explicitBinding, wallet, scopedOnly } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
   if (variant === 'local-counts') {
     const { kind, page, range, scope } = view;
@@ -288,6 +298,21 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       return;
     }
     const regression = detail => add('provider-field-regression', detail);
+    if (variant === 'imported' && explicitBinding) {
+      if (usage || unbound !== 9300) regression('Historic unbound wire tokens');
+      if (page === 1) {
+        if (facts.usage.some(([id]) => id.includes(ref))) regression('Historic Usage privacy');
+        if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:30d:unbound:' + provider.source && tokens === unbound)) regression('Historic Usage unbound tokens');
+        if (!facts.usageNotice?.some(Boolean)) regression('Historic Usage attribution notice');
+      }
+      if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
+      if (page === 3) {
+        const shown = facts.chart.some(label => label.startsWith(provider.modelName + ' · '));
+        if (shown !== (scope === 'all')) regression('Historic Models chart');
+        if (facts.keys.includes(provider.modelName) !== (scope === 'all')) regression('Historic Model keys');
+      }
+      return;
+    }
     if (page === 1) {
       if (variant === 'older-session' && readerModel !== provider.model) regression('Antigravity reader model attribution');
       const key = 'usage:30d:' + ref + (scope === 'all' ? '' : ':' + provider.model);
@@ -304,10 +329,14 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     }
     return;
   }
-  if (variant !== 'quota-only' && !usage) return missing('Wire usage');
-  if (variant === 'bound' && !bound) return missing('Wire session');
-  if (variant !== 'bound' && bound) return missing('Wire privacy (unexpected account attribution)');
+  if (variant === 'unbound' && explicitBinding) {
+    if (!unbound || usage) return missing('Wire unbound usage');
+  } else if (variant !== 'quota-only' && !usage) return missing('Wire usage');
+
+  if ((variant === 'bound' || variant === 'mixed') && !bound) return missing('Wire session');
+  if (variant !== 'bound' && variant !== 'mixed' && bound) return missing('Wire privacy (unexpected account attribution)');
   const { kind, page, range, scope } = view;
+  if (variant === 'mixed' && (usage !== 9300 || unbound !== 9300)) missing('Mixed bound and unbound usage');
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
     if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
@@ -318,14 +347,31 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   if (variant === 'quota-only') {
     if (page === 1 && facts.usage.length) missing('Usage (unexpected usage on quota-only input)');
     if (page === 2 && (facts.sessions.length || facts.projects)) missing('Destination (unexpected history on quota-only input)');
-    if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models (unexpected model data on quota-only input)');
+    if (page === 3 && (facts.nonRingPoints || facts.keys.length)) missing('Models (unexpected model data on quota-only input)');
     return;
   }
-  if (page === 1) {
+  if (variant === 'unbound' && explicitBinding) {
+    if (page === 1) {
+      if (facts.usage.some(([id]) => id.includes(ref))) missing('Usage privacy');
+      if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Usage unbound');
+      if (!facts.usageNotice?.some(Boolean)) missing('Usage attribution notice');
+    }
+    if (page === 2 && scope === 'all' && (!facts.sessions.includes('unbound') || !facts.projects)) missing('Destination unbound');
+    if (page === 3 && scope !== 'all') {
+      if (facts.keys.includes(provider.modelName) || facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models privacy');
+      return;
+    }
+  }
+  if (page === 1 && !(variant === 'unbound' && explicitBinding)) {
     const key = 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model);
     if (!facts.usage.some(([id, tokens]) => id === key && tokens === usage)) missing('Usage');
+    if (variant === 'mixed' && scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Mixed unbound Usage');
   }
   if (page === 2 && bound) {
+    if (variant === 'mixed') {
+      const expectedSessions = scope === 'all' ? 2 : 1;
+      if (facts.sessions.length !== expectedSessions || facts.sessions.includes('unbound') !== (scope === 'all')) missing('Mixed Destination session attribution');
+    }
     if (!facts.sessions.includes(ref)) missing('Destination sessions');
     if (!facts.projects) missing('Destination projects');
   }

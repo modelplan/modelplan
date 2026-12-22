@@ -62,6 +62,19 @@ import ModelPlanWire
         XCTAssertNil(controller.requestAllowHistory(forTool: "zai"))
     }
 
+    func testAntigravityHistoryUndecidedDespiteDefaultCheck() throws {
+        let controller = controller()
+        let id = "antigravity.local_history"
+        controller.receiveAcceptedFacts(try facts([
+            (id, "antigravity", "local_log", "unset", true, true),
+            ("antigravity.runtime_usage", "antigravity", "runtime_rpc", "allowed", true, true),
+        ]))
+        XCTAssertFalse(controller.isReading(id))
+        XCTAssertEqual(controller.undecidedHistoryScope(forTool: "antigravity")?.scope, id)
+        let confirmation = try XCTUnwrap(controller.requestAllowHistory(forTool: "antigravity"))
+        XCTAssertEqual(confirmation.intent.allowIDs, [id])
+    }
+
     func testZCodeHistoryPathIsTitledWithZCodesName() throws {
         XCTAssertEqual(SettingsScopeConsentView.scopeTitleName(forTool: "zai"), "ZCode")
     }
