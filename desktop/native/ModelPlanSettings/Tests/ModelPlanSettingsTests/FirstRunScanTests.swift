@@ -229,6 +229,8 @@ import ModelPlanWire
         XCTAssertFalse(FirstRunCopy.smallPrint.english.contains("project folder"))
         XCTAssertFalse(FirstRunCopy.smallPrint.chinese.contains("项目文件夹"))
         XCTAssertFalse(FirstRunCopy.smallPrint.english.contains("import"))
+        XCTAssertTrue(HistoryImportText.subtitle.english.contains("(never the full path)"))
+        XCTAssertTrue(HistoryImportText.subtitle.chinese.contains("不含完整路径"))
     }
 }
 
