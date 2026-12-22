@@ -34,6 +34,8 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
 
+    func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
+
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let app = NSApplication.shared
@@ -250,6 +252,128 @@ extension G1SettingsJourneys {
             XCTAssertTrue(mount.routeKey(help), "The Deck accepted the key that opens the keyboard help")
             try await waitDOM("!!document.querySelector('dialog[open]')")
             images.append(try await image("deck-keyboard-help"))
+        case "models-nine":
+            let chart = "document.querySelector('[data-role=te-effort-map]')"
+            let compare = "document.querySelector('[data-role=te-model-comparison]')"
+            let usedCount = "document.querySelectorAll('.used-model, [data-role=te-selected-used-point]').length"
+            let ringCount = "document.querySelectorAll('.unused-model').length"
+            func js(_ script: String) async throws {
+                _ = try await web.callAsyncJavaScript(script + "; return true", arguments: [:], in: nil, contentWorld: .page)
+            }
+            try await press("key-page-models")
+            try await waitDOM("\(usedCount) === 8 && \(ringCount) === 0")
+            images.append(try await image("deck-models-nine-used"))
+            try await press("key-model-more")
+            try await waitDOM("!!document.querySelector('[data-act=\"extra:5\"]')")
+            images.append(try await image("deck-models-overflow"))
+            // The More list lives in WebKit, so send Return to its focused ninth model.
+            window.makeFirstResponder(web)
+            try await js("document.querySelector('[data-act=\"extra:5\"]').focus()")
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+                if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+            }
+            try await waitDOM("\(chart)?.querySelector('g.focus .model-name')?.textContent.includes('Model 9')")
+            images.append(try await image("deck-models-ninth-selected"))
+            // Supply the display-only appearance flag to the synthetic page, without editing Settings.
+            let allModels = CockpitAppearance(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
+                profile: .full, reduceMotion: true, showAllModels: true, size: .percent100, skin: dark ? .teBlack : .teSilver)
+            coordinator.updateAppearance(allModels)
+            try await waitDOM("\(usedCount) === 9 && \(ringCount) === 6 && !!document.querySelector('[data-model-id=comparison-14]')")
+            images.append(try await image("deck-models-show-all"))
+            coordinator.updateAppearance(owner.appearance)
+            try await waitDOM("\(ringCount) === 0")
+            try await press("key-model-1")
+            fixture = try edgeData("models-five", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(usedCount) === 5 && \(ringCount) === 3")
+            images.append(try await image("deck-models-five-used-rings"))
+            let knob = try XCTUnwrap(mount.input.parts["knob"])
+            for tier in ["H", "XH", "MAX"] {
+                try await g1Wait("knob ready") { mount.input.canUse(knob) && !deck.engineBusy }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                try await waitDOM("document.querySelector('.te-compare-head .te-badge')?.textContent.includes('\(tier)')")
+            }
+            if locale == "en-US" {
+                try await waitDOM("document.querySelector('.te-compare-head small')?.textContent === 'compare only, nothing changes'")
+            }
+            images.append(try await image("deck-models-preview-max"))
+            let used = "document.querySelector('[data-role=te-model-point]:has(.used-model)')"
+            let ring = "document.querySelector('[data-role=te-model-point]:has(.unused-model)')"
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
+            try await waitDOM("!!\(compare) && !\(compare).querySelector('.te-compare-unused') && document.querySelectorAll('[data-role=comparison-now]').length === 3")
+            images.append(try await image("deck-models-compare-hover-preview"))
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))")
+            try await waitDOM("!\(compare) && document.querySelector('.te-compare-head .te-badge')?.textContent.includes('MAX')")
+            images.append(try await image("deck-models-preview-restored"))
+            try await press("key-model-1")
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
+            try await waitDOM("!!\(compare)")
+            images.append(try await image("deck-models-compare-hover"))
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })); \(ring).focus()")
+            try await waitDOM("!!\(compare)?.querySelector('.te-compare-unused')")
+            images.append(try await image("deck-models-compare-ring-focus"))
+            try await js("\(ring).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))")
+            try await waitDOM("!!\(chart)?.querySelector('[data-role=te-selected-model-ring]')")
+            images.append(try await image("deck-models-ring-selected"))
+            try await press("key-model-1")
+            try await press("key-page-models")
+            try await waitDOM("\(chart)?.dataset.view === 'wireframe'")
+            images.append(try await image("deck-models-3d"))
+            try await press("key-page-models")
+            fixture = try edgeData("models-capped", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(usedCount) === 5 && \(ringCount) === 0")
+            images.append(try await image("deck-models-capped"))
+            fixture = try edgeData("models-close", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(usedCount) === 5 && \(ringCount) === 3")
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
+            let close = locale == "en-US" ? "Close" : "接近"
+            try await waitDOM("document.querySelector('[data-role=comparison-value]')?.textContent === '\(close)'")
+            images.append(try await image("deck-models-compare-close"))
+            fixture = try edgeData("models-unlisted", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("!!document.querySelector('[data-role=te-model-key][title=Aurora]')")
+            try await press("key-model-1")
+            try await waitDOM("\(chart)?.getAttribute('aria-label').includes('Experimental Deep Reasoning 6.2')")
+            images.append(try await image("deck-models-long-name"))
+            try await press("key-model-2")
+            try await waitDOM("document.querySelector('.te-lower .te-unlisted') !== null && document.querySelector('.te-dot text.note') !== null")
+            images.append(try await image("deck-models-unlisted"))
+            try await press("key-model-more")
+            try await waitDOM("Array.from(document.querySelectorAll('[data-act^=\"extra:\"] .te-unlisted')).length === 1")
+            images.append(try await image("deck-models-unlisted-more"))
+            try await press("key-model-more")
+            fixture = try edgeData("models-provisional", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")
+            try await press("key-model-1")
+            let provisional = locale == "en-US" ? "provisional" : "暂定"
+            try await waitDOM("document.querySelector('.te-comparison')?.textContent.includes('\(provisional)')")
+            images.append(try await image("deck-models-provisional"))
+            fixture = try edgeData("models-recommended", clock: clock)
+            coordinator.refresh()
+            let recommended = locale == "en-US" ? "Recommended" : "推荐"
+            try await waitDOM("document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(recommended)') && document.querySelector('[data-role=comparison-value]')?.textContent === '±0%'")
+            images.append(try await image("deck-models-recommended"))
+            fixture = try edgeData("models-empty-range", clock: clock)
+            coordinator.refresh()
+            let empty = locale == "en-US" ? "No models used in this range" : "范围内没有型号记录"
+            try await waitDOM("\(chart)?.textContent === '\(empty)'")
+            images.append(try await image("deck-models-empty-range"))
+            fixture = try edgeData("models-unscored-range", clock: clock)
+            coordinator.refresh()
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这个范围内用过的型号没有已发布的档位"
+            try await waitDOM("\(chart)?.textContent === '\(unscored)'")
+            images.append(try await image("deck-models-unscored-range"))
+            fixture = try edgeData("models-no-chart", clock: clock)
+            coordinator.refresh()
+            let noChart = locale == "en-US" ? "No chart data for these tiers" : "这些档位没有图表数据"
+            try await waitDOM("\(chart)?.textContent === '\(noChart)'")
+            images.append(try await image("deck-models-no-chart"))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
