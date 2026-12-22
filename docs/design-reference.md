@@ -13,7 +13,7 @@ This is the one place that says what no longer counts.
 **Prototype versions 2, 3 and 4, and the earlier prototype pages, are void.** A value, capture or picture taken from them does not show that
 a build is right. These still come from version 2:
 
-- the layout files in `desktop/shared/te/layout/`, which are written by hand;
+- the layout files in `desktop/shared/te/layout/`, which are written by hand (only the width of the Deck wordmark follows version 5);
 - the official Deck material in `desktop/official-visuals/te-shell/`, where its source notes name version 2 (`params.json` records that
   capture under `sceneCapture`).
 
