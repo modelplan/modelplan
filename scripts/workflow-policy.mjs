@@ -611,16 +611,18 @@ const MAC_COMPILE_MAIN = "github.repository == 'modelplan/modelplan' && github.r
 const MAC_COMPILE_PR_EVENTS = "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')";
 export const MAC_COMPILE_GATE = `${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS})`;
 const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')";
-export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
+// The status function is required: plan follows the inventory job, which is skipped on most runs, and GitHub skips every
+// later job without one behind a skipped ancestor (#2430).
+export const MAC_COMPILE_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
 // Per-runner seed renewal: one more job on the compile runners, pinned to a literal matrix of slot labels, started only
 // by the nightly schedule or an owner dispatch (never by a PR event).
 export const MAC_COMPILE_SEED_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]';
 export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]";
-export const MAC_COMPILE_SEED_IF = `if: \${{ needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
+export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
 // D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
 // the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
 export const MAC_COMPILE_HOSTED_ROUTE = "runs-on: macos-15";
-export const MAC_COMPILE_HOSTED_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && ${MAC_COMPILE_GATE} }}`;
+export const MAC_COMPILE_HOSTED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && ${MAC_COMPILE_GATE} }}`;
 
 // Runner acceptance smoke (owner D353, 2026-11-20). Only runner-smoke.yml may take a runner by its temporary smoke
 // label, with exactly this line, in one job gated to the owner on main's definition. It starts only from

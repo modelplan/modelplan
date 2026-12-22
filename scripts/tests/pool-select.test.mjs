@@ -175,6 +175,25 @@ test("#2430: every caller of a local workflow grants what its nested jobs ask fo
   assert.ok(problems("desktop.yml").some((p) => /gui-inventory > read: actions: read/.test(p)), "the failure of 2026-12-21 is caught");
 });
 
+// GitHub skips a job without a status function when any ancestor was skipped, even if the job in between ran through
+// !cancelled() or always(). Returns "<job> <- <job in between> <- <conditional ancestor>".
+function silentlySkipped(jobs) {
+  const needs = (id) => [jobs[id].needs ?? []].flat(), status = (id) => /\b(?:always|cancelled|failure|success)\(\)/.test(String(jobs[id].if ?? ""));
+  const ancestors = (id, seen = new Set()) => { for (const k of needs(id)) if (!seen.has(k)) { seen.add(k); ancestors(k, seen); } return [...seen]; };
+  const optional = (id) => jobs[id].if !== undefined || /runner-inventory\.yml$/.test(jobs[id].uses ?? "");
+  return Object.keys(jobs).filter((id) => !status(id)).flatMap((id) => ancestors(id).filter(status)
+    .flatMap((between) => ancestors(between).filter(optional).map((k) => `${id} <- ${between} <- ${k}`)));
+}
+
+test("#2430: a skipped inventory read never skips the jobs behind the selector", () => {
+  const dir = new URL("../../.github/workflows/", import.meta.url);
+  const jobs = (name) => parseWorkflowYaml(read(".github/workflows/" + name)).doc.jobs;
+  for (const name of fs.readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) assert.deepEqual(silentlySkipped(jobs(name)), [], name);
+  const broken = jobs("mac-compile.yml");
+  broken.compile.if = broken.compile.if.replace("!cancelled() && ", "");
+  assert.deepEqual(silentlySkipped(broken), ["compile <- plan <- inventory"], "the review finding of 2026-12-22 is caught");
+});
+
 test("#2430: the proof workflow runs on main by hand and routes nothing", () => {
   const { jobs, on, true: yamlOn } = parseWorkflowYaml(read(".github/workflows/runner-inventory-proof.yml")).doc;
   assert.deepEqual(Object.keys(on ?? yamlOn), ["workflow_dispatch"]);
