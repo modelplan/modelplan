@@ -2242,7 +2242,7 @@ test('model comparison: a selected unused ring reads like a used model and its k
     await expect(page.locator('.te-comparison .te-bar i.lit')).not.toHaveCount(0);
     await expect(page.locator('.te-comparison .te-bar i.needle')).toHaveCount(3);
     for (const bar of await page.locator('.te-comparison .te-bar').all()) expect(await bar.locator('i.lit').count()).toBeGreaterThan(0);
-    await expect(page.locator('.te-comparison [data-role=comparison-now]')).toHaveText(['★M', '★M', '★M']);
+    await expect(page.locator('.te-comparison [data-role=comparison-now]')).toHaveText(['Recommended ★M', 'Recommended ★M', 'Recommended ★M']);
     expect(await face.evaluate(node => node.style.getPropertyValue('--te-detent'))).toBe('-60deg');
   };
   // The fixture lists no ladder for Model 11 in a scope, as for any model nobody used: only the engine's fallback ladder.
