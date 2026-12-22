@@ -26,7 +26,9 @@ Fork replay is matched on ordinary usage in the fork's startup only, against the
 parent's prefix or the end of its pre-fork usage. Compaction responses neither match nor end the
 replay and are identified by response ID. Equal counters later in the fork are its own usage.
 A typed usage record or settings event that names the fork's own thread ends its replay, whatever
-the time or counters. Only a rollout's first header gives its identity; a copied parent header does
+the time or counters. The startup limit applies only to rollouts without such thread markers.
+Records between a marker naming another thread and the fork's own are copies even when no parent
+usage matches. Only a rollout's first header gives its identity; a copied parent header does
 not. Equal responses that two threads each recorded as their own are both counted.
 A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix or
 the leading burst), so its counted usage does not shrink. The live observer or an import that

@@ -41,7 +41,9 @@ func storeWithoutOwnership(t *testing.T, cache string, imported bool) {
 		}
 		for _, record := range f["records"].([]any) {
 			r := record.(map[string]any)
-			delete(r, "own")
+			for _, field := range []string{"own", "prior", "copied"} {
+				delete(r, field)
+			}
 			if imported {
 				r["imported"] = true
 			}
@@ -66,6 +68,7 @@ func storeWithoutOwnership(t *testing.T, cache string, imported bool) {
 func TestAccountingForkCachedWithoutOwnership(t *testing.T) {
 	const ms = time.Millisecond
 	fork, own := forkMeta(0, "child", "parent"), forkOwner(10*ms, "child")
+	slow := []string{fork, forkCount(10*ms, 10), forkCount(2010*ms, 20), forkOwner(3*time.Second, "child"), forkCount(4*time.Second, 40)}
 	for _, tc := range []struct {
 		name                      string
 		child                     []string // after the parent's responses of 10 and 20 input tokens
@@ -79,6 +82,10 @@ func TestAccountingForkCachedWithoutOwnership(t *testing.T) {
 		// The old rule drops this own response: reading the log again must bring it back.
 		{"own response equal to the parent's first, source present", []string{fork, own, forkCount(20*ms, 10)}, false, false, 2, 3, 43},
 		{"own response equal to the parent's first, source gone", []string{fork, own, forkCount(20*ms, 10)}, false, true, 2, 2, 32},
+		// The old rule has no time bound for the parent's prefix. Reading the log again must not
+		// count its slow copy.
+		{"slow replay, source present", slow, false, false, 3, 3, 73},
+		{"slow replay, source gone", slow, false, true, 3, 3, 73},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			utc(t)
@@ -140,28 +147,38 @@ func TestAccountingForkCachedWithoutOwnership(t *testing.T) {
 // Imported records older than the live window stay beside a new live scan of the same log. The
 // scan gives them their ownership.
 func TestAccountingForkImportedRecordsGainOwnership(t *testing.T) {
-	utc(t)
-	grantLocalHistory(t)
-	cache, dir := t.TempDir(), t.TempDir()
-	seedPerf(t, cache, forkAt.Add(-6*time.Hour))
-	parentPath, childPath := filepath.Join(dir, "rollout-parent.jsonl"), filepath.Join(dir, "rollout-child.jsonl")
-	write := func(path string, lines ...string) {
-		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(parentPath, forkMeta(-time.Hour, "parent", ""), forkCount(-3*time.Minute, 10), forkCount(-2*time.Minute, 20))
-	write(childPath, forkMeta(0, "child", "parent"), forkOwner(10*time.Millisecond, "child"), forkCount(20*time.Millisecond, 20))
-	observeCx(t, cache, forkAt.Add(time.Hour), parentPath)
-	observeCx(t, cache, forkAt.Add(time.Hour), childPath)
-	storeWithoutOwnership(t, cache, true)
-	// Recording starts the next day: the live scan itself finds nothing to count.
-	next := forkAt.AddDate(0, 0, 1)
-	seedPerf(t, cache, next)
-	observeCx(t, cache, next.Add(time.Hour), childPath)
-	rows, _ := accountingRows(cache)
-	if len(rows) != 1 || rows[0].ObservedRequests != 3 {
-		t.Fatalf("imported own response lost after a live scan: %+v", rows)
+	const ms = time.Millisecond
+	fork, own := forkMeta(0, "child", "parent"), forkOwner(3*time.Second, "child")
+	for name, child := range map[string][]string{
+		"own response equal to the parent's": {fork, forkOwner(10*ms, "child"), forkCount(20*ms, 20)},
+		"slow replay":                        {fork, forkCount(10*ms, 10), forkCount(2010*ms, 20), own, forkCount(4*time.Second, 40)},
+		"slow copies without a match":        {fork, forkOwner(5*ms, "parent"), forkCount(10*ms, 50), forkCount(2010*ms, 60), own, forkCount(4*time.Second, 40)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			utc(t)
+			grantLocalHistory(t)
+			cache, dir := t.TempDir(), t.TempDir()
+			seedPerf(t, cache, forkAt.Add(-6*time.Hour))
+			parentPath, childPath := filepath.Join(dir, "rollout-parent.jsonl"), filepath.Join(dir, "rollout-child.jsonl")
+			write := func(path string, lines ...string) {
+				if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(parentPath, forkMeta(-time.Hour, "parent", ""), forkCount(-3*time.Minute, 10), forkCount(-2*time.Minute, 20))
+			write(childPath, child...)
+			observeCx(t, cache, forkAt.Add(time.Hour), parentPath)
+			observeCx(t, cache, forkAt.Add(time.Hour), childPath)
+			storeWithoutOwnership(t, cache, true)
+			// Recording starts the next day: the live scan itself finds nothing to count.
+			next := forkAt.AddDate(0, 0, 1)
+			seedPerf(t, cache, next)
+			observeCx(t, cache, next.Add(time.Hour), childPath)
+			rows, _ := accountingRows(cache)
+			if len(rows) != 1 || rows[0].ObservedRequests != 3 {
+				t.Fatalf("want 3 responses after a live scan of imported records: %+v", rows)
+			}
+		})
 	}
 }
 

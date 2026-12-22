@@ -52,6 +52,10 @@ type usageRecord struct {
 	// Own: the rollout proves its own thread recorded this Codex response, so it is no fork's
 	// replay. Absent when unproven, and in records written before ownership was read.
 	Own bool `json:"own,omitempty"`
+	// Prior: the fork's log has thread markers and this record precedes the fork's own marker.
+	// Copied: it also follows a marker naming another thread, so it is that thread's record.
+	Prior  bool `json:"prior,omitempty"`
+	Copied bool `json:"copied,omitempty"`
 	// Tier is the response's recorded speed tier: standard | fast | ultrafast | flex | unknown.
 	// It selects a published API price multiplier; it is not a timing sample. Records written
 	// before tiers were recorded have none, and responseTier reads that as unknown, never as
@@ -79,8 +83,8 @@ type usageFile struct {
 	RetentionFrom string `json:"retentionFrom,omitempty"`
 }
 
-// Codex thread ownership in a stored log. Until every record's ownership was read, a missing Own
-// proves nothing and fork replay keeps the rule those records were counted under.
+// Codex thread ownership (Own, Prior, Copied) in a stored log. Until every record's was read, a
+// missing mark proves nothing and fork replay keeps the rule those records were counted under.
 const (
 	ownershipUnread  = 0 // scanned before ownership was read: the live observer reads the log again
 	ownershipPartial = 1 // read, but the log keeps records the read did not find
@@ -88,18 +92,18 @@ const (
 )
 
 // keepOwnership gives a stored record the ownership a new read of its log found; false when the
-// record's ownership is still unknown. read: record key to Own; old: the stored log's state.
-func keepOwnership(r *usageRecord, read map[string]bool, old int) bool {
-	if own, ok := read[r.Key]; ok {
-		r.Own = own
+// record's ownership is still unknown. read: the new read's records by key; old: the stored log's state.
+func keepOwnership(r *usageRecord, read map[string]usageRecord, old int) bool {
+	if now, ok := read[r.Key]; ok {
+		r.Own, r.Prior, r.Copied = now.Own, now.Prior, now.Copied
 		return true
 	}
 	return old == ownershipRead
 }
-func readOwnership(records []usageRecord) map[string]bool {
-	read := make(map[string]bool, len(records))
+func readOwnership(records []usageRecord) map[string]usageRecord {
+	read := make(map[string]usageRecord, len(records))
 	for _, r := range records {
-		read[r.Key] = r.Own
+		read[r.Key] = r
 	}
 	return read
 }
@@ -317,7 +321,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 			fresh[r.Key] = true
 		}
 		ownership := ownershipUnread
-		var owned map[string]bool
+		var owned map[string]usageRecord
 		if source == toolid.Codex {
 			ownership, owned = ownershipRead, readOwnership(p.records)
 		}
@@ -564,6 +568,8 @@ type accountingParser struct {
 	source, file, session, model string
 	header                       string // Codex: the latest session_meta id; a fork can carry its parent's after its own
 	owned                        bool   // Codex: a marker naming this thread was read; what follows is no replay
+	marked                       bool   // Codex: any thread marker was read
+	foreign                      int    // Codex: 1 + the records read before the first marker naming another thread; 0 none
 	tier                         string // Codex: the latest thread_settings_applied service tier
 	previous                     map[string]int64
 	records                      []usageRecord
@@ -755,8 +761,8 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	}
 	settings := e.Type == "event_msg" && e.Payload.Type == "thread_settings_applied"
 	responseUsage := e.Type == "token_usage_record" || e.Type == "event_msg" && e.Payload.Type == "token_usage_record"
-	if (settings || responseUsage) && p.session != "" && e.Payload.ThreadID == p.session {
-		p.owned = true
+	if settings || responseUsage {
+		p.observeThread(e.Payload.ThreadID)
 	}
 	if settings {
 		// ccusage codex/src/parser.rs: an event without service_tier says nothing about the tier.
@@ -846,7 +852,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if e.Payload.ResponseID != "" {
 		key = usageHash("response:", e.Payload.ResponseID)
 	}
-	record := usageRecord{Key: key, At: e.Timestamp, Model: model, usageBuckets: buckets, Response: e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record", Own: own, Tier: storedTier(p.tier)}
+	record := usageRecord{Key: key, At: e.Timestamp, Model: model, usageBuckets: buckets, Response: e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record", Own: own, Prior: p.parent != "" && p.marked && !p.owned, Tier: storedTier(p.tier)}
 	if e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record" {
 		id := e.Payload.ResponseID
 		if id == "" {
@@ -879,6 +885,30 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		}
 		p.records = append(p.records, record)
 	}
+}
+
+// observeThread reads a marker naming the thread that wrote it. A fork's own marker ends the
+// replay: every earlier record precedes it, and those after another thread's marker are copies.
+func (p *accountingParser) observeThread(thread string) {
+	if thread == "" || p.session == "" || p.owned {
+		return
+	}
+	p.owned = thread == p.session
+	if p.parent != "" {
+		if !p.marked {
+			for i := range p.records {
+				p.records[i].Prior = true
+			}
+		}
+		if p.owned && p.foreign > 0 {
+			for i := p.foreign - 1; i < len(p.records); i++ {
+				p.records[i].Copied = true
+			}
+		} else if !p.owned && p.foreign == 0 {
+			p.foreign = len(p.records) + 1
+		}
+	}
+	p.marked = true
 }
 func usageNumber(u map[string]int64, keys ...string) int64 {
 	for _, key := range keys {
@@ -939,13 +969,42 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 	if f.Source != "codex" || f.Parent == "" || f.Parent == f.Session {
 		return f.Records
 	}
-	if f.Ownership != ownershipRead {
-		return withoutUnprovenReplay(f, l)
+	replayed, responses := 0, map[string]bool(nil)
+	if f.Ownership == ownershipRead {
+		replayed, responses = matchedReplay(f, l)
+	} else {
+		replayed = unprovenReplay(f, l)
 	}
-	// Replay ends at the first record the fork is known to own, whatever its time. A rollout
-	// without ownership markers has only its startup to go by: records dated up to the fork
-	// instant, or in the burst that follows. Equal counters later are an independent response.
-	// Compaction responses neither match nor end the replay; their response ID identifies them.
+	if replayed == 0 {
+		replayed = leadingBurst(f)
+	}
+	own := make([]usageRecord, 0, len(f.Records))
+	for _, r := range f.Records {
+		if r.Response {
+			if r.Own || !responses[r.Key] { // else the parent's compaction response
+				own = append(own, r)
+			}
+			continue
+		}
+		if replayed > 0 {
+			replayed--
+			continue
+		}
+		if !r.Copied { // the markers alone prove a copy, whatever its time or counters
+			own = append(own, r)
+		}
+	}
+	return own
+}
+
+// matchedReplay counts the fork's leading ordinary records that repeat its parent's usage, and
+// returns the parent's compaction responses by key.
+func matchedReplay(f usageFile, l accountingLedger) (replayed int, responses map[string]bool) {
+	// Replay ends at the first record the fork is known to own, and a log with thread
+	// markers needs no other bound. Without them only the startup can be replay: records dated
+	// up to the fork instant, or in the burst that follows. Equal counters later are an
+	// independent response. Compaction responses neither match nor end the replay;
+	// their response ID identifies them.
 	var leading []usageBuckets
 	var last time.Time
 	for _, r := range f.Records {
@@ -955,7 +1014,7 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		if r.Response {
 			continue
 		}
-		if !f.Started.IsZero() && r.At.Sub(f.Started) > time.Second && (len(leading) == 0 || r.At.Sub(last) > time.Second) {
+		if !r.Prior && !f.Started.IsZero() && r.At.Sub(f.Started) > time.Second && (len(leading) == 0 || r.At.Sub(last) > time.Second) {
 			break
 		}
 		leading, last = append(leading, r.usageBuckets), r.At
@@ -972,7 +1031,7 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		}
 		back[i] = n
 	}
-	replayed, responses := 0, map[string]bool{}
+	replayed, responses = 0, map[string]bool{}
 	for _, candidate := range l.Files {
 		if candidate.Source != f.Source || candidate.Session != f.Parent {
 			continue
@@ -1004,27 +1063,13 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		}
 		replayed = max(replayed, prefix, tail)
 	}
-	if replayed > 0 {
-		own := make([]usageRecord, 0, len(f.Records)-replayed)
-		for _, r := range f.Records {
-			if r.Response && !r.Own && responses[r.Key] {
-				continue // the parent's compaction response
-			}
-			if !r.Response && replayed > 0 {
-				replayed--
-				continue
-			}
-			own = append(own, r)
-		}
-		return own
-	}
-	return withoutLeadingBurst(f)
+	return replayed, responses
 }
 
-// withoutUnprovenReplay is the rule for a log whose thread ownership was not read yet: replay is
-// the parent's prefix only. The wider match of withoutForkReplay would take a response the fork
-// owns, and that was counted, for a copy.
-func withoutUnprovenReplay(f usageFile, l accountingLedger) []usageRecord {
+// unprovenReplay is the rule for a log whose thread ownership was not read yet: replay is the
+// parent's prefix only. The wider matchedReplay would take a response the fork owns, and that was
+// counted, for a copy.
+func unprovenReplay(f usageFile, l accountingLedger) int {
 	var parent []usageRecord
 	for _, candidate := range l.Files {
 		if candidate.Session == f.Parent {
@@ -1036,28 +1081,25 @@ func withoutUnprovenReplay(f usageFile, l accountingLedger) []usageRecord {
 	for n < len(f.Records) && n < len(parent) && !f.Records[n].Response && !f.Records[n].Own && f.Records[n].usageBuckets == parent[n].usageBuckets {
 		n++
 	}
-	if n > 0 {
-		return f.Records[n:]
-	}
-	return withoutLeadingBurst(f)
+	return n
 }
 
-// withoutLeadingBurst drops a usage burst rewritten to the fork instant when no parent usage
-// matches it.
-func withoutLeadingBurst(f usageFile) []usageRecord {
+// leadingBurst counts a usage burst rewritten to the fork instant, for a fork whose usage no
+// parent matches. Only time tells here, except that a record the fork owns ends the burst.
+func leadingBurst(f usageFile) int {
 	if len(f.Records) < 2 || f.Records[0].Response || f.Records[1].Response || f.Records[0].Own || f.Records[1].Own {
-		return f.Records
+		return 0
 	}
 	first, second := f.Records[0].At, f.Records[1].At
 	dense := !second.Before(first) && second.Sub(first) <= time.Second
 	if !dense || !f.Started.IsZero() && absDuration(first.Sub(f.Started)) > time.Second {
-		return f.Records
+		return 0
 	}
 	n := 1
 	for n < len(f.Records) && !f.Records[n].Response && !f.Records[n].Own && !f.Records[n].At.Before(f.Records[n-1].At) && f.Records[n].At.Sub(f.Records[n-1].At) <= time.Second {
 		n++
 	}
-	return f.Records[n:]
+	return n
 }
 func absDuration(d time.Duration) time.Duration {
 	if d < 0 {
@@ -1197,7 +1239,7 @@ func claudeCacheWrites(raw json.RawMessage, fallback int64) int64 {
 // independent contribution and must survive both imports and import removal.
 func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 	// The import just parsed the log, so its records carry their thread ownership.
-	var owned map[string]bool
+	var owned map[string]usageRecord
 	if incoming.Source == toolid.Codex {
 		incoming.Ownership, owned = ownershipRead, readOwnership(incoming.Records)
 	}
