@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+// #2030: the Deck with no subscription, on a Mac where the host's detection found no supported tool.
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
+import { appearance, commands, pageId, shell } from '../fixture.mjs';
+
+test.use({ timezoneId: 'UTC' });
+
+const words = {
+  en: {
+    title: 'Quota',
+    lines: ['No subscriptions yet', 'No supported tools found on this Mac',
+      'Local sign-in Codex, Claude Code, ZCode, Antigravity, Gemini CLI', 'API key Kimi, DeepSeek', 'Connect… ⏎', '',
+      'Installed but not found? Run in Terminal', 'modelplan doctor'],
+    short: 'Add one in Subscriptions',
+  },
+  'zh-CN': {
+    title: '额度',
+    lines: ['还没有订阅', '本机没找到支持的工具',
+      '本机登录 Codex、Claude Code、ZCode、Antigravity、Gemini CLI', 'API 密钥 Kimi、DeepSeek', '接入… ⏎', '',
+      '装了却没找到？在终端里运行', 'modelplan doctor'],
+    short: '在订阅管理里接入一家',
+  },
+};
+
+// The host's list: every supported tool, none found. It says `idle` when no tool reads.
+const absent = [['codex', 'Codex'], ['claude', 'Claude Code'], ['kimi', 'Kimi']].map(([id, name]) => ({ id, name, detected: false }));
+const nothingFound = { tools: absent, idle: true };
+
+const block = page => page.locator('.te-lower [data-role=te-no-tool]');
+
+async function open(page, { locale = 'en', finish = 'day', form = 'deck' } = {}) {
+  const { data, load } = acceptanceFixture('empty');
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+  const send = commands();
+  const receive = async (type, payload) => {
+    const error = await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
+      ? null : window.modelPlanCockpit.reject(), send(type, payload));
+    expect(error, type + ' rejected').toBeNull();
+  };
+  await receive('load', { shell, ...load, appearance: { ...appearance, theme: finish, locale, reduceMotion: true } });
+  await receive('visibility', { visible: true, occluded: false, key: true });
+  await receive('display', { data });
+  return { receive, data };
+}
+
+const actions = page => page.evaluate(() => window.sent.filter(item => item.action).map(item => item.action));
+
+/** The quota page before #2030: still what the Deck says whenever "no supported tool" is not known to be true. */
+async function expectShortBlock(page, locale = 'en') {
+  await expect(page.locator('.te-lower')).toContainText(words[locale].short);
+  await expect(block(page)).toHaveCount(0);
+}
+
+for (const locale of ['en', 'zh-CN']) for (const finish of ['day', 'night']) {
+  test(`#2030 the empty Deck with no supported tool shows the approved block (${locale}, ${finish})`, async ({ page }) => {
+    const { receive } = await open(page, { locale, finish });
+    await receive('detected', nothingFound);
+    await expect(page.locator('.te-top .te-screen-title b')).toHaveText(words[locale].title);
+    await expect(block(page)).toBeVisible();
+    expect(await block(page).evaluate(node => [...node.children].map(line => line.textContent.replace(/\s+/g, ' ').trim())))
+      .toEqual(words[locale].lines);
+
+    const command = block(page).locator('code');
+    expect(await command.evaluate(node => { const style = getComputedStyle(node); return [style.fontWeight, style.fontSize, style.fontFamily]; }))
+      .toEqual(['500', '11px', expect.stringContaining('monospace')]);
+    // A white key on the dark glass: filled with the ink colour, not outlined.
+    const key = block(page).getByRole('button');
+    expect(await key.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(240, 240, 236)');
+    await expect(block(page).locator('hr')).toHaveCSS('border-top-style', 'solid');
+    // The whole block is on the glass without scrolling.
+    const lower = page.locator('.te-lower');
+    expect(await lower.evaluate(node => [node.scrollHeight - node.clientHeight, node.scrollWidth - node.clientWidth])).toEqual([0, 0]);
+    const [glass, last] = await Promise.all([lower.boundingBox(), command.boundingBox()]);
+    expect(last.y + last.height).toBeLessThanOrEqual(glass.y + glass.height);
+
+    await key.click();
+    expect(await actions(page)).toEqual(['openSettingsSubscriptions']);
+    await page.evaluate(() => { window.sent = []; document.activeElement?.blur(); });
+    await page.keyboard.press('Enter');
+    expect(await actions(page)).toEqual(['openSettingsSubscriptions']);
+  });
+}
+
+test('#2030 the block needs a finished detection that found nothing', async ({ page }) => {
+  const { receive } = await open(page);
+  // No list yet: nothing is known about this Mac.
+  await expectShortBlock(page);
+  await receive('detected', nothingFound);
+  await expect(block(page)).toBeVisible();
+  // A found tool: the Deck asks before reading it, as before.
+  await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)] });
+  await expect(page.locator('.te-lower')).toContainText('We ask before reading');
+  await expect(block(page)).toHaveCount(0);
+  // Not idle: a tool already reads, and the host leaves it out of the list.
+  await receive('detected', { tools: absent.slice(1) });
+  await expectShortBlock(page);
+  await receive('detected', nothingFound);
+  await expect(block(page)).toBeVisible();
+  // The host dropped its facts.
+  await receive('detected', { tools: [], idle: true });
+  await expectShortBlock(page);
+  // The Mac app (it sends `seen`) asks for consent in Subscriptions, so a found tool that nothing reads yet gets this far.
+  await receive('seen', { ids: [] });
+  await receive('detected', nothingFound);
+  await expect(block(page)).toBeVisible();
+  await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)], idle: true });
+  await expectShortBlock(page);
+});
+
+test('#2030 a cleared Deck forgets the detection', async ({ page }) => {
+  const { receive, data } = await open(page);
+  await receive('detected', nothingFound);
+  await expect(block(page)).toBeVisible();
+  await receive('clear', { viewRevision: '4' });
+  await receive('display', { viewRevision: '4', data });
+  await expectShortBlock(page);
+});
+
+test('#2030 readers off and a busy engine stand before the block', async ({ page }) => {
+  const { receive } = await open(page);
+  await receive('detected', nothingFound);
+  await expect(block(page)).toBeVisible();
+  await receive('shell', { ...shell, busy: true });
+  await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
+  await expect(block(page)).toHaveCount(0);
+  await receive('shell', { ...shell, readersOffText: { en: 'Tool readers are disabled', zh: '工具读取器已停用' } });
+  await expect(page.getByRole('heading', { name: 'Tool readers are disabled' })).toBeVisible();
+  await expect(block(page)).toHaveCount(0);
+  await receive('shell', shell);
+  await expect(block(page)).toBeVisible();
+});
+
+test('#2030 only the Deck quota page draws the block, and a subscription takes it away', async ({ page }) => {
+  let { receive } = await open(page);
+  const height = part => page.locator(part).evaluate(node => node.getBoundingClientRect().height);
+  const usual = [await height('.te-top'), await height('.te-lower')];
+  await receive('detected', nothingFound);
+  await expect(block(page)).toBeVisible();
+  await page.keyboard.press('Meta+4');
+  await expect(block(page)).toHaveCount(0);
+  expect([await height('.te-top'), await height('.te-lower')]).toEqual(usual);
+  await page.keyboard.press('Meta+1');
+  await expect(block(page)).toBeVisible();
+  await receive('display', { data: acceptanceFixture('one').data });
+  await expect(page.locator('.te-quota-home-row')).toHaveCount(1);
+  await expect(block(page)).toHaveCount(0);
+  // With a subscription the glass has the time strip's own split again.
+  expect([await height('.te-top'), await height('.te-lower')]).toEqual([236, 116]);
+
+  ({ receive } = await open(page, { form: 'glance' }));
+  await receive('detected', nothingFound);
+  await expectShortBlock(page);
+});

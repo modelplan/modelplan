@@ -9,7 +9,9 @@ export const teEdgeWords = {
     unknownCover: 'Not enough readings to estimate yet', nobodyCovers: 'No subscription lasts through the gap (at current pace)',
     projectedGap: '{name} {window}: projected gap about {span} (at current pace)',
     exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap',
-    busy: 'Reading quotas…', busyNote: 'Retries on its own if the reader restarts' },
+    busy: 'Reading quotas…', busyNote: 'Retries on its own if the reader restarts',
+    noTool: 'No supported tools found on this Mac', localTools: 'Codex, Claude Code, ZCode, Antigravity, Gemini CLI',
+    keyTools: 'Kimi, DeepSeek', connect: 'Connect…', runDoctor: 'Installed but not found? Run in Terminal' },
   'zh-CN': { freshness: '等待最新额度读数', noSubscriptions: '还没有订阅', empty: '在订阅管理里接入一家',
     availableMore: ' 等 {total} 家', availableCount: '{total} 家', meteredSuffix: '（按量）',
     formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
@@ -17,7 +19,9 @@ export const teEdgeWords = {
     unknownCover: '读数还不够，估不出来', nobodyCovers: '那段时间没有一直能用的订阅（按当前速度）',
     projectedGap: '{name} {window}额预计空档约 {span}（按当前速度）',
     exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
-    busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
+    busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试',
+    noTool: '本机没找到支持的工具', localTools: 'Codex、Claude Code、ZCode、Antigravity、Gemini CLI',
+    keyTools: 'Kimi、DeepSeek', connect: '接入…', runDoctor: '装了却没找到？在终端里运行' },
 } as const;
 
 export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null, label?: string): string {

@@ -472,6 +472,15 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-tip, .te-deck .te-tape-help { position:absolute; bottom:100%; color:var(--te-muted);
   white-space:nowrap; background:var(--te-glass) }
 .te-deck .te-tape-help { right:0 }
+/* #2030: the empty Deck with no supported tool. The title stands alone above; the block has the rest of the glass. */
+.te-deck:not([data-form=glance]) .te-top:has(+ .te-lower .te-no-tool) { height:41px }
+.te-deck:not([data-form=glance]) .te-lower:has(.te-no-tool) { height:311px }
+.te-deck .te-no-tool h2 { margin-top:12px }
+.te-deck .te-no-tool p.te-muted + p { margin-top:14px }
+.te-deck .te-no-tool p:has(> span) > span { display:inline-block; min-width:84px }
+.te-deck .te-no-tool button { margin:12px 0 0 }
+.te-deck .te-no-tool hr { margin:18px 0 10px; border:0; border-top:1px solid var(--te-empty) }
+.te-deck .te-no-tool code { font:500 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; user-select:all; -webkit-user-select:all }
 /* Signed time-strip layout: the glass has a fixed 236–352 pt lower block. */
 .te-deck:not([data-form=glance]):not([data-tour-step]) .te-top:has(+ .te-lower .te-time[data-strip]) { height:236px }
 .te-deck:not([data-form=glance]):not([data-tour-step]) .te-lower:has(.te-time[data-strip]) { height:116px }
