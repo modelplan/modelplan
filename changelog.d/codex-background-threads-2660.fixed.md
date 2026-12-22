@@ -1,0 +1,1 @@
+The history import counts the tokens of the threads Codex runs by itself (subagents, guardians and automatic reviews), so they are no longer missing from Codex local usage. History imported earlier is completed once for the last 35 days. Only their token use is read: they add no turns, titles or project names.
