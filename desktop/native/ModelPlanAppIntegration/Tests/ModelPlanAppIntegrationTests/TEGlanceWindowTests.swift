@@ -44,7 +44,7 @@ import XCTest
         let glance = glance()
         glance.show(origin: .mark, offersDeck: false, display: nil)
         let panel = try XCTUnwrap(glance.panel)
-        XCTAssertEqual(panel.frame, CGRect(x: 1038, y: 556, width: 352, height: 396))
+        XCTAssertEqual(panel.frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
         XCTAssertEqual(glance.phase, .opening)
         // The phase timer can finish before Core Animation's presentation reaches its final opacity.
         let deadline = ProcessInfo.processInfo.systemUptime + 2
@@ -266,7 +266,7 @@ import XCTest
         XCTAssertEqual(content.shows, [true], "the page is told whether the Deck is open elsewhere")
         XCTAssertTrue(panel.contentView?.subviews.contains(glance.contentHost) == true)
         XCTAssertEqual(page.frame, glance.contentHost.bounds)
-        XCTAssertEqual(glance.contentHost.frame.size, CGSize(width: 352, height: 396))
+        XCTAssertEqual(glance.contentHost.frame.size, CGSize(width: 368, height: 424))
         wait(0.1)
         XCTAssertEqual(glance.phase, .opening)
         XCTAssertNotNil(glance.waitingForContent, "the open waits for the page")
