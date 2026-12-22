@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -713,5 +714,115 @@ func TestProductionRegrantWaitsForDisconnectCleanup(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProductionRegrantWaitsForScopedCleanupAfterDisconnect(t *testing.T) {
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	const restartCache = "MODELPLAN_TEST_SCOPED_CLEANUP_RESTART_CACHE"
+	if cache := os.Getenv(restartCache); cache != "" {
+		admission := consent.Capture()
+		if !admission.CleanupPending(scope) || admission.CleanupPending("claude") {
+			t.Fatal("restart did not recover the independently pending scoped obligation")
+		}
+		if _, ok := ProductionPaths(cache, "1.0.0").ReaderAccess.Grants["claude"]; ok {
+			t.Error("restart admitted the native reader while its scoped Forget was pending")
+		}
+		state, mode := consent.Current()
+		allowed, _, _, _ := admission.ScopeGrant(scope)
+		if state.AllowsScope(scope, mode) || allowed || admission.State().AllowsScope(scope, mode) ||
+			admission.Allows("claude", consent.Credential) || admission.KeychainStatus("claude") == "allowed" ||
+			admission.ScopeKeychainStatus(scope) == "allowed" {
+			t.Error("scoped cleanup was bypassed by an admission path")
+		}
+		if !admission.State().AllowsScope(consent.ScopeClaudeLocalHistory, mode) {
+			t.Error("scoped cleanup blocked an independently granted sibling scope")
+		}
+		return
+	}
+	at, hits := productionManagedTests["claude"](t)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	cache := t.TempDir()
+	paths := func() Paths { return ProductionPaths(cache, "1.0.0") }
+	productionConsent(t, "claude", true)
+	if err := RefreshNative(context.Background(), paths(), at); err != nil || hits() == 0 {
+		t.Fatalf("initial reading: %v, requests=%d", err, hits())
+	}
+	before := hits()
+	file := consent.Path()
+	lock := filepath.Join(cache, "observed", "native.lock")
+	if err := os.WriteFile(lock, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := consent.Current()
+	forget := consent.Grant{RequestID: "forget-login", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, Forget: []string{scope}}
+	receipt, err := consent.ApplyGrant(file, forget, consent.GrantHooks{Cleanup: func(id string, forget bool) error {
+		return EraseScope(Paths{Cache: cache}, id, forget)
+	}})
+	if err != nil || !receipt.Committed || receipt.Code != "cleanup_pending" {
+		t.Fatalf("Forget did not leave an outstanding scoped obligation: %+v, %v", receipt, err)
+	}
+	if err := consent.Change(file, func(s *consent.State) error {
+		if err := consent.Set(s, "claude", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.QueueDisconnectCleanup("claude")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admission := consent.Capture()
+	if !admission.CleanupPending(scope) || !admission.CleanupPending("claude") {
+		t.Fatal("both obligations must be pending before Disconnect cleanup")
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := ForgetToolGuarded(paths(), "claude", func() error {
+		live, _ := consent.Current()
+		return live.CheckDisconnectRevocation("claude", admission.Fence())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.FinishDisconnectCleanup(file, "claude", admission.Fence()); err != nil {
+		t.Fatal(err)
+	}
+	state, _ = consent.Current()
+	grant := consent.Grant{RequestID: "regrant-login", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion,
+		Allow: []string{scope, consent.ScopeClaudeLocalHistory}, Keychain: map[string]string{scope: "allow"}}
+	receipt, err = consent.ApplyGrant(file, grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:claude", Backend: BackendNative}, nil
+	}})
+	if err != nil || !receipt.Committed || receipt.Code != "ok" {
+		t.Fatalf("re-grant did not commit: %+v, %v", receipt, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestProductionRegrantWaitsForScopedCleanupAfterDisconnect$")
+	cmd.Env = append(os.Environ(), restartCache+"="+cache)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("restarted admission: %v\n%s", err, output)
+	}
+	next := at.Add(time.Hour)
+	if err := RefreshNative(context.Background(), paths(), next); err != nil || hits() != before {
+		t.Fatalf("refresh while scoped cleanup is pending: %v, requests=%d, want %d", err, hits(), before)
+	}
+	erased := false
+	if err := consent.RetryCleanup(file, func(id string, forget bool, guard consent.EraseGuard) error {
+		if id != scope || !forget {
+			t.Fatalf("scoped retry inherited the wrong obligation: %q, forget=%v", id, forget)
+		}
+		err := EraseScopeGuarded(paths(), id, forget, guard)
+		erased = err == nil
+		return err
+	}); err != nil || !erased || consent.Capture().AnyCleanupPending() {
+		t.Fatalf("scoped cleanup did not finish independently: %v", err)
+	}
+	if err := RefreshNative(context.Background(), paths(), next); err != nil || hits() <= before {
+		t.Fatalf("refresh did not resume after scoped cleanup: %v, requests=%d", err, hits())
 	}
 }

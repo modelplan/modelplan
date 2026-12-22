@@ -34,6 +34,14 @@ func (s State) disconnectCleanupPending(tool string) bool {
 	return slices.Contains(s.disconnectPending, tool) || (s.Requests != nil && slices.Contains(s.Requests[ReceiptKey(s.StoreEpoch, disconnectReceiptID)].PendingForget, tool))
 }
 
+func (s State) scopeCleanupPending(scope string) bool {
+	if s.cleanupPending[scope] {
+		return true
+	}
+	owed, _ := owes(s, scope)
+	return owed
+}
+
 func (s *State) clearDisconnectCleanup(tool string) {
 	key := ReceiptKey(s.StoreEpoch, disconnectReceiptID)
 	receipt := s.Requests[key]

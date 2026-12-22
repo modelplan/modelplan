@@ -2,6 +2,7 @@
 package consent
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -10,9 +11,8 @@ import (
 // share no mutable permission state with callers. Live generation checks remain
 // separate: this value never makes a revoked reader or publication valid.
 type Admission struct {
-	state   State
-	mode    string
-	cleanup map[string]bool
+	state State
+	mode  string
 }
 
 func Capture() Admission {
@@ -26,24 +26,15 @@ func NewAdmission(state State, mode string) Admission {
 	default:
 		mode = Off
 	}
-	cleanup := map[string]bool{}
-	for _, tool := range state.disconnectPending {
-		cleanup[tool] = true
-	}
-	for _, receipt := range state.Requests {
-		for _, tool := range receipt.PendingForget {
-			cleanup[tool] = true
-		}
-	}
-	return Admission{state: permissionCopy(state), mode: mode, cleanup: cleanup}
+	return Admission{state: permissionCopy(state), mode: mode}
 }
 
 // State returns a detached copy for projection adapters. Receipts and hints are
 // intentionally excluded: they are mutation metadata, not admission facts.
-func (a Admission) State() State                    { return permissionCopy(a.state) }
-func (a Admission) CleanupPending(tool string) bool { return a.cleanup[tool] }
-func (a Admission) Fence() Fence                    { return a.state.Fence() }
-func (a Admission) Generation() uint64              { return a.state.Generation }
+func (a Admission) State() State                  { return permissionCopy(a.state) }
+func (a Admission) CleanupPending(id string) bool { return a.state.cleanupPending[id] }
+func (a Admission) Fence() Fence                  { return a.state.Fence() }
+func (a Admission) Generation() uint64            { return a.state.Generation }
 func (a Admission) Mode() string {
 	if a.mode == "" {
 		return Off
@@ -63,6 +54,15 @@ func (a Admission) ScopeKeychainStatus(scope string) string {
 
 func permissionCopy(state State) State {
 	copy := State{SchemaVersion: state.SchemaVersion, Generation: state.Generation, ReadingGeneration: state.ReadingGeneration, StoreEpoch: state.StoreEpoch, RequireConsent: state.RequireConsent, Revoked: map[string]uint64{}, Scopes: make(map[string]Record, len(state.Scopes)), Privacy: state.Privacy, Tools: make(map[string]Record, len(state.Tools))}
+	copy.cleanupPending = maps.Clone(state.cleanupPending)
+	if len(state.Requests) > 0 && copy.cleanupPending == nil {
+		copy.cleanupPending = make(map[string]bool)
+	}
+	for _, receipt := range state.Requests {
+		for _, id := range receipt.PendingForget {
+			copy.cleanupPending[id] = true
+		}
+	}
 	copy.disconnectPending = slices.Clone(state.disconnectPending)
 	if receipt, ok := state.Requests[ReceiptKey(state.StoreEpoch, disconnectReceiptID)]; ok {
 		copy.disconnectPending = slices.Clone(receipt.PendingForget)
@@ -108,7 +108,7 @@ func cloneRecord(record Record) Record {
 }
 
 // AnyCleanupPending is true while some committed Deny or Forget still owes erasure.
-func (a Admission) AnyCleanupPending() bool { return len(a.cleanup) > 0 }
+func (a Admission) AnyCleanupPending() bool { return len(a.state.cleanupPending) > 0 }
 
 // ScopeGrant reads one scope's admission facts without copying the state: whether the scope is
 // allowed in this mode, the store epoch, the scope's revoke watermark and when it was allowed.

@@ -217,7 +217,7 @@ func (s State) AllowsScope(id, mode string) bool {
 		return false
 	}
 	d, known := Definition(id)
-	if !known || s.disconnectCleanupPending(d.Tool) {
+	if !known || s.disconnectCleanupPending(d.Tool) || s.scopeCleanupPending(id) {
 		return false
 	}
 	if d.Requires != "" && !s.AllowsScope(d.Requires, mode) {

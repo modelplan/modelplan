@@ -309,7 +309,7 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 		if own, ok := detected[id]; ok {
 			det = det && own
 		}
-		fact := ScopeFact{Scope: id, Tool: d.Tool, Route: d.Route, Detected: det, Retired: !known, State: "unset", DefaultCheck: d.DefaultCheck, CleanupPending: a.cleanup[id] || a.state.disconnectCleanupPending(d.Tool)}
+		fact := ScopeFact{Scope: id, Tool: d.Tool, Route: d.Route, Detected: det, Retired: !known, State: "unset", DefaultCheck: d.DefaultCheck, CleanupPending: a.CleanupPending(id) || a.state.disconnectCleanupPending(d.Tool)}
 		if d.Keychain {
 			v := "unset"
 			fact.Keychain = &v

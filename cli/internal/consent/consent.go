@@ -67,7 +67,8 @@ type State struct {
 	ReadingGeneration uint64 `json:"readingGeneration,omitempty"`
 	// extensionOnly marks the pending commit as touching only extension scopes; never stored.
 	extensionOnly bool
-	// Pending disconnects are copied into immutable admission views without exposing receipts.
+	// Cleanup IDs are copied into immutable admission views without exposing receipts.
+	cleanupPending    map[string]bool
 	disconnectPending []string
 }
 
