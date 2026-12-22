@@ -976,3 +976,61 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
   await expect(usage).toContainText('3K');
   await expect(usage.locator('.star')).toHaveCount(0);
 });
+
+for (const [locale, words] of Object.entries({
+  en: { where: 'Where', asOf: 'As of Nov 4, 2026', offer: 'History not allowed yet', allow: 'Allow history…',
+    missing: 'Local history not found' },
+  'zh-CN': { where: '去向', asOf: '截至 2026年11月4日', offer: '尚未授权读取历史', allow: '允许读取历史…', missing: '没有找到本地历史' },
+})) {
+  const openLocalised = async (page, data, range) => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await page.setViewportSize({ width: 580, height: 528 });
+    await page.clock.setFixedTime(new Date('2026-11-04T23:59:00Z'));
+    await page.goto('/?skin=te&pageId=' + pageId);
+    const send = commands();
+    const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+    expect(await receive('load', { appearance: { ...appearance, locale }, shell: { ...shell, range } })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    expect(await receive('display', { data })).toBe(true);
+    await page.getByRole('button', { name: words.where, exact: true }).press('Enter');
+    return { receive, lower: page.locator('[data-role=te-screen] > .te-lower'),
+      sessions: page.locator('[data-role=te-where-sessions]'), projects: page.locator('[data-role=te-where-projects]') };
+  };
+
+  test(`CKP-03 ${locale}: a seven-day Where kept past midnight shows its counted day in full`, async ({ page }) => {
+    const { receive, sessions, projects } = await openLocalised(page, usageData(), '7d');
+    const retained = page.locator('[data-role=te-where-retained]');
+    await expect(sessions).toContainText('Codex work');
+    await expect(retained).toHaveCount(0);
+    expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T00:00:00Z')), reason: 'deadline' })).toBe(true);
+    await expect(retained).toHaveText(words.asOf);
+    await expect(sessions).toContainText('Codex work');
+    await expect(projects).toContainText('Shared workshop');
+    // The longest heading (All, a running count, the date) stays inside the screen.
+    const [date, box] = await Promise.all([retained.boundingBox(), projects.boundingBox()]);
+    expect(date.x + date.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(await projects.locator('h2').evaluate(h => h.scrollWidth - h.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test(`CKP-05 ${locale}: Where offers the history permission and names unavailable history`, async ({ page }) => {
+    // Only Antigravity's history is allowed separately from its quota (#2145).
+    const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+    const data = fixtures['antigravity-quota-only'].display;
+    const history = usageData().history;
+    history.usage.today = history.usage.recent30d;
+    data.history = { ...history, providerHistory: [{ tool: 'antigravity', availability: 'not_detected' }] };
+    const { receive, lower, sessions, projects } = await openLocalised(page, data, 'today');
+    await page.getByRole('button', { name: /Antigravity/ }).first().click();
+    await expect(sessions).toHaveText(words.missing);
+    await expect(projects.getByText(words.missing, { exact: true })).toBeVisible();
+
+    expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
+    await expect(lower.getByText(words.offer, { exact: true })).toBeVisible();
+    await expect(sessions).toHaveCount(0);
+    await lower.getByRole('button', { name: words.allow, exact: true }).click();
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'historyConsent').map(m => m.key))).toEqual(['antigravity']);
+  });
+}
