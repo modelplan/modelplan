@@ -5,6 +5,7 @@ import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
+import { sessionTool } from '../../session-binding.js';
 import { teDuration, teRangeNames } from '../../strings/te/common.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
@@ -187,7 +188,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
-  const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null) ?? [];
+  // #2610: with an account selected, only history from its tool's sources concerns it.
+  const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null &&
+    (!selected || sessionTool(binding.source) === selected.row.id)) ?? [];
   if (unbound.length) {
     const n = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
     const reason = unbound.some(binding => binding.source === zcodeHistorySource) ? words.unboundZCode : words.unboundHistory;

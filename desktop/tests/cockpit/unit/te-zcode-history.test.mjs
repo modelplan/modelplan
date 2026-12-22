@@ -93,6 +93,66 @@ test('#2095 Destination preserves the session cap notice for older snapshots', (
   assert.doesNotMatch(top, /ZCode history can’t be linked to an account/);
 });
 
+const unboundEntry = (source, over = {}) => ({ source, subscriptionRef: null, state: 'unbound', reason: 'before_cutoff',
+  sessions: 1, tokens: { total: 8, output: 8, complete: true }, costUsd: null, pricedTokens: 0, ...over });
+const claude = { id: 'claude-account', account: { subscriptionRef: 'claude-account' },
+  row: { id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' } }, consent: false };
+
+test('#2609 Quota never calls a subscription unused while its tool has unassigned history, in both languages', () => {
+  const data = fixture(), measured = { state: 'measured', tokens: 0, unit: 'total' };
+  data.history.subscriptions[0].usage = { today: measured, recent7d: measured, recent30d: measured };
+  data.history.usage.today = { bindings: [] };
+  data.history.usage.recent7d = { bindings: [] };
+  for (const [locale, none, noneTitle, label, title] of [
+    ['en', 'None on this Mac', 'No use on this Mac in this range', 'Unassigned history', /History can’t be linked to an account/],
+    ['zh-CN', '本机未用', '本机在此范围内未用', '历史未归属', /历史无法归到账号/],
+  ]) {
+    const readings = () => {
+      const home = renderHomeUsage({ appearance: { locale }, range: '30d', model: { data }, rows: [row], models: [] }, true, now);
+      // The All column and the selected account's own row.
+      return [home.column(row), home.detailRow(row)];
+    };
+    data.history.usage.recent30d.bindings = [unboundEntry('zcode')];
+    for (const html of readings()) {
+      assert.ok(html.includes(label), locale + ' says the history is unassigned');
+      assert.match(html, title);
+      assert.ok(!html.includes(none) && !html.includes(noneTitle), locale + ' does not claim there was no use');
+    }
+    // Sessions without a token count are still use.
+    data.history.usage.recent30d.bindings = [unboundEntry('zcode', { tokens: { total: 0, output: 0, complete: false } })];
+    for (const html of readings()) assert.ok(html.includes(label));
+    // Another tool's history, or none at all in this range, leaves the measured zero as it was.
+    for (const bindings of [[unboundEntry('claude-code')], []]) {
+      data.history.usage.recent30d.bindings = bindings;
+      for (const html of readings()) assert.ok(html.includes(none) && !html.includes(label));
+    }
+  }
+});
+
+test('#2610 Destination counts only the selected account’s unassigned history, in both languages', () => {
+  const data = fixture(), usage = data.history.usage.recent30d, rows = [row, claude];
+  data.subscriptions.push({ subscriptionRef: claude.id });
+  const page = (selected, locale) => whereHTML(data, rows, rows, selected, '30d', { locale }, now, now, () => '').top;
+  for (const [locale, zcode, plain, one, two, reason] of [
+    ['en', /ZCode history can’t be linked to an account/, /History can’t be linked to an account/, /1 unassigned session/, /3 unassigned sessions/, /Used under two accounts/],
+    ['zh-CN', /ZCode 历史无法归到账号/, /(?<!ZCode )历史无法归到账号/, /1 个会话未归属/, /3 个会话未归属/, /使用过两个账号/],
+  ]) {
+    usage.bindings = [unboundEntry('zcode', { sessions: 2, reason: 'two_accounts' })];
+    assert.doesNotMatch(page(claude, locale), zcode, 'ZCode history is not a Claude account’s');
+    assert.doesNotMatch(page(claude, locale), reason);
+    assert.match(page(row, locale), zcode);
+    assert.match(page(undefined, locale), zcode);
+
+    usage.bindings.push(unboundEntry('claude-code'));
+    const scoped = page(claude, locale);
+    assert.match(scoped, plain);
+    assert.match(scoped, one);
+    assert.doesNotMatch(scoped, zcode);
+    assert.doesNotMatch(scoped, reason);
+    assert.match(page(undefined, locale), two);
+  }
+});
+
 test('#2095 Models distinguishes an empty range from used models without published tiers', () => {
   assert.match(modelMap([], undefined, null, false, 'en').html, /No models used in this range/);
   assert.match(modelMap([], undefined, null, false, 'en', 'Local history <unavailable>').html,

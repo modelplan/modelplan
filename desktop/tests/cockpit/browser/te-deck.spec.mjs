@@ -522,6 +522,35 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
   await expect(cells.nth(3)).not.toContainText('0 token');
 });
 
+for (const [locale, label, title] of [
+  ['en', 'Unassigned history', 'History can’t be linked to an account'],
+  ['zh-CN', '历史未归属', '历史无法归到账号'],
+]) {
+  test(`#2609: unassigned history is not called unused on this Mac (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [, claude] = data.history.subscriptions;
+    claude.usage.recent7d = { state: 'measured', tokens: 0, unit: 'total' };
+    const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+    const other = { tokens: tokens(0), costUsd: null, costState: 'unpriced', count: 0, share: 0 };
+    const empty = { tokens: tokens(0), costUsd: null, costState: 'unpriced', projectCount: 0, sessionCount: 0,
+      projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
+    const recent7d = { ...empty, bindings: [{ source: 'claude-code', state: 'unbound', subscriptionRef: null, sessions: 2,
+      reason: 'before_cutoff', pricedTokens: 0, tokens: tokens(12_000), costUsd: null }] };
+    data.history.usage = { measure: 'total-tokens', today: empty, recent7d, recent30d: empty };
+    expect(await receive('display', { data })).toBe(true);
+
+    const check = async line => {
+      await expect(line).toHaveText(label);
+      await expect(line).toHaveAttribute('title', title);
+      expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+    };
+    await check(page.locator('[data-role=quota-home-usage]').nth(1).locator('small'));
+    expect(await receive('shell', { ...shell, scope: claude.subscriptionRef, scopeRevision: 1 })).toBe(true);
+    await check(page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small'));
+  });
+}
+
 test('Signed Deck redesign: use a tighter specialty in its own quota column and keep every window in detail', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
