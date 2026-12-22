@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/keychain"
+)
+
+const (
+	expiredFileToken  = "synthetic-file-token"
+	keychainFileToken = "synthetic-keychain-token"
+)
+
+// expiredFileFixture is a default Claude profile with a saved-login file, a Keychain whose reads
+// are counted, and a provider where each login is its own account (#2706).
+type expiredFileFixture struct {
+	paths    Paths
+	root     string
+	reads    int             // Keychain reads
+	value    []byte          // what the Keychain item holds
+	status   string          // or why it cannot be read
+	sent     []string        // tokens the provider received, one per request
+	onUsage  func()          // runs while the usage request is open
+	accounts map[string]bool // tokens the provider knows
+}
+
+func newExpiredFileFixture(t *testing.T, fileExpiry time.Time) *expiredFileFixture {
+	t.Helper()
+	f := &expiredFileFixture{paths: claudeTestPaths(t), accounts: map[string]bool{expiredFileToken: true, keychainFileToken: true}}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	home, _ := os.UserHomeDir()
+	f.root = filepath.Join(home, ".claude")
+	if err := os.MkdirAll(f.root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeClaudeCredential(t, f.root, expiredFileToken, fileExpiry)
+	f.value = claudeCredentialJSON(t, keychainFileToken, claudeTestNow.Add(48*time.Hour))
+	f.grant(func(g *ReaderGrant) {
+		g.Profiles = []ReaderProfile{{Root: f.root}}
+		g.Keychain, g.KeychainPriorGrant, g.KeychainConsent = true, true, "allowed"
+		g.Credential = func(context.Context) ([]byte, string) {
+			f.reads++
+			if f.status != "" {
+				return nil, f.status
+			}
+			return append([]byte(nil), f.value...), ""
+		}
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		f.sent = append(f.sent, token)
+		if !f.accounts[token] {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/api/oauth/profile" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"account": map[string]any{"uuid": "account-" + token}})
+			return
+		}
+		if f.onUsage != nil {
+			f.onUsage()
+		}
+		used := 20
+		if token == keychainFileToken {
+			used = 70
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"five_hour": map[string]any{"utilization": used}})
+	}))
+	old := nativeClient
+	nativeClient = readerFixtureClient(t, srv, "api.anthropic.com")
+	t.Cleanup(func() { srv.Close(); nativeClient = old })
+	return f
+}
+
+func (f *expiredFileFixture) grant(edit func(*ReaderGrant)) {
+	g := f.paths.ReaderAccess.Grants["claude"]
+	edit(&g)
+	f.paths.ReaderAccess.Grants["claude"] = g
+}
+
+// refresh reads at a time and returns the stored entry; the wall clock follows the read.
+func (f *expiredFileFixture) refresh(t *testing.T, now time.Time) readerEntry {
+	t.Helper()
+	claudeClock = func() time.Time { return now }
+	if err := RefreshNative(context.Background(), f.paths, now); err != nil {
+		t.Fatal(err)
+	}
+	return f.entry(t)
+}
+
+func (f *expiredFileFixture) entry(t *testing.T) readerEntry {
+	t.Helper()
+	s, err := loadReaderState(f.paths.Cache, "claude")
+	if err != nil || len(s.Entries) != 1 {
+		t.Fatalf("Claude state: %v, %+v", err, s)
+	}
+	return s.Entries[0]
+}
+
+func usedPercent(e readerEntry) float64 {
+	if e.Account == nil || len(e.Account.Windows) != 1 || e.Account.Windows[0].UsedPercent == nil {
+		return -1
+	}
+	return *e.Account.Windows[0].UsedPercent
+}
+
+func requireRefreshHint(t *testing.T, e readerEntry) {
+	t.Helper()
+	if e.Status != "expired" || e.Notice != "Open Claude Code to refresh" || e.CredentialReadState != "" || e.ErrorCode == "not_signed_in" {
+		t.Fatalf("the refresh hint is gone: %+v", e)
+	}
+}
+
+func TestClaudeExpiredFileWithPermissionReadsKeychain(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+	file := filepath.Join(f.root, ".credentials.json")
+	before, _ := os.ReadFile(file)
+	e := f.refresh(t, claudeTestNow)
+	if e.Status != "ok" || usedPercent(e) != 70 || f.reads != 1 {
+		t.Fatalf("the current Keychain login was not read: reads=%d %+v", f.reads, e)
+	}
+	if strings.Join(f.sent, " ") != keychainFileToken+" "+keychainFileToken {
+		t.Fatal("the expired file login was sent, or the request count changed")
+	}
+	if after, _ := os.ReadFile(file); string(after) != string(before) {
+		t.Fatal("the reader rewrote the credentials file")
+	}
+	_ = filepath.WalkDir(f.paths.Cache, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := os.ReadFile(path)
+			for _, secret := range []string{expiredFileToken, keychainFileToken, "synthetic-refresh"} {
+				if strings.Contains(string(b), secret) {
+					t.Error("a credential was stored")
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func TestClaudeExpiredFileWithoutPermissionNeverTouchesKeychain(t *testing.T) {
+	for _, state := range []string{"unset", "denied", "custom profile", "revoked before the read"} {
+		t.Run(state, func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+			g := f.paths.ReaderAccess.Grants["claude"]
+			switch state {
+			case "unset", "denied":
+				g.Keychain, g.KeychainPriorGrant, g.KeychainConsent = false, false, state
+			case "custom profile":
+				t.Setenv("CLAUDE_CONFIG_DIR", f.root)
+			case "revoked before the read":
+				g.StillValid = func() bool { return false }
+			}
+			out := collectClaudeAccount(context.Background(), nativeClient, readerContext{Paths: f.paths, Grant: g, Profile: g.Profiles[0], Now: claudeTestNow})
+			requireRefreshHint(t, out.Entry)
+			if f.reads != 0 || len(f.sent) != 0 {
+				t.Fatal("Keychain or provider reached without a live permission", f.reads, f.sent)
+			}
+		})
+	}
+}
+
+func TestClaudeValidOrMalformedFileNeverReadsKeychain(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(48*time.Hour))
+	if e := f.refresh(t, claudeTestNow); e.Status != "ok" || usedPercent(e) != 20 || f.reads != 0 {
+		t.Fatalf("a valid file led to the Keychain: reads=%d %+v", f.reads, e)
+	}
+	// A valid login that the provider refuses is no expired file.
+	f.accounts = nil
+	if e := f.refresh(t, claudeTestNow.Add(5*time.Minute)); e.Status != "expired" || f.reads != 0 {
+		t.Fatalf("a refused file login led to the Keychain: reads=%d %+v", f.reads, e)
+	}
+	for _, body := range []string{`{`, `{}`, `{"claudeAiOauth":{"accessToken":"x"}}`, `{"claudeAiOauth":{"expiresAt":1}}`} {
+		if err := os.WriteFile(filepath.Join(f.root, ".credentials.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		g := f.paths.ReaderAccess.Grants["claude"]
+		out := collectClaudeAccount(context.Background(), nativeClient, readerContext{Paths: f.paths, Grant: g, Profile: g.Profiles[0], Now: claudeTestNow})
+		if out.Entry.Status == "ok" || f.reads != 0 {
+			t.Fatalf("a malformed file switched logins: %s", body)
+		}
+	}
+}
+
+func TestClaudeExpiredFileKeepsRefreshHintWhenKeychainDoesNotHelp(t *testing.T) {
+	for _, state := range []string{"expired item", "invalid item", "login_expired", "not_found", "denied", "canceled", "timeout", "app_required", "busy"} {
+		t.Run(state, func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(4*time.Minute))
+			if e := f.refresh(t, claudeTestNow); usedPercent(e) != 20 {
+				t.Fatalf("fixture has no earlier reading: %+v", e)
+			}
+			sent := len(f.sent)
+			switch state {
+			case "expired item":
+				f.value = claudeCredentialJSON(t, keychainFileToken, claudeTestNow.Add(-time.Hour))
+			case "invalid item":
+				f.value = []byte("{")
+			default:
+				f.status = state
+			}
+			now := claudeTestNow.Add(5 * time.Minute)
+			e := f.refresh(t, now)
+			requireRefreshHint(t, e)
+			if f.reads != 1 || len(f.sent) != sent {
+				t.Fatal("expected one Keychain read and no request", f.reads, f.sent[sent:])
+			}
+			// The file account's own reading stays, with its old time and marked retained.
+			var r Report
+			applyManaged(&r, f.paths, "claude", now)
+			if len(r.Accounts) != 1 || !r.Accounts[0].retained || !r.Accounts[0].ObservedAt.Equal(claudeTestNow) {
+				t.Fatalf("a stale reading is shown as current: %+v", r.Accounts)
+			}
+		})
+	}
+}
+
+// The file's account and the Keychain's account share one profile entry. A reading, its plan and
+// its subscription reference belong to the login that made them.
+func TestClaudeExpiredFileNeverMixesTwoAccounts(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(4*time.Minute))
+	first := f.refresh(t, claudeTestNow)
+	second := f.refresh(t, claudeTestNow.Add(5*time.Minute))
+	if usedPercent(first) != 20 || usedPercent(second) != 70 || second.Metadata.AccountKey == first.Metadata.AccountKey ||
+		second.Account.Subscription == nil || second.Account.Subscription.Ref == first.Account.Subscription.Ref {
+		t.Fatalf("two logins share cached values:\n%+v\n%+v", first, second)
+	}
+	// The Keychain cannot be read for a moment: its account's reading stays, not the file's.
+	f.status = "timeout"
+	third := f.refresh(t, claudeTestNow.Add(15*time.Minute))
+	requireRefreshHint(t, third)
+	if usedPercent(third) != 70 || third.LoginChanged {
+		t.Fatalf("a failed Keychain read dropped the Keychain account's reading: %+v", third)
+	}
+	// The Keychain login is gone: its reading does not stay under the file's login.
+	f.status = "not_found"
+	fourth := f.refresh(t, claudeTestNow.Add(2*time.Hour))
+	requireRefreshHint(t, fourth)
+	if fourth.Account != nil || !fourth.LoginChanged {
+		t.Fatalf("a removed Keychain login kept its reading: %+v", fourth)
+	}
+}
+
+func TestClaudeExpiredFileRefusedKeychainLoginDropsTheFileReading(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(4*time.Minute))
+	f.refresh(t, claudeTestNow)
+	f.accounts = map[string]bool{expiredFileToken: true}
+	e := f.refresh(t, claudeTestNow.Add(5*time.Minute))
+	if e.Status != "expired" || e.Account != nil || !e.LoginChanged {
+		t.Fatalf("the file account's reading was kept for the Keychain login: %+v", e)
+	}
+}
+
+func TestClaudeExpiredFileReplacedDuringTheReadDiscardsTheReading(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+	f.onUsage = func() { writeClaudeCredential(t, f.root, "synthetic-new-token", claudeTestNow.Add(48*time.Hour)) }
+	if e := f.refresh(t, claudeTestNow); e.Status == "ok" || e.Account != nil || len(f.sent) != 2 {
+		t.Fatalf("a reading of the replaced login was published: %+v", e)
+	}
+}
+
+// Allow after an expired file: the earlier failure sent no request, so the read does not wait.
+func TestKeychainGrantReadsAtOnceAfterExpiredFile(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+	f.grant(func(g *ReaderGrant) { g.Keychain = false })
+	requireRefreshHint(t, f.refresh(t, claudeTestNow))
+	f.grant(func(g *ReaderGrant) { g.Keychain = true })
+	if err := KeychainGrantRead(context.Background(), f.paths, "claude", claudeTestNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if e := f.entry(t); e.Status != "ok" || usedPercent(e) != 70 || f.reads != 1 {
+		t.Fatalf("Allow waited behind a local failure: reads=%d %+v", f.reads, e)
+	}
+	// A login the provider refused keeps the back-off.
+	g := newExpiredFileFixture(t, claudeTestNow.Add(48*time.Hour))
+	g.accounts = nil
+	g.refresh(t, claudeTestNow)
+	sent := len(g.sent)
+	if err := KeychainGrantRead(context.Background(), g.paths, "claude", claudeTestNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.sent) != sent {
+		t.Fatal("Allow bypassed a provider refusal")
+	}
+}
+
+// The production constructor, as the CLI, status line and app use it: the recorded permission
+// admits the read and its withdrawal ends it.
+func TestProductionExpiredClaudeFileFollowsLiveKeychainPermission(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+	calls := 0
+	old := claudeSecurity
+	t.Cleanup(func() { claudeSecurity = old })
+	claudeSecurity = func(context.Context, string, ...string) (keychain.ProcessResult, error) {
+		calls++
+		return keychain.ProcessResult{Output: f.value}, nil
+	}
+	productionConsent(t, "claude", true)
+	cache := t.TempDir()
+	stale := ProductionPaths(cache, "1.0.0")
+	if err := RefreshNative(context.Background(), stale, claudeTestNow); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || len(f.sent) != 2 {
+		t.Fatal("the allowed Keychain login was not read", calls, len(f.sent))
+	}
+	if err := consent.Deny(consent.Path(), "claude", "keychain"); err != nil {
+		t.Fatal(err)
+	}
+	// An admission captured before the withdrawal, and a fresh one after it.
+	for i, p := range []Paths{stale, ProductionPaths(cache, "1.0.0")} {
+		_ = RefreshNative(context.Background(), p, claudeTestNow.Add(time.Duration(i+1)*2*time.Hour))
+		if calls != 1 || len(f.sent) != 2 {
+			t.Fatal("a revoked permission still reached the Keychain", i, calls, len(f.sent))
+		}
+	}
+}

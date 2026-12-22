@@ -30,6 +30,7 @@ The reference links above are source-reported behavior/pitfalls, not new inciden
 - The compared Pulse source reports stale/expired credentials and an optional desktop fallback; ModelPlan must not turn that into a credential-source waterfall. → fixture [TestClaudeAdmissionAndUnsupportedLoginsMakeNoRequests](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/claudeaccount_test.go) (`TestClaudeAdmissionAndUnsupportedLoginsMakeNoRequests`).
 - Changed invalid credentials must not inherit a previous account; a reset-past window must not appear current. → fixture [TestClaudeChangedInvalidBindingNeverInheritsAccount](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/claudeaccount_review_test.go) (`TestClaudeChangedInvalidBindingNeverInheritsAccount`).
 - A saved-login file replaced or removed while the requests run must not publish the old account's reading; the file is re-read before the result is kept. → fixture `TestAuditEClaudeCredentialChangeDuringRequestDiscardsTheReading` (cli/internal/quota/audit_e_test.go).
+- An expired saved-login file must not hide a current Keychain login the user has allowed, and must not open the Keychain without that permission. → fixtures `TestClaudeExpiredFileWithPermissionReadsKeychain`, `TestClaudeExpiredFileWithoutPermissionNeverTouchesKeychain` and `TestClaudeExpiredFileNeverMixesTwoAccounts` (cli/internal/quota/claude_expired_file_test.go). Synthetic only; a real Mac with a stale file is **not-run**.
 - A credential-carrying redirect must not forward to any second URL. → fixture [TestClaudeDoesNotForwardCredentialOnRedirect](https://github.com/modelplan/modelplan/blob/670fe9e7f9c2ac44ec64ac22e647b3baac73f11e/cli/internal/quota/claudeaccount_test.go) (`TestClaudeDoesNotForwardCredentialOnRedirect`).
 
 ## Choice
@@ -50,7 +51,11 @@ All listed URLs use HTTPS. GET bodies are empty. URL queries are forbidden. Head
 
 ### Authentication source and refresh
 
-Only the admitted profile’s `.credentials.json` (`~/.claude` or the literal `CLAUDE_CONFIG_DIR`) and supported `claudeAiOauth` access-token/expiry/scope/plan fields. Missing default-profile credentials may enter the separately granted app callback or legacy Keychain branch; malformed credentials do not switch accounts. API-key, cloud, helper and alternate-host logins are unsupported.
+Only the admitted profile’s `.credentials.json` (`~/.claude` or the literal `CLAUDE_CONFIG_DIR`) and supported `claudeAiOauth` access-token/expiry/scope/plan fields. Missing default-profile credentials may enter the separately granted app callback or legacy Keychain branch; malformed credentials do not switch accounts.
+
+**Expired file, Keychain already allowed (#2706).** When the default profile's file holds a well-formed login whose recorded expiry has passed, and the user has already allowed Keychain access for Claude Code, the reader also reads the same Keychain item as for a missing file, under the same non-interactive policy and shared budget. The permission is checked again right before that read. Without it (unset, denied or revoked), and for a custom `CLAUDE_CONFIG_DIR`, nothing changes: the row says to open Claude Code. A file login that has not expired never leads to a Keychain read, nor does one that Anthropic refuses. A Keychain login that is expired, unusable or cannot be read leaves the file's refresh hint; the last good reading stays only as a retained one. The two logins may be different accounts: verified identity, plan and readings are bound to the login that made them, so a change of login starts with a new profile request, and a file login replaced during the read discards the result.
+
+API-key, cloud, helper and alternate-host logins are unsupported.
 
 Refresh behavior: None by ModelPlan. An expired/rejected login asks the user to open Claude Code. No refresh-grant endpoint, Claude process, credential repair or copied token is part of the file path. The legacy Keychain exception below must remain visible.
 
