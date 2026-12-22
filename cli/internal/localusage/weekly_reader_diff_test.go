@@ -226,6 +226,9 @@ func weeklyHistoryJSONL(t *testing.T, tool, name, data string) []historyDatum {
 	fixtureFile(t, filepath.Join(root, rel), strings.TrimRight(data, "\n")+"\n")
 	RefreshHistory(context.Background(), tool, root, cache, a, now)
 	entries := historyReadState(cache, tool, a).Entries
+	if tool == "qwen" && len(entries) == 0 {
+		t.Fatal("Qwen fixture produced no keyed usage records")
+	}
 	if tool == "kimi" {
 		entries = kimiUnpairedEntries(entries, now.AddDate(0, 0, -35), now)
 	}

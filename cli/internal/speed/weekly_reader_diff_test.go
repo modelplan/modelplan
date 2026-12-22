@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -159,8 +158,7 @@ func weeklyDatabaseFixture(t *testing.T, source, fixture string) {
 			exec(`INSERT INTO model_usage VALUES (?, 'session-1', ?, ?, ?, ?, ?, ?, ?, ?, ?)`, status, number(values[0]), values[1], values[2], status, number(values[3]), number(values[4]), number(values[5]), number(values[6]), number(values[7]))
 		}
 		rows, err = readZCodeRows(db, "1=1", zcodeSessionID)
-		// An unsupported upstream schema is an observed zero-session reader result.
-		if err != nil && !strings.Contains(err.Error(), "no such column") {
+		if err != nil {
 			t.Fatal(err)
 		}
 	case "opencode":
@@ -195,7 +193,12 @@ func weeklyDatabaseFixture(t *testing.T, source, fixture string) {
 		models[row.model] = true
 		if row.TotalTokens != nil {
 			total += *row.TotalTokens
+		} else if source == "opencode" {
+			t.Fatal("OpenCode fixture produced no token total")
 		}
+	}
+	if source == "opencode" && len(sessions) == 0 {
+		t.Fatal("OpenCode fixture produced no completed assistant row")
 	}
 	ids := []string{}
 	for id := range models {
