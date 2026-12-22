@@ -30,6 +30,7 @@ credit balance when explicitly supplied. Token history is a different capability
 | `loadCodeAssist.cloudaicompanionProject` | String, or compatibility object `id`/`projectId`; validated project selector. Raw value stays transient; only its keyed hash is persisted. A configured selector must match the returned selector. |
 | `currentTier.id` | Only the compiled `free-tier`, `legacy-tier`, `standard-tier` mapping becomes a stable plan label. Unknown/missing tiers fail closed; no replacement project/tier is invented. |
 | `currentTier.availableCredits[]`, `paidTier.availableCredits[]` | Fields `creditType`, `creditAmount`; paid-tier array takes precedence when present. Only one valid integer `GOOGLE_ONE_AI` amount in 0–1000000000000 is retained as credits, never USD, with its original metadata capture time. |
+| `ineligibleTiers[].reasonCode`, `reasonMessage`; `paidTier.name` | Used only to decide whether Google's consumer shutdown applies (CodexBar `f432b5218`); no text is kept. A listed `UNSUPPORTED_CLIENT` counts only when there is no paid tier name and the local ID token has no `hd` claim. It then names the shutdown when no `currentTier.id` is returned, or when the quota call answers 403 for a tier other than Standard. The verdict stays in process memory, so a warm read recovered from a configured project in a new process reports the plain refusal until the next discovery. |
 | `buckets[].modelId`, `tokenType` | Validated model label and known token/request unit. No inference of another model, pool or daily window length. |
 | `buckets[].remainingFraction`, `resetTime` | Valid fraction becomes observed used percent; reset is preserved when valid. Missing duration remains unknown and expired windows are omitted. |
 | `buckets[].remainingAmount` | Retained as remaining request count only when the bucket explicitly says `REQUESTS`; no invented used/limit counter or monetary conversion. |
@@ -226,7 +227,8 @@ leaves it out of those choices and labels its own path with Google's token endpo
   reused until a minute before it lapses. `~/.gemini` and ModelPlan's cache are never written;
   the read still checks that `oauth_creds.json` did not change during the read.
 - A refused refresh (HTTP 400/401, for example `invalid_grant`) ends the read as expired with
-  `http_401`; a malformed reply is `schema_changed`; neither keeps response text. Revoking
+  `http_401`; a refusal carrying Google's consumer-shutdown wording (HTTP 400/401/403) is
+  `unsupported_client` instead; a malformed reply is `schema_changed`; none keeps response text. Revoking
   the scope erases nothing (it stores nothing) and moves the consent fence, which drops the
   in-memory token. A commit that changes only this scope keeps the reading key
   (`consent.State.ReadingKey`), so the saved-login reading stays shown and is not cleared
