@@ -7,6 +7,7 @@ export const HOSTED_WAIT = "waiting for a hosted Mac";
 export const HOSTED_ATTEMPTS = 6;
 export const HOSTED_BUDGET_MS = 4 * 60 * 60 * 1000;
 const OK = new Set(["success", "skipped", "neutral"]);
+const retryJobs = (jobs) => jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
 
 const unassigned = (job) => job?.status === "completed"
   && !job.runner_id && !job.runner_name && Array.isArray(job.steps) && job.steps.length === 0 && onHostedMac(job);
@@ -28,23 +29,21 @@ export const isCapacityMiss = (job, notes, eligible = unstarted) => !job?.invali
 // The failed-jobs endpoint retries the entire failed set. Only use the capacity budget
 // when every job it would retry is a confirmed acquisition miss.
 export async function readCapacityOnly(gh, jobs) {
-  const failed = jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
+  const failed = retryJobs(jobs);
   if (!failed.length || !failed.every(unstarted)) return false;
   const notes = await capacityNotes(gh, failed);
   return failed.every((job) => isCapacityMiss(job, notes));
 }
 
-export const canHaveCapacityMiss = (run) => run.status === "completed" && ["failure", "cancelled"].includes(run.conclusion);
-
-// A real retry is still available if all earlier attempts exhausted only hosted capacity.
-// Run attempts are immutable. The worker and the status reader use the same GitHub evidence.
-export async function firstRealAttempt(gh, run) {
-  for (let attempt = run.run_attempt - 1; attempt >= 1; attempt--) {
-    const jobs = await gh.runJobs({ ...run, run_attempt: attempt }, 500, { historical: true });
-    if (!(await readCapacityOnly(gh, jobs))) return false;
+export async function classifyHostedCapacity(gh, run, jobs) {
+  run.hostedCapacityOnly = await readCapacityOnly(gh, jobs);
+  if (run.hostedCapacityOnly && run.event === "merge_group" && run.path === ".github/workflows/desktop.yml") {
+    const failed = retryJobs(jobs);
+    run.nativeSmokeCapacity = failed.length === 1 && failed[0].name === "native-smoke";
   }
-  return true;
 }
+
+export const canHaveCapacityMiss = (run) => run.status === "completed" && ["failure", "cancelled"].includes(run.conclusion);
 
 export function hostedRetryDeadline(run) {
   return Date.parse(run.created_at) + HOSTED_BUDGET_MS;
@@ -56,7 +55,7 @@ export function hostedRetryDelay(run) {
 
 export function hostedRetryStop(run, now) {
   if (run.hostedRetryStopped) return "automatic retry stopped (see coordinator issue)";
-  if (run.run_attempt >= HOSTED_ATTEMPTS) return "attempt limit reached";
+  if (run.run_attempt >= (run.nativeSmokeCapacity ? 2 : HOSTED_ATTEMPTS)) return "attempt limit reached";
   if (now >= hostedRetryDeadline(run)) return "time limit reached";
   if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
       !Number.isFinite(hostedRetryDeadline(run)) || !Number.isFinite(Date.parse(run.updated_at)))
@@ -76,12 +75,10 @@ export async function hostedIncident(gh, run) {
 
 // Attach the same retry evidence for PR and merge-group judgments.
 export async function readHostedRetry(gh, run, now = Date.now(), issuesGh = gh) {
-  run.hostedCapacityOnly = await readCapacityOnly(gh, run.jobs);
+  await classifyHostedCapacity(gh, run, run.jobs);
   if (run.hostedCapacityOnly) {
     run.hostedRetryStopped = false;
     if (!hostedRetryStop(run, now)) run.hostedRetryStopped = await hostedIncident(issuesGh, run);
-  } else if (run.conclusion === "failure" && run.run_attempt > 1) {
-    run.firstRealAttempt = await firstRealAttempt(gh, run);
   }
 }
 
@@ -94,8 +91,12 @@ const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs
 export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
   const done = { pending: false, capacityCancelled: "" };
   const runs = await trainRuns(gh);
-  const run = runs[0];
-  if (!run || !canHaveCapacityMiss(run) || runs.some((r) => r.status !== "completed")
+  // Select the newest completed train before inspecting its conclusion. Native
+  // queue: max lets first attempts wait alongside one outstanding rerun.
+  const latestFinished = (list) => list.find((r) => r.status === "completed");
+  const rerunOutstanding = (list) => list.some((r) => r.status !== "completed" && r.run_attempt !== 1);
+  const run = latestFinished(runs);
+  if (!run || !canHaveCapacityMiss(run) || rerunOutstanding(runs)
       || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return done;
 
   const attempts = [];
@@ -117,20 +118,32 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   // Suppress the ordinary cancelled-train full rerun after a capacity miss.
   // The publisher still reports the final attempt using its normal verdict.
   if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
-  const eligible = misses.filter((j) => byName.get(j.name).size === 1);
+  // The evaluator and GUI deferral use sparse checkouts without train code.
+  const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
+  const eligible = misses.filter((j) => {
+    const limit = SHARED_MAC_GROUP_NAMES.includes(j.name) ? MAX_ATTEMPTS : 2;
+    const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
+    return confirmed.length < limit;
+  });
   if (!eligible.length) return done;
-
-  const current = attempts.at(-1);
-  const bad = current.filter((j) => j.status !== "completed" || !OK.has(j.conclusion));
-  const ids = new Set(eligible.map((j) => j.id));
-  // A single failed-jobs request is safe only if its entire failed set consists
-  // of eligible misses. Otherwise request one specific job and let the next
-  // completed event reconsider the other jobs against the new attempt history.
-  const batch = bad.length === eligible.length && bad.every((j) => ids.has(j.id));
+  // With newer trains waiting, only a single capacity-only failed-jobs retry
+  // is allowed. On idle main, an eligible miss can still be retried alone.
+  const bad = retryJobs(latest);
+  const batch = bad.length === eligible.length;
+  const newerWaiting = (list) => list.some((r) => r.id > run.id && r.status !== "completed");
+  if (!batch && newerWaiting(runs)) return done;
   const jobs = batch ? bad : eligible.slice(0, 1);
+
+  const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
+  if (!head) return done;
+  if (head !== run.head_sha) {
+    const comparison = await gh.get(`/compare/${run.head_sha}...${head}`);
+    if (comparison?.status !== "ahead" && comparison?.status !== "identical") return done;
+  }
   const fresh = await trainRuns(gh);
-  if (fresh[0]?.id !== run.id || fresh[0].run_attempt !== run.run_attempt || fresh.some((r) => r.status !== "completed")
-      || (await gh.get("/git/ref/heads/main"))?.object?.sha !== run.head_sha) return done;
+  const current = latestFinished(fresh);
+  if (current?.id !== run.id || current.head_sha !== run.head_sha || current.run_attempt !== run.run_attempt
+      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))) return done;
   const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
   if (dryRun) {
     say({ wouldAutoRetry: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });

@@ -1,9 +1,9 @@
 <div align="center">
 
-<a href="https://modelplan.ai/?lang=zh"><img src="docs/assets/banner-zh.jpg" alt="ModelPlan：用哪个模型、开哪一档、买哪个套餐" width="100%"></a>
+# ModelPlan
 
-**写代码用哪个 AI 模型、开哪一档推理、再往上推一档值不值？**<br>
-ModelPlan 用实时、可复核的公开数据回答，网页上能看，在 Claude Code、Codex 和终端里也能直接用。
+**你的 AI 编程额度面板**<br>
+在 Mac 上查看剩余额度、重置时间和模型档位，结合公开、可复核的数据决定下一步怎么用。
 
 [![Release](https://img.shields.io/github/v/release/modelplan/modelplan?style=flat-square&color=df604c&label=release)](https://github.com/modelplan/modelplan/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/modelplan/modelplan/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/modelplan/modelplan/actions/workflows/ci.yml)
@@ -12,41 +12,49 @@ ModelPlan 用实时、可复核的公开数据回答，网页上能看，在 Cla
 [![Website](https://img.shields.io/badge/modelplan.ai-live-f0a35e?style=flat-square)](https://modelplan.ai/?lang=zh)
 [![Stars](https://img.shields.io/github/stars/modelplan/modelplan?style=flat-square&color=f6d38a)](https://github.com/modelplan/modelplan/stargazers)
 
-[网站](https://modelplan.ai/?lang=zh) · [快速开始](#快速开始) · [截图](#能做什么) · [工作原理](#工作原理) · [常见问题](#常见问题) · [方法与来源](METHODOLOGY.zh-CN.md) · [English](README.md)
+[额度面板](#额度面板) · [网站](#网站) · [插件](#插件) · [Skill](#skill) · [快速开始](#快速开始) · [工作原理](#工作原理) · [常见问题](#常见问题) · [English](README.md)
 
 </div>
 
-## 为什么用 ModelPlan
+## 额度面板
 
-[选择入口：Mac App、插件或 Skill](docs/product-surfaces.md)。
+ModelPlan Mac App（测试版）把编程工具的额度、模型和档位放在同一个面板里。客户端读取经过核验的公开数据，并在本机处理个人额度和使用记录。
 
-大多数榜单只比各模型的**最高档**。但同一个模型从 Low 推到 Max，成本和耗时往往翻好几倍，能力只多几分。你真正在用的，是「某个模型的某一档」。
+### 额度小组件
 
-- **★ 推荐档：** 给每个模型算出最值的档位，并且明确告诉你再升一档能多拿几分（`+4.8`）、要多花几倍（`×1.37`）。
-- **推荐档下的榜单：** 每个模型都按自己的 ★ 推荐档上榜，也就是你实际会用的配置；能力旁边同时列出单个参考编程任务的成本和耗时，被超越的模型（更贵又不更强）会直接标出来；你正好在用这样的模型时，命令行会提醒一次该换哪个：Fable 5.1 → Opus 5.5（能力 +2.5 分，成本 ×0.52），GPT-6 Astra → GPT-6.1 Sol（能力相当，成本 ×0.18）。
-- **结合你的额度：** Skill 和命令行读取本机 Claude Code、Codex 的 5 小时和每周额度（只在本机读，不上传）。命令行还会只读打开 ZCode 和 OpenCode（V2）的本地数据库，按天、会话和项目统计 token。命令行还会在本机记下每个额度周期用到多少、花在哪个模型和档位上（`modelplan history`），以后据此按你自己的使用情况建议默认档位；还会实测你自己在各模型、档位和 Fast 下的速度：输出 tok/s、首字延迟、每轮耗时和 token，并和 ★ 推荐档对比（`modelplan effort`、`modelplan history` 查看；只读日志里的时间戳和 token 数）。快重置还剩很多？升一档，或开 Codex Fast。额度紧，或最近用得猛、3 小时内就会用完？守住 ★ 或降一档，并告诉你大约多久用完。重置之后，提醒你一次换回之前用的模型和档位（Codex 开了 Fast 也会提醒关掉）。
+随时查看已连接工具的额度窗口、剩余额度和重置时间。打开完整面板可以查看会话和本机使用记录。需要权限的读取由你授权，缺失或不支持的额度保持未知。
 
-- **Gemini CLI 本机用量（可选）：** `modelplan usage gemini enable` 启用只读统计 Gemini 自己的本机聊天历史，按模型、日期和会话显示 token。用 `modelplan usage gemini` 查看，`disable` 关闭。不读取凭据或远程额度，不访问任何主机；缺失计数显示为 `--`。
+<!-- GIF slot: quota widget; demo data only; neutral grey backdrop. -->
 
-- **其他套餐（可选）：** `modelplan connect zai` 用你放在 `Z_AI_API_KEY` 里的 API key 原生读取 Z.ai / GLM Coding Plan 的用量（国内站加 `--region bigmodel-cn`），`modelplan connect opencodego` 用 `OPENCODE_API_KEY` 读取 OpenCode Go，`modelplan connect kiro` 通过 Kiro 自己的命令行读取（`kiro-cli acp`，不发送任何提问，登录由 Kiro 保管）。key 只发给对应厂商的用量接口，不会保存；`modelplan connections` 显示每个套餐由哪个读取器负责。其余的用 `modelplan codexbar enable cursor zai` 通过开源的 [CodexBar](https://github.com/steipete/CodexBar) 命令行读取 Copilot、Cursor、Z.ai / GLM、Kiro、OpenCode Go 的用量，按锁定版本下载并校验（仅 macOS 和 Linux）。登录和 key 由 CodexBar 保管，本客户端只留百分比和重置时间。用 `modelplan declare zhipu-global-pro legacy-v2` 说明是哪个套餐在付费，建议就按它的计量方式给：按次计的套餐不会建议降档，而是提示下一个低倍率时段。
+### 档位对比
 
-`modelplan connect cursor` 显式启用原生个人额度，只读 Cursor 编辑器登录状态，调用 `cursor.com` / `api2.cursor.sh` 的未公开仪表盘接口，不刷新或保存凭据。不支持的登录格式显示未知；`--backend codexbar` 显式选择已有回退。[路径与限制](docs/cursor-native-quota.md)。
+在同一模型的原生推理档位之间比较能力、完成参考编程任务的成本和耗时。★ 标记推荐档，可查看升档的收益和代价，支持的模型还可比较 Fast 等模式。ModelPlan 提供建议，切换由你决定。
 
-`modelplan connect minimax` 显式启用套餐额度，用 `MINIMAX_CODING_API_KEY` 或 `--key-env NAME` 供给 key，`--region international`（默认）或 `china` 选择地区。只调用所选地区，不保存 key，不支持的额度保持未知。[接口与隐私](docs/minimax-quota.md)。
+<!-- GIF slot: effort comparison; demo data only; neutral grey backdrop. -->
 
-`modelplan connect copilot` 可选启用已登录的 Copilot 运行时，通过 `account.getQuota` 读取每月高级请求用量，不创建会话、不导入 token。`modelplan disconnect copilot` 关闭读取。运行时缺失或不兼容时，可显式选择现有桥接：`modelplan connect copilot --backend codexbar`，登录仍由 CodexBar 保管。`modelplan connections` 显示运行时命令、主机边界和凭据处理方式。
-- **套餐与时段：** 按厂商、模型、价位比较 Coding 套餐的价格和额度；优惠时段、高峰时段和官方额度重置放在周历上。
-- **在你的工具里：** 一个开源 Skill 适配各种 Agent，另有 Claude Code 和 Codex 插件、单文件命令行，和网站读同一份已核验的公开数据。
+### 发射场
 
-## 快速开始
+在官方版 App 的发射场查看各模型在 ★ 推荐档下的能力排名，探索模型之间的差异。发射场使用公开模型数据，可结合档位对比选择适合任务的配置。
 
-**Skill**：Claude Code、Codex、Cline、Amp 等 20 多个 Agent 都能用：
+<!-- GIF slot: launch field; demo data only; neutral grey backdrop. -->
 
-```sh
-npx skills add modelplan/modelplan
-```
+### 日历与官方重置消息
 
-然后问你的 Agent：「这个重构任务用哪个模型、开哪一档？」或者「我的 5 小时额度 40 分钟后重置，要不要升档？」
+在日历中查看常规额度重置、已知的高峰和优惠时段，以及厂商公布的额外额度重置消息。官方公告与本机额度窗口、预计用尽时间分别显示，方便安排下一段工作。
+
+<!-- GIF slot: calendar and official reset news; demo data only; neutral grey backdrop. -->
+
+**[下载 Mac 测试版](https://modelplan.ai/download)** · [安装指南](docs/mac-beta-install.zh-CN.md) · [桌面端源码](desktop/)
+
+适用于 Apple 芯片、macOS 15 或更高版本。当前测试构建采用 ad-hoc 签名，未公证，按安装指南下载、校验并手动更新。
+
+## 网站
+
+在 [modelplan.ai](https://modelplan.ai/?lang=zh) 查看模型与 Coding 套餐，即使没有安装 App 也能使用。各模型按自己的 ★ 推荐档排名，同时展示能力、参考任务成本和耗时。可以比较其他档位、支持的 Fast / Ultrafast 模式，以及各厂商的套餐价格、额度、优惠时段和重置消息。数据、计算口径和来源见[方法与来源](METHODOLOGY.zh-CN.md)。
+
+## 插件
+
+Claude Code 和 Codex 插件把 ModelPlan 带进编程会话，包含 Skill 和 CLI，支持自动提示和手动查询。自动提示可关闭。
 
 <details>
 <summary><b>Claude Code 插件</b>：Skill、<code>/modelplan:*</code> 命令和状态栏</summary>
@@ -72,17 +80,15 @@ codex plugin add modelplan-codex@modelplan
 
 </details>
 
-<details>
-<summary><b>modelplan 命令行</b>：macOS、Linux 单个静态可执行文件</summary>
+## Skill
+
+**Skill**：Claude Code、Codex、Cline、Amp 等支持 Skill 的 Agent 都能用：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/modelplan/modelplan/main/install.sh | sh
-modelplan lineup --dev anthropic --lang zh
+npx skills add modelplan/modelplan
 ```
 
-用 Go：`go install github.com/modelplan/modelplan/cli/cmd/modelplan@latest`。装了它 Skill 和插件会更快，没装也能用。[详情](cli/)
-
-</details>
+然后问你的 Agent：「这个重构任务用哪个模型、开哪一档？」或者「我的 5 小时额度 40 分钟后重置，要不要升档？」
 
 <details>
 <summary><b>手动安装 Skill</b></summary>
@@ -91,77 +97,40 @@ modelplan lineup --dev anthropic --lang zh
 
 </details>
 
-## 能做什么
+## 快速开始
 
-### ★ 最值的档位，以及再升一档的代价
+[Mac App](#额度面板)、[插件](#插件)和 [Skill](#skill) 可按需要单独使用。参见[产品入口说明](docs/product-surfaces.md)。终端用户和集成开发者也可以单独安装 CLI。
 
-推动推力杆，看每个原生档位的能力、成本和耗时；打开 ⚡ Fast 或 ⚡⚡ Ultrafast，看套餐额度和耗时怎么变。
+<details>
+<summary><b>modelplan 命令行</b>：macOS、Linux 单个静态可执行文件</summary>
 
-<img src="docs/assets/effort-zh.webp" alt="档位控制台：GPT-6 Astra 从 Med 推到 Max，再切 Fast 和 Ultrafast" width="100%">
+```sh
+curl -fsSL https://raw.githubusercontent.com/modelplan/modelplan/main/install.sh | sh
+modelplan lineup --dev anthropic --lang zh
+```
 
-### 推荐档下的模型榜单
+用 Go：`go install github.com/modelplan/modelplan/cli/cmd/modelplan@latest`。App 和插件自带 CLI；独立 Skill 无需 CLI 即可回答公开模型与档位问题。[详情](cli/)
 
-<img src="docs/assets/launch-zh.webp" alt="发射：每个模型按推荐档的能力升到对应高度；拖动可旋转坐标轴" width="100%">
+</details>
 
-<img src="docs/assets/engine-zh.jpg" alt="选哪台：能力对成本，金色虚线连起值得选的模型" width="100%">
+<details>
+<summary><b>可选的 CLI 用量与额度连接</b></summary>
 
-### 懂你额度的建议，就在 Claude Code 和 Codex 里
+- **Gemini CLI 本机用量（可选）：** `modelplan usage gemini enable` 启用只读统计 Gemini 自己的本机聊天历史，按模型、日期和会话显示 token。用 `modelplan usage gemini` 查看，`disable` 关闭。不读取凭据或远程额度，不访问任何主机；缺失计数显示为 `--`。
 
-<table>
-<tr>
-<td width="56%" valign="top">
+- **其他套餐（可选）：** `modelplan connect zai` 用你放在 `Z_AI_API_KEY` 里的 API key 原生读取 Z.ai / GLM Coding Plan 的用量（国内站加 `--region bigmodel-cn`），`modelplan connect opencodego` 用 `OPENCODE_API_KEY` 读取 OpenCode Go，`modelplan connect kiro` 通过 Kiro 自己的命令行读取（`kiro-cli acp`，不发送任何提问，登录由 Kiro 保管）。key 只发给对应厂商的用量接口，不会保存；`modelplan connections` 显示每个套餐由哪个读取器负责。其余的用 `modelplan codexbar enable cursor zai` 通过开源的 [CodexBar](https://github.com/steipete/CodexBar) 命令行读取 Copilot、Cursor、Z.ai / GLM、Kiro、OpenCode Go 的用量，按锁定版本下载并校验（仅 macOS 和 Linux）。登录和 key 由 CodexBar 保管，本客户端只留百分比和重置时间。用 `modelplan declare zhipu-global-pro legacy-v2` 说明是哪个套餐在付费，建议就按它的计量方式给：按次计的套餐不会建议降档，而是提示下一个低倍率时段。
 
-**Claude Code 状态栏**：实时显示模型和档位、5 小时与每周用量、重置倒计时；值得动手时给出提示（快重置还有余量时 `↑High ×1.37`，额度紧时 `↓`，重置后 `↺★`）。
+`modelplan connect cursor` 显式启用原生个人额度，只读 Cursor 编辑器登录状态，调用 `cursor.com` / `api2.cursor.sh` 的未公开仪表盘接口，不刷新或保存凭据。不支持的登录格式显示未知；`--backend codexbar` 显式选择已有回退。[路径与限制](docs/cursor-native-quota.md)。
 
-<img src="docs/assets/statusline-zh.png" alt="Claude Code 状态栏">
+`modelplan connect minimax` 显式启用套餐额度，用 `MINIMAX_CODING_API_KEY` 或 `--key-env NAME` 供给 key，`--region international`（默认）或 `china` 选择地区。只调用所选地区，不保存 key，不支持的额度保持未知。[接口与隐私](docs/minimax-quota.md)。
 
-**命令行**：阵容、档位阶梯、额度和建议。
+`modelplan connect copilot` 可选启用已登录的 Copilot 运行时，通过 `account.getQuota` 读取每月高级请求用量，不创建会话、不导入 token。`modelplan disconnect copilot` 关闭读取。运行时缺失或不兼容时，可显式选择现有桥接：`modelplan connect copilot --backend codexbar`，登录仍由 CodexBar 保管。`modelplan connections` 显示运行时命令、主机边界和凭据处理方式。
 
-<img src="docs/assets/cli-zh.png" alt="modelplan lineup 与 modelplan effort 输出">
-
-</td>
-<td width="44%" valign="top">
-
-**Codex 面板**：GPT 模型按 ★ 推荐档比较、带 ⚡ 开关的档位曲线、你的 Codex 额度和官方重置公告。
-
-<img src="docs/assets/codex-zh.jpg" alt="Codex 里的 ModelPlan 面板">
-
-</td>
-</tr>
-</table>
-
-### Coding 套餐、优惠时段和额度重置
-
-<img src="docs/assets/plans-zh.jpg" alt="补给套餐：按厂商看 Coding 套餐" width="100%">
-
-## 不只是另一个榜单
-
-| | 常见榜单 | ModelPlan |
-| --- | --- | --- |
-| 比较的配置 | 各模型最高档 | 各模型的 ★ 推荐档，外加其他每一档 |
-| 成本 | 每百万 token 单价 | 每一档完成一个参考编程任务的成本 |
-| 耗时 | 很少有 | 每一档的任务耗时（估算会标出） |
-| 再升一档 | 不显示 | 每一步的 `+能力` 和 `×成本` |
-| 你的额度 | 无 | 本机 Claude Code、Codex 额度，不上传 |
-| 套餐 | 无 | 价格、额度、优惠时段和重置 |
-| 在哪用 | 网页 | 网页、API、Skill、命令行、Claude Code、Codex |
+</details>
 
 ## 工作原理
 
-```mermaid
-flowchart LR
-  S["公开来源<br/>基准 · 厂商页面 · 套餐页面 · 新闻"] --> P["ModelPlan 发布<br/>已核验、按内容哈希，每几小时重建"]
-  P --> W["modelplan.ai"]
-  P --> A["只读 API<br/>/v1/client · llms.txt"]
-  A --> K["Skill"]
-  A --> C["modelplan 命令行"]
-  C --> CC["Claude Code 插件<br/>状态栏 · hooks"]
-  C --> CX["Codex 插件<br/>面板 · hooks"]
-  Q["你的额度文件<br/>（只留在本机）"] --> C
-  Q --> K
-```
-
-所有客户端只读取 ModelPlan 已核验的公开发布，以及你的工具本来就写在本机的额度文件。排名、结论和倍数都来自发布数据，客户端从不自己排名。公式与来源见 [METHODOLOGY.zh-CN.md](METHODOLOGY.zh-CN.md)。
+公开基准、厂商页面、套餐规则和新闻经过核验后形成按内容哈希的公开发布。Mac App、网站、插件、Skill 和 CLI 共用这份数据。CLI 是 App 和插件共用的数据引擎，经授权读取个人额度和使用记录，并将记录保留在本机。排名、结论和倍数都来自公开发布。公式与来源见 [METHODOLOGY.zh-CN.md](METHODOLOGY.zh-CN.md)。
 
 **原则：** 开源（MIT）· 只读 · 匿名、无账号、无遥测 · 额度只在本机读取 · 从不替你切换模型或档位。
 
@@ -191,7 +160,7 @@ flowchart LR
 <details>
 <summary><b>会上传我的任何信息吗？</b></summary>
 
-不会。客户端匿名下载公开数据；Claude Code 和 Codex 的额度从本机文件读取，只在本机使用。命令行自己的记录也只留在本机：额度历史、实测速度、最长一年的每日 token，以及桌面端用来称呼项目的文件夹名（默认开启）。这些都不同步、不上传。`modelplan project-labels off` 会隐藏文件夹名并删除已记下的名称；`MODELPLAN_HISTORY=off` 停止记录。没有账号，没有遥测。
+客户端匿名下载公开数据。个人额度和用量记录保留在本机；经你授权的额度读取器可能会向相应厂商的用量接口发起请求。命令行自己的记录也只留在本机：额度历史、实测速度、最长一年的每日 token，以及桌面端用来称呼项目的文件夹名（默认开启）。这些都不同步、不上传。`modelplan project-labels off` 会隐藏文件夹名并删除已记下的名称；`MODELPLAN_HISTORY=off` 停止记录。没有账号，没有遥测。
 
 </details>
 
@@ -220,10 +189,10 @@ OpenAI、Anthropic、Google、xAI、智谱、Kimi、小米、MiniMax、Meta、�
 
 | | 目录 | 说明 |
 | --- | --- | --- |
-| **ModelPlan Skill** | [`skills/model-plan/`](skills/model-plan/) | 主角，适用任何支持 Skill 的 Agent：选模型和档位、每升一档的倍数、按剩余额度和重置时间规划 |
+| 桌面版（预览） | [`desktop/`](desktop/) | macOS 原生额度面板，包含额度小组件、档位对比、官方版发射场、日历和本机会话记录。测试构建采用 ad-hoc 签名，未公证 |
+| **ModelPlan Skill** | [`skills/model-plan/`](skills/model-plan/) | 适用任何支持 Skill 的 Agent：选模型和档位、每升一档的倍数、按剩余额度和重置时间规划 |
 | Claude Code 插件 | [`claude-code/`](claude-code/) | Skill、`/modelplan:*` 命令、状态栏，以及一个 prompt hook：新提示只显示给你，Claude 每个会话只收一份简短的任务开始简报，额度偏低时收一行事实（压缩后补发） |
 | Codex 插件 | [`codex/`](codex/) | Skill 和 GPT 档位面板：⚡ Fast / Ultrafast 开关、你的 Codex 额度、官方重置公告 |
-| 桌面版（预览） | [`desktop/`](desktop/) | macOS 菜单栏应用：菜单栏显示剩余额度和当前提示，弹窗里看会话、额度和档位曲线，每条提醒只通知一次。测试构建采用 ad-hoc 签名，未公证 |
 | `modelplan` 命令行 | [`cli/`](cli/) | 单个静态可执行文件：`lineup`、`effort`、`models`、`quota`、`advise`、`statusline`、`sync`、`doctor` |
 | 开放数据 | [`data/`](data/) | 网站背后经过审核的数据：套餐档位、价格、额度计量、日历、模型身份和档位策略。每次变化从 modelplan.ai 同步过来，一次一个 PR |
 | 方法与来源 | [`METHODOLOGY.zh-CN.md`](METHODOLOGY.zh-CN.md) | 能力、成本、耗时和 ★ 推荐档怎么算，以及数据源 |

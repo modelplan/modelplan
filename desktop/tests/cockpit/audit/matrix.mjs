@@ -8,7 +8,7 @@ import { judge, snapshot, whoIs, providerWithData } from './invariants.mjs';
 export const FINISHES = ['silver', 'black'], LANGS = ['zh', 'en'], RANGES = ['today', '7d', '30d'];
 export const ALL_SCENARIOS = Object.keys(SCENARIOS);
 export const FAST = { finishes: ['silver'], langs: ['zh'], ranges: ['today'], scopes: ['all', 0],
-  scenarios: ['normal', 'pending-consent', 'mixed-consent', 'read-failed', 'exhausted-unknown-reset', 'api-key', 'zcode-peak', 'no-subscription', 'provider-zcode-unbound', 'provider-kimi-quota-only', 'provider-zcode-production-quota-only', 'provider-zcode-imported', 'provider-antigravity-ten-days', 'provider-codex-comparison'] };
+  scenarios: ['normal', 'pending-consent', 'mixed-consent', 'read-failed', 'exhausted-unknown-reset', 'api-key', 'zcode-peak', 'no-subscription', 'provider-zcode-unbound', 'provider-zcode-mixed', 'provider-kimi-quota-only', 'provider-zcode-production-quota-only', 'provider-zcode-imported', 'provider-antigravity-ten-days', 'provider-codex-comparison'] };
 export const FULL = { finishes: FINISHES, langs: LANGS, ranges: RANGES, scopes: ['all', 0, 1], scenarios: ALL_SCENARIOS };
 
 export const brandFilesOf = official => new Set(readdirSync(official + '/assets/brands'));

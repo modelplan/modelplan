@@ -2,7 +2,7 @@
 name: TE fidelity report
 # D815: opt-in, report-only. Runs the prototype-fidelity harness (desktop/tests/cockpit/fidelity) on demand. The D26 prototype is an unreleased
 # design and is not in the repository, so the run needs a prototype_url the caller can reach; without one it prints a SKIP and passes.
-# Classified as ignored by linux-ok and mac-ok in scripts/ci-ok/checks.json: it is no input to any gate.
+# Report only. The merge gate ignores this workflow.
 on:
   workflow_dispatch:
     inputs:

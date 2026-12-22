@@ -6,7 +6,7 @@ const head = 'a'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
 const gateContext = { __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' };
-const pr = { number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
+const pr = { releases: { nodes: [], pageInfo: { hasPreviousPage: false } }, number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
 const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], releaseFreeze: false, higherPriority: false, higherWaiting: false, fixFirst: false, failures: [] };
 const withLabel = name => ({ ...pr, labels: { nodes: [{ name: "priority:P1" }, { name }] } });
 test('admission requires the exact gate publisher and preserves legacy checks', () => {
@@ -184,6 +184,22 @@ test('queue removals name combined commits, which must bind to the exact PR head
   assert.equal(evidence.failures.length, 3);
   assert.equal(evidence.pr.timelineItems.nodes.filter(r => r.beforeCommit.oid === head).length, 3);
   assert.equal(admission(evidence.pr, { ...ctx, failures: evidence.failures }).failure.step, 'native-partition');
+});
+
+test('manual removal evidence requires the matching queue branch when the group contains the current head', async () => {
+  const group = 'b'.repeat(40);
+  const base = 'f'.repeat(40);
+  const candidate = { ...pr, timelineItems: { nodes: [{ reason: 'manual', beforeCommit: { oid: group } }] } };
+  const gh = {
+    get: async () => ({ parents: [{ sha: base }, { sha: head }] }),
+    pages: async () => ({ complete: true, items: [{
+      event: 'merge_group', head_repository: { full_name: repo }, head_sha: group,
+      head_branch: `gh-readonly-queue/main/pr-${pr.number + 1}-${base}`,
+    }] }),
+  };
+  await assert.rejects(queueEvidence(gh, candidate, repo), /no matching merge-group evidence/);
+  const changed = await queueEvidence(gh, { ...candidate, headRefOid: 'e'.repeat(40) }, repo);
+  assert.equal(changed.pr.timelineItems.nodes[0].beforeCommit.oid, group);
 });
 
 test('aggregate result jobs cannot supply repeated product-failure evidence', async () => {
