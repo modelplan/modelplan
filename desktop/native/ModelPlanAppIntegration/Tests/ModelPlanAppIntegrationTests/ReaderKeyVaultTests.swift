@@ -20,23 +20,46 @@ private final class Journal: @unchecked Sendable {
     func take() -> [String] { lock.withLock { defer { entries = [] }; return entries } }
 }
 
+/// The engine session's answer to "is this delivery still current": false once consent was withdrawn.
+private final class LiveConsent: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = true
+    var isCurrent: Bool { lock.withLock { current } }
+    func revoke() { lock.withLock { current = false } }
+}
+
 private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     private let lock = NSLock()
     private let journal: Journal
     private var keys: [String: String] = [:]
-    private var blocked: [String: WireCredentialOutcome] = [:], spoilsWrites = false, deleteStatus = errSecSuccess
+    private var blocked: [String: WireCredentialOutcome] = [:], spoilsWrites = false, deleteStatus = errSecSuccess, keepsSpare = false
     init(_ journal: Journal, _ keys: [String: String] = [:]) { self.journal = journal; self.keys = keys }
     func key(_ account: String) -> String? { lock.withLock { keys[account] } }
     /// Every item that is there now cannot be read; an item written later can.
     func block(_ outcome: WireCredentialOutcome) { lock.withLock { blocked = keys.mapValues { _ in outcome } } }
     func spoilWrites() { lock.withLock { spoilsWrites = true } }
-    /// The provider's first item cannot be deleted.
-    func failDeletes() { lock.withLock { deleteStatus = errSecInteractionNotAllowed } }
+    /// The provider's first item cannot be deleted; with `ofSpare`, no item can.
+    func failDeletes(ofSpare: Bool = false) { lock.withLock { deleteStatus = errSecInteractionNotAllowed; keepsSpare = ofSpare } }
+    /// The next read stops inside the store until `release`, so later work waits in the vault's queue.
+    private var gate: (entered: DispatchSemaphore, release: DispatchSemaphore)?
+    private var onRead: (@Sendable () -> Void)?
+    func holdNextRead() -> (entered: DispatchSemaphore, release: DispatchSemaphore) {
+        let made = (entered: DispatchSemaphore(value: 0), release: DispatchSemaphore(value: 0))
+        lock.withLock { gate = made }
+        return made
+    }
+    private var accounts: [String] = []
+    /// Every item name that was read, in order.
+    var readAccounts: [String] { lock.withLock { accounts } }
+    func duringRead(_ work: @escaping @Sendable () -> Void) { lock.withLock { onRead = work } }
     private func note(_ work: String, _ account: String) { journal.add(account == spare ? work + " spare" : work) }
 
     func read(_ account: String) -> ReaderKeyItem {
+        let held = lock.withLock { defer { gate = nil }; return gate }
+        if let held { held.entered.signal(); held.release.wait() }
         note("read", account)
-        return lock.withLock { blocked[account].map(ReaderKeyItem.unreadable) ?? keys[account].map(ReaderKeyItem.key) ?? .absent }
+        lock.withLock { onRead }?()
+        return lock.withLock { accounts.append(account); return blocked[account].map(ReaderKeyItem.unreadable) ?? keys[account].map(ReaderKeyItem.key) ?? .absent }
     }
     func write(_ key: String, for account: String) -> OSStatus {
         note("write", account)
@@ -49,7 +72,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     func delete(_ account: String) -> OSStatus {
         note("delete", account)
         return lock.withLock {
-            guard deleteStatus == errSecSuccess || account == spare else { return deleteStatus }
+            guard deleteStatus == errSecSuccess || account == spare && !keepsSpare else { return deleteStatus }
             blocked[account] = nil
             return keys.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess
         }
@@ -127,10 +150,14 @@ private actor VaultEngine: EngineClient {
         let vault = ReaderKeyVault(items: items, keepsKeys: keepsKeys)
         return .init(backend: .init(client: engine, store: store, vault: vault, allow: { _ in true }), engine: engine, items: items, vault: vault, journal: journal)
     }
-    private func operation(_ provider: String = "zai", scope: String = "zai.account_usage.api_key", interactive: Bool = false) throws -> EngineCredentialOperation {
+    private func operation(_ provider: String = "zai", scope: String = "zai.account_usage.api_key", interactive: Bool = false, seconds: Double = 5) throws -> EngineCredentialOperation {
         .init(request: try .init(operationId: "op-1", provider: provider, scope: scope, interactive: interactive),
               delivery: .init(sessionID: "synthetic-vault", floor: .init(storeEpoch: "synthetic-vault", generation: 1), revision: 1),
-              deadline: .now.advanced(by: .seconds(5)), userAction: nil)
+              deadline: .now.advanced(by: .seconds(seconds)), userAction: nil)
+    }
+
+    private func agent(_ s: Setup, _ live: LiveConsent = LiveConsent()) -> any CredentialAgent {
+        s.vault.agent(isCurrent: { _ in live.isCurrent })
     }
 
     // MARK: migration
@@ -250,7 +277,8 @@ private actor VaultEngine: EngineClient {
         await silent.engine.refuse(.noAnswer)
         let reply = await silent.backend.set(.zai, key: keyA, region: .global)
         XCTAssertEqual(reply.outcome, .failed)
-        XCTAssertEqual(silent.items.key("zai"), keyA)
+        let checked = await silent.vault.read("zai")
+        XCTAssertEqual(checked, .key(keyA))
     }
     func testANewPasteReplacesAnItemThisBuildCannotRead() async {
         let s = setup(item: keyB)
@@ -269,6 +297,37 @@ private actor VaultEngine: EngineClient {
         _ = await s.backend.remove(.zai)
         let gone = await s.vault.read("zai")
         XCTAssertEqual(gone, .absent)
+    }
+    func testAReadableItemStaysUntilItsReplacementWasReadBack() async {
+        let s = setup(item: keyB)
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .saved)
+        XCTAssertEqual(s.journal.take(), ["read", "read spare", "write spare", "read spare", "delete", "readerkey/kept"],
+                       "the old item is not written over; it goes after the new one was read back")
+        let held = await s.vault.read("zai")
+        XCTAssertEqual(held, .key(keyA))
+    }
+    /// The Keychain locks after the write: neither the read back nor any clean-up works, and the old item is still in use.
+    func testAReadableItemSurvivesAFailedReplacementWhenNothingCanBePutBack() async {
+        let s = setup(item: keyB)
+        s.items.spoilWrites()
+        s.items.failDeletes(ofSpare: true)
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .keychainUnavailable)
+        XCTAssertEqual(s.items.key("zai"), keyB, "the old item was never written over")
+        let held = await s.vault.read("zai")
+        XCTAssertEqual(held, .key(keyB), "the unfinished replacement is not used")
+        XCTAssertFalse(s.journal.take().contains("readerkey/kept"))
+    }
+    /// What an earlier, unfinished replacement left under the free name does not stand in the way of the next one.
+    func testALeftoverReplacementIsClearedBeforeTheNextOne() async {
+        let s = setup(item: keyB)
+        _ = s.items.write("fake-leftover", for: spare); _ = s.journal.take()
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .saved)
+        let held = await s.vault.read("zai")
+        XCTAssertEqual(held, .key(keyA))
+        XCTAssertNil(s.items.key("zai"))
     }
     func testAReplacementThatFailsItsReadBackLeavesTheUnreadableItem() async {
         let s = setup(item: keyB)
@@ -327,7 +386,7 @@ private actor VaultEngine: EngineClient {
         XCTAssertEqual(reply.outcome, .removed)
         XCTAssertFalse(reply.status.present)
         XCTAssertEqual(s.journal.take(), ["delete", "delete spare", "readerkey/remove"])
-        let read = await s.vault.handle(try operation())
+        let read = await agent(s).handle(try operation())
         XCTAssertEqual(read.outcome, .notFound)
         let again = await s.backend.remove(.zai)
         XCTAssertEqual(again.outcome, .removed, "removing from an empty set is not a failure")
@@ -346,23 +405,64 @@ private actor VaultEngine: EngineClient {
 
     func testABackgroundReadAnswersOnlyForAnOwnKeyAndItsOwnScope() async throws {
         let s = setup(item: keyA)
-        let ok = await s.vault.handle(try operation())
+        let ok = await agent(s).handle(try operation())
         XCTAssertEqual(ok.outcome, .ok)
         XCTAssertEqual(ok.accessToken, keyA)
         _ = s.journal.take()
         for refused in [try operation(interactive: true), try operation("claude", scope: "claude.account_usage.saved_login"),
                         try operation("zai", scope: "opencodego.account_usage.api_key"), try operation("zai", scope: "zai.account_usage.saved_login")] {
-            let result = await s.vault.handle(refused)
+            let result = await agent(s).handle(refused)
             XCTAssertEqual(result.outcome, .error)
             XCTAssertNil(result.accessToken)
         }
         XCTAssertEqual(s.journal.take(), [], "a refused request reads nothing")
     }
+    /// Consent is withdrawn while the read waits behind other work in the vault's queue: the item is not touched.
+    func testConsentWithdrawnWhileTheReadIsQueuedReadsNothing() async throws {
+        let s = setup(item: keyA), live = LiveConsent(), reader = agent(s, live), vault = s.vault
+        let gate = s.items.holdNextRead()
+        async let other = vault.read("opencodego") // occupies the queue
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async { gate.entered.wait(); done.resume() }
+        }
+        let request = try operation()
+        let waiting = Task { await reader.handle(request) }
+        try await Task.sleep(for: .milliseconds(100)) // the request is admitted and queued behind it
+        live.revoke()
+        gate.release.signal()
+        _ = await other
+        _ = s.journal.take()
+        let result = await waiting.value
+        XCTAssertEqual(result.outcome, .canceled)
+        XCTAssertNil(result.accessToken)
+        XCTAssertFalse(s.items.readAccounts.contains("zai"), "the protected item was read")
+    }
+    func testConsentWithdrawnDuringTheReadDropsTheKey() async throws {
+        let s = setup(item: keyA), live = LiveConsent()
+        s.items.duringRead { live.revoke() }
+        let result = await agent(s, live).handle(try operation())
+        XCTAssertEqual(result.outcome, .canceled)
+        XCTAssertNil(result.accessToken)
+    }
+    func testAnExpiredOrCanceledReadTouchesNoItem() async throws {
+        let s = setup(item: keyA), reader = agent(s)
+        let late = await reader.handle(try operation(seconds: -1))
+        XCTAssertEqual(late.outcome, .timeout)
+        let request = try operation()
+        let canceled = Task { () -> WireCredentialResult in
+            while !Task.isCancelled { await Task.yield() }
+            return await reader.handle(request)
+        }
+        canceled.cancel()
+        let result = await canceled.value
+        XCTAssertEqual(result.outcome, .canceled)
+        XCTAssertEqual(s.items.readAccounts, [])
+    }
     func testADeniedOrBlockedReadIsReportedAndDeletesNothing() async throws {
         let s = setup(item: keyA)
         for outcome in [WireCredentialOutcome.denied, .interactionRequired, .canceled, .error] {
             s.items.block(outcome)
-            let result = await s.vault.handle(try operation())
+            let result = await agent(s).handle(try operation())
             XCTAssertEqual(result.outcome, outcome)
             XCTAssertNil(result.accessToken)
         }
