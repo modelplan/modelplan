@@ -63,13 +63,10 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
 export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   const train = trainRuns(runs, policy);
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { run: null, why: "a full candidate SHA is required" };
-  if (train.some((r) => !["completed", "in_progress"].includes(r.status))) return { run: null, why: "train window already reserved or waiting" };
   const candidate = train.find((r) => r.head_sha === sha);
-  if (!candidate) return { run: null, why: "no main train for candidate SHA" };
+  if (!candidate) return { run: null, dispatch: true, sha };
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
-  const scoped = verdict?.state === "scoped-pass" && verdict.sha === sha
-    && verdict.run === candidate.id && verdict.attempt === candidate.run_attempt;
-  if (candidate.conclusion === "success" && !scoped) return { run: null, why: "candidate already has a successful run" };
+  if (candidate.conclusion === "success" && verdict?.state === "pass") return { run: null, why: "candidate already has full proof" };
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }
 
@@ -97,9 +94,14 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
   }
   const plan = reservationPlan({ runs, sha, verdict });
   say({ reservation: plan });
-  if (!plan.run || dryRun) return plan;
+  if (dryRun || (!plan.run && !plan.dispatch)) return plan;
   const fresh = reservationPlan({ runs: await read(), sha, verdict });
-  if (fresh.run !== plan.run || fresh.attempt !== plan.attempt) return { run: null, why: "train window changed" };
+  if (fresh.run !== plan.run || fresh.attempt !== plan.attempt || fresh.dispatch !== plan.dispatch) return { run: null, why: "train window changed" };
+  if (plan.dispatch) {
+    if ((await gh.get("/git/ref/heads/main"))?.object?.sha !== sha) return { run: null, why: "candidate without an original train must be current main" };
+    await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha } }, { retry: false });
+    return plan;
+  }
   // Rerun all jobs from the original main event at its exact SHA. A fresh plan on
   // a later attempt selects full coverage; rerunning only failed jobs can carry scope.
   await gh.post("/actions/runs/" + plan.run + "/rerun", {});
@@ -137,7 +139,7 @@ export async function runTrainRequeue({ gh, env, dryRun = false, say = () => {} 
   if (env.TRAIN_CANDIDATE_SHA) {
     if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
     const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun, say });
-    if (!result.run) throw new Error(result.why);
+    if (!result.run && !result.dispatch && result.why !== "candidate train is already active" && result.why !== "candidate already has full proof") throw new Error(result.why);
     return result;
   }
   if (!dryRun && (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
@@ -150,7 +152,7 @@ async function main() {
   const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY || "modelplan/modelplan" });
   const result = await runTrainRequeue({ gh, env, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
   if (!env.TRAIN_CANDIDATE_SHA && env.GITHUB_OUTPUT) {
-    appendFileSync(env.GITHUB_OUTPUT, `pending=${result.pending}\ncapacity-cancelled=${result.capacityCancelled}\n`);
+    appendFileSync(env.GITHUB_OUTPUT, `pending=${result.pending}\n`);
   }
 }
 

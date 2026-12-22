@@ -208,9 +208,17 @@ lacks or shares with the GUI Mac's session.
 
 ## Main train (D587 WP2)
 
-`train.yml` runs the Mac and GUI suites after the merge, on one main commit at a time. A push to main starts it; a
-newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
-evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
+The protected-main `train-cadence.yml` dispatches `train.yml` at 17 minutes past every third UTC hour if
+main has moved since the last train request. The train runs every leg on one commit at a time.
+The dispatch is also available manually. Only main's protected ref joins the serialized train group.
+
+The hourly read-only watchdog at :47 reports a failure if main changed and no train has started for four hours.
+GitHub schedule delivery is unreliable (#2481), so the GitHub three-hour schedule is the primary trigger and
+the AO automation is the independent missed-tick check. Configure the AO check to run hourly from reviewed main
+with a read-only Actions/contents token using `node scripts/train/cadence.mjs check`. It reports a finding on a
+nonzero exit. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
+Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
+
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac and `native-headless` on the ordinary
 owner Macs when available. A complete train requests **five hosted Macs** when native-headless falls back to hosted, down from eight before #2540.
 
@@ -284,11 +292,6 @@ train attempt and the attribution before any write, and finds an existing PR by 
 
 Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
 
-- **Superseded trains.** A step of a pushed train's `plan` job cancels its own run when a newer main train is
-  already queued or running and contains its commit (GitHub's compare API). No leg has started, so the commit gets no
-  `train-ok` (void, like a coalesced run). The newer train's result covers the change, and `green` moves only to a
-  commit with its own passing train. A dispatch, a rerun and a reserved release candidate are never skipped. A candidate
-  keeps exact-commit proof through its reservation.
 - **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
   is queued or running. The log says why. A dispatched walkthrough is release evidence and always
   runs. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
@@ -325,7 +328,7 @@ Maintainers can activate in stages:
    and revert jobs. Cancel an already running job if necessary. The normal
    train publisher and build hold remain in effect.
 
-A newer push never cancels a running train. `main-train` uses `queue: max` to retain pending runs up to GitHub's
+A newer dispatch never cancels a running train. `main-train` uses `queue: max` to retain pending runs up to GitHub's
 queue limit (formerly one pending run could be replaced), and every called workflow's own group is keyed by
 `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
 GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
@@ -817,16 +820,18 @@ The report accepts the exact hosted-acquisition annotation and records only
 bounded test identifiers emitted by the composite checks. An unknown test ID
 remains unknown. Reporting has no effect on train-ok, green or revert eligibility.
 
-To reserve a candidate window, the release coordinator temporarily withholds
-new merge submissions until the waiting train starts. Dispatch
-`train-ok.yml` on `main` as the owner with `candidate_sha=<full SHA>` while
-`TRAIN_REQUEUE` is enabled. The dispatch uses the requeue job's workflow token
-and skips publishing and incident processing. The job finds the newest original
-main train at that SHA, checks that the next pending slot is free (an active
-train may continue), and rechecks it just before requesting a full rerun at the
-original commit. Resume merge submissions once the candidate train is running. A successful existing
-run needs no reservation. An occupied or changed pending slot rejects the request without
-cancelling anything. GitHub does not offer an atomic reservation of the pending
-slot, so the coordinator must keep the window clear until the rerun starts.
-This does not change queue configuration, runner admission, or automatic
-never-acquired-only retry rules. The usual exact-SHA proof remains required.
+Before every test build or release, reserve or join the candidate train. Dispatch
+`train-ok.yml` on protected `main` as the owner with `candidate_sha=<full SHA>` while
+`TRAIN_REQUEUE` is enabled. If the candidate has no train and is current main, this
+dispatches the train with its expected SHA. Keep landing paused until that dispatch
+is recorded at the candidate SHA. An existing active train at that SHA is joined;
+an existing full passing train suffices. An older candidate with its own original
+train can reserve a full rerun at that exact commit. A candidate with no original
+train that is no longer main cannot be dispatched at a different ref.
+
+Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
+starting a build or release. A test build also requires
+`node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
+The Mac release candidate job independently verifies the exact full train and green.
+A red train receives immediate investigation through the existing red procedure.
+The serialized queue retains waiting candidates and acquisition retries.

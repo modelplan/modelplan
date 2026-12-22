@@ -1415,7 +1415,8 @@ function runsMacos(text) {
 // Only main's own (protected) ref joins the group: a dispatch from any other ref, or a case variant of main,
 // gets a group of its own and its plan job refuses it (macrevb-1543-5).
 export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  queue: max\n  cancel-in-progress: false";
-export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
+export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false";
+const TRAIN_ROLLBACK_ON = TRAIN_ON.replace("on:\n", "on:\n  push:\n    branches: [main]\n");
 const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
 const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
 
@@ -1427,11 +1428,11 @@ export function macConcurrencyProblems(text, path = "") {
     return conc?.trimEnd() === REPO_CHECKS_CONCURRENCY ? [] : ["repo checks must queue PR runs without cancellation and give each non-PR run its own group"];
   }
   const on = topLevelBlock(text, "on");
-  if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {
-    if (conc.trimEnd() !== TRAIN_CONCURRENCY || on.trimEnd() !== TRAIN_ON) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
+    if (conc.trimEnd() !== TRAIN_CONCURRENCY || ![TRAIN_ON, TRAIN_ROLLBACK_ON].includes(on?.trimEnd())) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
     return problems;
   }
+  if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   if (!conc || !/^\s+group:/m.test(conc)) {
     problems.push('macOS workflow has no concurrency group (group: <workflow>-${{ github.event.pull_request.number && format(\'pr-{0}\', github.event.pull_request.number) || github.run_id }})');
     return problems;

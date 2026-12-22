@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+import assert from "node:assert/strict";
+import test from "node:test";
+import { cadence, MISSED_MS } from "../train/cadence.mjs";
+import { reserveCandidate } from "../train/requeue.mjs";
+const A = "a".repeat(40), B = "b".repeat(40);
+const now = Date.parse("2026-12-22T08:00:00Z");
+const run = (sha, status = "completed") => ({
+  id: 1, head_sha: sha, path: ".github/workflows/train.yml", head_branch: "main",
+  event: "workflow_dispatch", status, conclusion: status === "completed" ? "success" : null,
+  run_started_at: new Date(now - MISSED_MS).toISOString(), run_attempt: 1,
+});
+function world({ head = B, runs = [], changedAt = now - MISSED_MS }) {
+  const posts = [];
+  const gh = {
+    get: async (path) => path === "/git/ref/heads/main" ? { object: { sha: head } }
+      : { commit: { committer: { date: new Date(changedAt).toISOString() } }, parents: [{ sha: A }] },
+    all: async () => runs,
+    pages: async (path) => ({ complete: true, items: path.includes("head_sha=") ? runs.filter((r) => path.includes("head_sha=" + r.head_sha)) : runs.filter((r) => path.includes("status=" + r.status)) }),
+    post: async (path, body) => posts.push([path, body]),
+  };
+  return { gh, posts };
+}
+test("unchanged main skips the scheduled dispatch", async () => {
+  const { gh, posts } = world({ runs: [run(B)] });
+  assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: false, missed: false, dispatched: false });
+  assert.deepEqual(posts, []);
+});
+test("missed tick is a finding at four hours even if a train is waiting", async () => {
+  for (const changedAt of [now - MISSED_MS, now - MISSED_MS + 1]) {
+    const { gh, posts } = world({ runs: [run(B, "queued"), run(A)], changedAt });
+    const result = await cadence({ gh, now });
+    assert.equal(result.missed, changedAt === now - MISSED_MS);
+    assert.deepEqual(posts, []);
+  }
+});
+test("changed main dispatches even while previous train is running", async () => {
+  const { gh, posts } = world({ runs: [run(A, "in_progress")] });
+  assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true);
+  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main" }]]);
+});
+test("on-demand reservation dispatches current main while another train runs", async () => {
+  const { gh, posts } = world({ runs: [run(A, "in_progress")] });
+  assert.equal((await reserveCandidate({ gh, sha: B })).dispatch, true);
+  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
+  assert.equal((await reserveCandidate({ gh, sha: A })).run, null);
+});

@@ -89,7 +89,7 @@ const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs
     && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
 
 export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
-  const done = { pending: false, capacityCancelled: "" };
+  const done = { pending: false };
   const runs = await trainRuns(gh);
   const run = runs[0];
   if (!run || !canHaveCapacityMiss(run) || runs.some((r) => r.status !== "completed")
@@ -111,9 +111,6 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   const latest = [...byName.values()].map((history) => [...history.values()].at(-1));
   const notes = await capacityNotes(gh, attempts.flat(), trainUnstarted);
   const misses = latest.filter((j) => isCapacityMiss(j, notes, trainUnstarted));
-  // Suppress the ordinary cancelled-train full rerun after a capacity miss.
-  // The publisher still reports the final attempt using its normal verdict.
-  if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
   // The evaluator and GUI deferral use sparse checkouts without train code.
   const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
   const eligible = misses.filter((j) => {

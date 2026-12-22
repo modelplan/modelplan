@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { CANCEL_WAIT_MS, main, supersededBy, trainBusy } from "../train/busy.mjs";
+import { main, trainBusy } from "../train/busy.mjs";
 import { trainVerdict } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -39,40 +39,8 @@ const fake = (runs, { fail = null } = {}) => {
 const env = (id, sha) => ({ GITHUB_RUN_ID: String(id), GITHUB_SHA: sha, GITHUB_RUN_ATTEMPT: "1" });
 const quiet = () => {};
 
-test("(b) a starting push train cancels itself only when a newer queued or running train contains its commit", async () => {
-  const own = train(10, A, "in_progress");
-  for (const status of ["queued", "pending", "in_progress"]) {
-    const gh = fake([own, train(11, B, status)]);
-    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet, pause: async () => {} }), { cancelled: true, by: 11 }, status);
-    assert.deepEqual(gh.writes, ["/actions/runs/10/cancel"]);
-  }
-  for (const [name, runs] of [
-    ["no newer train", [own]], ["an older train", [own, train(9, B, "queued")]], ["a finished train", [own, train(11, B, "completed")]],
-    ["a newer train that does not contain it", [own, train(11, C, "queued")]], ["another branch", [own, train(11, B, "queued", { head_branch: "x" })]],
-  ]) {
-    const gh = fake(runs);
-    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet, pause: async () => {} }), { cancelled: false }, name);
-    assert.deepEqual(gh.writes, [], name);
-  }
-});
-
-test("(b) a dispatch, a rerun or a reserved release candidate is never skipped", async () => {
-  const contains = async () => true, runs = [train(11, B, "queued")];
-  assert.equal(await supersededBy({ own: train(10, A, "in_progress", { event: "workflow_dispatch" }), runs, contains }), null);
-  assert.equal(await supersededBy({ own: train(10, A, "in_progress", { run_attempt: 2 }), runs, contains }), null, "a rerun and a candidate reservation are attempt 2 or later");
-});
-
-test("fail open: an unreadable status runs the job or the train", async () => {
-  const lines = [];
-  assert.equal((await main("busy", {}, { gh: fake([], { fail: "list" }), say: (l) => lines.push(l) })).busy, false);
-  assert.match(lines[0], /^Running: train status unreadable/);
-  for (const fail of ["list", "get"]) {
-    const gh = fake([train(10, A, "in_progress"), train(11, B, "queued")], { fail });
-    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet, pause: async () => {} }), { cancelled: false }, fail);
-    assert.deepEqual(gh.writes, []);
-  }
-  const moved = fake([train(10, C, "in_progress"), train(11, B, "queued")]);
-  assert.deepEqual(await main("supersede", env(10, A), { gh: moved, say: quiet, pause: async () => {} }), { cancelled: false }, "the run read back is not this commit");
+test("fail open: unreadable train status runs unrelated Mac work", async () => {
+  assert.equal((await main("busy", {}, { gh: fake([], { fail: "list" }), say: quiet })).busy, false);
 });
 
 test("(b) a skipped train is no evidence: its commit gets no train-ok, and the newer train is judged as before", () => {
@@ -82,13 +50,6 @@ test("(b) a skipped train is no evidence: its commit gets no train-ok, and the n
   const v = trainVerdict({ run, jobs, sha: A });
   assert.equal(v.state, "void");
   assert.match(v.reasons.join(" "), /cancelled before any leg started/);
-});
-
-test("(b) the plan job is held after the cancel request, so no leg can start first", async () => {
-  const order = [], gh = fake([train(10, A, "in_progress"), train(11, B, "queued")]);
-  const post = gh.post; gh.post = async (path) => { order.push("cancel"); return post(path); };
-  await main("supersede", env(10, A), { gh, say: quiet, pause: async (ms) => { order.push(ms); } });
-  assert.deepEqual(order, ["cancel", CANCEL_WAIT_MS]);
 });
 
 // GitHub skips a job without a status function when any ancestor was skipped, even behind a job that ran through
@@ -103,13 +64,9 @@ test("(b) wiring: a dispatch, a rerun and a reserved candidate keep every leg", 
   const { jobs } = doc("train.yml");
   assert.equal(jobs.plan.needs, undefined, "no job in front of plan: a skipped one would skip every leg");
   assert.deepEqual(silentlySkipped(jobs), []);
-  const steps = jobs.plan.steps.filter((s) => s.with?.path === ".train-superseded" || /busy\.mjs supersede$/.test(s.run ?? ""));
-  assert.equal(steps.length, 2);
-  for (const step of steps) {
-    assert.equal(step.if, "${{ github.event_name == 'push' && github.run_attempt == '1' }}");
-    assert.equal(step["continue-on-error"], true, "fail open");
-  }
-  assert.ok(steps[1]["timeout-minutes"] * 60_000 > CANCEL_WAIT_MS);
+  assert.equal(jobs.plan.steps.length, 1);
+  assert.equal(doc("train.yml").on.push, undefined);
+  assert.equal(jobs["shadow-scope"], undefined);
   const guarded = structuredClone(jobs);
   guarded.superseded = { if: "push only" }; guarded.plan.needs = "superseded"; guarded.plan.if = "${{ !cancelled() }}";
   assert.ok(silentlySkipped(guarded).includes("hosted-ci"), "the review finding of 2026-12-22 is caught");

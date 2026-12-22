@@ -472,6 +472,14 @@ jobs:
           # the bundle's ModelPlanPublicSource must all name the tree that was actually built. A pr=<N>
           # dispatch builds the resolved merge commit and names that instead (D112).
           ref: ${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
+      - name: Require full train proof for an owner test build
+        if: ${{ inputs.owner_test }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || exit 1
+          git fetch --unshallow origin refs/heads/green
+          node scripts/train/train.mjs verify --sha "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         if: ${{ inputs.owner_test }}
         with:
