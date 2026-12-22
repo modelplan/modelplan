@@ -38,7 +38,7 @@ const evaluatorCounts = new Map();
 const issuesCounts = new Map();
 // The limits of the head group's evaluation while it runs (serveHeadGroup); every client here obeys them.
 let serving = null;
-const guard = { before: (...a) => serving?.before(...a), mayWait: (...a) => serving?.mayWait(...a) ?? true };
+const guard = { before: (...a) => serving?.before(...a), after: (...a) => serving?.after(...a), mayWait: (...a) => serving?.mayWait(...a) ?? true };
 const githubOptions = { guard, token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts };
 const issuesOptions = { ...githubOptions, token: env.GATE_ISSUES_TOKEN || githubOptions.token, requestCounts: issuesCounts };
 const appUnavailable = env.GATE_TOKEN_SOURCE === "fallback" ||
@@ -99,6 +99,24 @@ async function readRelease(number, options) {
 
 // The group whose status must name this run (serveHeadGroup).
 let recordRun = null;
+// The group whose last status write during serving got no confirmed answer: a green may stand there (withdrawUnconfirmed).
+let unconfirmed = null;
+// A commit status write. During serving each attempt has a time limit (budget.mjs), there are no retry waits, and a write
+// that may be repeated is repeated once.
+async function writeStatus(sha, body, { retry = true } = {}) {
+  const path = `/statuses/${sha}`;
+  if (serving) {
+    unconfirmed = sha;
+    try { await gh.post(path, body, { retry: false }); }
+    catch (e) {
+      log({ sha, statusWrite: String(e).slice(0, 160), state: body.state });
+      if (!retry) throw e;
+      await gh.post(path, body, { retry: false });
+    }
+  } else await gh.post(path, body, { retry });
+  if (unconfirmed === sha) unconfirmed = null;
+}
+
 async function post(sha, { previousGate, release, snapshots, ...result }) {
   if (appUnavailable) throw new Error("gate App token unavailable");
   serving?.publish();
@@ -169,19 +187,21 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
   const text = description(result.why);
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
   if (!dryRun && !unchanged) {
-    const path = `/statuses/${sha}`;
     // Never retry a green write with an old snapshot.
     try {
-      await gh.post(path, { state: result.state, context: CONTEXT, description: text, target_url: releaseUrl(runUrl, release) }, { retry: result.state !== SUCCESS });
+      await writeStatus(sha, { state: result.state, context: CONTEXT, description: text, target_url: releaseUrl(runUrl, release) }, { retry: result.state !== SUCCESS });
     } finally {
-      // A failed HTTP response also can follow an applied write.
-      if (result.state === SUCCESS && await stale()) {
+      // A failed HTTP response also can follow an applied write. During serving such a green is always withdrawn: the error
+      // only ends the serving there, so nothing else would report it.
+      if (result.state === SUCCESS && (unconfirmed === sha || await stale())) {
         invalidateEvidence?.();
         result.state = PENDING;
-        await gh.post(path, { state: PENDING, context: CONTEXT, description: "PR eligibility, release or review evidence changed during publication", target_url: runUrl });
+        await writeStatus(sha, { state: PENDING, context: CONTEXT, description: "PR eligibility, release or review evidence changed during publication", target_url: runUrl });
       }
     }
   }
+  // The run's own evaluation has read or written this status itself.
+  if (!serving && unconfirmed === sha) unconfirmed = null;
   return { unchanged: Boolean(unchanged), state: result.state };
 }
 
@@ -740,12 +760,13 @@ async function headGroupWaits(sha) {
 // own work away: it serves one group, within fixed limits (budget.mjs SERVE_LIMITS), only while the shared budget covers both,
 // and an error or a limit only ends the serving.
 const evaluatedGroups = new Set();
+// Tests shorten the time limits; they can never grow.
+const serveScale = Math.min(1, Number(env.GATE_SERVE_MS) / SERVE_LIMITS.ms || 1);
+const serveLimits = Object.fromEntries(Object.entries(SERVE_LIMITS).map(([k, v]) => [k, /ms$/i.test(k) ? Math.ceil(v * serveScale) : v]));
 async function serveHeadGroup() {
   const skipped = (why) => log({ warning: "head group serving stopped", why: String(why).slice(0, 200) });
   if (process.uptime() * 1000 > SERVE_START_MS) return skipped("too late in this step");
-  // Tests shorten the time limits; they can never grow.
-  const scale = Math.min(1, Number(env.GATE_SERVE_MS) / SERVE_LIMITS.ms || 1);
-  const limit = serving = serveBudget({ ...SERVE_LIMITS, ms: SERVE_LIMITS.ms * scale, publishMs: SERVE_LIMITS.publishMs * scale });
+  const limit = serving = serveBudget(serveLimits);
   const own = gh;
   // Its own client: job reads that this evaluation leaves unconfirmed must not count against the run's own work.
   gh = client({ ...githubOptions, guard: limit });
@@ -771,6 +792,19 @@ async function serveHeadGroup() {
     serving = recordRun = null;
     log({ headGroupRequests: limit.used });
   }
+}
+
+// A status write during serving that never got an answer may have left a green that nobody confirmed. If the run's own work
+// has not evaluated that group since, the group is set to pending here, in a fresh allowance of the same size; the text makes
+// the next run evaluate it again (headGroupWaits). If this fails too, the run fails and hands the group on as a wake.
+async function withdrawUnconfirmed() {
+  if (!unconfirmed) return;
+  const sha = unconfirmed;
+  serving = serveBudget(serveLimits);
+  try {
+    await writeStatus(sha, { state: PENDING, context: CONTEXT, description: "PR eligibility, release or review evidence changed during publication", target_url: runUrl });
+    log({ headGroup: sha, unconfirmedWrite: "withdrawn after the run's own work" });
+  } finally { serving = null; }
 }
 
 // Match the exact PR head as the second parent of a queue step. Walk the first-parent
@@ -1265,13 +1299,23 @@ try {
   if (pr) await evaluatePrAndPost(Number(pr));
   else if (group) await evaluateGroupAndPost(group);
   else if (argv.includes("--sweep")) await sweepQueue();
-  else await fromEvent();
+  else {
+    let failed;
+    try { await fromEvent(); } catch (e) { failed = e; }
+    try { await withdrawUnconfirmed(); } catch (e) {
+      log({ headGroup: unconfirmed, unconfirmedWrite: "not withdrawn; handed on", why: String(e).slice(0, 160) });
+      failed ??= e;
+    }
+    if (failed) throw failed;
+  }
   log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
 } catch (e) {
   log({ requests: gh.stats.requests, cached: gh.stats.cached, jobsCached: gh.stats.jobsCached });
   const limited = e instanceof RateLimitError;
-  if (limited || wake.some((target) => target.recovery)) {
-    const targets = wake.length ? wake : [{ recovery: "start" }];
+  if (limited || unconfirmed || wake.some((target) => target.recovery)) {
+    // An unconfirmed green is handed on beside the run's own targets, which are due only if they failed for the budget.
+    const own = limited || wake.some((target) => target.recovery) ? wake : [];
+    const targets = unconfirmed ? [{ group_sha: unconfirmed }, ...own] : own.length ? own : [{ recovery: "start" }];
     const after = limited ? e.resetAt : new Date().toISOString();
     const msg = `${limited ? RATE_WAKE_NOTICE : QUEUE_WAKE_NOTICE} [${wakeNote(after, targets, wakeHops)}]`;
     console.log(`::error title=merge-gates retry::${msg}`);

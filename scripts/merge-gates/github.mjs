@@ -31,7 +31,8 @@ const ENDPOINT_FAMILIES = [
   ["git-evidence", /^\/(?:git|commits|compare)(?:\/|$)/],
 ];
 
-// guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; mayWait() may refuse a retry wait.
+// guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; after() hears that
+// it ended; mayWait() may refuse a retry wait.
 export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry, guard }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -84,7 +85,10 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   async function req(method, path, body, retry = true) {
     let response;
     try { response = await request(method, path, body, retry); }
-    finally { observe?.({ method, path, body, response }); }
+    finally {
+      guard?.after(method, path);
+      observe?.({ method, path, body, response });
+    }
     return response;
   }
   const revalidate = (path, etag) => request("GET", path, undefined, false, etag);

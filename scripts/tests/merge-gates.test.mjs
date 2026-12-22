@@ -14,7 +14,7 @@ import { client } from "../merge-gates/github.mjs";
 import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
-import { parseWakeNote, PR_HANDOFF_NOTICE } from "../merge-gates/budget.mjs";
+import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE } from "../merge-gates/budget.mjs";
 import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -1030,7 +1030,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const git = (...args) => G.git(dir, args).trim();
   const posts = new Map(), statuses = new Map(), requests = [], conditional = [];
   let statusId = 0;
-  let reply, failOnce, releases = () => ({ nodes: [], pageInfo: { hasPreviousPage: false } });
+  let reply, failOnce, holdWrite, releases = () => ({ nodes: [], pageInfo: { hasPreviousPage: false } });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(/^\/repos\/modelplan\/modelplan/, "");
@@ -1040,8 +1040,12 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       for await (const chunk of req) body += chunk;
       const sha = path.split("/").at(-1);
       const status = { ...JSON.parse(body), id: ++statusId, creator: { login: "modelplan-gates[bot]", id: 364911924 } };
+      // A write that is never answered: "applied" takes effect all the same, "lost" does not.
+      const unanswered = holdWrite?.(sha, status);
+      if (unanswered === "lost") return;
       posts.set(sha, status.state);
       statuses.set(sha, status);
+      if (unanswered) return;
     }
     let query = "";
     if (path === "/graphql") {
@@ -1181,7 +1185,8 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; },
-      setReleases: (next) => { releases = next; }, setFailOnce: (next) => { failOnce = next; } });
+      setReleases: (next) => { releases = next; }, setFailOnce: (next) => { failOnce = next; },
+      setHoldWrite: (next) => { holdWrite = next; } });
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
@@ -6583,6 +6588,59 @@ test("#2652: a publication that starts within the limits finishes, or ends pendi
     assert.ok(stalled);
     assert.equal(statuses.get(unrelated).state, R.PENDING, result.out);
     assert.ok(posts.has(first), "the batch still does its own work");
+  });
+});
+
+test("#2652: a status write that is never answered neither holds the run nor leaves a green standing", async (t) => {
+  await headGroupReplay(async ({ go, headRun, first, second, other, unrelated, refs, setRefs, setHoldWrite, state, statuses, posts }) => {
+    const batch = uniqueKeyRuns({ headRun, first })["manual dispatch"];
+    const own = [first, second, other];
+    // GitHub applies the green and never answers it. Of the withdrawals that follow, the first `lost` never arrive.
+    const attempt = async (id, lost) => {
+      setRefs([refs[2]]);
+      statuses.clear();
+      const writes = [];
+      setHoldWrite((sha, status) => {
+        if (sha !== unrelated) return void writes.push("own");
+        writes.push(status.state);
+        return status.state === R.SUCCESS ? "applied" : writes.filter((w) => w === R.PENDING).length <= lost ? "lost" : undefined;
+      });
+      const started = Date.now();
+      const result = await go(id, 2, [...batch.slice(0, 3), { GATE_SERVE_MS: "20000" }]);
+      setHoldWrite(null);
+      assert.ok(Date.now() - started < 15_000, "bounded");
+      for (const sha of own) assert.equal(posts.get(sha), R.SUCCESS, result.out);
+      assert.match(result.out, /head group serving stopped/);
+      return { result, writes };
+    };
+    const next = async (id) => {
+      const served = await go(id, 3, batch);
+      assert.equal(served.code, 0, served.out);
+      assert.equal(posts.get(unrelated), R.SUCCESS, served.out);
+    };
+    await t.test("the withdrawal is repeated once while serving", async () => {
+      const { result, writes } = await attempt(1010, 1);
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual(writes, [R.SUCCESS, R.PENDING, R.PENDING, "own", "own", "own"]);
+      assert.equal(statuses.get(unrelated).state, R.PENDING);
+      await next(1011);
+    });
+    await t.test("then again after the run's own work", async () => {
+      const { result, writes } = await attempt(1012, 2);
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual(writes, [R.SUCCESS, R.PENDING, R.PENDING, "own", "own", "own", R.PENDING]);
+      assert.match(result.out, /withdrawn after the run's own work/);
+      assert.equal(statuses.get(unrelated).state, R.PENDING);
+      await next(1013);
+    });
+    await t.test("and at last the run fails and hands the group on", async () => {
+      const { result, writes } = await attempt(1014, 9);
+      assert.equal(result.code, 1, result.out);
+      assert.deepEqual(writes, [R.SUCCESS, R.PENDING, R.PENDING, "own", "own", "own", R.PENDING, R.PENDING]);
+      const note = /::error title=merge-gates retry::(.*)/.exec(result.out)?.[1];
+      assert.ok(note?.startsWith(QUEUE_WAKE_NOTICE), result.out);
+      assert.deepEqual(parseWakeNote(note).targets, [{ group_sha: unrelated }]);
+    });
   });
 });
 

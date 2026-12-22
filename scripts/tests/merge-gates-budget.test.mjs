@@ -167,7 +167,7 @@ test("2338: only event evaluations younger than five minutes can coalesce", () =
 
 test("#2652: serving the head group is bounded, and only a publication that began in time may go past the read limits", () => {
   const { SERVE_LIMITS, serveBudget } = B;
-  assert.deepEqual(SERVE_LIMITS, { requests: 150, ms: 60_000, publishRequests: 30, publishMs: 15_000 });
+  assert.deepEqual(SERVE_LIMITS, { requests: 150, ms: 60_000, publishRequests: 30, publishMs: 15_000, writeMs: 3_000, writesMs: 10_000 });
   assert.ok(B.OWN_WORK_RESERVE > 502, "the largest measured batch");
   assert.equal(B.SERVE_MIN_REMAINING, B.EVENT_RESERVE + B.OWN_WORK_RESERVE + 180);
   let now = 0;
@@ -178,7 +178,14 @@ test("#2652: serving the head group is bounded, and only a publication that bega
   count.publish();
   reads(count, 31);
   assert.throws(() => reads(count, 1), /limit reached/);
-  assert.equal(count.before("POST", "/statuses/a"), undefined, "a green can always be withdrawn");
+  const write = (b, ms) => {
+    const signal = b.before("POST", "/statuses/a");
+    assert.ok(signal instanceof AbortSignal, "every status write has a time limit");
+    now += ms;
+    b.after("POST", "/statuses/a");
+  };
+  for (const ms of [3_000, 3_000, 3_000, 1_000]) write(count, ms);
+  assert.throws(() => write(count, 0), /10000 ms of status writes/);
   count.evaluate();
   assert.throws(() => reads(count, 1), /150 requests/);
   const refused = budget();
@@ -193,6 +200,8 @@ test("#2652: serving the head group is bounded, and only a publication that bega
   reads(time, 1);
   now = 75_000;
   assert.throws(() => reads(time, 1), /60000 ms/);
+  now = 80_000;
+  assert.ok(time.before("POST", "/statuses/a"), "a green can be withdrawn after the limits");
   const wait = budget();
   assert.equal(wait.mayWait("GET", "/x", 60_000), false);
   assert.throws(() => wait.publish(), /not published/, "the failed answer is not evidence");
