@@ -306,11 +306,11 @@ test("native stack design evidence stays bound to its own head across a verified
   const verdict = (designSha, stack = admission) => evaluatePr({ pr, admission: stack,
     conf: parseDesignConf("include cockpit ^desktop/cockpit/src/"), files: [{ filename: "desktop/cockpit/src/field-page.ts" }],
     runs: [], statuses: [], verifiedEdge: () => true,
-    items: [comment(`VERDICT-CARRY: ${old} -> ${head}`), comment(`Design-conformance review\nDESIGN: pass @ ${designSha}`)],
+    items: [comment(`VERDICT-CARRY: ${old} -> ${head}`), comment(`Design-conformance review\nDESIGN: pass @ ${designSha}\nEVIDENCE: capture/123`)],
   });
   const stale = verdict(old);
   assert.deepEqual(stale.carried, [old]);
-  assert.ok(!stale.notes.includes("DESIGN pass"));
-  assert.ok(verdict(head).notes.includes("DESIGN pass"));
-  assert.ok(verdict(old, null).notes.includes("DESIGN pass"), "standalone design evidence retains its legacy behavior");
+  assert.equal(stale.designDecision, "missing");
+  assert.equal(verdict(head).designDecision, "pass");
+  assert.equal(verdict(old, null).designDecision, "missing", "standalone design approval never carries");
 });
