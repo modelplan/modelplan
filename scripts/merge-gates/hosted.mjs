@@ -28,8 +28,8 @@ export const HOSTED_RUNNER_GROUP = "GitHub Actions";
 // native-headless, and mac-compile.yml (a self-hosted check that reports as a commit status).
 export const HOSTED_MAC_LEGS = Object.freeze([
   { workflow: ".github/workflows/ci.yml", key: "claude-code-macos", name: /^claude-code-macos$/, trainLinux: true },
-  { workflow: ".github/workflows/desktop.yml", key: "app-smoke", name: /^app-smoke$/ },
-  { workflow: ".github/workflows/desktop.yml", key: "cockpit-spi-tests", name: /^cockpit-spi-tests$/ },
+  { workflow: ".github/workflows/desktop.yml", key: "app-smoke", name: /^app-smoke$/, trainLinux: true },
+  { workflow: ".github/workflows/desktop.yml", key: "cockpit-spi-tests", name: /^cockpit-spi-tests$/, trainLinux: true },
   { workflow: ".github/workflows/dock-host-port.yml", key: "contracts", name: /^contracts$/ },
   { workflow: ".github/workflows/macos-distribution.yml", key: "neutral-build", name: /^neutral-build$/ },
   { workflow: ".github/workflows/official-dock.yml", key: "geometry", name: /^geometry$/ },

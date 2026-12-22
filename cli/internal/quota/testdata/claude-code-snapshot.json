@@ -59,5 +59,18 @@
         "version": "2.1.300"
       }
     }
-  ]
+  ],
+  "readings": [
+    "81f50290a3af0a79|1791971880000|1791971880000||||five_hour=39@1791974520,weekly=41@1792245600"
+  ],
+  "evidence": {
+    "five_hour": {
+      "since": "2026-10-14T09:58:00Z",
+      "firstSeen": true
+    },
+    "weekly": {
+      "since": "2026-10-14T09:58:00Z",
+      "firstSeen": true
+    }
+  }
 }

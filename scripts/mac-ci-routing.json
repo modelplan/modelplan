@@ -34,7 +34,7 @@
       "route": "self-hosted",
       "via": "runs-on",
       "reason": "owner compile pool (D486); hosted overflow is the separate compile-hosted job",
-      "snapshot": "84ce970573c26540"
+      "snapshot": "803fd4e1c2f68cab"
     },
     {
       "workflow": "mac-compile.yml",
@@ -42,7 +42,7 @@
       "route": "self-hosted",
       "via": "runs-on",
       "reason": "the build seed lives on the runner that wrote it; one leg per runner slot label",
-      "snapshot": "4ae7464dd759a2d8"
+      "snapshot": "90f97977f5c84bef"
     },
     {
       "workflow": "desktop.yml",
@@ -50,7 +50,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "PRs use the non-GUI pool when admitted and free after the pin rollout; hosted macos-latest otherwise. Queue coverage and train routing stay as before."
+      "reason": "Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before."
     },
     {
       "workflow": "desktop.yml",
@@ -74,7 +74,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs."
+      "reason": "Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs."
     },
     {
       "workflow": "u6-engine-store-core.yml",
@@ -82,7 +82,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs."
+      "reason": "Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs."
     }
   ]
 }

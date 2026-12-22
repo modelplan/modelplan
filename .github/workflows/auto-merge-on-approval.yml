@@ -9,9 +9,13 @@
 # repository variable AUTO_MERGE_STACKS (same grammar, off when unset) covers their members.
 #
 # Triggers: modelplan-gates status changes, ci and repo checks completions for PRs, periodic reconciliation,
-# and manual dispatch for one PR (force re-arms a head the queue removed). Every wake reads live eligibility; an event
-# wake evaluates only the PRs at the head it concerns (WAKE_HEAD), plus the earlier P2/P3 merge requests that a ready
-# P0/P1 there withdraws, and the five-minute schedule reconciles everything.
+# and manual dispatch for one PR (force re-arms a head the queue removed). #2499: a PR that is already green when its
+# last blocker clears gets no such event, so three more wake it: ready_for_review, the removal of a label that blocks
+# landing (LANDING_BLOCKERS in decide.mjs), and a submitted approval. PR and review events run at the PR's merge ref, which
+# the main-ref guard rejects, so all three arrive as the completion of the unprivileged merge-gates probe. #2541: never
+# the base-context PR event; GitHub refuses it on public repositories, and each refused run is a failure at the PR's head.
+# An event only signals that something changed: every automatic run is the scheduled reconciliation of all open PRs on live
+# state, and nothing that the event names (a head, a PR, an approval) counts as evidence for any PR.
 #
 # Trust boundary: the job runs only from main's definition; the checkout is main's scripts
 # only and no PR code is fetched or run. The arm must come from the owner account, because trusted-mac.yml admits
@@ -22,7 +26,7 @@ name: auto-merge on approval
 on:
   status:
   workflow_run:
-    workflows: [ci, repo checks]
+    workflows: [ci, repo checks, merge-gates probe]
     types: [completed]
   schedule:
     - cron: "*/5 * * * *"
@@ -37,17 +41,36 @@ on:
         type: boolean
         default: false
 permissions: {}
+# #2553: automatic runs coalesce: one runs and one waits, and a newer event replaces the waiting one (GitHub's default). That
+# loses no wake, because every automatic run reconciles every open PR. The group repeats the job condition, so an event that
+# starts no job replaces nothing (scripts/workflow-policy.mjs keeps the two equal). A manual run has its own group: its PR and
+# force cannot be rebuilt from live state.
+concurrency:
+  group: >-
+    ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
+    && vars.AUTO_MERGE_ON_APPROVAL != '' && vars.AUTO_MERGE_ON_APPROVAL != 'off'
+    && (github.event_name != 'status' || github.event.context == 'modelplan-gates')
+    && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository
+    && github.event.workflow_run.head_branch != 'main'
+    && ((github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.event == 'pull_request')
+    || (github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'success'
+    && contains(fromJSON('["pull_request","pull_request_review"]'), github.event.workflow_run.event)))))
+    && (github.event_name != 'workflow_dispatch' || github.actor_id == '11829005')
+    && github.event_name != 'workflow_dispatch' && 'auto-merge-on-approval-wake' || format('auto-merge-on-approval-run-{0}', github.run_id) }}
+  cancel-in-progress: false
 jobs:
   arm:
     if: >-
       ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
       && vars.AUTO_MERGE_ON_APPROVAL != '' && vars.AUTO_MERGE_ON_APPROVAL != 'off'
       && (github.event_name != 'status' || github.event.context == 'modelplan-gates')
-      && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
-      && github.event.workflow_run.head_repository.full_name == github.repository
-      && github.event.workflow_run.head_branch != 'main'))
+      && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch != 'main'
+      && ((github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.event == 'pull_request')
+      || (github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'success'
+      && contains(fromJSON('["pull_request","pull_request_review"]'), github.event.workflow_run.event)))))
       && (github.event_name != 'workflow_dispatch' || github.actor_id == '11829005') }}
-    # Filter unrelated events before they can take the reconciliation slot.
+    # The one writer lock, for automatic and manual runs. A manual run waits its turn and is never replaced.
     concurrency:
       group: auto-merge-on-approval
       queue: max
@@ -91,7 +114,6 @@ jobs:
           AUTO_MERGE_STACKS: ${{ vars.AUTO_MERGE_STACKS }}
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           PR: ${{ inputs.pr }}
           FORCE: ${{ inputs.force }}
           LANDER_READINESS_FILE: .lander-readiness.json

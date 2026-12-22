@@ -2,6 +2,7 @@
 // Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
 import { pathToFileURL } from 'node:url';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { withQuotaDisplay } from './quota-display-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
@@ -56,13 +57,19 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       ];
     }
   } else if (scenario === 'usage-unpublished') {
-    const names = ['model-a', ...unpublishedNames];
-    today.sessions = names.map((model, index) => ({ ...makeSession(index), model, tokens: tokens((3 - index) * 1000), share: (3 - index) / 6 }));
+    // As the engine reports it: an unpublished model has the id "unknown" and its readable name in modelDisplay.
+    const used = [{ model: 'model-a' }, ...unpublishedNames.map(modelDisplay => ({ model: 'unknown', modelDisplay }))];
+    today.sessions = used.map((model, index) => ({ ...makeSession(index), ...model, tokens: tokens((3 - index) * 1000), share: (3 - index) / 6 }));
     today.sessionCount = 3;
     today.tokens = tokens(6000);
     today.projects = [{ ...today.projects[0], tokens: today.tokens, sessions: 3, sources: ['codex'], subscriptionRefs: [ref] }];
-    const models = names.map((model, index) => ({ model, source: 'codex', pricedTokens: index ? 0 : 3000,
-      unpricedTokens: index ? (3 - index) * 1000 : 0, estimatedUsd: index ? null : 0.003 }));
+    today.bindings = [{ source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 3, tokens: today.tokens, pricedTokens: 3000, costUsd: 0.003 }];
+    today.subscriptionProjects = [{ subscriptionRef: ref, sessionCount: 3, projects: [], otherProjects: 0,
+      models: today.sessions.map(({ model, modelDisplay, lastObservedAt, tokens: { total } }) =>
+        ({ model, ...modelDisplay && { modelDisplay }, effort: null, lastObservedAt, tokens: total })) }];
+    // The price list knows no unpublished name: their tokens share one unpriced entry.
+    const models = [{ model: 'model-a', source: 'codex', pricedTokens: 3000, unpricedTokens: 0, estimatedUsd: 0.003 },
+      { model: 'unknown', source: 'codex', pricedTokens: 0, unpricedTokens: 3000, estimatedUsd: null }];
     data.history.cost.models = { today: models, recent7d: models, recent30d: models };
     data.history.cost.hourly = [{ at: at(-30), source: 'codex', pricedTokens: 3000, unpricedTokens: 3000, estimatedUsd: 0.003 }];
     data.history.cost.daily = [{ at: data.calculatedOn, source: 'codex', pricedTokens: 3000, unpricedTokens: 3000, estimatedUsd: 0.003 }];
@@ -98,6 +105,68 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
+  } else if (['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended', 'models-empty-range', 'models-unscored-range', 'models-no-chart'].includes(scenario)) {
+    const used = scenario === 'models-nine' ? 9 : 5;
+    const catalog = Array.from({ length: used + 6 }, (_, index) => {
+      const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
+      const cost = 1 + index;
+      return { ...data.details.publication.models[0], id: `comparison-${index}`, name: `Model ${index + 1}`,
+        efforts: [
+          { effort: 'low', label: 'Low', ability: ability - 3, cost: cost * .65, time: 24, star: false },
+          { effort: 'medium', label: 'Medium', ability, cost, time: 30, star: true },
+          { effort: 'high', label: 'High', ability: ability + 3, cost: cost * 1.35, time: 42, star: false },
+        ] };
+    });
+    // The first model has all five detents for the MAX comparison and its lower-case note.
+    catalog[0].efforts.push(
+      { effort: 'xhigh', label: 'Extra high', ability: 15, cost: 1.7, time: 50, star: false },
+      { effort: 'max', label: 'Max', ability: 17, cost: 2, time: 60, star: false },
+    );
+    if (scenario === 'models-provisional') {
+      catalog[0].recommended = '';
+      catalog[0].efforts.find(level => level.effort === 'medium').star = false;
+      catalog[0].efforts.find(level => level.effort === 'medium').provisional = true;
+    }
+    if (scenario === 'models-unlisted') {
+      catalog[0].name = 'Experimental Deep Reasoning 6.2';
+      catalog[1].name = 'GLM-5.3-Flash';
+      catalog[2].name = 'GPT-6.2 Sol';
+    }
+    if (scenario === 'models-nine') catalog.at(-1).efforts.find(level => level.star).ability = 1;
+    if (scenario === 'models-no-chart') for (const model of catalog) for (const effort of model.efforts) effort.cost = null;
+    data.details.publication.models = catalog.slice(0, 3);
+    data.details.publishedModels = catalog;
+    data.details.subscriptions = data.subscriptions.map(({ subscriptionRef }, index) => ({
+      subscriptionRef, credits: null, today: [], resetCounts: [],
+      reportedModels: catalog.filter((_, modelIndex) => modelIndex % data.subscriptions.length === index &&
+        (scenario !== 'models-nine' || modelIndex !== catalog.length - 1)).map(model => model.id),
+    }));
+    data.details.recentSessions = catalog.slice(0, used).map((model, index) => ({
+      sessionRef: (200 + index).toString(16).padStart(16, '0'),
+      subscriptionRef: data.subscriptions[index % data.subscriptions.length].subscriptionRef,
+      source: data.projection.rows[index % data.subscriptions.length].id,
+      model: model.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
+    }));
+    if (scenario === 'models-empty-range' || scenario === 'models-unscored-range') {
+      data.details.publication.models = [];
+      data.details.publishedModels = [];
+      data.details.recentSessions = [];
+      for (const subscription of data.details.subscriptions) subscription.reportedModels = [];
+    }
+    if (scenario === 'models-recommended') withoutCurrentEfforts(data);
+    else withEffortComparisons(data);
+    if (scenario === 'models-unscored-range') {
+      data.details.effortComparisons.today.find(scope => scope.scope === 'all').models.push(
+        { model: 'unknown', modelDisplay: 'Aurora', tokens: 500, current: null });
+    } else if (scenario === 'models-unlisted') {
+      // Rank one unpublished name on a physical key and another in More, as the engine does.
+      // withEffortComparisons shares its scopes across ranges.
+      const all = data.details.effortComparisons.today.find(scope => scope.scope === 'all');
+      all.models.splice(1, 0, { model: 'unknown', modelDisplay: 'Aurora', tokens: 4500, current: null });
+      all.models.push({ model: 'unknown', modelDisplay: 'Aurora Frontier', tokens: 500, current: null });
+    } else if (scenario === 'models-capped') {
+      data.details.effortComparisons.today.find(scope => scope.scope === 'all').otherModels = 1;
+    }
   } else if (scenario === 'deck-waiting') {
     // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).
     data.projection.rows = [];

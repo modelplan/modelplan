@@ -1,0 +1,1 @@
+Keep a quota lock file left by an older build from blocking Forget and history recording, keep recording from replacing a cycle ledger it cannot read or does not understand, and hide Claude Code quota history as soon as its consent is withdrawn.
