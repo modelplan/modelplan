@@ -187,9 +187,13 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       row.deferred = true;
       v.deferred.push(leg.key);
       // A test that failed on owner hardware stays failed: a hosted rerun does not run every check that leg ran. A job
-      // whose runner disappeared records no failed step, so it can be replaced.
-      const real = [...jobs, ...carried].find((x) => x.name === leg.job && x.head_sha === sha && x.runner_name && x.conclusion === "failure"
-        && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+      // whose runner disappeared records no failed step, so it can be replaced. Only the newest owner result counts: a
+      // pass on owner hardware in a later attempt clears an earlier failure (#2732).
+      const at = (x) => x.run_attempt ?? run.run_attempt;
+      const results = [...jobs, ...carried].filter((x) => x.name === leg.job && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
+      const newest = results.find((x) => x.conclusion === "failure" && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+      const cleared = newest && results.some((x) => x.conclusion === "success" && runnerOk(x, leg.runner) && at(x) > at(newest));
+      const real = cleared ? null : newest;
       if (real && j.conclusion === "success") {
         Object.assign(row, { job: real.name, runner: where(real), conclusion: real.conclusion, id: real.id, url: real.html_url ?? null, attempt: real.run_attempt });
         v.failed.push({ key: leg.key, cls: "product", why: "failed on owner hardware in attempt " + real.run_attempt + "; a hosted pass does not replace it" });
