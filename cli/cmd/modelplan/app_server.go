@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -61,11 +62,11 @@ func newAppServer(ctx context.Context, options appServerOptions) (*appserver.Ser
 	return newAppServerWithSources(ctx, options, appServerSources{})
 }
 
-// A typed history-source seam allows provider/fault tests to retain the real
-// consent backend, scheduler and transport. The ordinary constructor uses nil.
+// Typed source seams let provider/fault tests retain the real consent backend,
+// scheduler and transport. The ordinary constructor uses nil.
 type appServerSources struct {
-	History func(appserver.Backend, queries.HistorySource) queries.HistorySource
-	Detect  func(func() detect.Report) func() detect.Report
+	History          func(appserver.Backend, queries.HistorySource) queries.HistorySource
+	ResetPublication func(func() (*digest.Digest, store.State, error)) func() (*digest.Digest, store.State, error)
 	// Clock paces history discovery (the idle-work gates' test clock); nil is time.Now.
 	Clock func() time.Time
 	// Built receives the shared backend and scheduler the server was built from.
@@ -98,8 +99,11 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	detectTools := func() detect.Report { return detection(st) }
 	// D238: tool ids only; a read-only engine keeps the ledger in memory.
 	seen := detect.NewSeenLedger(filepath.Join(st.Dir, "detected-tools.json"), options.ReadOnly)
-	if sources.Detect != nil {
-		detectTools = sources.Detect(detectTools)
+	loadResetPublication := func() (*digest.Digest, store.State, error) {
+		return publication.LoadSharedWindows(st)
+	}
+	if sources.ResetPublication != nil {
+		loadResetPublication = sources.ResetPublication(loadResetPublication)
 	}
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
@@ -124,12 +128,11 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 				observeQuotaHistory(st, report, now)
 			}
 		},
-		ResetPublication: func() (*digest.Digest, error) { d, _, err := publication.LoadShared(st); return d, err }, // read only (WP-17)
-		ResetFallback: func(has func(string) bool) []json.RawMessage {
+		ResetPublication: loadResetPublication, // read only in the ordinary constructor (WP-17)
+		ResetFallback: func(d *digest.Digest, state store.State, err error, has func(string) bool) []json.RawMessage {
 			if options.Offline || options.ReadOnly {
 				return nil
 			}
-			d, state, err := publication.LoadShared(st)
 			return aihot.Records(aihotfallback.Needed(d, aihotfallback.OwnState(state, appPublicationBase()), err, time.Now()), has)
 		},
 		// A05: the staleness transition and each feed's retry deadline wake an idle engine.
@@ -143,7 +146,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		},
 		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {
-			return quota.EraseScopeGuarded(quota.ProductionPaths(st.Dir, version), scope, forget, guard)
+			return cleanupScopeGuarded(st, scope, forget, guard)
 		},
 	})
 	var backend appserver.Backend = shared
@@ -183,22 +186,29 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["history/query"] = history
-		var cockpitSource queries.CockpitSource = sharedCockpit{backend: shared, cache: st.Dir, publicationStore: st}
+		var cockpitSource queries.CockpitSource = sharedCockpit{backend: shared, cache: st.Dir}
 		cockpit, err := queries.CockpitHandler(queries.CockpitConfig{State: shared, Source: cockpitSource})
 		if err != nil {
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
-		scheduler = appserver.NewRefreshScheduler(ctx, appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, CredentialHold: func(provider string) (bool, time.Time) {
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st)})
+		if err != nil {
+			return nil, func() {}, err
+		}
+		handlers["surfaces/query"] = nativeForms
+		scheduler = appserver.NewRefreshScheduler(ctx, appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, NetworkChanged: netproxy.Default.Refresh, CredentialHold: func(provider string) (bool, time.Time) {
 			if server == nil {
 				return false, time.Time{}
 			}
 			return server.CredentialHold(provider)
 		}})
 		handlers["refresh/request"] = scheduler.Handler()
+		handlers["system/signal"] = scheduler.SignalHandler()
 		shared.RefreshDeadline = scheduler.PendingDeadline
+		shared.WithholdFailures = scheduler.WithholdFirstFailures
 		shared.CredentialSink = broker
-		broker.Changed = shared.Notify
+		broker.Changed, broker.UserRead = shared.Notify, scheduler.UserRead
 		closeBackend = scheduler.Close
 	}
 	if importer != nil {
@@ -238,13 +248,17 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			fetcher.Start()
 		}
 	}
-	server = appserver.New(appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions, LastErrorClass: func() string {
+	serverConfig := appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions, LastErrorClass: func() string {
 		state, err := st.State()
 		if err != nil {
 			return ""
 		}
 		return store.CleanLastError(state.LastError)
-	}})
+	}}
+	if scheduler != nil {
+		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
+	}
+	server = appserver.New(serverConfig)
 	broker.Request = server.ReadCredential
 	if sources.Built != nil {
 		sources.Built(shared, scheduler)

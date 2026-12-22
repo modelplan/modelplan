@@ -91,7 +91,7 @@ test('a declared plan stays visible without consent actions and leaves other sub
   await page.getByRole('button', { name: /Team \/ EU/ }).press('Enter');
   await expect(page.locator('.te-sub-disclosure').getByRole('button')).toHaveCount(0);
   await page.getByRole('button', { name: /Codex/ }).press('Enter');
-  await page.getByRole('button', { name: 'Dismiss' }).press('Enter');
+  await page.getByRole('button', { name: 'Hide', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'codex', value: 'dismiss' }]);
   await page.getByRole('button', { name: 'Add…' }).press('Enter');
   await expect(page.getByRole('button', { name: /Team \/ EU/ })).toHaveCount(0);
@@ -294,12 +294,12 @@ test('D771 b14-owner-11/12: Subscriptions asks for native state and lets a user 
   expect(d24).toEqual([512, 356, 48, 230]);
   expect(await receive({ ...state, subscriptionTools: [...accounts, failed] })).toBe(true);
   await page.getByRole('button', { name: /Cursor/ }).press('Enter');
-  await page.getByRole('button', { name: '忽略', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '隐藏', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
 
   expect(await receive({ ...state, subscriptionTools: [...accounts, { ...failed, dismissed: true, actions: ['restore'] }] })).toBe(true);
   await expect(page.getByRole('heading', { name: '4 个订阅' })).toBeVisible();
-  await page.getByText('已忽略的订阅', { exact: true }).press('Enter');
+  await page.getByText('已隐藏的订阅', { exact: true }).press('Enter');
   await page.getByRole('button', { name: '恢复', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
@@ -333,4 +333,33 @@ test('D772 ports D24’s layered window and selects a subscription from its whol
   await expect(page.getByRole('heading', { name: 'Add a subscription' })).toBeVisible();
   await page.getByRole('button', { name: 'Back' }).press('Enter');
   await expect(page.getByRole('heading', { name: '1 subscription' })).toBeVisible();
+});
+
+// #2145: independent OpenCode permissions have distinct native confirmations.
+test('OpenCode Go quota route permissions are individually actionable', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const snapshot = {
+    version: 1, locale: 'en', theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+    channel: 'stable', canUpdate: true, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3',
+    subscriptionFocus: 'opencodego', subscriptionTools: [{ id: 'opencodego', tool: 'opencodego', name: 'OpenCode Go',
+      plan: '', status: 'waiting', attached: true, routes: ['key'], location: '', last: '',
+      routeFacts: ['Local history · Permission granted', 'OpenCode stored key · Permission undecided'],
+      actions: ['key-consent', 'store-consent', 'store-decline', 'paths'] }],
+  };
+  const receive = payload => page.evaluate(value => window.modelPlanTEPanel.receive(value), payload);
+  expect(await receive(snapshot)).toBe(true);
+  await expect(page.getByText('Local history · Permission granted')).toBeVisible();
+  await expect(page.getByText('OpenCode stored key · Permission undecided')).toBeVisible();
+  await clickControl(page, page.getByRole('button', { name: 'Reading paths and Forget…' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'opencodego', value: 'paths' });
+  await clickControl(page, page.getByRole('button', { name: 'Read OpenCode stored key…' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'opencodego', value: 'store-consent' });
+  expect(await receive({ ...snapshot, subscriptionPending: { id: 'opencodego', action: 'store-consent' } })).toBe(true);
+  await clickControl(page, page.getByRole('button', { name: 'Confirm stored key access' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'opencodego', value: 'confirm-store-consent' });
 });

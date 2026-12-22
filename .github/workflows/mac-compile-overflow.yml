@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: MIT
-# Hosted overflow for mac-compile (owner D486, 11-28). The owner's compile Macs stay first; when a PR head's mac-compile
-# run has had its owner-pool `compile` job queued over 5 minutes with no runner, this dispatches mac-compile.yml for the
-# same head with pool=hosted (a cold build on GitHub-hosted macos-15), once per head, cancelling nothing
-# (scripts/mac-compile/overflow.mjs). Whichever pool finishes first posts the mac-compile status; a later failure never
-# replaces a success (mac-compile.yml's report).
+# D486/D736: move a ready PR's owner compile to hosted macOS after two minutes of runnable queue age.
+# Confirm the owner cancellation before dispatching the replacement.
 #
 # Trust boundary: workflow_run runs main's definition; main's scripts only (checkout of main, no PR code); the PR is read
 # through the API. mac-compile.yml accepts a dispatch only from the owner account, so the dispatch uses the owner's
-# comment token (secret PR_REVIEW_COMMENT_TOKEN of the pr-review environment, as mac-compile-sweep.yml does), only in
+# comment token for cancellation and dispatch (secret PR_REVIEW_COMMENT_TOKEN of the pr-review environment, as mac-compile-sweep.yml does), only in
 # the watch step. mac-compile.yml's plan job re-validates the PR (open, owner's, same repository, head = sha) itself.
 name: mac-compile overflow
 on:

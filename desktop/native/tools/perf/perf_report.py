@@ -6,12 +6,12 @@ Reads the files CockpitPerfMeasurementTests (CommunityCockpitEntryTests.testWP17
 
   cold-start.log   `timing launch stage=...` lines, one run per cold start (starts at stage=main)
   attached.log     the app's own `timing open ...` / `timing close ...` lines, one cycle after another
-  detached.log     the same with the cockpit detached
+  detached-1.log through detached-4.log   four batches of ten detached cycles
   idle-cpu.txt     `<second> <pid> <%cpu> <label>` per process per second (100 = one core), cockpit open and idle
 
 and uses summarize_timing.py for the stage samples. Writes perf-summary.json and perf-summary.md next to them, prints the
-markdown, and exits 1 only when a measurement could not be taken (fewer than N=10 samples, fewer than 60 idle seconds,
-a missing file) or when a measured number is over its budget (D653: the budgets are enforced; one "PERF OVER BUDGET" line per
+markdown, and exits 1 when a measurement is incomplete (fewer than ten samples for a required stage, an incomplete
+detached batch, fewer than 60 idle seconds, a missing file) or a number is over budget (D653: one "PERF OVER BUDGET" line per
 metric on stderr). --report-only prints the numbers and the over-budget lines but exits 0 for them (measurement problems still
 fail). The budget values are CKP-SHELL-19/53/54 (G3-123): they are not changed here.
 
@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import summarize_timing  # noqa: E402
 
 REQUIRED = 10
+DETACHED_BATCHES = 4
 IDLE_SECONDS = 60
 BUDGETS = {"visibleMs": 200, "animationMs": 400, "idleCpuPercent": 10}
 # D714 / D696 (TE): the TE surfaces' own numbers, from te-motion.txt (`<metric> <value>` per sample) and te-deck-idle-cpu.txt
@@ -68,10 +69,11 @@ def stats(samples: list) -> dict:
 def build(directory: str, cores: int = 0, meta: dict | None = None) -> dict:
     problems: list[str] = []
 
-    def timing(name: str) -> "dict":
+    def timing(name: str, *, optional: bool = False) -> dict:
         path = os.path.join(directory, name)
         if not os.path.exists(path):
-            problems.append(f"{name} is missing")
+            if not optional:
+                problems.append(f"{name} is missing")
             return {}
         return summarize_timing.stage_samples([path])
 
@@ -85,17 +87,34 @@ def build(directory: str, cores: int = 0, meta: dict | None = None) -> dict:
         row = sections["coldStart"][key] = stats(pick(cold, "launch", stage))
         if key == "firstRenderedWithData" and os.path.exists(os.path.join(directory, "cold-start.log")) and row["n"] < REQUIRED:
             problems.append(f"coldStart first-rendered-with-data: n={row['n']} < {REQUIRED}")
-    for scenario in ("attached", "detached"):
-        groups = timing(f"{scenario}.log")
+    batches = [timing(f"detached-{i}.log", optional=True) for i in range(1, DETACHED_BATCHES + 1)]
+    batch_animation = [pick(batch, "open", "animation-complete") for batch in batches]
+    detached_problems = []
+    for i, batch in enumerate(batches, 1):
+        animation = len(batch_animation[i - 1])
+        visible = len(pick(batch, "open", "window-visible"))
+        gone = len(pick(batch, "close", "gone"))
+        if animation != REQUIRED:
+            detached_problems.append(f"detached measurement incomplete: batch {i} has {animation} animation samples; expected {REQUIRED}")
+        elif visible != REQUIRED or gone != REQUIRED:
+            detached_problems.append(f"detached measurement incomplete: batch {i} has {visible} visible and {gone} close samples; expected {REQUIRED} each")
+    problems.extend(detached_problems)
+
+    # Archived logs still provide descriptive statistics but cannot satisfy the batch gate.
+    detached = batches if any(batches) else [timing("detached.log", optional=True)]
+    attached_present = os.path.exists(os.path.join(directory, "attached.log"))
+    for scenario, logs in (("attached", [timing("attached.log")]), ("detached", detached)):
         sections[scenario] = {"open": {}, "close": {}}
+        check_minimum = scenario == "attached" and attached_present
         for key, stage in OPEN_STAGES:
-            row = sections[scenario]["open"][key] = stats(pick(groups, "open", stage))
-            if os.path.exists(os.path.join(directory, f"{scenario}.log")) and key in ("windowVisible", "animationComplete") and row["n"] < REQUIRED:
+            row = sections[scenario]["open"][key] = stats([sample for log in logs for sample in pick(log, "open", stage)])
+            if check_minimum and key in ("windowVisible", "animationComplete") and row["n"] < REQUIRED:
                 problems.append(f"{scenario} open {stage}: n={row['n']} < {REQUIRED}")
         for key, stage in CLOSE_STAGES:
-            row = sections[scenario]["close"][key] = stats(pick(groups, "close", stage))
-            if os.path.exists(os.path.join(directory, f"{scenario}.log")) and row["n"] < REQUIRED:
+            row = sections[scenario]["close"][key] = stats([sample for log in logs for sample in pick(log, "close", stage)])
+            if check_minimum and row["n"] < REQUIRED:
                 problems.append(f"{scenario} close {stage}: n={row['n']} < {REQUIRED}")
+    sections["detached"]["batchAnimationMs"] = batch_animation
     idle_path = os.path.join(directory, "idle-cpu.txt")
     if os.path.exists(idle_path):
         result = summarize_timing.cpu([idle_path], cores)
@@ -115,6 +134,8 @@ def build(directory: str, cores: int = 0, meta: dict | None = None) -> dict:
                            "status": "within" if value <= budget else "over"})
 
     for scenario in ("attached", "detached"):
+        if scenario == "detached" and detached_problems:
+            continue
         for key, label, budget in (("windowVisible", "visible", BUDGETS["visibleMs"]), ("animationComplete", "animation", BUDGETS["animationMs"])):
             row = sections[scenario]["open"][key]
             check(f"{scenario} {label} ms", "median", row["median"], budget)
@@ -202,6 +223,12 @@ def markdown(result: dict) -> str:
     lines += ["| budget | statistic | measured | budget | |", "|---|---|---:|---:|---|"]
     for c in result["budgetCheck"]:
         lines.append(f"| {c['name']} | {c['statistic']} | {fmt(c['value'])} | budget {fmt(c['budget'])} | {c['status']} |")
+    batches = sections["detached"].get("batchAnimationMs", [])
+    if batches:
+        lines += ["", "| detached batch | n | animation samples (ms, in cycle order) |", "|---:|---:|---|"]
+        for i, samples in enumerate(batches, 1):
+            timings = ", ".join(map(fmt, samples)) or "-"
+            lines.append(f"| {i} | {len(samples)} | {timings} |")
     over = over_budget(result)
     if over:
         lines += ["", "Over budget:"] + [f"- {line}" for line in over]
@@ -213,6 +240,14 @@ def markdown(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def write_summary(directory, stem: str, result: dict, table: str) -> None:
+    with open(os.path.join(directory, stem + ".json"), "w", encoding="utf-8") as handle:
+        json.dump(result, handle, indent=2)
+        handle.write("\n")
+    with open(os.path.join(directory, stem + ".md"), "w", encoding="utf-8") as handle:
+        handle.write(table)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dir", required=True)
@@ -222,12 +257,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     meta = dict(item.split("=", 1) for item in args.meta if "=" in item)
     result = build(args.dir, args.cores, meta)
-    with open(os.path.join(args.dir, "perf-summary.json"), "w", encoding="utf-8") as handle:
-        json.dump(result, handle, indent=2)
-        handle.write("\n")
     text = markdown(result)
-    with open(os.path.join(args.dir, "perf-summary.md"), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    write_summary(args.dir, "perf-summary", result, text)
     print(text, end="")
     over = over_budget(result)
     for line in over:

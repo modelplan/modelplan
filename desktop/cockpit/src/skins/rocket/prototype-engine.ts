@@ -26,7 +26,7 @@ import {paintStrip,stripCard} from '../../calendar-page.js';
 import {mountHoverCards} from '../../hover-card.js';
 import {pageOfSubscription,type LayoutPage} from '../../plugin-layout.js';
 import {engineView,rowsTemplate,numInk,hiddenQualifier} from '../../../study/rocket-r1/engine-view.js';
-import {setLanguage,t} from '../../../study/rocket-r1/i18n.js';
+import {setLanguage,t} from '../../../shared/runtime/i18n.js';
 import {keyMonogram} from '../../key-monogram.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 // Vendor marks are the bundled official-edition files under assets/brands/ (third-party marks, SOURCES.md).
@@ -47,18 +47,31 @@ const rangeCost=(detail:object):number|null=>{const usd=(detail as {estCost?:{to
 const dayKeyOf=(at:number)=>{const d=new Date(at);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 function rangeFields(account:WireAccount,data:WireCockpitData,detail:ReturnType<typeof prototypeEngineSupplement>,range:CockpitRange,now:number){
  const ref=account.subscriptionRef,sub=ref===null?undefined:data.history?.subscriptions.find(h=>h.subscriptionRef===ref);
+ const bindings=data.history?.usage?.[range==='today'?'today':range==='7d'?'recent7d':'recent30d'].bindings;
  const sources=new Set((sub?.sources??[]).map(x=>x.source)),readHistory=sources.size>0;
  const days=range==='today'?1:range==='7d'?7:30,clock=new Date(now),keys=new Set(Array.from({length:days},(_,i)=>dayKeyOf(new Date(clock.getFullYear(),clock.getMonth(),clock.getDate()-i).getTime())));
  let usd:number|null=null;
- if(readHistory&&data.history?.cost?.basis==='api-list-price'){let sum=0;for(const b of data.history.cost.daily)if(sources.has(b.source)&&keys.has(b.at)&&b.pricedTokens>0)sum+=b.estimatedUsd;if(sum>0)usd=sum;}
+ if(data.history?.cost?.basis==='api-list-price'){
+  if(bindings){
+   if(ref!==null&&(range!=='today'||data.calculatedOn===dayKeyOf(now))){
+    const sum=bindings.filter(b=>b.subscriptionRef===ref&&b.pricedTokens>0).reduce((total,b)=>total+(b.costUsd??0),0);
+    if(sum>0)usd=sum;
+   }
+  }else if(readHistory){let sum=0;for(const b of data.history.cost.daily)if(sources.has(b.source)&&keys.has(b.at)&&b.pricedTokens>0)sum+=b.estimatedUsd;if(sum>0)usd=sum;}
+ }
  // D474 §2.5, G-a: the figure is total tokens from cost.* (today) or the subscription's own history sums (7d / 30d); a source
  // shared with another subscription cannot be split, so that column's 今天 cell is "—" with its explanation in the hover.
  const band=bandUsage(data,ref??null,range,now),own=range==='today'?band.from==='cost'||band.shared!==null:false;
  let tokens:number|null=band.tokens,speed:number|null=null;
  if(range==='today'){
-  // Speed and the ≈cost stay the supplement's; without prices (no cost.*) the supplement's output reading is the fallback.
-  if(!own&&band.from===null)tokens=detail.todayTokens;
-  speed=detail.todayAverageGenerationTps;usd=rangeCost(detail)??usd;
+  // A retained reply can cross midnight. Its supplement is valid only for the local day the engine counted.
+  if(data.calculatedOn===dayKeyOf(now)){
+   if(!bindings){
+    if(!own&&band.from===null)tokens=detail.todayTokens;
+    usd=rangeCost(detail)??usd;
+   }
+   speed=detail.todayAverageGenerationTps;
+  }
  }
  else if(sub&&tokens!==null&&sub.sources.length===1){const g=(range==='7d'?sub.sources[0]!.recent7d:sub.sources[0]!.recent30d).generationTps;speed=g!==null&&g>=0?g:null;}
  const noUsage=readHistory&&tokens===null&&usd===null;

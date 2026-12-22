@@ -4,6 +4,7 @@ import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -69,5 +70,105 @@ import ModelPlanWire
         XCTAssertFalse(framed.isVisible)
         XCTAssertTrue(classic.isVisible)
         XCTAssertTrue(classic.contentView === classicContent)
+    }
+
+    /// A change submitted before the first snapshot is refused (never half-applied), and the window cannot offer one:
+    /// `present` loads first, so the controls only exist once a snapshot does.
+    func testP239ChangeBeforeTheFirstSnapshotIsRefusedAndPresentLoadsFirst() async throws {
+        let name = "P239Unloaded-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        XCTAssertNil(app.editor.snapshot)
+        let storedBefore = await app.editor.store.snapshot()
+        do {
+            try await app.editor.commit(SettingsB21Edit.language(.chinese))
+            XCTFail("an edit before the first snapshot must not be accepted")
+        } catch let error as SettingsEditorError { XCTAssertEqual(error, .notLoaded) }
+        let stored = await app.editor.store.snapshot()
+        XCTAssertEqual(stored.revision, storedBefore.revision, "nothing was written")
+        XCTAssertEqual(stored.preferences.language, storedBefore.preferences.language)
+
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        await host.present(origin: .userInitiated)
+        XCTAssertNotNil(app.editor.snapshot, "the window is only shown after the snapshot is loaded")
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        XCTAssertEqual(app.editor.snapshot?.preferences.language, .chinese)
+    }
+
+    /// Review finding on #1860: the cached frame kept the language and finish it was built with.
+    func testP239ReopeningRebuildsTheFrameAfterLanguageOrAppearanceChanges() async throws {
+        let name = "P239Reopen-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        // The app loads the editor at launch and `host.present` reloads before it shows anything; a user never
+        // edits an unloaded editor. Load it the same way before the first edit.
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+
+        let before = Set(NSApp.windows.map(\.windowNumber))
+        await host.present(origin: .userInitiated)
+        let first = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        XCTAssertEqual(first.title, "设置")
+        XCTAssertEqual((first.contentView as? TEWindowFrame)?.finish, .silver)
+
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        try await app.editor.commit(TESurfaceEdit.appearance(.night))
+        await host.present(origin: .userInitiated)
+        let second = try XCTUnwrap(NSApp.windows.first { $0 !== first && !before.contains($0.windowNumber) && $0.isVisible })
+        XCTAssertFalse(first.isVisible)
+        XCTAssertEqual(second.title, "Settings")
+        XCTAssertEqual((second.contentView as? TEWindowFrame)?.finish, .black)
+    }
+
+    /// #2007: rebuilding the frame for new inputs keeps the place the user moved it to.
+    func testRebuiltFrameKeepsThePlaceTheUserMovedItTo() async throws {
+        let name = "P239Placement-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+
+        var seen = Set(NSApp.windows.map(\.windowNumber))
+        func presentNewFrame() async throws -> NSWindow {
+            await host.present(origin: .userInitiated)
+            let window = try XCTUnwrap(NSApp.windows.first { !seen.contains($0.windowNumber) && $0.isVisible })
+            seen.insert(window.windowNumber)
+            return window
+        }
+
+        let first = try await presentNewFrame()
+        let visible = try XCTUnwrap(first.screen ?? NSScreen.main).visibleFrame
+        first.setFrameOrigin(NSPoint(x: visible.minX + 20, y: visible.minY + 30))
+        let chosen = first.frame.origin
+        first.close()
+
+        await host.present(origin: .userInitiated)
+        XCTAssertTrue(first.isVisible, "unchanged inputs reopen the same window")
+        XCTAssertEqual(first.frame.origin, chosen)
+        first.close()
+
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let second = try await presentNewFrame()
+        XCTAssertEqual(second.title, "Settings")
+        XCTAssertEqual(second.frame.origin, chosen)
+
+        // A place on no display (it was unplugged) is not carried over.
+        second.close()
+        let farRight = NSScreen.screens.map(\.frame.maxX).max() ?? 0
+        second.setFrameOrigin(NSPoint(x: farRight + 2000, y: visible.minY + 30))
+        try await app.editor.commit(TESurfaceEdit.appearance(.night))
+        let third = try await presentNewFrame()
+        XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.intersects(third.frame) })
     }
 }

@@ -15,8 +15,9 @@ import ModelPlanShellInterface
 /// - an input made on another page's frame does nothing here, now or later: that page's numbers and focus are not ours;
 /// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since.
 ///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
-/// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input. The
-///   focused part is state, so its last value is delivered late rather than never.
+/// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input, as
+///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late. The focused part is
+///   state, so its last value is delivered late rather than never.
 @MainActor final class CockpitHardwareLink {
   private let bridge: CockpitBridgeState
   private unowned let delivery: CockpitPageDelivery
@@ -24,7 +25,7 @@ import ModelPlanShellInterface
   private var view: CockpitBridgeState.HardwareView?
   /// `confirms`: the `focusChanged` that answers a directive of the page, not a move by the user.
   private struct Input { let event: HardwareInputEvent; var confirms = false }
-  /// Inputs whose call to the page has not completed, by host sequence.
+  /// Calls still in flight and accepted terminations whose frame has not arrived, by host sequence.
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
   private var unanswered: Set<UInt64> = []
@@ -38,6 +39,27 @@ import ModelPlanShellInterface
   /// Page sequences of the newest frame and the newest focus directive; host sequence of the user's last focus move sent.
   private var frameSequence: UInt64 = 0, focusSequence: UInt64 = 0, focusMoved: UInt64 = 0
   private var pointerGen = 0, sentPointerGen = 0
+  private var resumeInput: (() -> Void)?
+
+  func pauseInput() { resumeInput = nil }
+
+  /// A kept page can still be comparing after a close invalidated delivery. Send the owed terminations even
+  /// when the user has made no new input, and leave the shell suspended until the page has taken them.
+  func resumeAfterTerminations(_ resume: @escaping () -> Void) {
+    resumeInput = resume
+    deliveryAdvanced()
+  }
+
+  func deliveryAdvanced() {
+    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture }) else { return }
+    sync()
+    flush()
+    guard !owed.contains(where: { $0.event.terminatesGesture }),
+          !calling.values.contains(where: { $0.event.terminatesGesture }) else { return }
+    let resume = resumeInput
+    resumeInput = nil
+    resume?()
+  }
 
   init(bridge: CockpitBridgeState, delivery: CockpitPageDelivery) {
     self.bridge = bridge
@@ -82,6 +104,12 @@ import ModelPlanShellInterface
     settle()
   }
 
+  func menuClose() {
+    guard let frame = shown else { return }
+    send(.init(context: frame.context, viewRevision: frame.viewRevision,
+               event: .key(.init(key: "w", code: "KeyW", modifiers: [.meta], isRepeat: false))))
+  }
+
   /// Whether this is the shell's answer to the directive it was given. After `focusExit` the shell chooses the part.
   private func confirms(_ event: HardwareInputEvent) -> Bool {
     guard case .focusChanged(let move) = event, let directive = unconfirmed else { return false }
@@ -113,6 +141,7 @@ import ModelPlanShellInterface
     }
     show()
     flush()
+    deliveryAdvanced()
     return true
   }
 
@@ -173,8 +202,12 @@ import ModelPlanShellInterface
   /// The page's call returned. An accepted input is answered by its frame; a refused one has none. `unknown`: the call
   /// threw, so nobody knows how far it got.
   private func called(_ sequence: UInt64, refused: Bool = false, unknown: Bool = false) {
+    // An accepted termination must also be reflected in the page's frame before input resumes.
+    if !refused, calling[sequence]?.event.terminatesGesture == true { return }
     let input = calling.removeValue(forKey: sequence)
-    if unknown, let input { lost(input) }
+    // Calls complete in order, so a tape gesture still in `calling` began after this end. A second end would stop that
+    // gesture; its own end releases the tape for both.
+    if unknown, let input, !(input.event.endsTape && calling.values.contains { $0.event.beginsTape }) { lost(input) }
     if refused, unanswered.remove(sequence) != nil { settle() }
     flush()
   }
@@ -191,6 +224,8 @@ import ModelPlanShellInterface
     // A hold has no number of its own. The newest one sent closes it without refusing a press that is still held.
     case .knobHold(let hold) where hold.phase == .ended:
       owe(.init(partId: hold.partId, pointerGen: sentPointerGen, reason: .superseded))
+    case .tapeScroll(let scroll) where scroll.phase == .ended:
+      if !owed.contains(where: { $0.event.endsTape }) { owed.append(input) }
     default: break
     }
   }
@@ -225,6 +260,16 @@ import ModelPlanShellInterface
 }
 
 private extension HardwareInputEvent {
+  var terminatesGesture: Bool {
+    switch self {
+    case .cancel: return true
+    case .knobDrag(let drag): return drag.phase == .ended || drag.phase == .cancelled
+    case .knobHold(let hold): return hold.phase == .ended
+    default: return endsTape
+    }
+  }
+  var beginsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .began } else { return false } }
+  var endsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .ended } else { return false } }
   var isFocusChange: Bool { if case .focusChanged = self { return true } else { return false } }
   var pointerGen: Int? {
     switch self {
@@ -239,6 +284,6 @@ private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
           currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
-          sliderPosition: sliderPosition, a11ySummary: a11ySummary, focus: focus)
+          sliderPosition: sliderPosition, sliderPreview: sliderPreview, a11ySummary: a11ySummary, focus: focus, inputLock: inputLock, tour: tour)
   }
 }

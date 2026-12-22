@@ -5,6 +5,21 @@ import XCTest
 @testable import ModelPlanTEShell
 
 final class TEShellDynamicRenderTests: XCTestCase {
+  func testIdleDeckKeepsTheNeedleAtNoonWithoutATier() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let idle = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(idle.overlay[2], 1)
+      XCTAssertEqual(idle.overrides["uKnob"]?[2], 0)
+      for index in 0..<Int(idle.overlay[0]) {
+        let lamp = 8 + index * 8
+        XCTAssertEqual(idle.overlay[lamp + 4], 0, "no core")
+        XCTAssertEqual(idle.overlay[lamp + 6], 0, "no glow")
+      }
+    }
+  }
+
   func testD833MetalDrawsPressureNeedleLeverFocusAndSeparateLampLayers() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
     let renderer = try TEShellRenderer(device: device)
@@ -42,6 +57,94 @@ final class TEShellDynamicRenderTests: XCTestCase {
       XCTAssertTrue(changed(408, 32), "range lever")
       XCTAssertTrue(changed(58, 149.5), "focus outline")
       XCTAssertEqual(pixel(image, -50, -50).a, 0)
+    }
+  }
+
+  /// Shadows follow the height of the part. With a number key and the knob cap pressed to the end of their strokes, the shadow below
+  /// each is the one the approved prototype draws with the same press values (mean colour of the knob ring below the cap and of the
+  /// plate between the pressed key and the key under it): shorter than at rest, so the plate is lighter.
+  func testPressedKeyAndKnobCastTheShadowOfTheirLowerHeight() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    animator.setControls(pressed: ["key-sub-2": .dark, "knob": .knob], knobAngle: nil, leverPosition: nil, focus: nil)
+    _ = animator.nextFrame()
+    clock.advance(400)
+    let frame = try XCTUnwrap(animator.nextFrame())
+    XCTAssertEqual(frame.pressDepth["key-sub-2"], 1, "the eased stroke ends exactly at the target")
+    XCTAssertEqual(frame.pressDepth["knob"], 1)
+    // Device pixels at DPR 2: x, y, width, height, then the mean R, G, B.
+    let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
+      "silver": [
+        ("knob ring below the cap", [1118, 1120, 16, 6], [177.61, 178.53, 179.44]),
+        ("plate below the pressed key", [188, 509, 32, 6], [220.26, 220.26, 220.26]),
+      ],
+      "black": [
+        ("knob ring below the cap", [1118, 1120, 16, 6], [40.20, 41.99, 45.56]),
+        ("plate below the pressed key", [188, 509, 32, 6], [71.64, 71.64, 72.64]),
+      ],
+    ]
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let rest = try renderer.render(scene, frame: .rest, layout: layout)
+      let pressed = try renderer.render(scene, frame: frame, layout: layout)
+      func mean(_ image: TEShellImage, _ box: [Int]) -> [Double] {
+        var sum = [0.0, 0.0, 0.0]
+        for row in box[1]..<(box[1] + box[3]) {
+          for column in box[0]..<(box[0] + box[2]) {
+            let p = image.pixel(column, row)
+            sum[0] += Double(p.r); sum[1] += Double(p.g); sum[2] += Double(p.b)
+          }
+        }
+        return sum.map { $0 / Double(box[2] * box[3]) }
+      }
+      for area in try XCTUnwrap(areas[theme]) {
+        let shown = mean(pressed, area.box), before = mean(rest, area.box)
+        for channel in 0..<3 {
+          XCTAssertEqual(shown[channel], area.mean[channel], accuracy: 1.5, "\(theme) \(area.name) channel \(channel)")
+        }
+        XCTAssertGreaterThan(shown[1], before[1] + 3, "\(theme) \(area.name): the pressed part casts a shorter shadow than at rest")
+      }
+    }
+  }
+
+  /// A model key with no model (and More with no further models) is the page key's blank disabled face: no model window.
+  func testBlankModelKeysTakeTheDisabledPath() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let boxes = try XCTUnwrap(scene.uniforms["uB"]), settled = try XCTUnwrap(scene.uniforms["uBP"])
+      func material(_ id: String, _ profiles: [Double]) throws -> Double {
+        let rect = try XCTUnwrap(layout.parts.first { $0.id == id }).rect
+        let at = try XCTUnwrap(stride(from: 0, to: boxes.count - 3, by: 4).first {
+          boxes[$0] == rect.x && boxes[$0+1] == rect.y && boxes[$0+2] == rect.w && boxes[$0+3] == rect.h
+        })
+        return profiles[at + 2]
+      }
+      let ids: Set<String> = ["key-model-3", "key-model-more"]
+      let visible: Set<String> = ["key-model-2-lamp", "key-model-3-lamp", "key-model-more-lamp"]
+      let orange = TEShellAnimator.LampFrame(core: .orange, glowColor: .orange, glowOpacity: 1)
+      let frame = TEShellAnimator.Frame(lamps: ["key-model-3-lamp": orange],
+          pressDepth: ["key-model-3": 0.6, "key-model-more": 1], knobAngle: nil, leverPosition: nil,
+          focus: "key-model-3", visibleLamps: visible, disabledLampParents: ids, blankKeys: ids)
+      let uniforms = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: 2)
+      let blank = try XCTUnwrap(uniforms.overrides["uBP"])
+      XCTAssertEqual(uniforms.overlay[0], 1, "no lens or core for either blank model key")
+      XCTAssertEqual(uniforms.overlay[1], 0, "no stale focus mark on a blank key")
+      let expected = TEShellAnimator.Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil,
+          focus: nil, visibleLamps: ["key-model-2-lamp"], disabledLampParents: ids, blankKeys: ids)
+      XCTAssertEqual(blank, TEShellDynamicUniforms(scene: scene, frame: expected, layout: layout, dpr: 2).overrides["uBP"],
+                     "stale press movement has no effect on the blank faces")
+      let page = try material("key-next", settled)
+      XCTAssertNotEqual(try material("key-model-3", settled), page, "a model key has its own material at rest")
+      XCTAssertEqual(try material("key-model-3", blank), page)
+      XCTAssertEqual(try material("key-model-more", blank), page)
+      XCTAssertEqual(try material("key-model-1", blank), try material("key-model-1", settled))
+      XCTAssertEqual(try material("key-model-2", blank), try material("key-model-2", settled))
+      let rest = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(rest.overrides["uBP"], settled)
     }
   }
 

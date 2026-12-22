@@ -36,10 +36,9 @@ func (copilotAdapter) Detect(context.Context) adapterTarget {
 func (copilotAdapter) Vendor() string { return "copilot" }
 
 func (copilotAdapter) Routes() []contract.Route {
-	return []contract.Route{{ID: "copilot.runtime", Permission: consent.ScopeCopilotRuntimeUsage, Priority: 1, BudgetGroup: "copilot.runtime"}}
+	return []contract.Route{{Owner: "copilot", ID: "copilot.runtime", Permission: consent.ScopeCopilotRuntimeUsage, Priority: 1, BudgetGroup: "copilot.runtime"}}
 }
 
-func (copilotAdapter) ConsentScope() string    { return consent.ScopeCopilotRuntimeUsage }
 func (copilotAdapter) DiagnosticRoute() string { return "stdio" }
 
 func (copilotAdapter) Read() *nativeReader {
@@ -99,7 +98,7 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 		return nil, nil, err
 	}
 	cmd.Stderr = io.Discard
-	cmd.Env = copilotEnvironment(os.Environ())
+	cmd.Env = copilotEnvironment(toolcli.Environment(os.Environ()))
 	cmd.WaitDelay = time.Second
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -112,6 +111,7 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 	if toolcli.Start(cmd) != nil {
 		return nil, nil, codeError("runtime_missing", copilotNext("not_detected"))
 	}
+	markReadingDispatched(ctx)
 	defer func() { _ = in.Close(); _ = out.Close(); _ = toolcli.Finish(cmd) }()
 	raw, models, err := copilotRPC(ctx, out, in, true)
 	if err == nil && len(raw) > 0 {

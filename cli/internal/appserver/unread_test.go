@@ -54,6 +54,41 @@ func TestD667AnExpiredIDCannotAcknowledgeARecurringRecord(t *testing.T) {
 	requireD667Windows(t, ledger.snapshot(now.Add(time.Minute)), "weekly")
 }
 
+func TestUnreadForecastExpiresWithQuotaDisplay(t *testing.T) {
+	now := time.Date(2026, time.December, 16, 12, 0, 0, 0, time.UTC)
+	staleAt, runOut, reset := now.Add(10*time.Minute), now.Add(30*time.Minute), now.Add(time.Hour)
+	ref, remaining := "0123456789abcdef", 60.0
+	account := rows.Account{
+		SubscriptionRef: &ref,
+		ValueState:      rows.ValueStateCurrent,
+		ObservedAt:      &now,
+		Windows: []rows.Window{{
+			ID: "weekly", Current: true, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining,
+			Forecast: &rows.WindowForecast{Basis: "recent-rate", RunsOutAt: &runOut},
+		}},
+		QuotaDisplay: []rows.QuotaDisplay{
+			{State: rows.QuotaStateRunsOut, Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateRunsOut, RunsOutAt: &runOut}}},
+			{From: &staleAt, State: rows.QuotaStateStale, Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateStale}}},
+		},
+	}
+	projection := rows.Projection{Rows: []rows.Row{{
+		ID: "codex", Kind: rows.KindTool, State: rows.StateFresh, Consent: rows.ConsentAllowed,
+		Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account},
+	}}}
+	records := projectUnreadCandidates(projection, now)
+	if len(records) != 1 || records[0].Severity != wire.UnreadWarning || !records[0].ExpiresAt.Equal(staleAt) {
+		t.Fatalf("forecast reminder must expire with its verdict: %+v", records)
+	}
+	var ledger unreadLedger
+	ledger.update(now, records)
+	if got := ledger.snapshot(staleAt); len(got.Records) != 0 {
+		t.Fatalf("expired verdict still has an unread reminder: %+v", got)
+	}
+	if got := projectUnreadCandidates(projection, staleAt); len(got) != 0 {
+		t.Fatalf("stale verdict re-created an unread reminder: %+v", got)
+	}
+}
+
 func TestD667RowsAndCockpitShareTheSameUnreadBatch(t *testing.T) {
 	backend := newMemoryBackend()
 	now := time.Now()
@@ -123,10 +158,20 @@ func TestD667RowsAndCockpitShareTheSameUnreadBatch(t *testing.T) {
 		t.Fatalf("two surfaces report different IDs after acknowledgement: rows=%+v cockpit=%+v", current, got)
 	}
 
-	client.send(t, 6, "consent/grant", deny("d667-revoke", 1))
-	client.response(t, 6)
+	// A lost receipt can leave the client unsure whether the operation completed.
+	// Retrying the same ID must leave the later record unread.
+	client.send(t, 6, "unread/acknowledge", wire.UnreadAcknowledgeParams{IDs: []string{opened.Records[0].ID}})
+	if reply := client.response(t, 6); reply["error"] != nil {
+		t.Fatal(string(reply["error"]))
+	}
+	if got := cockpitFrom(7); !reflect.DeepEqual(got, current) {
+		t.Fatalf("retry changed the remaining unread set: got %+v, want %+v", got, current)
+	}
+
+	client.send(t, 8, "consent/grant", deny("d667-revoke", 1))
+	client.response(t, 8)
 	requireD667Windows(t, *rowsChanged().Projection.Unread)
-	requireD667Windows(t, cockpitFrom(7))
+	requireD667Windows(t, cockpitFrom(9))
 }
 
 type unreadPublishWait struct {
@@ -313,5 +358,92 @@ func requireD667Windows(t *testing.T, state wire.UnreadState, windows ...string)
 		if record.ID == "" || record.WindowID != windows[i] {
 			t.Fatalf("unread record %d = %+v, want window %q with an ID", i, record, windows[i])
 		}
+	}
+}
+
+type subscribePublishGate struct {
+	*memoryBackend
+	armed   atomic.Bool
+	waiting chan struct{}
+	resume  chan struct{}
+}
+
+func (b *subscribePublishGate) Publish(ctx context.Context, stamp Stamp, write func() error) error {
+	if b.armed.Swap(false) {
+		close(b.waiting)
+		select {
+		case <-b.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return b.memoryBackend.Publish(ctx, stamp, write)
+}
+
+func TestRowsSubscribeKeepsQuotaUnreadAndResetEventsInOneView(t *testing.T) {
+	backend := &subscribePublishGate{memoryBackend: newMemoryBackend(), waiting: make(chan struct{}), resume: make(chan struct{})}
+	event := func(id string) *[]rows.ResetEvent { return &[]rows.ResetEvent{{ID: id, RowID: "claude"}} }
+	backend.view.ResetEvents = event("before")
+	var holdRefresh atomic.Bool
+	refreshResume := make(chan struct{})
+	client := startClient(t, Config{
+		Backend: backend,
+		HoldUpdates: func() bool {
+			if holdRefresh.Load() {
+				<-refreshResume
+			}
+			return false
+		},
+		Handlers: map[string]Handler{
+			"cockpit/query": {Query: true, Private: true, Handle: func(ctx context.Context, _ json.RawMessage, stamp Stamp) (Reply, error) {
+				view, err := BoundView(ctx, backend)
+				projection := wire.ProjectWithEvents(view.Projection, view.ResetEvents, true)
+				return Reply{Stamp: stamp, Scopes: view.Scopes, Data: wire.CockpitData{Projection: projection}}, err
+			}},
+		},
+	})
+	defer close(refreshResume)
+	client.readMessages()
+	client.send(t, 1, "initialize", wire.InitializeParams{SessionID: "reset-feed-test", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{CapabilityUnreadRecordsV1, CapabilityResetEvents}})
+	if reply := client.response(t, 1); reply["error"] != nil {
+		t.Fatal(string(reply["error"]))
+	}
+
+	backend.armed.Store(true)
+	client.send(t, 2, "rows/subscribe", wire.Empty{})
+	select {
+	case <-backend.waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("subscription did not reach publication")
+	}
+	ref, remaining, expires := "0123456789abcdef", 10.0, time.Now().Add(time.Hour)
+	backend.mu.Lock()
+	projection := backend.view.Projection
+	projection.Rows = []rows.Row{{ID: "claude", Kind: rows.KindTool, Surfaces: []rows.Surface{rows.SurfaceDock},
+		Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{
+			{ID: "weekly", Current: true, ValidUntil: &expires, RemainingPercent: &remaining},
+		}}}}}
+	backend.view.Projection, backend.view.ResetEvents = projection, event("after")
+	backend.mu.Unlock()
+	holdRefresh.Store(true)
+
+	client.send(t, 3, "cockpit/query", wire.Empty{})
+	var query wire.Envelope[wire.CockpitData]
+	if reply := client.response(t, 3); json.Unmarshal(reply["result"], &query) != nil || query.Data.Projection.Unread == nil {
+		t.Fatalf("cockpit query missed the new view: %s", reply)
+	}
+	requireD667Windows(t, *query.Data.Projection.Unread, "weekly")
+
+	close(backend.resume)
+	var subscription wire.Envelope[wire.RowsSnapshot]
+	if reply := client.response(t, 2); json.Unmarshal(reply["result"], &subscription) != nil {
+		t.Fatalf("subscription did not return a snapshot: %s", reply)
+	}
+	got, want := subscription.Data.Projection, query.Data.Projection
+	if !reflect.DeepEqual(got.Rows, want.Rows) || !reflect.DeepEqual(got.Unread, want.Unread) {
+		t.Fatalf("subscription quota rows and reminders did not match the newer captured view: %+v", got)
+	}
+	if got.ResetEvents == nil || len(*got.ResetEvents) != 1 || (*got.ResetEvents)[0].ID != "after" {
+		t.Fatalf("subscription paired the newer quota rows and reminders with stale reset events: %v", got.ResetEvents)
 	}
 }

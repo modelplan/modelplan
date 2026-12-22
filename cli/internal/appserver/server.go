@@ -27,7 +27,12 @@ type Handler struct {
 	ExtraCapabilities []string
 	Query             bool
 	Private           bool
-	Handle            func(context.Context, json.RawMessage, Stamp) (Reply, error)
+	// Unscoped lets a private reply carry no scope: the query also answers before anything was admitted.
+	Unscoped bool
+	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
+	// them. The reply is small and carries no data.
+	Control bool
+	Handle  func(context.Context, json.RawMessage, Stamp) (Reply, error)
 }
 
 type Reply struct {
@@ -46,7 +51,12 @@ type Config struct {
 	Handlers         map[string]Handler
 	SessionStarted   func()
 	RefreshDecisions func() []wire.RefreshDecision
-	LastErrorClass   func() string // a fixed class from store, for diagnostics/get
+	// SystemSignal receives what the app saw before this session, ahead of SessionStarted.
+	SystemSignal func(wire.SystemSignal)
+	// HoldUpdates: ordinary row updates wait, after a wake. The backend signals a change when the
+	// wait ends, and the subscriber then gets one update. Nil never holds.
+	HoldUpdates    func() bool
+	LastErrorClass func() string // a fixed class from store, for diagnostics/get
 	// Shorter durations are for synthetic transport tests; zero uses wire limits.
 	WriteTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -73,10 +83,13 @@ type Server struct {
 	view                                            View
 	unread                                          unreadLedger
 	unreadTimer                                     *time.Timer
-	viewToken                                       any // what view was built from, for a ViewReuse backend (WP-17)
+	unreadAcknowledged                              bool  // the user's own change: sent even while updates are held
+	viewBeforeQuery                                 *View // last refreshed view, for control notifications and quiet time
+	viewToken                                       any   // what view was built from, for a ViewReuse backend (WP-17)
 	sequence                                        uint64
 	active                                          map[string]activeRequest
 	normal, queries, controls                       int
+	systemSignalDone                                chan struct{} // completion of the last admitted system signal
 	out                                             *outbound
 	ctx                                             context.Context
 	stop                                            context.CancelFunc
@@ -85,6 +98,7 @@ type Server struct {
 	credentialReads                                 map[string]int
 	credentialReadEnded                             map[string]time.Time
 	credentialGrants                                map[string]int
+	deferredCredentialGrants                        map[string]deferredCredentialGrant
 }
 
 func New(config Config) *Server {
@@ -193,6 +207,9 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 			<-writerDone
 			<-readDone
 			s.awaitGrants()
+			if backend, ok := s.backend.(interface{ stopCleanup() }); ok {
+				backend.stopCleanup()
+			}
 			return nil
 		case frame, ok := <-frames:
 			if !ok {
@@ -224,6 +241,7 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 func (s *Server) cancelAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	clear(s.deferredCredentialGrants)
 	for _, a := range s.active {
 		a.cancel()
 	}
@@ -390,11 +408,12 @@ func (s *Server) dispatch(r wire.Request) {
 			}
 			// Even a canceled request returns a committed receipt, including cleanup.
 			reply := Reply{Stamp: result.Stamp, Data: result.Receipt}
+			deadline, _ := ctx.Deadline()
 			for _, need := range result.Credentials {
 				if need.Interactive && p.Keychain[need.Scope] != wire.KeychainAllow {
 					continue
 				}
-				_, _ = s.requestCredential(need, true)
+				s.requestGrantedCredential(need, result.Stamp, deadline)
 			}
 			s.scheduleRefresh()
 			return reply, nil
@@ -472,19 +491,20 @@ func (s *Server) dispatch(r wire.Request) {
 		s.sendError(r.ID, wire.CodeMethodNotFound)
 		return
 	}
-	s.startPolicy(r, handler.Query, false, true, handler.Private, handler.Timeout, func(ctx context.Context) (Reply, error) {
+	s.startPolicy(r, handler.Query, handler.Control, !handler.Control, handler.Private, handler.Timeout, func(ctx context.Context) (Reply, error) {
 		stamp := s.currentStamp()
 		var unread *wire.UnreadState
 		reply, err := handler.Handle(context.WithValue(ctx, boundViewKey{}, func(ctx context.Context) (View, error) {
 			v, captured, err := s.viewWithUnread(ctx)
 			unread = captured
+			v.Unread = captured
 			return v, err
 		}), r.Params, stamp)
 		if err != nil {
 			return Reply{}, err
 		}
 		reply.unread = unread
-		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0) {
+		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0 && !handler.Unscoped) {
 			return Reply{}, ProtocolError{wire.CodeConsentChanged}
 		}
 
@@ -553,9 +573,12 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, cockpitSessionsContextKey{}, s.clientCapabilities[CapabilityCockpitSessionsV1])
 	base = context.WithValue(base, cockpitPeaksContextKey{}, s.clientCapabilities[CapabilityCockpitPeaksV1])
 	base = context.WithValue(base, cockpitPeakCalendarContextKey{}, s.clientCapabilities[CapabilityCockpitPeakCalendarV1])
+	base = context.WithValue(base, cockpitPublicationStateContextKey{}, s.clientCapabilities[CapabilityCockpitPublicationStateV1])
 	base = context.WithValue(base, cockpitHistoryContextKey{}, s.clientCapabilities[CapabilityCockpitHistoryV1])
 	base = context.WithValue(base, accountTodayContextKey{}, s.clientCapabilities[CapabilityAccountTodayV1])
 	base = context.WithValue(base, apiAccountsContextKey{}, s.clientCapabilities[CapabilityAPIAccountsV1])
+	base = context.WithValue(base, windowDeadlinesContextKey{}, s.clientCapabilities[CapabilityWindowDeadlinesV1])
+	base = context.WithValue(base, quotaDisplayContextKey{}, s.clientCapabilities[CapabilityQuotaDisplayV1])
 	ctx, cancel := context.WithTimeout(base, timeout)
 	s.active[key] = activeRequest{cancel: cancel}
 	if control {
@@ -566,10 +589,24 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	if query {
 		s.queries++
 	}
+	// Reports are admitted in wire order. A return must wait for an earlier loss,
+	// including its proxy refresh, without blocking dispatch of unrelated requests.
+	var previousSignal, signalDone chan struct{}
+	if r.Method == "system/signal" {
+		previousSignal = s.systemSignalDone
+		signalDone = make(chan struct{})
+		s.systemSignalDone = signalDone
+	}
 	session := s.session
 	s.mu.Unlock()
 	go func() {
 		defer cancel()
+		if signalDone != nil {
+			defer close(signalDone)
+		}
+		if previousSignal != nil {
+			<-previousSignal
+		}
 		reply, err := run(ctx)
 		s.mu.Lock()
 		delete(s.active, key)
@@ -627,9 +664,12 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 					s.armAccountTodayDeadline(s.view)
 					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
-					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1])
+					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1])
 					unread = s.unreadSnapshotLocked(time.Now())
 					projection.Unread = unread
+					if s.clientCapabilities[CapabilityCockpitPublicationStateV1] {
+						projection.PublicationState = s.view.PublicationState
+					}
 					reply.Data = wire.RowsSnapshot{Sequence: s.sequence, Projection: projection}
 				}
 				if cockpit, ok := reply.Data.(wire.CockpitData); ok {
@@ -654,7 +694,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 
 func (s *Server) initialize(r wire.Request) {
 	p, err := params[wire.InitializeParams](r.Params)
-	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil {
+	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil || !validSignals(p.Signals) {
 		s.sendError(r.ID, wire.CodeInvalidParams)
 		return
 	}
@@ -708,6 +748,12 @@ func (s *Server) initialize(r wire.Request) {
 		if err != nil {
 			s.sendError(r.ID, errorCode(err))
 			return
+		}
+		// Before the reply, so a later system/signal cannot be overtaken by these.
+		if s.config.SystemSignal != nil {
+			for _, signal := range p.Signals {
+				s.config.SystemSignal(signal)
+			}
 		}
 		caps := s.capabilities()
 		s.out.controlMessage(success(p.SessionID, r.ID, v.Stamp, nil, wire.InitializeResult{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, Capabilities: caps}))
@@ -887,25 +933,34 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	if !validView(v) {
 		return ProtocolError{wire.CodeInternal}
 	}
+	held := s.config.HoldUpdates != nil && s.config.HoldUpdates()
 	s.mu.Lock()
 	if !s.initialized {
 		s.mu.Unlock()
 		return nil
 	}
-	old := s.view
-	if v.Stamp.Epoch == old.Stamp.Epoch && v.Stamp.Generation < old.Stamp.Generation {
+	current := s.view
+	if v.Stamp.Epoch == current.Stamp.Epoch && v.Stamp.Generation < current.Stamp.Generation {
 		s.mu.Unlock()
 		return ProtocolError{wire.CodeConsentChanged}
 	}
 	if !reused {
 		s.viewToken = token
 	}
+	old := current
+	if s.viewBeforeQuery != nil {
+		old = *s.viewBeforeQuery
+		s.viewBeforeQuery = nil
+	}
+	consentChanged := old.Stamp != v.Stamp || !reflect.DeepEqual(old.Consent, v.Consent)
+	healthChanged := old.Health != v.Health
 	// Scheduling metadata does not constitute a new wire projection.
-	old.accountTodayDeadline = v.accountTodayDeadline
+	current.accountTodayDeadline = v.accountTodayDeadline
+	held = held && !s.unreadAcknowledged
 	now := time.Now()
 	unreadChanged := s.updateUnreadLocked(v, now)
-	changed := unreadChanged || !reflect.DeepEqual(old, v)
-	if !changed && !s.rowsPending {
+	changed := unreadChanged || !reflect.DeepEqual(current, v)
+	if !changed && !s.rowsPending && !consentChanged && !healthChanged {
 		s.view.accountTodayDeadline = v.accountTodayDeadline
 		if s.subscribed {
 			s.armAccountTodayDeadline(v)
@@ -914,12 +969,12 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 		s.mu.Unlock()
 		return nil
 	}
+	s.view = v
 	if changed {
-		s.view = v
 		s.sequence++
 		s.rowsPending = s.subscribed
 	}
-	session, seq, subscribed := s.session, s.sequence, s.subscribed
+	session, seq, publishRows := s.session, s.sequence, s.rowsPending
 	eventsEnabled := s.clientCapabilities[CapabilityResetEvents]
 	sourcesEnabled := s.clientCapabilities[CapabilityWindowSources]
 	membersEnabled := s.clientCapabilities[CapabilityMemberRefresh]
@@ -928,6 +983,10 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	forecastEnabled := s.clientCapabilities[CapabilityCockpitForecastV1]
 	fallbackEnabled := s.clientCapabilities[CapabilityResetEventFallbackV1]
 	apiEnabled := s.clientCapabilities[CapabilityAPIAccountsV1]
+	deadlinesEnabled := s.clientCapabilities[CapabilityWindowDeadlinesV1]
+	displayEnabled := s.clientCapabilities[CapabilityQuotaDisplayV1]
+	refillEnabled := s.clientCapabilities[CapabilityWidgetRefillV1]
+	publicationStateEnabled := s.clientCapabilities[CapabilityCockpitPublicationStateV1]
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
 			op.timer.Stop()
@@ -936,13 +995,17 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 		}
 	}
 	s.mu.Unlock()
-	if changed && (old.Stamp != v.Stamp || !reflect.DeepEqual(old.Consent, v.Consent)) {
+	if consentChanged {
 		s.out.controlMessage(notification(session, "consent/changed", v.Stamp, nil, v.Consent))
+		s.resumeDeferredCredentials()
 	}
-	if changed && old.Health != v.Health {
+	if healthChanged {
 		s.out.controlMessage(notification(session, "engine/health", v.Stamp, nil, v.Health))
 	}
-	if subscribed {
+	if held && !showAtOnce(old, v) {
+		return nil // rowsPending sends it when the wait ends
+	}
+	if publishRows {
 		if err := s.backend.Publish(ctx, v.Stamp, func() error {
 			s.mu.Lock()
 			if s.sequence != seq {
@@ -953,12 +1016,15 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			// same sequence at publication time and use that clock for the next wake.
 			publishAt := time.Now()
 			unread := s.unreadSnapshotLocked(publishAt)
-			s.rowsPending = false
+			s.rowsPending, s.unreadAcknowledged = false, false
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()
-			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled)
+			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled)
 			projection.Unread = unread
+			if publicationStateEnabled {
+				projection.PublicationState = v.PublicationState
+			}
 			s.out.rowsMessage(unreadFrame{notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: projection}), unread}, v.Stamp, func(error) {
 				s.mu.Lock()
 				if s.sequence == seq {

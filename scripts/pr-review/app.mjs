@@ -3,12 +3,14 @@
 // I/O is app-review.mjs. While the switch vars.REVIEWER_APP_PRS is unset nothing here runs and the VERDICT comment is the
 // only review record; the comment stays the gate's input either way (rules.mjs reads the App review as the same lane's
 // VERDICT, so both agree by construction).
+import { createHash } from "node:crypto";
+import { appCleared, codexState, findingSeverity, isCodexBot, isQualifiedResolver, resolverRule } from "../merge-gates/codex.mjs";
 import { APP_REVIEW_LANES, isShadowLane } from "../merge-gates/rules.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const LANE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-// vars.REVIEWER_APP_PRS: unset, empty or "off" = off; "all" = every PR the workflow reviews; otherwise a comma or space
+// PR selection switches: unset, empty or "off" = off; "all" = every PR the workflow reviews; otherwise a comma or space
 // separated list of PR numbers (the acceptance runs on one named PR). Anything unreadable selects nothing (fail closed).
 export function appReviewSelected(setting, pr) {
   const s = String(setting ?? "").trim().toLowerCase();
@@ -51,4 +53,42 @@ export function appReviewRequest(job, runUrl = "") {
       : "Shadow or non-counting lane: this review is a comment and counts for nothing.",
   ].join("\n");
   return { commit_id: job.head, event, body };
+}
+
+// Connector translation is independent of the legacy Sol lane markers during the pilot.
+// Thread clearance follows the merge gate's configured resolver policy. Only a completed current-head summary
+// can produce a verdict, including when a blocking finding is present.
+export function connectorDecision({ head, comments, reviewComments, threads, loopMode }) {
+  if (!SHA.test(head) || !Array.isArray(comments) || !Array.isArray(threads) || !Array.isArray(reviewComments)) return null;
+  const state = codexState(comments);
+  if (state?.sha !== head || state.status !== "completed") return null;
+  if (typeof state.unresolved !== "boolean" || typeof state.any !== "boolean" || (state.unresolved && !state.any)) return null;
+  const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id);
+  // A complete thread read must also have its root comments. Without those,
+  // a missing connector finding could be mistaken for a clean review.
+  const commentIds = new Set(reviewComments.map((c) => c.id));
+  if (threads.some((t) => !commentIds.has(t.firstCommentId))) return null;
+  const qualified = resolverRule(loopMode) === "qualified";
+  const evidence = [];
+  for (const finding of findings) {
+    const thread = threads.find((t) => t.firstCommentId === finding.id);
+    if (!thread || typeof thread.resolved !== "boolean") return null;
+    if (thread.outdated === true && SHA.test(finding.original_commit_id ?? "") && finding.original_commit_id !== head && !state.unresolved) continue;
+    const severity = findingSeverity(finding.body);
+    if (!severity) return null;
+    const blocking = severity === "P0" || severity === "P1";
+    const resolved = qualified && blocking
+      ? appCleared(finding.id, reviewComments) || (thread.resolved && isQualifiedResolver(thread.resolvedBy))
+      : thread.resolved;
+    evidence.push([finding.id, severity, resolved, finding.body]);
+  }
+  const open = evidence.filter((f) => !f[2]);
+  if (state.any && !evidence.length) return null;
+  const event = open.some((f) => ["P0", "P1"].includes(f[1])) ? "REQUEST_CHANGES" : "APPROVE";
+  // The summary names the current head. An older finding alone cannot account
+  // for its unresolved flag, even if that older thread has been resolved. A
+  // current-head finding can be resolved after Codex last updated the flag.
+  if (event === "APPROVE" && state.unresolved && !findings.some((c) => c.original_commit_id === head)) return null;
+  const fingerprint = createHash("sha256").update(JSON.stringify([head, state.unresolved, evidence.sort((a, b) => a[0] - b[0])])).digest("hex");
+  return { commit_id: head, event, body: `CODEX-TRANSLATOR: ${fingerprint}\n\nCodex connector completed its review of ${head}. ${event === "APPROVE" ? "No unresolved P0/P1 findings." : "Unresolved P0/P1 findings remain."}` };
 }

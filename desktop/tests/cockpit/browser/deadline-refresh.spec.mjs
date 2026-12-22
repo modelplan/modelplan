@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {readFileSync} from 'node:fs';
-import {commands,pageId,appearance,shell,sample,excludePortholeFlicker} from '../fixture.mjs';
+import {commands,pageId,appearance,shell,sample,excludePortholeFlicker,withoutDeadlines} from '../fixture.mjs';
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const start='2026-10-29T12:00:00Z',at='2026-10-29T12:02:00Z',week='2026-10-29T12:20:00Z';
 function dataFor(details=false){
- const data=sample(),projection=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-model-scope.json',import.meta.url)));delete projection.consentGeneration;data.projection=projection;const row=projection.rows[0],a=row.accounts[0],w=a.windows[0];delete w.modelScope;row.expiresAt=at;a.valueState='current';a.lastFailure=null;a.observedAt=start;a.freshUntil=week;
- a.windows=[{...w,id:'session:18000:main:main',role:'session',durationSeconds:18000,label:{en:'Session',zh:'会话'},remainingPercent:0,current:true,observedAt:start,resetsAt:at,validUntil:at},{...w,id:'weekly:604800:main:main',role:'weekly',durationSeconds:604800,label:{en:'Weekly',zh:'每周'},remainingPercent:80,current:true,observedAt:start,resetsAt:week,validUntil:week}];
+ const data=sample(),projection=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-model-scope.json',import.meta.url)));delete projection.consentGeneration;data.projection=projection;
+ // This legacy replay rewrites reset and validity times on a fixed clock.
+ withoutDeadlines(data);
+ const row=projection.rows[0],a=row.accounts[0],w=a.windows[0];delete w.modelScope;row.expiresAt=at;a.valueState='current';a.lastFailure=null;a.observedAt=start;a.freshUntil=week;
+ a.windows=[{...w,id:'session:18000:main:main',role:'session',durationSeconds:18000,label:{en:'5 hours',zh:'5 小时'},remainingPercent:0,current:true,observedAt:start,resetsAt:at,validUntil:at},{...w,id:'weekly:604800:main:main',role:'weekly',durationSeconds:604800,label:{en:'Weekly',zh:'每周'},remainingPercent:80,current:true,observedAt:start,resetsAt:week,validUntil:week}];
  if(details)data.details={version:1,sources:['quota-thresholds'],subscriptions:[],sessions:[],sessionCoverage:'unavailable',resetEvents:[],alerts:[{source:row.id,subscriptionRef:a.subscriptionRef,windowId:a.windows[0].id,severity:'critical',remainingPercent:0}]};return data;
 }
 async function open(page,data){
@@ -41,7 +44,7 @@ test('expiry tick preserves scope, page, focus and fader node identity',async({p
  const data=dataFor(true),{send,receive,tick}=await open(page,data);expect(await receive(send('shell',{...shell,scope:data.projection.rows[0].accounts[0].subscriptionRef}))).toBe(true);
  const plans=page.getByRole('button',{name:'Plans',exact:true});await plans.click();await plans.focus();await page.evaluate(()=>window.__channel=document.querySelector('.fd-ch'));
  expect(await tick(at)).toBe(true);await expect(plans).toBeFocused();await expect(plans).toHaveAttribute('aria-pressed','true');await expect(page.locator('#cockpit')).toHaveAttribute('data-scope','subscription');expect(await page.evaluate(()=>window.__channel===document.querySelector('.fd-ch'))).toBe(true);
- const windows=page.locator('.mfd-page .sp-w');await expect(windows.filter({hasText:'Session'})).toContainText('--');await expect(windows.filter({hasText:'Weekly'})).toContainText('80%');
+ const windows=page.locator('.mfd-page .sp-w');await expect(windows.filter({hasText:'5 hours'})).toContainText('--');await expect(windows.filter({hasText:'Weekly'})).toContainText('80%');
 });
 test('native expiry preserves an active shutter press (WP-10: the switch has no drag)',async({page})=>{
  const {tick}=await open(page,dataFor());const shutter=page.locator('[data-shutter]'),box=await shutter.boundingBox();expect(box).not.toBeNull();

@@ -14,15 +14,14 @@
 //   evaluation has its own private read set, made after every write before it; settling reads are never shared between
 //   commits (D569). No read from one pass is ever used in another pass.
 // - A success is never written on a reused read (macrevb-1510-1). A reading another commit loaded can be older than a change
-//   (a withdrawn approval) that came after it, and HEADGREEN merges the whole stack on one success. So an evaluation that
+//   (a withdrawn approval) that came after it. An evaluation that
 //   reused any read and comes out green is done again on a private read set, made right then, and only that result is written,
 //   as in the old per-commit flow. A pending or failing result can be written from shared reads: it never lets a merge through,
 //   and the settling round corrects it.
 // - Every commit that was written is settled, even when a later commit's evaluation fails (macrevb-1510-2: a rate limit on an
 //   upper commit). The first error stops the first pass, the settling rounds still run for what was written, then the error is
 //   raised again (the run fails, and merge-gates-wake re-dispatches the event).
-// Our own commit status (modelplan-gates) is never evidence (rules.mjs ciState skips CONTEXT), so a write in this process
-// changes no reading that a later commit in the same pass reuses.
+// A write in this process does not change the policy evidence another commit reads.
 import { PENDING, SETTLE_ROUNDS, SUCCESS } from "./rules.mjs";
 
 // One pass's read set. once(key, load) runs load at most once per key and hands every caller the same promise; a failed
@@ -67,8 +66,9 @@ const view = (reads, seen) => ({ once: (key, load) => reads.once(key, load, seen
 // The postSettled contract (rules.mjs) for a stack of commits, in order. evaluate(sha, reads) -> { state, ... } or null
 // (nothing to post), where reads.once(key, load) is the pass's shared reader; write(sha, result) posts it. For each commit:
 // evaluate and write; then evaluate again on fresh reads and write again while the state changed, at most `rounds` times.
+// onStart records a group's first-pass attempt before any evidence is read.
 // Returns Map sha -> last written result; throws the first evaluation or write error after settling what was written.
-export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS, onPass = () => {}, onRecheck = () => {}) {
+export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS, onPass = () => {}, onRecheck = () => {}, onStart = () => {}) {
   // A green result that rests on any reused read is evaluated again on a private read set made now, and that result counts
   // (macrevb-1510-1). The private set is never shared.
   async function sure(sha, r, seen) {
@@ -82,6 +82,7 @@ export async function settleStack(shas, evaluate, write, rounds = SETTLE_ROUNDS,
   for (const sha of shas) {
     if (last.has(sha)) continue;
     try {
+      onStart(sha);
       const seen = { reused: 0 };
       const r = await sure(sha, await evaluate(sha, view(first, seen)), seen);
       if (!r) continue;

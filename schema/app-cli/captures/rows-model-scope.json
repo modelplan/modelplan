@@ -56,8 +56,8 @@
               "role": "session",
               "durationSeconds": 18000,
               "label": {
-                "en": "Session",
-                "zh": "会话"
+                "en": "5 hours",
+                "zh": "5 小时"
               },
               "limitKey": "main",
               "poolKey": "main",
@@ -66,7 +66,10 @@
               "resetsAt": "2026-10-29T10:05:00Z",
               "observedAt": "2026-10-29T09:59:00Z",
               "current": true,
-              "validUntil": "2026-10-29T10:05:00Z"
+              "validUntil": "2026-10-29T10:05:00Z",
+              "displayUntil": "2026-10-29T10:05:00Z",
+              "displayEnds": "reset",
+              "nextChangeAt": "2026-10-29T10:05:00Z"
             },
             {
               "modelScope": {
@@ -88,7 +91,10 @@
               "resetsAt": "2026-10-29T10:05:00Z",
               "observedAt": "2026-10-29T09:59:00Z",
               "current": true,
-              "validUntil": "2026-10-29T10:05:00Z"
+              "validUntil": "2026-10-29T10:05:00Z",
+              "displayUntil": "2026-10-29T10:05:00Z",
+              "displayEnds": "reset",
+              "nextChangeAt": "2026-10-29T10:05:00Z"
             },
             {
               "modelScope": {
@@ -100,8 +106,8 @@
               "role": "session",
               "durationSeconds": 18000,
               "label": {
-                "en": "Session",
-                "zh": "会话"
+                "en": "5 hours",
+                "zh": "5 小时"
               },
               "limitKey": "main",
               "poolKey": "main",
@@ -110,7 +116,67 @@
               "resetsAt": "2026-10-29T10:05:00Z",
               "observedAt": "2026-10-29T09:59:00Z",
               "current": true,
-              "validUntil": "2026-10-29T10:05:00Z"
+              "validUntil": "2026-10-29T10:05:00Z",
+              "displayUntil": "2026-10-29T10:05:00Z",
+              "displayEnds": "reset",
+              "nextChangeAt": "2026-10-29T10:05:00Z"
+            }
+          ],
+          "nextChangeAt": "2026-10-29T10:05:00Z",
+          "quotaDisplay": [
+            {
+              "state": "normal",
+              "available": true,
+              "payAsYouGo": false,
+              "readingUsable": true,
+              "order": "000000000000000025.00",
+              "limitingWindowId": "session:18000:main:main:1",
+              "tightestWindowId": "session:18000:main:main:1",
+              "cells": [
+                {
+                  "windowId": "session:18000:main:main:1"
+                },
+                {}
+              ],
+              "windows": [
+                {
+                  "id": "session:18000:main:main:1",
+                  "state": "normal"
+                },
+                {
+                  "id": "session:18000:main:main:2",
+                  "state": "normal"
+                },
+                {
+                  "id": "session:18000:main:main:3",
+                  "state": "normal"
+                }
+              ]
+            },
+            {
+              "from": "2026-10-29T10:05:00Z",
+              "state": "none",
+              "available": false,
+              "payAsYouGo": false,
+              "readingUsable": false,
+              "order": "000000000000000000.00",
+              "cells": [
+                {},
+                {}
+              ],
+              "windows": [],
+              "availabilityNotice": {
+                "priority": 3,
+                "showWithAvailable": true,
+                "heading": {
+                  "en": "Readings are out of date",
+                  "zh": "读数已过期"
+                },
+                "detail": {
+                  "en": "Updates after the next successful read.",
+                  "zh": "下次成功读取后更新"
+                }
+              }
             }
           ]
         }

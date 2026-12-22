@@ -1,0 +1,15 @@
+{
+  ".github/workflows/ci.yml": "ci result",
+  ".github/workflows/repo-checks.yml": "repo-checks result",
+  ".github/workflows/official-visuals.yml": "official-visuals result",
+  ".github/workflows/transport-fuzz.yml": "transport-fuzz result",
+  ".github/workflows/u11-cockpit.yml": "u11-cockpit result",
+  ".github/workflows/u11a-aggregate.yml": "u11a-aggregate result",
+  ".github/workflows/u14-harness.yml": "u14-harness result",
+  ".github/workflows/desktop.yml": "desktop result",
+  ".github/workflows/u10-candidate.yml": "u10-candidate result",
+  ".github/workflows/u14-engine-drive.yml": "u14-engine-drive result",
+  ".github/workflows/u4-swift-wire.yml": "u4-swift-wire result",
+  ".github/workflows/u4b-engine-client.yml": "u4b-engine-client result",
+  ".github/workflows/u6-engine-store-core.yml": "u6-engine-store-core result"
+}

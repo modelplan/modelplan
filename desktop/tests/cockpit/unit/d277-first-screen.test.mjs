@@ -8,13 +8,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage,checkTables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage,checkTables} from '../../../cockpit/shared/runtime/i18n.js';
 import {runOutMinutes} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
 import {accountLabel,updatedCopy} from '../../../cockpit/.tmp/compiled/src/account-line.js';
-import {tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/host.js';
+import {tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/host.js';
 import {CockpitBridge} from '../../../cockpit/.tmp/compiled/src/bridge.js';
-import {appearance,capture,commands,pageId,source,shell} from '../fixture.mjs';
+import {appearance,capture,commands,pageId,source,shell,withoutDeadlines} from '../fixture.mjs';
 
 globalThis.document??={documentElement:{}};
 const NOW=Date.UTC(2026,10,16,12);
@@ -52,7 +52,8 @@ test('CKP-ENG-26 a five-hour forecast does not hide the weekly forecast of the s
 });
 
 test('CKP-ENG-26 a forecast run-out counts when the window has no reset time; a known later reset still bounds it',()=>{
- const data=capture(),row=data.projection.rows[0],acct=row.accounts[0],w=acct.windows[0],iso=m=>new Date(NOW+m*60000).toISOString();
+ // The clocks are moved by hand, so this models a client without windowDeadlinesV1 (no engine display deadline).
+ const data=withoutDeadlines(capture()),row=data.projection.rows[0],acct=row.accounts[0],w=acct.windows[0],iso=m=>new Date(NOW+m*60000).toISOString();
  acct.valueState='current';Object.assign(w,{current:true,remainingPercent:60,validUntil:iso(30),resetsAt:null});
  data.details={...(data.details??{}),forecasts:[{source:row.id,subscriptionRef:acct.subscriptionRef,windowId:w.id,runsOutAt:iso(40),pace:'tight',basis:'recent-rate',observedAt:iso(-1)}]};
  // WP-03 merge: the table passes unknownReset=true (the alert model does too); the default stays strict for other callers.

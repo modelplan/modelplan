@@ -2,6 +2,7 @@
 package consent
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,6 +25,77 @@ func (g EraseGuard) Check() error {
 // Eraser is a fenced erasure hook: it must call guard.Check under the reader lock before each
 // destructive step and stop when it fails.
 type Eraser func(scope string, forget bool, guard EraseGuard) error
+
+// disconnectReceiptID is reserved like owedReceiptID. Keep standalone cleanup
+// separate from scoped API receipts; it blocks reads until erasure succeeds.
+var disconnectReceiptID = strings.Repeat("~", 129) + "disconnect"
+
+func (s State) disconnectCleanupPending(tool string) bool {
+	return slices.Contains(s.disconnectPending, tool) || (s.Requests != nil && slices.Contains(s.Requests[ReceiptKey(s.StoreEpoch, disconnectReceiptID)].PendingForget, tool))
+}
+
+func (s State) scopeCleanupPending(scope string) bool {
+	if s.cleanupPending[scope] {
+		return true
+	}
+	owed, _ := owes(s, scope)
+	return owed
+}
+
+func (s *State) clearDisconnectCleanup(tool string) {
+	key := ReceiptKey(s.StoreEpoch, disconnectReceiptID)
+	receipt := s.Requests[key]
+	receipt.PendingForget = slices.DeleteFunc(receipt.PendingForget, func(id string) bool { return id == tool })
+	if len(receipt.PendingForget) == 0 {
+		delete(s.Requests, key)
+	} else {
+		s.Requests[key] = receipt
+	}
+}
+
+// QueueDisconnectCleanup records cleanup in the same transaction as the tool denial.
+func (s *State) QueueDisconnectCleanup(tool string) {
+	if s.StoreEpoch == "" {
+		s.StoreEpoch = newEpoch()
+	}
+	if s.Requests == nil {
+		s.Requests = map[string]Receipt{}
+	}
+	key := ReceiptKey(s.StoreEpoch, disconnectReceiptID)
+	receipt := owe(s.Requests[key], tool, false)
+	receipt.RequestHash, receipt.Result = owedReceiptHash, []byte(`{}`)
+	s.Requests[key] = receipt
+}
+
+// FinishDisconnectCleanup clears the standalone obligation only for the denial that
+// was just erased. Updating cleanup metadata does not invalidate other readings.
+func FinishDisconnectCleanup(file, tool string, fence Fence) error {
+	unlock, err := lockConsent(file)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	state, err := loadLocked(file)
+	if err != nil {
+		return err
+	}
+	if err := state.CheckDisconnectRevocation(tool, fence); err != nil {
+		return err
+	}
+	state.clearDisconnectCleanup(tool)
+	record := state.Tools[tool]
+	record.BrowserCookieCache = false
+	state.Tools[tool] = record
+	return save(file, state)
+}
+
+// CheckDisconnectRevocation binds an erase to the tool denial it was asked under.
+func (s State) CheckDisconnectRevocation(tool string, fence Fence) error {
+	if s.Fence() != fence || !s.disconnectCleanupPending(tool) {
+		return ErrChanged
+	}
+	return nil
+}
 
 // owes reports whether state still owes erasure of scope, and whether any owing receipt asks
 // for the stronger Forget erasure.
@@ -78,6 +150,13 @@ func RetryCleanup(file string, cleanup Eraser) error {
 			if current.StoreEpoch != snapshot.StoreEpoch || !still || (forget && !strong) {
 				return ErrChanged
 			}
+			disconnect := current.Requests[ReceiptKey(current.StoreEpoch, disconnectReceiptID)]
+			if slices.Contains(disconnect.PendingForget, scope) {
+				return current.CheckDisconnectRevocation(scope, snapshot.Fence())
+			}
+			if slices.Contains(snapshot.Requests[ReceiptKey(snapshot.StoreEpoch, disconnectReceiptID)].PendingForget, scope) {
+				return ErrChanged
+			}
 			return nil
 		}
 	}
@@ -109,6 +188,7 @@ func RetryCleanup(file string, cleanup Eraser) error {
 	}
 	changed := false
 	owedKey := ReceiptKey(state.StoreEpoch, owedReceiptID)
+	disconnectKey := ReceiptKey(state.StoreEpoch, disconnectReceiptID)
 	for id, receipt := range state.Requests {
 		pending := []string{}
 		for _, scope := range receipt.PendingForget {
@@ -121,7 +201,7 @@ func RetryCleanup(file string, cleanup Eraser) error {
 			pending = append(pending, scope)
 		}
 		receipt.PendingForget = pending
-		if id == owedKey && len(pending) == 0 {
+		if (id == owedKey || id == disconnectKey) && len(pending) == 0 {
 			delete(state.Requests, id)
 			changed = true
 			continue

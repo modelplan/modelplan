@@ -84,28 +84,26 @@ func (f *upgradeFixture) view(b *SharedBackend) {
 	}
 }
 
-// v060Store installs Copilot after the first run and lets D240 grant its local history, then
-// removes what v0.5.61 adds (#924): the deny records for the runtime/account scopes. What is
-// left is the store CLI v0.5.60 wrote: local history allowed, a Copilot tool record, and
-// copilot.runtime_usage undecided, which that tool record admits.
+// v060Store records a later Copilot install and applies only the local-history grant
+// that v0.5.60 wrote. The runtime scope is undecided and has no cleanup receipt.
 func (f *upgradeFixture) v060Store() {
 	f.t.Helper()
-	f.view(f.engine()) // baseline: Copilot is not installed yet
+	config := f.config()
+	config.LaterInstalled(config.Detect()) // baseline: Copilot is not installed yet
 	f.installed = true
-	f.view(f.engine())
-	err := consent.Transaction(consent.Path(), func(s *consent.State) error {
-		for _, d := range consent.Definitions() {
-			if d.Tool == "copilot" && d.Class != consent.Local {
-				delete(s.Scopes, d.ID)
-				delete(s.Revoked, d.ID)
-			}
-		}
-		return nil
-	}, nil)
-	if err != nil {
-		f.t.Fatal(err)
+	if !config.LaterInstalled(config.Detect())["copilot"] {
+		f.t.Fatal("fixture did not record Copilot as a later install")
 	}
-	state := consent.Capture().State()
+	state, _ := consent.Current()
+	grant := consent.Grant{RequestID: "v060-local-history", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		ConsentTextVersion: consent.TextVersion, Allow: []string{"copilot.local_history"}}
+	receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:copilot", Backend: "native"}, nil
+	}})
+	if err != nil || !receipt.Committed {
+		f.t.Fatalf("fixture grant failed: %+v, %v", receipt, err)
+	}
+	state = consent.Capture().State()
 	if !state.AllowsScope(consent.ScopeCopilotRuntimeUsage, consent.Automatic) {
 		f.t.Fatalf("fixture is not the v0.5.60 store: %+v", state.Scopes)
 	}
@@ -253,4 +251,23 @@ func TestD240AutomaticRefreshWaitsForTheRepair(t *testing.T) {
 		t.Fatal("copilot --headless was spawned around the repair")
 	}
 	f.assertCopilotRuntimeClosed()
+}
+
+func TestD240UpgradeLeavesErasureToTheWatcher(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.v060Store()
+	config := f.config()
+	config.Cleanup = func(string, bool, consent.EraseGuard) error {
+		t.Error("startup or its first view ran a synchronous erasure")
+		return consent.ErrBusy
+	}
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.view(backend)
+	f.assertCopilotRuntimeClosed()
+	if !consent.Capture().CleanupPending(consent.ScopeCopilotRuntimeUsage) {
+		t.Fatal("automatic denial did not leave a durable erasure obligation")
+	}
 }

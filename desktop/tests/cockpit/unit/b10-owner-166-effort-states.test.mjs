@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {comparison} from '../../../cockpit/study/rocket-r1/mfd-pages/views.js';
 import {faderModel,cardText,lcdView} from '../../../cockpit/study/rocket-r1/fader-view.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 globalThis.document??={documentElement:{}};
 const terra={id:'model0',name:'GPT-6.1 Terra',short:'Terra 6.1',rec:'High',pool:null,

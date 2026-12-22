@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import {CockpitBridge} from '../../../cockpit/.tmp/compiled/src/bridge.js';
 import {connectTarget,engineEmptyLines,guidePageHTML,validDetection} from '../../../cockpit/.tmp/compiled/src/first-run-guide.js';
 import {appearance,commands,pageId,source,shell} from '../fixture.mjs';
-import {tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/host.js';
+import {tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/host.js';
 
 // The page's ht() over the same tables (src/host-text.ts).
 const tr=locale=>(key,vars)=>{const s=(locale==='en'?tables.en:tables['zh-CN'])[key];return vars?s.replace(/\{(\w+)\}/g,(m,n)=>String(vars[n]??m)):s;};

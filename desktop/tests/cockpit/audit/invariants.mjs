@@ -26,7 +26,14 @@ export function snapshot() {
     const owner = node.parentElement, style = getComputedStyle(owner);
     if (style.visibility === 'hidden' || style.display === 'none' || +style.opacity === 0) continue;
     const range = document.createRange(); range.selectNodeContents(node);
-    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+    // A bounded name is deliberately ellipsized only when its full text is also the hover title.
+    const boundedName = owner.classList.contains('te-name') && style.textOverflow === 'ellipsis' &&
+      style.overflowX === 'hidden' && owner.title === owner.textContent &&
+      !owner.closest('[aria-hidden="true"], [inert]');
+    const nameBox = boundedName ? owner.getBoundingClientRect() : null;
+    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => nameBox ? {
+      left: Math.max(r.left, nameBox.left), right: Math.min(r.right, nameBox.right), top: r.top, bottom: r.bottom,
+    } : r);
     if (!rects.length) continue;
     let scroller = false;
     for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
@@ -37,6 +44,7 @@ export function snapshot() {
     let cut = false;
     for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
       const s = getComputedStyle(el);
+      if (boundedName && el === owner) continue;
       if (el.scrollWidth > el.clientWidth + 1 && /(hidden|clip)/.test(s.overflowX) && el.clientWidth > 0) { cut = true; break; }
     }
     if (outside || cut) clipped.push((outside ? 'outside: ' : 'cut: ') + text.slice(0, 48) + ' [' + owner.tagName.toLowerCase() + (owner.className && typeof owner.className === 'string' ? '.' + owner.className.split(' ')[0] : '') + ']');
@@ -53,6 +61,50 @@ export function snapshot() {
   }));
   out.readings = root.querySelectorAll('[data-reading]').length;
   out.modelKeys = [...root.querySelectorAll('[data-role=te-model-key]')].filter(b => !b.disabled).map(b => b.title || b.getAttribute('aria-label') || '?');
+  const shown = (selector, inElement = root, horizontalLine = false) => [...inElement.querySelectorAll(selector)]
+    .filter(el => {
+      const { width, height } = el.getBoundingClientRect();
+      return width > 0 && (height > 0 || horizontalLine) &&
+        getComputedStyle(el).visibility === 'visible' && !el.closest('[aria-hidden="true"], [inert]');
+    });
+  const readings = (selector, inElement = screen) => shown(selector, inElement)
+    .filter(el => el.textContent.trim() && Number.isFinite(Number(el.dataset.readingValue)) && el.hasAttribute('data-reading-value'));
+  const chartPoints = shown('svg[data-role=te-effort-map] circle', screen);
+  out.comparison = {
+    used: shown('.used-model', screen).length,
+    focus: shown('[data-role=te-effort-map] g.focus', screen).length,
+    // The horizontal SVG cross has width but zero height in its bounding rect.
+    selected: shown('[data-role=te-selected-cross]', screen, true).length,
+    names: shown('[data-role=te-effort-map] g.focus title', screen).map(el => el.textContent),
+    text: screen.textContent,
+  };
+  out.provider = {
+    windowLabels: shown('.te-window-label b, .te-home-window-label b', screen).map(el => el.textContent.trim()),
+    wallet: shown('.te-payg-value b', screen).map(el => el.textContent.trim()),
+    quota: readings('[data-role=quota-value]').map(el => el.dataset.reading),
+    usage: readings('[data-role=te-usage-rows] [data-reading]').map(el => [el.dataset.reading, Number(el.dataset.readingValue)]),
+    sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
+    projects: shown('[data-role=te-where-projects] li', screen).filter(el => el.querySelector('strong')?.textContent.trim()).length,
+    usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
+    whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
+    chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    nonRingPoints: chartPoints.filter(el => !el.classList.contains('unused-model')).length,
+    keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
+    cards: shown('[data-role=glance-row-open]', screen).map(el => ({
+      member: el.dataset.member,
+      quota: readings('[data-role=quota-value]', el).length,
+      usage: shown('[data-role=glance-usage] b', el).some(amount => Number(amount.textContent) > 0),
+    })),
+  };
+  out.providerNames = [
+    ...shown('[data-role=te-usage-rows] .te-usage-name b[title]', screen)
+      .map(el => ({ surface: 'Usage', full: el.title, painted: el.textContent.trim(), clipped: el.scrollWidth > el.clientWidth + 1 })),
+    ...shown('[data-role=te-model-key]:enabled[title]').map(el => {
+      const lines = shown('.te-model-window > span:first-child, .te-model-bottom > span', el);
+      return { surface: 'Model key', full: el.title, painted: lines.map(line => line.textContent.trim()).join(' ').trim(),
+        clipped: lines.some(line => line.scrollWidth > line.clientWidth + 1) };
+    }),
+  ];
   out.usageBars = root.querySelectorAll('[data-role=te-usage-bar]').length;
   out.gaps = root.querySelectorAll('[data-role=te-gap-reset]').length;
   out.text = screen.innerText.replace(/\s+/g, ' ');
@@ -80,6 +132,9 @@ export const INVARIANTS = [
   ['no-bad-text', 'no NaN, undefined, Infinity or null on screen'],
   ['peak-only-confirmed', 'a peak band only on a row with a confirmed peak'],
   ['peak-drawn', 'a confirmed peak inside the range is drawn'],
+  ['provider-name-fits', 'the compact model name fits while the full name remains available'],
+  ['provider-field-regression', 'historic provider data and quota labels retain the expected field values'],
+  ['provider-data-visible', 'a provider with a reading or measured usage has evidence on every applicable surface'],
 ].map(([id, rule]) => ({ id, rule }));
 
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
@@ -112,6 +167,25 @@ export function judge(s, ctx) {
       const lanes = s.lanes.filter(l => owner(l) === name);
       if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a confirmed peak inside the range and no band' : ' has a confirmed peak inside the range and no lane'));
     }
+  }
+  if (ctx.expect.provider) {
+    checkProvider(s.provider, ctx, add);
+    if (ctx.scenario === 'provider-zcode-production-quota-only' && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.scope === 0 &&
+        !s.provider.windowLabels.some(label => label === '5 hours' || label === '5 小时')) {
+      add('provider-field-regression', 'GLM five-hour window label');
+    }
+  }
+  if (ctx.scenario === 'provider-zcode-login-retained' && ctx.view.kind === 'deck' && ctx.view.page === 0 && s.provider.quota.length) {
+    add('provider-field-regression', 'Retained login quota rendered as current');
+  }
+  if (ctx.scenario === 'provider-codex-comparison' && ctx.view.kind === 'deck' && ctx.view.page === 3 && ctx.view.scope === 'all') {
+    if (s.comparison.used !== 8) add('provider-field-regression', 'Comparison eight used positions');
+    if (ctx.view.beyondCap && (s.comparison.focus !== 1 || !s.comparison.selected)) {
+      add('provider-field-regression', 'Comparison selected model beyond cap');
+    }
+  }
+  if (ctx.expect.variant === 'bound' && ctx.expect.provider?.shortModelName && ctx.view.page === 1 && ctx.view.scope !== 'all') {
+    for (const detail of providerNameViolations(s.providerNames, ctx.expect.provider)) add('provider-name-fits', detail);
   }
   if (who.unknownReset.length && s.gaps && ctx.view.scope !== 'all' && who.unknownReset.includes(ctx.view.selected)) add('unknown-reset-no-recovery', 'a recovery readout is shown for ' + ctx.view.selected);
   if (ctx.expect.consentCanary) {
@@ -150,4 +224,174 @@ export function whoIs(data, lang) {
     if ((data.details?.peaks ?? []).some(p => p.rowId === row.id && p.status === 'confirmed')) out.peak.push(name(row));
   }
   return out;
+}
+
+const windowKey = { today: 'today', '7d': 'recent7d', '30d': 'recent30d' };
+
+// Follow the verified source-wide binding used by Usage. The fixture supplies the
+// expected source independently so a missing binding is itself a test failure.
+export function providerWithData(data, provider, range) {
+  const row = data.projection.rows.find(row => row.id === provider.id);
+  const account = row?.accounts[0];
+  const ref = account?.subscriptionRef;
+  const history = data.history;
+  const owners = (history?.subscriptions ?? []).filter(sub =>
+    data.subscriptions.some(verified => verified.subscriptionRef === sub.subscriptionRef) &&
+    sub.sources.some(source => source.source === provider.source));
+  const totals = history?.cost?.models[windowKey[range]] ?? [];
+  const usage = owners.length === 1 && owners[0].subscriptionRef === ref ?
+    totals.filter(entry => entry.source === provider.source && entry.model === provider.model)
+      .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0) : 0;
+  const sessions = history?.usage?.[windowKey[range]]?.sessions ?? [];
+  const attribution = history?.usage?.[windowKey[range]]?.bindings;
+  const unbound = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === null).reduce((sum, b) => sum + b.tokens.total, 0);
+  const attributed = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === ref).reduce((sum, b) => sum + b.tokens.total, 0);
+  return { ref, unbound, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+    scopedOnly: !!account?.windows.length && account.windows.every(window => !!window.modelScope),
+    wallet: account?.kind === 'api' && account.credits?.balance,
+    usage: attributed ?? usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
+}
+
+function checkProvider(facts, { expect: { provider, variant, readerModel }, view, who: { withData } }, add) {
+  const { ref, quota, usage, bound, unbound, explicitBinding, wallet, scopedOnly } = withData;
+  const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
+  if (variant === 'local-counts') {
+    const { kind, page, range, scope } = view;
+    const historyOnly = provider.id === 'qwen';
+    const regression = detail => add('provider-field-regression', detail);
+    if (historyOnly && ref) missing('Quota (unexpected history-only account)');
+    if (!historyOnly && !ref) missing('Wire quota');
+    if (kind === 'glance') {
+      if (historyOnly) return;
+      const card = facts.cards.find(card => card.member === ref);
+      if (!card || (!scopedOnly && !card.quota)) missing('Widget card');
+      if (!card?.usage) regression('Local-count Glance usage');
+      return;
+    }
+    if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+    if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
+    if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
+    if (page === 3) {
+      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
+      if (!facts.keys.includes(provider.modelName)) regression('Local-count Model keys');
+    }
+    return;
+  }
+  if (!ref || (!quota && !wallet)) return missing('Wire quota');
+  if (variant === 'comparison' || variant === 'retained') {
+    if (view.kind === 'glance' && !facts.cards.some(card => card.member === ref)) missing('Widget card');
+    if (variant === 'comparison' && view.kind === 'deck' && view.page === 0 && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+    return;
+  }
+  const historic = variant === 'imported' || variant === 'older-session';
+  if (historic) {
+    const { kind, page, range, scope } = view;
+    if (kind === 'glance' || page === 0) {
+      if (kind === 'glance' && !facts.cards.some(card => card.member === ref && card.quota)) missing('Widget card');
+      if (kind === 'deck' && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+      return;
+    }
+    if (range !== '30d') {
+      if (page === 1 && facts.usage.length) missing('Usage outside historic range');
+      if (page === 2 && facts.sessions.length) missing('Destination outside historic range');
+      if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models outside historic range');
+      return;
+    }
+    const regression = detail => add('provider-field-regression', detail);
+    if (variant === 'imported' && explicitBinding) {
+      if (usage || unbound !== 9300) regression('Historic unbound wire tokens');
+      if (page === 1) {
+        if (facts.usage.some(([id]) => id.includes(ref))) regression('Historic Usage privacy');
+        if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:30d:unbound:' + provider.source && tokens === unbound)) regression('Historic Usage unbound tokens');
+        if (!facts.usageNotice?.some(Boolean)) regression('Historic Usage attribution notice');
+      }
+      if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
+      if (page === 3) {
+        const shown = facts.chart.some(label => label.startsWith(provider.modelName + ' · '));
+        if (shown !== (scope === 'all')) regression('Historic Models chart');
+        if (facts.keys.includes(provider.modelName) !== (scope === 'all')) regression('Historic Model keys');
+      }
+      return;
+    }
+    if (page === 1) {
+      if (variant === 'older-session' && readerModel !== provider.model) regression('Antigravity reader model attribution');
+      const key = 'usage:30d:' + ref + (scope === 'all' ? '' : ':' + provider.model);
+      if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
+    }
+    if (page === 2) {
+      if (variant === 'older-session' && !facts.sessions.includes(ref)) regression('Historic Destination session');
+      if (variant === 'imported' && facts.sessions.includes(ref)) missing('Destination privacy (imported history attributed to account)');
+      if (variant === 'imported' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+    }
+    if (page === 3) {
+      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
+      if (!facts.keys.includes(provider.modelName)) regression('Historic Model keys');
+    }
+    return;
+  }
+  if (variant === 'unbound' && explicitBinding) {
+    if (!unbound || usage) return missing('Wire unbound usage');
+  } else if (variant !== 'quota-only' && !usage) return missing('Wire usage');
+
+  if ((variant === 'bound' || variant === 'mixed') && !bound) return missing('Wire session');
+  if (variant !== 'bound' && variant !== 'mixed' && bound) return missing('Wire privacy (unexpected account attribution)');
+  const { kind, page, range, scope } = view;
+  if (variant === 'mixed' && (usage !== 9300 || unbound !== 9300)) missing('Mixed bound and unbound usage');
+  if (kind === 'glance') {
+    const card = facts.cards.find(card => card.member === ref);
+    if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
+    else if (usage && !card.usage) missing('Widget card usage');
+    return;
+  }
+  if (page === 0 && (wallet ? scope === 'all' && !facts.wallet.some(text => text.includes(String(wallet))) : (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':')))) missing('Quota');
+  if (variant === 'quota-only') {
+    if (page === 1 && facts.usage.length) missing('Usage (unexpected usage on quota-only input)');
+    if (page === 2 && (facts.sessions.length || facts.projects)) missing('Destination (unexpected history on quota-only input)');
+    if (page === 3 && (facts.nonRingPoints || facts.keys.length)) missing('Models (unexpected model data on quota-only input)');
+    return;
+  }
+  if (variant === 'unbound' && explicitBinding) {
+    if (page === 1) {
+      if (facts.usage.some(([id]) => id.includes(ref))) missing('Usage privacy');
+      if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Usage unbound');
+      if (!facts.usageNotice?.some(Boolean)) missing('Usage attribution notice');
+    }
+    if (page === 2 && scope === 'all' && (!facts.sessions.includes('unbound') || !facts.projects)) missing('Destination unbound');
+    if (page === 3 && scope !== 'all') {
+      if (facts.keys.includes(provider.modelName) || facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models privacy');
+      return;
+    }
+  }
+  if (page === 1 && !(variant === 'unbound' && explicitBinding)) {
+    const key = 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model);
+    if (!facts.usage.some(([id, tokens]) => id === key && tokens === usage)) missing('Usage');
+    if (variant === 'mixed' && scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Mixed unbound Usage');
+  }
+  if (page === 2 && bound) {
+    if (variant === 'mixed') {
+      const expectedSessions = scope === 'all' ? 2 : 1;
+      if (facts.sessions.length !== expectedSessions || facts.sessions.includes('unbound') !== (scope === 'all')) missing('Mixed Destination session attribution');
+    }
+    if (!facts.sessions.includes(ref)) missing('Destination sessions');
+    if (!facts.projects) missing('Destination projects');
+  }
+  if (page === 2 && variant === 'unbound') {
+    // Unbound sessions must never be displayed as a verified account's activity.
+    if (facts.sessions.includes(ref)) missing('Destination privacy (unexpected account attribution)');
+    if (provider.source === 'zcode' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) {
+      missing('Destination attribution notice');
+    }
+  }
+  // Models has no range keys. Audit it with the current range and scope, and
+  // check the keys here too so a chart from a different model cannot mask a drop.
+  if (page === 3) {
+    if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models chart');
+    if (!facts.keys.includes(provider.modelName)) missing('Model keys');
+  }
+}
+
+export function providerNameViolations(names, { modelName, shortModelName }) {
+  return ['Usage', 'Model key'].filter(surface => !names.some(name =>
+    name.surface === surface && name.full === modelName && name.painted === shortModelName && !name.clipped))
+    .map(surface => surface === 'Usage' ? 'Usage model name' : 'Model key name');
 }

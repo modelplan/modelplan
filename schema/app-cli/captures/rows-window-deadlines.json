@@ -1,0 +1,142 @@
+{
+  "jsonrpc": "2.0",
+  "id": 45,
+  "result": {
+    "sessionId": "s-deadlines",
+    "storeEpoch": "e-deadlines",
+    "consentGeneration": 7,
+    "scopes": [
+      "kimi.account_usage.saved_login"
+    ],
+    "data": {
+      "sequence": 1,
+      "projection": {
+        "rowsVersion": 1,
+        "rows": [
+          {
+            "id": "kimi",
+            "kind": "tool",
+            "order": 6,
+            "name": {
+              "en": "Kimi Code",
+              "zh": "Kimi Code"
+            },
+            "vendorKey": "kimi",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "stale",
+            "reason": {
+              "code": "stale_reading",
+              "text": {
+                "en": "A retained reading is shown",
+                "zh": "正在显示保留的旧读数"
+              }
+            },
+            "nextStep": {
+              "action": "refresh",
+              "text": {
+                "en": "Refresh when permitted",
+                "zh": "在允许时刷新"
+              }
+            },
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "saved_login_api",
+                "subscriptionRef": null,
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro",
+                    "zh": "Pro"
+                  }
+                },
+                "beta": false,
+                "credits": {
+                  "balance": 12,
+                  "unit": "credits",
+                  "observedAt": "2026-12-13T09:00:00Z",
+                  "displayUntil": "2026-12-14T09:00:00Z"
+                },
+                "valueState": "retained",
+                "observedAt": "2026-12-14T07:00:00Z",
+                "freshUntil": "2026-12-14T08:00:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "unknown",
+                    "remainingPercent": 40,
+                    "resetsAt": "2026-12-14T10:00:00Z",
+                    "observedAt": "2026-12-14T07:00:00Z",
+                    "current": false,
+                    "validUntil": "2026-12-14T08:00:00Z",
+                    "displayUntil": "2026-12-14T10:00:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-14T10:00:00Z"
+                  },
+                  {
+                    "id": "weekly:604800:main:main",
+                    "role": "weekly",
+                    "durationSeconds": 604800,
+                    "label": {
+                      "en": "Weekly",
+                      "zh": "每周"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "unknown",
+                    "remainingPercent": 70,
+                    "resetsAt": "2026-12-19T08:00:00Z",
+                    "observedAt": "2026-12-13T12:00:00Z",
+                    "current": false,
+                    "validUntil": "2026-12-13T13:00:00Z",
+                    "displayUntil": "2026-12-14T12:00:00Z",
+                    "displayEnds": "retention",
+                    "nextChangeAt": "2026-12-14T12:00:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-12-14T09:00:00Z"
+              }
+            ],
+            "expiresAt": null,
+            "stateAfterExpiry": null
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      }
+    }
+  }
+}

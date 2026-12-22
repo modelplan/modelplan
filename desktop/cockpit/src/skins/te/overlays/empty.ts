@@ -22,8 +22,7 @@ export function unread(c: TE, selected: QuotaRow) {
     signedOut ? teQuotaWords[c.appearance.locale].signInHint : teQuotaWords[c.appearance.locale].networkHint;
   const last = Number.isFinite(selected.observed) ? teQuotaWords[c.appearance.locale].lastSuccessful + c.shortTime(selected.observed) : '';
   return `<h2><span class="te-badge">?</span> ${label}<small>${html(last)}</small></h2>
-      <p class="te-muted">${last ? teQuotaWords[c.appearance.locale].retainedNote :
-      teQuotaWords[c.appearance.locale].noPrevious}</p>
+      ${last ? '' : `<p class="te-muted">${teQuotaWords[c.appearance.locale].noPrevious}</p>`}
       <p>${hint}</p><button type="button" data-primary data-act="${action}">${action === 'subscriptions' ?
       teCommonWords[c.appearance.locale].subscriptions : (permission ? teQuotaWords[c.appearance.locale].openSystemSettings :
       format ? c.text('checkUpdates') : c.text('retry')) + ' ⏎'}</button>

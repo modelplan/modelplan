@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
 import type { QuotaLocation } from '../../../first-run-detection.js';
 import { brand } from '../brand.js';
+import { PAGE_SIZE } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
@@ -11,7 +13,7 @@ export function pendingTools(c: TE) {
   const list = c.rows.filter(row => row.consent).map(row => ({
     id: row.row.id, name: c.local(row.row.name), detected: true,
   }));
-  return [...list, ...c.detected.filter(tool => tool.detected && !c.rows.some(row => row.row.id === tool.id))];
+  return [...list, ...c.detected.filter(tool => tool.detected && !tool.historyConsentPending && !c.rows.some(row => row.row.id === tool.id))];
 }
 
 export function consentTool(c: TE) {
@@ -59,7 +61,12 @@ export function focusedConsentHTML(c: TE) {
 
 export function consentPanel(c: TE) {
   const tool = consentTool(c);
-  if (!tool) return `<h2>${c.text('consentTitle')}</h2><p>${teConsentWords[c.appearance.locale].chooseOne}</p>`;
+  if (!tool) {
+    const words = teConsentWords[c.appearance.locale];
+    const first = pendingTools(c)[c.page * PAGE_SIZE];
+    const primary = c.glance || !first ? '' : `<button type="button" data-primary data-act="consent-settings:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
+    return `<h2>${c.text('consentTitle')}</h2><p>${c.glance ? words.chooseGlance : words.chooseDeck}</p>${primary}`;
+  }
   const sources = consentSources(c, tool.id);
   const locations = sources.length ? sources : detectedLocations(c, tool.id);
   const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||
@@ -74,7 +81,7 @@ export function consentPanel(c: TE) {
     '';
   const later = `<button type="button" class="te-outline" data-act="all">${c.text('notNow')} Esc</button>`;
   const actions = sources.length ? confirm + later + manage : manage + later;
-  return `<h2 data-role="consent-title" tabindex="-1">${html(tool.name)} · ${c.text('consentTitle')}</h2><dl class="te-consent">
+  return `<h2 data-role="consent-title" tabindex="-1">${nameHTML(tool.name + ' · ' + c.text('consentTitle'))}</h2><dl class="te-consent">
       <dt>${teConsentWords[c.appearance.locale].reads}</dt><dd>${[teConsentWords[c.appearance.locale].quotaWindows, teConsentWords[c.appearance.locale].remainingAmounts, teConsentWords[c.appearance.locale].resetTimes].map(item =>
       `<div>${item}</div>`).join('')}</dd>
       <dt>${teConsentWords[c.appearance.locale].from}</dt><dd>${html(from)}</dd>
@@ -90,8 +97,14 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
   const rows = visiblePending.map((tool, index) => {
     const key = c.glance ? '' : ` data-lcd-key="${index}"`;
     return `<div class="te-first-row" role="row"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${brand(tool.id, tool.name)}
-      <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
+      <button type="button" data-act="consent-review:${html(tool.id)}">${nameHTML(tool.name)}</button>
       <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
   }).join('');
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
+}
+
+export function historyConsentOffer(c: TE, tool: string | undefined): string {
+  if (!tool || c.glance || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
+  const words = teConsentWords[c.appearance.locale];
+  return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-act="history-consent">${words.allowHistory}</button></div>`;
 }

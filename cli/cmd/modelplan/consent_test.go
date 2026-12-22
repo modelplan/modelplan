@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
@@ -190,6 +193,149 @@ func TestDisconnectBusyCacheKeepsRevocation(t *testing.T) {
 		t.Fatal("revocation lost")
 	}
 }
+func TestReview1905BusyDisconnectRemainsVisible(t *testing.T) {
+	for _, name := range []string{"no legacy connection", "existing connection"} {
+		t.Run(name, func(t *testing.T) {
+			home := consentFixtureHome(t)
+			st, err := store.Locate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := consent.Change(consent.Path(), func(s *consent.State) error {
+				return consent.Set(s, "copilot", true, "native:copilot", "native", time.Now())
+			}); err != nil {
+				t.Fatal(err)
+			}
+			connectionsFile := quotaPaths(st).ConnectionsFile
+			existing := name == "existing connection"
+			if existing {
+				if err := quota.SetConnection(connectionsFile, quota.QuotaSource{Provider: "copilot", Backend: quota.BackendNative, Enabled: true}); err != nil {
+					t.Fatal(err)
+				}
+			} else if entries, err := quota.LoadConnections(connectionsFile); err != nil || len(entries) != 0 {
+				t.Fatalf("expected no legacy connections, got %v, %v", entries, err)
+			}
+			observed := filepath.Join(home, "modelplan-cache", "observed")
+			if err := os.MkdirAll(observed, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(observed, "copilot-v1.json")
+			capture := []byte(`{"pools":[],"goodGeneration":1}`)
+			if err := os.WriteFile(path, capture, 0600); err != nil {
+				t.Fatal(err)
+			}
+			lock := filepath.Join(observed, "native.lock")
+			if err := os.WriteFile(lock, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			code, _, stderr := consentRun([]string{"disconnect", "copilot"}, "")
+			if code == 0 || !strings.Contains(stderr, "permissions revoked") {
+				t.Fatalf("busy disconnect returned %d, %q", code, stderr)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, capture) {
+				t.Fatalf("busy disconnect changed the capture to %q, %v", got, err)
+			}
+			code, out, stderr := consentRun([]string{"connections", "status", "--lang", "en"}, "")
+			if code != 0 || !strings.Contains(out, "copilot     off") {
+				t.Errorf("text status did not report Copilot off: %d, %q, %q", code, out, stderr)
+			}
+			code, out, stderr = consentRun([]string{"connections", "status", "--json"}, "")
+			var status struct {
+				Connections []quota.Selection `json:"connections"`
+			}
+			if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil || len(status.Connections) != 1 ||
+				status.Connections[0].Provider != "copilot" || status.Connections[0].Backend != quota.BackendOff {
+				t.Errorf("JSON status did not report Copilot off: %d, %q, %q, %v", code, out, stderr, err)
+			}
+			if !consent.Capture().CleanupPending("copilot") {
+				t.Error("busy disconnect left no durable cleanup obligation")
+			}
+			entries, err := quota.LoadConnections(connectionsFile)
+			if err != nil || len(entries) != 1 || entries[0].Provider != "copilot" || entries[0].Enabled {
+				t.Fatalf("disabled connection was not written before erasure: %v, %v", entries, err)
+			}
+			if !existing {
+				// Model a reader landing between the consent commit and the connection write.
+				if err := os.Remove(connectionsFile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var backend *appserver.SharedBackend
+			_, closeBackend, err := newAppServerWithSources(ctx, appServerOptions{Offline: true}, appServerSources{
+				Built: func(b *appserver.SharedBackend, _ *appserver.RefreshScheduler) { backend = b },
+			})
+			if err != nil || backend == nil {
+				t.Fatalf("app-server: %v", err)
+			}
+			defer closeBackend()
+			view, err := backend.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pendingRow bool
+			for _, row := range view.Projection.Rows {
+				if row.ID == "copilot" {
+					pendingRow = row.Reason.Code == rows.CodeCleanupPending && len(row.Accounts) == 0
+				}
+			}
+			if !pendingRow {
+				t.Fatal("shared engine did not report Copilot cleanup pending")
+			}
+
+			state, err := consent.Load(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			grant := consent.Grant{RequestID: "regrant-copilot", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeCopilotRuntimeUsage}}
+			receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+				return consent.Record{ReaderID: "native:copilot", Backend: "native"}, nil
+			}})
+			if err != nil || !receipt.Committed {
+				t.Fatalf("regrant: %+v, %v", receipt, err)
+			}
+			view, err = backend.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pendingRow = false
+			for _, row := range view.Projection.Rows {
+				if row.ID == "copilot" {
+					pendingRow = row.State == rows.StatePending && row.Reason.Code == rows.CodeNotReadYet && row.Consent == rows.ConsentAllowed && len(row.Accounts) == 0
+				}
+			}
+			if !pendingRow {
+				t.Fatalf("regranted reader did not show the existing pending state: %+v", view.Projection.Rows)
+			}
+
+			if err := os.Remove(lock); err != nil {
+				t.Fatal(err)
+			}
+			if existing {
+				backend.IdleSteps().Watch(time.Now())
+				deadline := time.Now().Add(5 * time.Second)
+				for consent.Capture().CleanupPending("copilot") && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+			} else if code, out, stderr := consentRun([]string{"consent", "cleanup", "--json"}, ""); code != 0 {
+				t.Fatalf("guarded CLI retry returned %d, %q, %q", code, out, stderr)
+			}
+			if consent.Capture().CleanupPending("copilot") {
+				t.Fatal("guarded retry did not clear the obligation")
+			}
+			if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCopilotRuntimeUsage); !allowed {
+				t.Fatal("successful cleanup did not release the regranted reader")
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Contains(got, []byte(`"consent_required"`)) ||
+				bytes.Contains(got, []byte(`"goodGeneration"`)) {
+				t.Fatalf("guarded retry left the capture as %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestHintOnceAndNoReaskAfterDecision(t *testing.T) {
 	consentFixtureHome(t)
 	st, _ := store.Locate()

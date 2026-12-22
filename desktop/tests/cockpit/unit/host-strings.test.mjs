@@ -4,8 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync,readFileSync} from 'node:fs';
-import {checkBudgets,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/host.js';
+import {checkBudgets,tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/host.js';
 import {pseudoLong} from '../pseudo-long.mjs';
 
 const root=new URL('../../../cockpit/',import.meta.url);
@@ -14,7 +14,8 @@ const code=text=>text.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').filter(l=>!/^\
 const cjk=/[一-鿿]/;
 // Page code: src/*.ts and the study modules outside strings/ (i18n.js and views.js only carry CJK ranges in a regexp).
 const pageCode=[...files('src/',f=>f.endsWith('.ts')&&!f.endsWith('.d.ts')&&!f.startsWith('strings/')),
- ...files('study/rocket-r1/',f=>f.endsWith('.js')&&!f.startsWith('strings')&&f!=='i18n.js')];
+ ...files('study/rocket-r1/',f=>f.endsWith('.js')&&!f.startsWith('strings')&&f!=='i18n.js'),
+ ...files('shared/runtime/',f=>f.endsWith('.js')&&!f.startsWith('strings')&&f!=='i18n.js')];
 
 test('no page code chooses a language inline: no locale ternary, no CJK literal outside the string tables',()=>{
  const found=[];

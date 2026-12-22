@@ -807,6 +807,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	previous := (*accountSnap)(nil)
 	loginHome := CodexHome()
 	var loginGeneration string
+	var lease *readingLease
+	published := false
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
@@ -897,6 +899,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		if err := finishReaderAttempt(ctx, cache, "codex", s.ErrorCode, now.Add(wait)); err != nil {
 			return err
 		}
+		lease.hold()
 		report := Report{EvaluatedAt: now.UTC()}
 		var cardAdmission consent.Admission
 		if bb != nil {
@@ -914,6 +917,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if err := save(cache, s); err != nil {
 				return err
 			}
+			published = true
 			if bb != nil {
 				if s.Route != "" {
 					bb.Route(s.Route)
@@ -941,7 +945,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return errors.New("disabled by MODELPLAN_CODEX_ACCOUNT")
 	}
 
-	unlock, ok := lock(cache, now)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "codex-account.lock"))
 	if !ok {
 		bb.Skip("busy")
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
@@ -961,12 +965,20 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	if awaitingFirstRead(previous) {
 		reserve, timeout = firstReadRetries[0], accountFirstTimeout
 	}
+	lease = leaseReading(cache, "codex", now)
 	ctx, err = startReaderAttempt(ctx, cache, "codex", "", now, now.Add(reserve))
 	if err != nil {
 		return err
 	}
+	lease.hold()
+	ctx, sent := trackReadingDispatch(ctx)
+	defer func() {
+		if !sent.Load() && !published && !consent.CurrentFence(state.Fence()) {
+			lease.settle(readingEnd{unsent: true})
+		}
+	}()
 	if !consent.CurrentFence(state.Fence()) {
-		return errors.New("consent changed; refresh stopped")
+		return errCodexLaunchRevoked
 	}
 	loginGeneration = CodexLoginGeneration(loginHome)
 	// Review macrevb-1316-3: discovery, the app-server and a fallback each start a program, and
@@ -982,8 +994,14 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
 	// mode never allows a credential scope.
-	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, mode) {
-		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(state.Fence()) }), timeout)
+	if routePermitted("codex.oauth", state, mode) {
+		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool {
+			if !consent.CurrentFence(state.Fence()) {
+				return false
+			}
+			sent.Store(true)
+			return true
+		}), timeout)
 		resp, err = codexOAuthRead(octx, loginHome, now)
 		ocancel()
 		route = "oauth"
@@ -1106,20 +1124,6 @@ func short(s string) string {
 	return s
 }
 
-func lock(cache string, now time.Time) (func(), bool) {
-	p := filepath.Join(cache, "observed", "codex-account.lock")
-	_ = os.MkdirAll(filepath.Dir(p), 0o700)
-	if fi, err := os.Stat(p); err == nil && now.Sub(fi.ModTime()) > 2*accountTimeout {
-		_ = os.Remove(p) // left behind by a killed refresh
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, false
-	}
-	f.Close()
-	return func() { _ = os.Remove(p) }, true
-}
-
 func save(cache string, s *accountSnap) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -1211,6 +1215,7 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 	if err := toolcli.Start(cmd); err != nil {
 		return nil, err
 	}
+	markReadingDispatched(ctx)
 	// A descendant that inherited stdout can keep the pipe open after the launcher dies: on the
 	// deadline, stop the whole group and close the read end so the scan below returns.
 	fired := make(chan struct{})
@@ -1615,6 +1620,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	}
 	revisionWindows := slices.Clone(s.Windows)
 	current := *s
+	expired := expiredQuotaWindows(s.Windows, s.ObservedAt, now, "", true)
 	current.Windows = decideDisplay(displayReading{windows: s.Windows, lastGoodAt: s.ObservedAt},
 		displayAttempt{}, now, displayBoundary{}).windows
 	if failed != nil && failed.UsageRead {
@@ -1660,6 +1666,14 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 					Reason: reason + "; showing the reading from " + s.ObservedAt.UTC().Format(time.RFC3339)})
 				r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: "codex", Status: "ok", Reason: "Codex account reading; no Codex log carries one"})
 			}
+		}
+		if expired {
+			var binding *Binding
+			if s.SubscriptionRef != "" && !IdentityOff() {
+				binding = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
+			}
+			r.expiredAccounts = append(r.expiredAccounts, Account{Source: "codex", Plan: s.Plan,
+				ObservedAt: s.ObservedAt, Via: "codex-account", Subscription: binding, expiredQuotaReading: true})
 		}
 		return
 	}
@@ -1796,6 +1810,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		a.ObservedAt = s.ObservedAt
 	}
 	a.Via = "codex-account"
+	a.expiredQuotaReading = a.expiredQuotaReading || (!olderPlan && expiredQuotaWindows(revisionWindows, s.ObservedAt, now, a.Pool, true))
 	a.ReportedModels = s.ReportedModels
 	if failed != nil && !a.ObservedAt.After(s.ObservedAt) {
 		a.retained = true // the newest reading of this row is the retained one

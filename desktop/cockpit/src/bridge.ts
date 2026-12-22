@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {withinIdBound} from './caution-ack.js';
-import { definitions, type WireCockpitData } from '../generated/wire.js';
+import { definitions, type WireCockpitData, type WireText } from '../generated/wire.js';
 import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareInput } from '../generated/hardware.js';
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
@@ -14,14 +14,14 @@ import {validDetection,type DetectedTool} from './first-run-detection.js';
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export interface Context { readonly sessionId:string; readonly storeEpoch:string; readonly generation:string; readonly viewRevision:string }
 export interface BridgeSource { readonly origin:string; readonly isMainFrame:boolean }
-export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean; readonly teContrast?:boolean; readonly teKeySounds?:boolean; readonly teSelfTest?:boolean; readonly teMotionOff?:boolean; readonly teTour?:boolean; readonly teCanUpdate?:boolean }
+export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean; readonly teContrast?:boolean; readonly teKeySounds?:boolean; readonly teSelfTest?:boolean; readonly teMotionOff?:boolean; readonly teTour?:boolean; readonly teCanUpdate?:boolean; readonly teUpdateReminder?:string; readonly teUpdateRead?:boolean }
 export type LiveAppearance = Appearance;
 /** D604: deep graphite (default) or the original side-frame grey. */
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
-export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
+export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -30,7 +30,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到完整面板 instead of 展开. No receipt. */
+  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到面板 instead of 展开. No receipt. */
   {readonly type:'glance'; readonly offersDeck:boolean} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (Glance's "Allow in the Deck" handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
@@ -73,7 +73,7 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
-  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到完整面板). */
+  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到面板). */
   glance?(offersDeck:boolean):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
@@ -82,7 +82,7 @@ export interface CockpitView {
   render(data:WireCockpitData,now:number):void;
   clear():void;
   nextDeadline():number|null;
-  tick(now:number):void;
+  tick(now:number, reason?: Extract<HostMessage, {type:'tick'}>['reason']):void;
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
   expire?(now:number):void;
   active(active:boolean,now?:number):void;
@@ -137,29 +137,32 @@ export function dataFingerprint(data:unknown):string {
   return text.length.toString(36)+':'+hash.toString(36);
 }
 const teAppearanceKeys=['teContrast','teKeySounds','teSelfTest','teMotionOff','teTour','teCanUpdate'] as const;
+const tePresentationKeys=[...teAppearanceKeys,'teUpdateReminder','teUpdateRead'] as const;
 function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:unknown)=>void):HostMessage|null {
   if(typeof raw!=='string'||raw.length>MAX_MESSAGE_BYTES||new TextEncoder().encode(raw).length>MAX_MESSAGE_BYTES) return no('msg.size');
   let m:unknown; try {m=parseMessage(raw);} catch {return no('msg.parse');}
   if(!record(m)||m.version!==2||!uuid(m.pageId)||!uuid(m.requestId)||!uint(m.sequence)||!uuid(m.sessionId)||!identity(m.storeEpoch)||['unavailable','legacy'].includes(m.storeEpoch)||!uint(m.generation)||!uint(m.viewRevision)) return no('msg.header');
   const keys=(extra:string[]=[],optional:string[]=[])=>exact(m,[...header,'type',...extra,...optional.filter(key=>Object.hasOwn(m,key))]);
-  const validTEAppearance=(v:Record<string,unknown>)=>teAppearanceKeys.every(key=>v[key]===undefined||typeof v[key]==='boolean');
-  const validAppearance=(v:unknown):boolean=>record(v)&&exact(v,['theme','locale','reduceMotion','reduceTransparency','showProjectNames',...teAppearanceKeys.filter(key=>Object.hasOwn(v,key))])&&validTEAppearance(v)&&typeof v.showProjectNames==='boolean'&&['day','night'].includes(v.theme as string)&&['en','zh-CN'].includes(v.locale as string)&&typeof v.reduceMotion==='boolean'&&typeof v.reduceTransparency==='boolean';
+  const validTEAppearance=(v:Record<string,unknown>)=>teAppearanceKeys.every(key=>v[key]===undefined||typeof v[key]==='boolean') && (v.teUpdateReminder===undefined || uuid(v.teUpdateReminder)) && (v.teUpdateRead===undefined || typeof v.teUpdateRead==='boolean');
+  const validAppearance=(v:unknown):boolean=>record(v)&&exact(v,['theme','locale','reduceMotion','reduceTransparency','showProjectNames',...tePresentationKeys.filter(key=>Object.hasOwn(v,key))])&&validTEAppearance(v)&&typeof v.showProjectNames==='boolean'&&['day','night'].includes(v.theme as string)&&['en','zh-CN'].includes(v.locale as string)&&typeof v.reduceMotion==='boolean'&&typeof v.reduceTransparency==='boolean';
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
-  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision'];
+  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','readersOffText'];
   const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
     (v.range===undefined || isCockpitRange(v.range)) &&
     (v.refreshing===undefined || typeof v.refreshing==='boolean') &&
     (v.busy===undefined || typeof v.busy==='boolean') &&
+    (v.readersOffText===undefined || (record(v.readersOffText) && exact(v.readersOffText,['en','zh']) &&
+      [v.readersOffText.en,v.readersOffText.zh].every(text=>typeof text==='string' && text.length>0 && text.length<=256))) &&
     (v.updateAvailable===undefined || typeof v.updateAvailable==='boolean') &&
     (v.scopeRevision===undefined || (typeof v.scopeRevision==='number' && Number.isSafeInteger(v.scopeRevision) && v.scopeRevision>0)) &&
     (v.profile==='open' || v.profile==='closed') && typeof v.attached==='boolean' &&
     typeof v.forcedClosed==='boolean' && v.tier==='tall' && validScope(v.scope);
   switch(m.type) {
     case 'load': if(!validSkin(m.skin)||!keys(['appearance','shell'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','ackedCautions','pinnedModels','memberOrder','hiddenMembers'])||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||!validAppearance(m.appearance)||!validShell(m.shell)||(m.ackedCautions!==undefined&&!validAcked(m.ackedCautions))||(m.pinnedModels!==undefined&&!validAcked(m.pinnedModels))) return no('load.keys'); break;
-    case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers',...teAppearanceKeys])||!validTEAppearance(m)||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
+    case 'appearance': if(!validSkin(m.skin)||!keys(['theme','locale','reduceMotion','reduceTransparency','showProjectNames'],['skin','redBelow','yellowBelow','showUsedPercent','showAllModels','memberOrder','hiddenMembers',...tePresentationKeys])||!validTEAppearance(m)||(m.hiddenMembers!==undefined&&!validOrder(m.hiddenMembers))||(m.memberOrder!==undefined&&!validOrder(m.memberOrder))||(m.showUsedPercent!==undefined&&typeof m.showUsedPercent!=='boolean')||(m.showAllModels!==undefined&&typeof m.showAllModels!=='boolean')||typeof m.showProjectNames!=='boolean'||!['day','night'].includes(m.theme as string)||!['en','zh-CN'].includes(m.locale as string)||typeof m.reduceMotion!=='boolean'||typeof m.reduceTransparency!=='boolean') return no('appearance.fields'); break;
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
@@ -301,11 +304,11 @@ export class CockpitBridge {
     switch(m.type) {
       case 'appearance':
         // Recovery contract: a view exception is refused, never an unload; the page keeps what it shows.
-        try {this.view.updateAppearance({theme:m.theme,locale:m.locale,reduceMotion:m.reduceMotion,reduceTransparency:m.reduceTransparency,showProjectNames:m.showProjectNames,...Object.fromEntries(teAppearanceKeys.flatMap(key=>m[key]===undefined?[]:[[key,m[key]]]))},this.clock(),threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.skin?.(m.skin==='grey'?'grey':'graphite');} catch {return this.no('appearance.view');}
+        try {this.view.updateAppearance({theme:m.theme,locale:m.locale,reduceMotion:m.reduceMotion,reduceTransparency:m.reduceTransparency,showProjectNames:m.showProjectNames,...Object.fromEntries(tePresentationKeys.flatMap(key=>m[key]===undefined?[]:[[key,m[key]]]))},this.clock(),threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.skin?.(m.skin==='grey'?'grey':'graphite');} catch {return this.no('appearance.view');}
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {
-        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{})};
+        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
         try {this.view.shell(shell);} catch {return this.no('shell.view');}
         this.shellState=shell;this.sequence=BigInt(m.sequence);return true;
       }
@@ -341,7 +344,7 @@ export class CockpitBridge {
       case 'tick':
         if(!this.isVisible())return this.no(this.hidden?'tick.documentHidden':'tick.notVisible');
         if(!this.hasDisplay||this.cleared)return this.no('tick.noDisplay');
-        try {this.view.tick(Number(m.nowUnixMs));} catch {return this.no('tick.view');}
+        try {this.view.tick(Number(m.nowUnixMs), m.reason);} catch {return this.no('tick.view');}
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'hardware':
         if(!this.view.hardware)return this.no('hardware.off');
@@ -414,20 +417,26 @@ export class CockpitBridge {
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
-  reportReminderUnread(unread: boolean): boolean {
-    if (!this.isVisible() || this.cleared) return false;
-    this.emit('action', this.requestId(), { action: 'teReminderUnread', key: unread ? 'yes' : 'no' });
+  acknowledgeUnread(ids: string[]): boolean {
+    if (!this.isActive() || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
+        new Set(ids).size !== ids.length || ids.some(id => id.length !== 32 || !/^[a-f0-9]{32}$/.test(id))) return false;
+    this.emit('action', this.requestId(), { action: 'unreadAck', ids });
     return true;
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
+    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
     // #1756: Glance hands a consent disclosure to the Deck, by the tool's id.
     if(action==='glanceConsent') {
       if(!tool||!identity(tool))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
+    }
+    if (action === 'teAcknowledgeUpdate') {
+      if (!tool || !uuid(tool)) return false;
+      this.emit('action', this.requestId(), { action, key: tool });
+      return true;
     }
     if (action === 'deckTape') {
       if (!this.hasDisplay || !tool || !(tool === 'now' || /^[0-9]{13}$/.test(tool))) return false;
@@ -435,6 +444,10 @@ export class CockpitBridge {
       return true;
     }
     // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
+    if(action==='historyConsent') {
+      if(tool!=='antigravity'||!this.detectedIds.has(tool))return false;
+      this.emit('action',this.requestId(),{action,key:tool});return true;
+    }
     if(action==='openSettingsRow') {
       if(!tool||!(tool==='supported'||tool==='detected'||this.detectedIds.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;

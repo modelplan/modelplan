@@ -93,7 +93,7 @@ type Window struct {
 	RemainingPercent *float64 `json:"remainingPercent"`
 	ResetsInMinutes  *int     `json:"resetsInMinutes"`
 	ElapsedPercent   *float64 `json:"elapsedPercent"`   // share of the window already elapsed
-	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset if the current pace holds
+	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset at the cycle-average pace
 	AgeMinutes       *int     `json:"ageMinutes"`
 	// Stale: this window's reading is older than ObservationFreshness; do not report it as current.
 	Stale bool `json:"stale,omitempty"`
@@ -108,6 +108,7 @@ type Window struct {
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
+	recentRateExact     float64  // the unrounded rate used by both recent run-out views
 	recent              []Sample // earlier readings of this window in its current cycle, oldest first
 	// cycleStart: with no reset time, the first reading after a drop that stood for an unseen
 	// reset. Readings before it belong to an earlier cycle, whichever history merge brings them back.
@@ -260,8 +261,10 @@ type Account struct {
 	retained bool
 	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
 	sourceDetail string
-	Harness      *Harness `json:"harness,omitempty"`
-	Windows      []Window `json:"windows"`
+	// Expiry evidence for rows survives pruning and is internal to the report.
+	expiredQuotaReading bool
+	Harness             *Harness `json:"harness,omitempty"`
+	Windows             []Window `json:"windows"`
 	// RevisionWindows preserves the source facts behind clock-projected Windows.
 	// Snapshot revisions use these to remain stable when a reset hides a window.
 	RevisionWindows []Window `json:"-"`
@@ -368,6 +371,8 @@ type Report struct {
 	RevisionAccounts []Account `json:"-"`
 	// RevisionSources preserves source statuses hidden by clock-only projection.
 	RevisionSources []SourceStatus `json:"-"`
+	// Accounts whose last displayable reading was pruned from the legacy report.
+	expiredAccounts []Account
 	// Refresh: what `quota --refresh-account` did, so old figures never pass for a fresh reading.
 	Refresh *AccountRefresh `json:"refresh,omitempty"`
 	Note    string          `json:"note"`
@@ -442,6 +447,25 @@ func Read(p Paths, now time.Time) Report {
 // during which a reading is fresh. A window can expire earlier at its own reset.
 const QuotaWindowKeep = 24 * time.Hour
 
+// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep.
+func viaKeepsQuota(via string) bool {
+	switch via {
+	case "native", "codex-account", "codexbar":
+		return true
+	}
+	return false
+}
+
+// retentionCeiling (Q1) is the instant a reading observed at at stops being shown; nil when unknown.
+// The rows projection takes the earlier of it and the window's reset as the display deadline.
+func retentionCeiling(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	until := at.Add(QuotaWindowKeep).UTC()
+	return &until
+}
+
 func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
 	if w.ObservedAt.IsZero() {
 		return fallback // Older captures may stamp only the account envelope.
@@ -463,6 +487,40 @@ func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
 		}
 	}
 	return visible
+}
+
+// expiredQuotaWindows reports clock withdrawal of a previously usable plan-wide percentage meter.
+func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool string, keep bool) bool {
+	for _, w := range windows {
+		if w.ModelIDs != nil {
+			continue
+		}
+		if key := windowPool(pool, w.Limit); key != "" && key != "main" {
+			continue
+		}
+		at := quotaWindowObservedAt(w, observedAt)
+		if at.IsZero() || at.After(now) {
+			continue
+		}
+		reset := false
+		if w.ResetsAt != nil && !w.ResetsAt.IsZero() {
+			if !w.ResetsAt.After(at) {
+				continue // The window had already reset when it was read.
+			}
+			reset = !w.ResetsAt.After(now)
+		}
+		if !reset && (!keep || now.Before(at.Add(QuotaWindowKeep))) {
+			continue
+		}
+		used := w.UsedPercent
+		if w.UnknownReason == "reset_passed" {
+			used = w.observedUsedPercent
+		}
+		if finite(used, 0, 1000) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type displayReading struct {
@@ -575,11 +633,8 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
-		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() {
-			switch a.Via {
-			case "native", "codex-account", "codexbar":
-				out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
-			}
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && viaKeepsQuota(a.Via) {
+			out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
 		}
 		if w.UsedPercent == nil {
 			if hasQuotaFact(*w) && w.ResetsAt != nil {
@@ -630,7 +685,7 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	w.UnknownReason = ""
 	w.RemainingPercent, w.ResetsInMinutes, w.ElapsedPercent, w.ProjectedPercent, w.AgeMinutes = nil, nil, nil, nil, nil
-	w.RecentPercentPerHour, w.RunsOutInMinutes = nil, nil
+	w.RecentPercentPerHour, w.RunsOutInMinutes, w.recentRateExact = nil, nil, 0
 	if !w.ObservedAt.IsZero() {
 		age := int(math.Max(0, now.Sub(w.ObservedAt).Minutes()))
 		w.AgeMinutes = &age
@@ -725,7 +780,7 @@ func recentRate(w *Window, now time.Time) {
 		return
 	}
 	rate := rise / span.Hours()
-	w.RecentPercentPerHour = round1(rate)
+	w.RecentPercentPerHour, w.recentRateExact = round1(rate), rate
 	if rise < recentMinRise || *w.UsedPercent >= 100 || (w.ResetsAt != nil && w.ResetsInMinutes == nil) {
 		return
 	}
@@ -764,6 +819,13 @@ func sameCycle(a, b *time.Time) bool {
 	}
 	d := a.Sub(*b)
 	return d < 2*time.Minute && d > -2*time.Minute
+}
+
+// ObservedCycleReset requires a reading beyond the old boundary and outside
+// the existing cycle's jitter tolerance.
+func ObservedCycleReset(previous, next *time.Time, observedAt time.Time) bool {
+	return previous != nil && next != nil && !observedAt.Before(*previous) &&
+		next.After(observedAt) && !sameCycle(previous, next)
 }
 
 // History keeps a sparse day for the full-day rate and a dense hour for bursts.

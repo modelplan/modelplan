@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { HOSTED_MAC_LEGS, onHostedMac } from "../merge-gates/hosted.mjs";
+import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
+import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
+import { affectedFamilies, selectedScope } from "./scope-policy.mjs";
+export { stem };
 
-export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
-export const unstarted = (job) => job?.status === "completed" && job.conclusion === "cancelled"
-  && !job.runner_name && Array.isArray(job.steps) && !job.steps.length;
+import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
+export { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
+export { unstarted };
 
 // GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
 export const FALLBACK_LEGS = Object.freeze({
@@ -20,31 +23,30 @@ export const FALLBACK_LEGS = Object.freeze({
   "verification-pointer-helper:pointer-helper": "pointer-helper",
 });
 
-export const stem = (path) => path.split("/").pop().replace(/\.ya?ml$/, "");
 export const hostedMatch = (job, caller, name) => String(job.name ?? "").startsWith(caller + " / ")
   && name.test(job.name.slice(caller.length + 3));
 export const fallbackName = (leg) => "train-fallback (" + leg + ") / "
   + (leg === "u11-native" ? "u11-native (macos-latest)" : leg);
 
-const hosted = HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
-  caller: "hosted-" + stem(workflow), name, task: FALLBACK_LEGS[stem(workflow) + ":" + key],
-}));
+const hosted = [
+  ...HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
+    match: (job) => hostedMatch(job, "hosted-" + stem(workflow), name),
+    task: FALLBACK_LEGS[stem(workflow) + ":" + key],
+  })),
+  ...TRAIN_OWN_LEGS.filter(({ key }) => key === "transport" || key === "sequences")
+    .map(({ job }) => ({ match: (j) => j.shared && j.name === job })),
+];
 
-export async function capacityNotes(gh, jobs) {
-  const confirmed = new Set();
-  for (const job of jobs.filter(unstarted)) {
-    const notes = await gh.get("/check-runs/" + job.id + "/annotations");
-    if ((notes ?? []).some((a) => a.message === NOT_ACQUIRED)) confirmed.add(job.id);
-  }
-  return confirmed;
-}
-
-const matching = (jobs, leg) => jobs.filter((job) => hostedMatch(job, leg.caller, leg.name));
-export const isCapacityMiss = (job, notes) => unstarted(job) && onHostedMac(job) && notes.has(job.id);
+const matching = (jobs, leg) => jobs.filter(leg.match);
+export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
+export const isCapacityMiss = (job, notes) => confirmedMiss(job, notes, unstarted);
 
 export function fallbackPlan({ run, jobs, history, notes }) {
-  const prior = history.filter((job) => job.head_sha === run.head_sha);
-  const current = jobs.filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
+  const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
+  const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
+  // The requeue planner stops once a fallback runs. Keep the third hosted
+  // attempt available when a shared job with hosted-only steps missed.
+  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return [];
   return hosted.filter((leg) => {
     if (!leg.task) return false;
     const mine = matching(current, leg);
@@ -74,15 +76,16 @@ async function historyAt(gh, run) {
 }
 
 export async function readCapacity(gh, run, jobs, { selecting = false } = {}) {
-  const current = jobs.filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
+  const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
   const candidates = hosted.filter((leg) => matching(current, leg).some(unstarted));
-  const notes = await capacityNotes(gh, candidates.flatMap((leg) => matching(current, leg)));
+  const notes = await capacityNotes(gh, current);
+  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return { notes, tasks: new Set() };
   const relevant = candidates.filter((leg) => leg.task && matching(current, leg).some((job) => notes.has(job.id))
     && (selecting || jobs.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped")));
   if (!relevant.length) return { notes, tasks: new Set() };
   const history = await historyAt(gh, run);
-  const priorNotes = await capacityNotes(gh, history.filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
-    && relevant.some((leg) => hostedMatch(job, leg.caller, leg.name))));
+  const priorNotes = await capacityNotes(gh, sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
+    && relevant.some((leg) => leg.match(job))));
   return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]) })) };
 }
 
@@ -98,8 +101,14 @@ async function main() {
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
   const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true });
-  console.log(JSON.stringify({ run: id, attempt, fallback: [...tasks] }));
-  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify([...tasks]) + "\nattempt=" + attempt + "\n");
+  const selection = selectedScope(jobs.items.find((job) => job.name === "plan"), run.head_sha);
+  const scope = selection?.scope ?? env.TRAIN_EXECUTION_SCOPE;
+  // A never-acquired shared runner projects onto every shared step, even intentionally skipped ones.
+  const families = selection?.families ?? affectedFamilies(env.TRAIN_EXECUTION_FAMILIES) ?? [];
+  const allowed = scope === "affected" ? families.map((key) => FALLBACK_LEGS[key]) : [];
+  const selected = !scope || scope === "full" ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
+  console.log(JSON.stringify({ run: id, attempt, fallback: selected }));
+  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nattempt=" + attempt + "\n");
 }
 
 if (import.meta.url === "file://" + process.argv[1]) await main();

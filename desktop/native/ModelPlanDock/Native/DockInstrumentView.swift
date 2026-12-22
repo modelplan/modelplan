@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import QuartzCore
 
 public enum DockInstrumentAction: Equatable, Sendable {case subscription(String),notice(String),overflow}
@@ -28,6 +29,7 @@ enum DockGripInk {
     public var requestedNozzleDiameter: CGFloat?
     public private(set) var appliedGeometryScale: CGFloat = 1
     private var teFace: TEWidgetFace?
+    private let tePlate = TECompactPlate()
     private var communityRowHeight: CGFloat = 44
     @_spi(DockResourceChecks) public var presentedNozzleDiameters: [CGFloat] { skin?.stations.map(\.diameter) ?? [] }
     /// The host resolves the destination screen even while this view is detached/collapsed.
@@ -481,10 +483,12 @@ enum DockGripInk {
                               deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
-                              notices: [String: DockNotice] = [:]) throws {
+                              notices: [String: DockNotice] = [:],
+                              retainedFailureReadAt: [String: Date] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
+                                retainedFailureReadAt: retainedFailureReadAt,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
@@ -869,10 +873,20 @@ enum DockGripInk {
         return reading.remainingPercent == nil && reading.pluginRing == nil
     }
     public override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();invalidatePresentation()}
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if teFace != nil { needsDisplay = true }
+    }
     public override func draw(_ dirtyRect:NSRect){
         if !failed, let teFace {
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
-            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970)
+            let hull = teFace.layout.body
+            let topKey = teFace.layout.topKey.offsetBy(dx: -hull.minX, dy: -hull.minY)
+            let cells = teFace.layout.tiles.map { $0.offsetBy(dx: -hull.minX, dy: -hull.minY) }
+            let plate = tePlate.image(size: hull.size, radius: 9, dark: teFace.dark,
+                                      scale: window?.backingScaleFactor ?? 1, keys: [topKey], cells: cells)
+            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
+                        aluminium: plate)
             return
         }
         if let image {
@@ -1027,9 +1041,11 @@ enum DockGripInk {
             // B4f: a plugin ring draws its number alone; VoiceOver still reads what it measures ("内存 77%").
             let spoken=reading.pluginRing?.accessibilityReadout ?? teFace?.accessibilityReadout(reading) ?? reading.readout
             // The neutral edition has no separate spoken channel: with percentages hidden no number is exposed at all.
-            let shownSpoken:String?=community && !communityShowsPercentages ? nil : spoken
+            let unreadable = teFace?.isUnreadable(reading) == true
+            let shownSpoken: String? = unreadable || (community && !communityShowsPercentages) ? nil : spoken
             let status = teFace?.stateDescription(reading) ?? stale
-            append("subscription."+id,reading.alias ?? reading.name,shownSpoken,[reading.selectedWindowLabel,shownSpoken,status].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
+            let windowLabel = unreadable ? nil : reading.selectedWindowLabel
+            append("subscription."+id,reading.alias ?? reading.name,shownSpoken,[windowLabel,shownSpoken,status].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
             if !community,let notice=notices[id],let station=skin?.stations.first(where:{$0.subscriptionID==id}) {
                 let origin = layoutOrigin
                 let zh=locale.hasPrefix("zh"),label:String

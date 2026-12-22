@@ -1,0 +1,1 @@
+A cockpit that was covered or minimized and then came back now says "Readings cleared" when the readings on screen are withdrawn before new ones arrive, as a cockpit that stayed visible does, instead of "Waiting for readings".

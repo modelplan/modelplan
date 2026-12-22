@@ -100,6 +100,30 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "quotaDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "widgetRefill",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -194,6 +218,22 @@
         },
         {
           "field": "baselineSince",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "observedAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -340,6 +380,120 @@
       ],
       "required": [
         "id"
+      ]
+    },
+    {
+      "file": "RowsQuotaAvailabilityNotice.json",
+      "type": "RowsQuotaAvailabilityNotice",
+      "optional": [
+        {
+          "field": "showWithAvailable",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "detail",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "priority",
+        "heading"
+      ]
+    },
+    {
+      "file": "RowsQuotaCell.json",
+      "type": "RowsQuotaCell",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "scoped",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": []
+    },
+    {
+      "file": "RowsQuotaDisplay.json",
+      "type": "RowsQuotaDisplay",
+      "optional": [
+        {
+          "field": "from",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "limitingWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "tightestWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "availabilityNotice",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state",
+        "available",
+        "payAsYouGo",
+        "readingUsable",
+        "order",
+        "cells",
+        "windows"
+      ]
+    },
+    {
+      "file": "RowsQuotaWindowDisplay.json",
+      "type": "RowsQuotaWindowDisplay",
+      "optional": [
+        {
+          "field": "runsOutAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "id",
+        "state"
       ]
     },
     {
@@ -564,6 +718,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "quotaDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -604,6 +766,15 @@
       "required": [
         "en",
         "zh"
+      ]
+    },
+    {
+      "file": "RowsWidgetRefill.json",
+      "type": "RowsWidgetRefill",
+      "optional": [],
+      "required": [
+        "windowId",
+        "at"
       ]
     },
     {
@@ -668,6 +839,30 @@
         },
         {
           "field": "full",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayEnds",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "nextChangeAt",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -773,7 +968,16 @@
     {
       "file": "WireCockpitComparisonScope.json",
       "type": "WireCockpitComparisonScope",
-      "optional": [],
+      "optional": [
+        {
+          "field": "liveModels",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "scope",
         "models",
@@ -956,6 +1160,14 @@
       "type": "WireCockpitDetails",
       "optional": [
         {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "publication",
           "omission": true,
           "null": false,
@@ -1059,6 +1271,14 @@
           "nullPolicy": "coalesced"
         },
         {
+          "field": "abilityRatio",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "abilityPercent",
           "omission": true,
           "null": true,
@@ -1122,7 +1342,16 @@
     {
       "file": "WireCockpitEffortComparisons.json",
       "type": "WireCockpitEffortComparisons",
-      "optional": [],
+      "optional": [
+        {
+          "field": "fallbackLadders",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "publicationId",
         "today",
@@ -1135,7 +1364,16 @@
     {
       "file": "WireCockpitEffortLadder.json",
       "type": "WireCockpitEffortLadder",
-      "optional": [],
+      "optional": [
+        {
+          "field": "baseline",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "model",
         "current",
@@ -1216,6 +1454,14 @@
         },
         {
           "field": "usage",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "providerHistory",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -1304,6 +1550,15 @@
       ]
     },
     {
+      "file": "WireCockpitLadderBaseline.json",
+      "type": "WireCockpitLadderBaseline",
+      "optional": [],
+      "required": [
+        "effort",
+        "basis"
+      ]
+    },
+    {
       "file": "WireCockpitModelCost.json",
       "type": "WireCockpitModelCost",
       "optional": [
@@ -1384,6 +1639,15 @@
       "required": [
         "recent7d",
         "recent30d"
+      ]
+    },
+    {
+      "file": "WireCockpitProviderHistory.json",
+      "type": "WireCockpitProviderHistory",
+      "optional": [],
+      "required": [
+        "tool",
+        "availability"
       ]
     },
     {
@@ -1990,6 +2254,51 @@
       ]
     },
     {
+      "file": "WireCockpitUsageBinding.json",
+      "type": "WireCockpitUsageBinding",
+      "optional": [
+        {
+          "field": "subscriptionRef",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "costUsd",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "approximate",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "source",
+        "state",
+        "sessions",
+        "tokens",
+        "pricedTokens"
+      ]
+    },
+    {
       "file": "WireCockpitUsageOther.json",
       "type": "WireCockpitUsageOther",
       "optional": [
@@ -2228,6 +2537,14 @@
       "type": "WireCockpitUsageWindow",
       "optional": [
         {
+          "field": "bindings",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "costUsd",
           "omission": true,
           "null": true,
@@ -2274,7 +2591,24 @@
     {
       "file": "WireConsentFacts.json",
       "type": "WireConsentFacts",
-      "optional": [],
+      "optional": [
+        {
+          "field": "readerRoutes",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "firstRunUsage",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        }
+      ],
       "required": [
         "consentTextVersion",
         "scopes"
@@ -2504,6 +2838,26 @@
       ]
     },
     {
+      "file": "WireFirstRunUsage.json",
+      "type": "WireFirstRunUsage",
+      "optional": [
+        {
+          "field": "afterDone",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "title",
+        "quota",
+        "usage",
+        "toolHistory"
+      ]
+    },
+    {
       "file": "WireHealth.json",
       "type": "WireHealth",
       "optional": [],
@@ -2655,7 +3009,16 @@
     {
       "file": "WireInitializeParams.json",
       "type": "WireInitializeParams",
-      "optional": [],
+      "optional": [
+        {
+          "field": "signals",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "sessionId",
         "protocolVersion",
@@ -2857,6 +3220,19 @@
       ]
     },
     {
+      "file": "WireReaderRouteFact.json",
+      "type": "WireReaderRouteFact",
+      "optional": [],
+      "required": [
+        "route",
+        "scope",
+        "consent",
+        "presence",
+        "admitted",
+        "reason"
+      ]
+    },
+    {
       "file": "WireRefreshDecision.json",
       "type": "WireRefreshDecision",
       "optional": [],
@@ -2965,6 +3341,14 @@
       "type": "WireRowsProjection",
       "optional": [
         {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "resetEvents",
           "omission": true,
           "null": false,
@@ -3039,6 +3423,202 @@
         "jsonrpc",
         "id",
         "result"
+      ]
+    },
+    {
+      "file": "WireSurface.json",
+      "type": "WireSurface",
+      "optional": [],
+      "required": [
+        "state",
+        "title",
+        "range",
+        "sentence",
+        "note",
+        "rows",
+        "restRows",
+        "days"
+      ]
+    },
+    {
+      "file": "WireSurfaceAlias.json",
+      "type": "WireSurfaceAlias",
+      "optional": [],
+      "required": [
+        "memberId",
+        "alias"
+      ]
+    },
+    {
+      "file": "WireSurfaceBand.json",
+      "type": "WireSurfaceBand",
+      "optional": [
+        {
+          "field": "until",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "usable"
+      ]
+    },
+    {
+      "file": "WireSurfaceBar.json",
+      "type": "WireSurfaceBar",
+      "optional": [
+        {
+          "field": "needle",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "lit"
+      ]
+    },
+    {
+      "file": "WireSurfaceDay.json",
+      "type": "WireSurfaceDay",
+      "optional": [
+        {
+          "field": "at",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "label"
+      ]
+    },
+    {
+      "file": "WireSurfaceLane.json",
+      "type": "WireSurfaceLane",
+      "optional": [],
+      "required": [
+        "bands",
+        "resets"
+      ]
+    },
+    {
+      "file": "WireSurfaceRow.json",
+      "type": "WireSurfaceRow",
+      "optional": [
+        {
+          "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "secondBar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "runningUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lane",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "kind",
+        "memberId",
+        "rowId",
+        "markDimmed",
+        "name",
+        "plan",
+        "label",
+        "labelLong",
+        "value",
+        "unit",
+        "detail",
+        "mark",
+        "emphasis",
+        "peak",
+        "spoken"
+      ]
+    },
+    {
+      "file": "WireSurfaces.json",
+      "type": "WireSurfaces",
+      "optional": [
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "glance",
+        "widget"
+      ]
+    },
+    {
+      "file": "WireSurfacesQueryParams.json",
+      "type": "WireSurfacesQueryParams",
+      "optional": [
+        {
+          "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "order",
+        "hidden",
+        "aliases",
+        "basis",
+        "timeZone",
+        "glanceSlots"
+      ]
+    },
+    {
+      "file": "WireSystemSignal.json",
+      "type": "WireSystemSignal",
+      "optional": [],
+      "required": [
+        "kind",
+        "agoMs"
       ]
     },
     {

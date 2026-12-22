@@ -591,18 +591,33 @@ import ModelPlanWire
     var nextPointer: () -> Int = { 0 }
     var shown: HardwareFrame?
     var holdsAKey = false
-    var installed = false
+    var comparing = false
+    private(set) var suspended = false
+    private(set) var installedWeb: WKWebView?
     init() throws {
       layout = try ShellLayout.decode(Data("""
         {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
           {"id":"knob","kind":"knob","rect":{"x":1,"y":1,"w":2,"h":2},"section":"main","focusIndex":null,"a11yKey":null}]}]}
         """.utf8))
     }
-    func install(_ web: WKWebView, in root: NSView) { installed = true; root.addSubview(web) }
+    func install(_ web: WKWebView, in root: NSView) { installedWeb = web; root.addSubview(web) }
     func place(in bounds: CGRect, scale: CGFloat) {}
     func update(_ appearance: CockpitAppearance) {}
     func routeKey(_ event: NSEvent) -> Bool { false }
+    func routeScroll(_ event: NSEvent) {}
     func apply(_ frame: HardwareFrame) { shown = frame }
+    func setInputSuspended(_ suspended: Bool) {
+      self.suspended = suspended
+      if suspended && comparing {
+        comparing = false
+        input(.knobHold(.init(partId: "knob", phase: .ended)))
+      }
+    }
+    func input(_ event: HardwareInputEvent) {
+      guard let shown else { return XCTFail("No frame to stamp the input") }
+      onInput?(.init(context: shown.context, viewRevision: shown.viewRevision, event: event))
+    }
+    func pointerPressed() {}
     func clear() {
       if holdsAKey, let shown {
         onInput?(.init(context: shown.context, viewRevision: shown.viewRevision,
@@ -625,7 +640,7 @@ import ModelPlanWire
       page.verificationNoWindowDelivery = { [weak self] raw, complete in self?.sent.append((raw, complete)) }
     }
     func drain() { while delivered < sent.count { delivered += 1; sent[delivered - 1].complete(.accepted) } }
-    private func fields(_ raw: String) -> [String: Any] {
+    func fields(_ raw: String) -> [String: Any] {
       (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]) ?? [:]
     }
     func last(_ type: String) -> String? { sent.last { fields($0.raw)["type"] as? String == type }?.raw }
@@ -646,14 +661,15 @@ import ModelPlanWire
                                       shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
       try post("ready", answers: load, ["appearanceVersion": 2, "capabilities": ["appearanceUpdates", "shellState", "shellActions"]])
     }
-    func frame(_ label: String) throws {
+    func frame(_ label: String, through raw: String? = nil) throws {
       let view = try XCTUnwrap(page.bridge.hardwareView)
-      try post("hardwareFrame", ["through": "0", "frame": [
+      let through = raw.flatMap { fields($0)["sequence"] as? String } ?? "0"
+      try post("hardwareFrame", ["through": through, "frame": [
         "context": view.context, "viewRevision": view.viewRevision, "lamps": [["partId": "key-all-lamp", "state": "orange"]],
         "disabled": [[String: Any]](), "legends": [["partId": "key-all", "text": label]], "currentTier": "H", "sliderPosition": 1, "a11ySummary": label]])
     }
   }
-  private func deckRig() throws -> DeckRig {
+  private func deckRig(reduceMotion: Bool = true) throws -> DeckRig {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-deck-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -667,7 +683,7 @@ import ModelPlanWire
     let icon = try menuBarIcon()
     _ = NSApplication.shared
     let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
-      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack), anchor: { icon })
+      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion, skin: .teBlack), anchor: { icon })
     page.onFailure = { [weak self] in self?.failures.append($0) }
     return DeckRig(page, try Deck())
   }
@@ -679,7 +695,10 @@ import ModelPlanWire
     let window = try XCTUnwrap(rig.page.window)
     XCTAssertTrue(window.isVisible)
     try rig.ready(); rig.drain()
-    XCTAssertTrue(rig.deck.installed)
+    XCTAssertTrue(rig.page.hasNativeDeck)
+    // The mock itself was installed around the page's web view, not just some deck.
+    XCTAssertNotNil(rig.deck.installedWeb, "the mock deck was installed")
+    XCTAssertTrue(rig.deck.installedWeb === rig.page.verificationWebView)
   }
 
   /// The page paints once while hidden and posts its frame then. The open must show it: the page has nothing new to say.
@@ -698,6 +717,99 @@ import ModelPlanWire
     XCTAssertNotNil(web.superview)
     XCTAssertEqual(deck.shown, painted)
     XCTAssertEqual(failures, [])
+  }
+
+  func testReopeningDuringTheCloseFadeDeliversKnobCancellationBeforeResumingInput() async throws {
+    let rig = try deckRig(reduceMotion: false), page = rig.page, deck = rig.deck
+    defer { page.discard() }
+    try await openVisible(rig)
+    try rig.frame("Comparison held")
+    deck.comparing = true
+    deck.input(.focusChanged(.init(partId: "knob"))) // One WebKit call remains in flight.
+    let inFlight = try XCTUnwrap(rig.last("hardware"))
+    page.requestClose()
+    page.open()
+    XCTAssertTrue(deck.suspended)
+    XCTAssertFalse(deck.comparing)
+    XCTAssertEqual(rig.last("hardware"), inFlight)
+
+    rig.drain() // The old call returns and the queued cancellation reaches WebKit.
+    let cancellation = try XCTUnwrap(rig.last("hardware"))
+    let input = try XCTUnwrap(rig.fields(cancellation)["input"] as? [String: Any])
+    let event = try XCTUnwrap(input["event"] as? [String: Any])
+    XCTAssertEqual(event["kind"] as? String, "cancel")
+    XCTAssertEqual(event["partId"] as? String, "knob")
+    XCTAssertTrue(deck.suspended, "Wait for a frame that reflects the release")
+    try rig.frame("Preview restored", through: cancellation)
+    XCTAssertEqual(deck.shown?.a11ySummary, "Preview restored")
+    XCTAssertFalse(deck.suspended)
+    XCTAssertEqual(failures, [])
+  }
+
+  private enum RequestDuringClear { case open, close, pageClose }
+
+  private func checkRequestsDuringClear(_ requests: [RequestDuringClear], endsOpen: Bool,
+                                        closeAfterReceipt: Bool = false) async throws {
+    let rig = try deckRig(), page = rig.page
+    defer { page.discard() }
+    page.keepClearedPageAfterClose = true
+    try await openVisible(rig)
+    let window = try XCTUnwrap(page.window)
+    let oldRevision = page.bridge.viewRevision
+    var closed = 0
+    page.onFrozenClose = { closed += 1 }
+    page.requestClose()
+    for _ in 0..<1_000 where rig.last("clear") == nil { await Task.yield() }
+    let clear = try XCTUnwrap(rig.last("clear"))
+    rig.drain()
+    XCTAssertTrue(page.bridge.blocked)
+    XCTAssertFalse(window.isVisible)
+    for request in requests {
+      switch request {
+      case .open: page.open()
+      case .close: page.requestClose()
+      case .pageClose: try rig.post("action", ["action": "close", "viewRevision": String(oldRevision)])
+      }
+      switch request {
+      case .open: XCTAssertFalse(page.isClosing)
+      case .close, .pageClose: XCTAssertTrue(page.isClosing)
+      }
+      XCTAssertTrue(page.isClearingAfterClose)
+      XCTAssertTrue(page.closeCanBeUndone, "Even repeated opens must reach the pending clear")
+      XCTAssertFalse(window.isVisible, "Wait for the clear receipt before showing the Deck")
+    }
+    try rig.post("cleared", answers: clear)
+    if closeAfterReceipt { page.requestClose() }
+    for _ in 0..<1_000 where page.isClearingAfterClose { await Task.yield() }
+    XCTAssertFalse(page.isClearingAfterClose)
+    XCTAssertEqual(window.isVisible, endsOpen)
+    XCTAssertEqual(closed, endsOpen ? 0 : 1)
+    XCTAssertEqual(rig.sent.filter { rig.fields($0.raw)["type"] as? String == "clear" }.count, 1)
+    XCTAssertEqual(failures, [])
+  }
+
+  func testOpenThenCloseDuringTheClearKeepsTheDeckClosed() async throws {
+    try await checkRequestsDuringClear([.open, .close], endsOpen: false)
+  }
+
+  func testCloseThenOpenDuringTheClearReopensTheDeck() async throws {
+    try await checkRequestsDuringClear([.close, .open], endsOpen: true)
+  }
+
+  func testTwoOpensDuringTheClearReopenTheDeckOnce() async throws {
+    try await checkRequestsDuringClear([.open, .open], endsOpen: true)
+  }
+
+  func testTwoClosesDuringTheClearKeepTheDeckClosed() async throws {
+    try await checkRequestsDuringClear([.close, .close], endsOpen: false)
+  }
+
+  func testPageCloseFromTheClearingViewCancelsTheQueuedReopen() async throws {
+    try await checkRequestsDuringClear([.open, .pageClose], endsOpen: false)
+  }
+
+  func testCloseAfterTheReceiptBeforeTheClearTaskResumesCancelsTheQueuedReopen() async throws {
+    try await checkRequestsDuringClear([.open], endsOpen: false, closeAfterReceipt: true)
   }
 
   /// The same after a close that keeps the cleared page: its new view posts its frame before the deck is taken off.

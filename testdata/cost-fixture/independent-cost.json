@@ -20,6 +20,50 @@
       "arithmetic": "beta has no cacheWrite rate and 5000 tokens in that bucket: the request stays unpriced", "expectedUsd": null, "outputOnlyUsd": null, "totalTokens": 6100}
   },
   "fastMultiplier": {"request": "short", "multiplier": 2, "arithmetic": "0.31*2", "expectedUsd": 0.62},
+  "effortComparison": {
+    "note": "Synthetic per-task published prices. Hand-calculated MAX relative to recommended M (0.30/0.15) and observed H (0.30/0.20).",
+    "costs": [0.10, 0.15, 0.20, 0.25, 0.30],
+    "maxVsRecommended": "×2.0",
+    "maxVsObserved": "×1.5"
+  },
+  "legacySlotHours": {
+    "arithmetic": "Aggregate is USD 1 per million input tokens. A slot at or after 12:00 UTC is USD 2 per million; the saved hourly aggregate pays only for tokens left after an unambiguous match.",
+    "cases": [
+      {
+        "name": "half-hour zone after a timezone change", "zone": "Asia/Kolkata", "readZone": "UTC",
+        "slots": [{"at": "2026-12-03T12:00:00Z", "input": 1000000}],
+        "hours": [{"requestAt": "2026-12-03T12:20:00Z", "hour": "2026-12-03T17:00:00+05:30", "input": 1500000, "expectedUsd": 2.5}],
+        "dailyUsd": 2.5
+      },
+      {
+        "name": "45-minute zone crossing a local hour", "zone": "Asia/Kathmandu",
+        "slots": [{"at": "2026-12-03T12:00:00Z", "input": 1000000}],
+        "hours": [{"requestAt": "2026-12-03T12:20:00Z", "hour": "2026-12-03T18:00:00+05:45", "input": 1500000, "expectedUsd": 2.5}],
+        "dailyUsd": 2.5
+      },
+      {
+        "name": "45-minute zone with an ambiguous split", "zone": "Asia/Kathmandu",
+        "slots": [{"at": "2026-12-03T12:00:00Z", "input": 1000000}],
+        "hours": [
+          {"requestAt": "2026-12-03T12:05:00Z", "hour": "2026-12-03T17:00:00+05:45", "input": 500000, "expectedUsd": 0.5},
+          {"requestAt": "2026-12-03T12:20:00Z", "hour": "2026-12-03T18:00:00+05:45", "input": 500000, "expectedUsd": 0.5}
+        ],
+        "dailyUsd": 2
+      },
+      {
+        "name": "fall back into a repeated hour", "zone": "America/New_York", "readZone": "UTC",
+        "slots": [
+          {"at": "2026-11-01T05:00:00Z", "input": 1000000},
+          {"at": "2026-11-01T06:00:00Z", "input": 500000}
+        ],
+        "hours": [
+          {"requestAt": "2026-11-01T05:20:00Z", "hour": "2026-11-01T01:00:00-04:00", "input": 1000000, "expectedUsd": 1},
+          {"requestAt": "2026-11-01T06:10:00Z", "hour": "2026-11-01T01:00:00-05:00", "input": 500000, "expectedUsd": 0.5}
+        ],
+        "dailyUsd": 1.5
+      }
+    ]
+  },
   "window": {
     "note": "Local calendar days relative to 'today'. dayOffset 0 is today, 40 is outside the 30-day range.",
     "days": [

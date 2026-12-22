@@ -57,8 +57,11 @@ type PerfLedger struct {
 	titles            bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
+	zcodeAllows       func(time.Time, string) bool                           // current ZCode attribution gate
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+
+	recordedDeferredLink bool // this scan must commit its omission proofs together with its cursor
 }
 
 // ShedDay: the newest local day of which a size limit removed a row of source. The day's counts cannot tell: the rows
@@ -93,6 +96,8 @@ type Ingest struct {
 	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
 	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
 	SubscriptionSince time.Time
+	// ZCodeAllows tests the recorded turn's start and storefront against the verified subscription.
+	ZCodeAllows func(time.Time, string) bool
 }
 
 // PerfSession is one harness session (a Claude Code transcript, a Codex thread), known only by a
@@ -119,53 +124,15 @@ type PerfSession struct {
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
-	// Unbound (ZCode, ZC-1b; ruling 1641c): the session's totals may mix accounts, so it is filed under
+	// Unbound: the session's totals may mix accounts, so it is filed under
 	// no account for good; no later request binds it again.
-	Unbound bool         `json:"unbound,omitempty"`
-	FirstAt time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
-	LastAt  time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
-	Days    []SessionDay `json:"days"`
-}
-
-// bindZCodeSession (b11-owner-7, ZC-1b): ZCode's database has no account, so a session takes the
-// subscription current while it is read, and only when every request of it is on that account's
-// side of the cutoff (subscriptionSince). A session with requests on both sides of a cutoff, or
-// under two references, stays unbound and is shown under no account: its totals cannot be split.
-// A request read while no account is verified (no subscription) may be any account's, so it unbinds
-// its session (ruling 1641c). An unbound session, and its live record, never binds again.
-func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) {
-	if s.Unbound {
-		return
-	}
-	if l.subscription == "" {
-		l.unbindZCodeSession(s)
-		return
-	}
-	earliest := s.FirstAt // to the minute: an earlier request in the cutoff's own minute counts as before it
-	if first {
-		earliest = at
-	}
-	switch {
-	case at.Before(l.subscriptionSince):
-		l.unbindZCodeSession(s) // before the cutoff the account is unknown: a bound session now spans it
-	case s.SubscriptionRef == "":
-		if !earliest.Before(l.subscriptionSince) {
-			s.SubscriptionRef = l.subscription
-		}
-	case s.SubscriptionRef != l.subscription:
-		l.unbindZCodeSession(s) // a second account's request: neither account owns the session
-	}
-}
-
-// unbindZCodeSession files a session under no account for good, and its live record with it, so
-// neither its totals nor its activity reach an account.
-func (l *PerfLedger) unbindZCodeSession(s *PerfSession) {
-	s.SubscriptionRef, s.Unbound = "", true
-	for i := range l.Live {
-		if r := &l.Live[i]; r.Key == s.Key && r.Source == s.Source && sameEpoch(r.GrantEpoch, s.GrantEpoch) {
-			r.SubscriptionRef = ""
-		}
-	}
+	Unbound       bool          `json:"unbound,omitempty"`
+	BindingReason BindingReason `json:"bindingReason,omitempty"`
+	FirstAt       time.Time     `json:"firstAt"` // its first counted turn's start, to the minute
+	LastAt        time.Time     `json:"lastAt"`  // its newest sample's completion, to the minute
+	Days          []SessionDay  `json:"days"`
+	// LastRequests: the newest request of each model (perf_session_request.go). Absent in an older ledger: nothing known.
+	LastRequests []SessionRequest `json:"lastRequests,omitempty"`
 }
 
 // SessionDay: what one configuration of a session produced on one local day.
@@ -182,6 +149,8 @@ type SessionDay struct {
 	Kinds *TokenKinds `json:"tokenKinds,omitempty"`
 	// EndpointBuckets record only the portion read with a verified provider.
 	EndpointBuckets []sessionEndpointBucket `json:"endpointBuckets,omitempty"`
+	// Slots record the known time buckets for sources with time-sensitive pricing.
+	Slots []CostSlot `json:"slots,omitempty"`
 }
 
 type sessionEndpointBucket struct {
@@ -311,6 +280,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		l.Files = map[string]Cursor{}
 	}
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
+	l.zcodeAllows = in.ZCodeAllows
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
@@ -330,6 +300,9 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
 	if b == nil {
+		if l.recordedDeferredLink {
+			return errors.New("performance ledger is full; OpenCode deferred requests will be retried")
+		}
 		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
 		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
 		if l.zsplit {
@@ -510,11 +483,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if start.Before(s.FirstAt) {
 		s.FirstAt = start
 	}
-	if source == "zcode" {
-		l.bindZCodeSession(s, t.at, first)
-	} else if s.SubscriptionRef == "" {
-		s.SubscriptionRef = l.subscription
-	}
+	l.bindSession(s, t.at, first, t.zcodeUnattributed)
 	// The project label guard uses the tool's actual thread name regardless of display settings.
 	// An opt-in first-message title is for display only.
 	np := t.np
@@ -556,8 +525,14 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		if source == "zcode" && q.priceProvider != "" {
 			x.addEndpoint(q)
 		}
+		if slotted(source) {
+			row := PerfRow{Slots: x.Slots}
+			row.addSlot(q)
+			x.Slots = row.Slots
+		}
 		x.ObservedRequests++
 		x.ObservedOutputTokens += q.out
+		s.noteRequest(q)
 		if e := q.end.UTC().Truncate(time.Minute); e.After(s.LastAt) {
 			s.LastAt = e
 		}
@@ -705,6 +680,7 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 				days = append(days, d)
 			}
 		}
+		x.LastRequests = slices.DeleteFunc(x.LastRequests, func(r SessionRequest) bool { return day(r.At) < from })
 		if x.Days = days; len(days) > 0 {
 			sessions = append(sessions, x)
 		}
@@ -782,16 +758,19 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 	}
 }
 
-// LedgerSchema is the schema of perf.json and daily-long.json this build writes; it also reads 1 and 2. An engine
+// LedgerSchema is the schema of perf.json and daily-long.json this build writes; it also reads 1 through 3. An engine
 // that does not know a ledger's schema neither reads nor writes it.
 //
 //	1: before the ZCode cache split and the source-row reconciliation, which are not idempotent.
 //	2: after them. v0.5.83 to v0.5.89 read it and write 1 back, so it does not keep an older engine out.
 //	3: perf.json holds PerfSession.Unbound (#1641 ZC-1b). Every older engine refuses it, so none can erase the mark.
+//	4: permanent unbinding and BindingReason apply across local-history sources (#2106). Schema 3 writers
+//	   could rebind non-ZCode sessions and discard the reason, so they must refuse both ledgers.
 //
-// The app's bundled engine and the plugins (consent-cli-pin.json, cli-pin.json) must name an engine that reads 3 in
-// the release that ships it; an older one stops updating the history until it is upgraded.
-const LedgerSchema = 3
+// The app's bundled engine and the plugins (consent-cli-pin.json, cli-pin.json) must name an engine that reads 4 in
+// the release that ships it. After cutting that CLI release, run scripts/pin-cli.mjs with its tag and --native
+// to update all pins together; an older engine stops updating history until upgraded.
+const LedgerSchema = 4
 
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
 const projectRule = 2

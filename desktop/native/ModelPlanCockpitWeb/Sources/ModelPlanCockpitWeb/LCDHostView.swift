@@ -5,10 +5,31 @@ import WebKit
 
 /// The window owns the web page and its delivery queue. Composition supplies the physical shell.
 @MainActor public protocol CockpitDeckMount: HardwareShell {
+  /// Visible hull geometry in the window's coordinate system.
+  var shadowHull: (frame: CGRect, radius: CGFloat)? { get }
   func install(_ web: WKWebView, in root: NSView)
   func place(in bounds: CGRect, scale: CGFloat)
   func update(_ appearance: CockpitAppearance)
+  var nextPointer: () -> Int { get set }
+  var ownsDeckInput: Bool { get }
+  func routeKey(_ event: NSEvent) -> Bool
+  func routeScroll(_ event: NSEvent)
+  func setInputSuspended(_ suspended: Bool)
+  func pointerPressed()
   func clear()
+}
+
+public extension CockpitDeckMount {
+  var shadowHull: (frame: CGRect, radius: CGFloat)? { nil }
+  var ownsDeckInput: Bool { false }
+}
+
+/// An AppKit sheet takes input before the page or the hull can handle it.
+@MainActor extension NSWindow {
+  public var hasDeckInputSheet: Bool {
+    attachedSheet != nil || NSApp?.keyWindow?.sheetParent != nil ||
+      (NSApp?.modalWindow).map { $0 !== self } == true
+  }
 }
 
 /// Coordinates in the shared layout have a top-left origin.

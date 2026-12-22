@@ -143,7 +143,7 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 				plan.BudgetKnown = false
 				return plan, nil
 			}
-			next = state.NextAttemptAt
+			next = state.deadline(p.Cache)
 			if at, ok := state.manualRetryAt(p.Cache, definition.Tool); ok {
 				manual := laterRefreshTime(now, at)
 				plan.ManualAt = &manual
@@ -151,7 +151,7 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 			// G3-103 (#911): a new sign-in or grant ends a failure back-off. The desktop plans the
 			// read at the five-minute floor, any provider Retry-After and the reader-attempt gate,
 			// behind the shared gates, as the locked read admits it (macrev2-942-1).
-			if earlyAt, ok := state.earlyNext(p.Cache, definition.Tool); ok && state.earlyEligible(p, definition.Tool, grant) && state.NextAttemptAt.After(earlyAt) {
+			if earlyAt, ok := state.earlyNext(p.Cache, definition.Tool); ok && state.earlyEligible(p, definition.Tool, grant) && next.After(earlyAt) {
 				early = true
 				plan.Early = true
 				next = earlyAt

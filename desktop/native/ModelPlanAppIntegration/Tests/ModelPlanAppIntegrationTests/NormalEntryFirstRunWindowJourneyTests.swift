@@ -55,6 +55,16 @@ import ModelPlanWire
             scope["defaultCheck"] = true; scope["cleanupPending"] = false; scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
             return scope
         }
+        consentObject["firstRunUsage"] = [
+            "title": ["en": "ModelPlan reads quota and usage only", "zh": "ModelPlan 只读额度和用量"],
+            "quota": ["en": "Quota: windows, what is left, reset times.", "zh": "各家的额度：窗口、余量、重置时间"],
+            "usage": ["en": "Past usage: request and token counts, models, times, effort and speed.",
+                      "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"],
+            "toolHistory": ["codex": ["en": "If you allow history for this tool, its past usage stays on this Mac.",
+                                      "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"]],
+            "afterDone": ["en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).",
+                          "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机"],
+        ] as [String: Any]
         let facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: consentObject))
         let delivery = try XCTUnwrap(first.composition.store.snapshot.delivery)
         await first.composition.store.consume(.response(requestID: .string("synthetic-consent"), .consent(.init(envelope: try .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation, data: facts), delivery: delivery))))
@@ -75,6 +85,19 @@ import ModelPlanWire
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("first-run-" + language + ".png"))
         }
+        firstRunWindow.contentView?.layoutSubtreeIfNeeded()
+        let textIDs = ["firstRun.privacy", "firstRun.usageDisclosure", "scope.firstRun.history.codex", "scope.firstRun.import"]
+        for id in textIDs {
+            let field = try XCTUnwrap(try firstRunViews().first { $0.accessibilityIdentifier() == id } as? NSTextField)
+            let content = try XCTUnwrap(firstRunWindow.contentView)
+            let bounds = field.convert(field.bounds, to: content)
+            XCTAssertGreaterThan(bounds.width, 0, id)
+            XCTAssertGreaterThanOrEqual(bounds.minX, content.bounds.minX, id)
+            XCTAssertLessThanOrEqual(bounds.maxX, content.bounds.maxX, id)
+            let needed = try XCTUnwrap(field.cell).cellSize(forBounds: CGRect(x: 0, y: 0, width: bounds.width, height: 1000))
+            XCTAssertGreaterThanOrEqual(bounds.height + 1, needed.height, "All lines fit at 1 pt per pixel: \(id)")
+        }
+        XCTAssertFalse(try firstRunViews().contains { $0.accessibilityIdentifier() == "scope.firstRun.history.cursor" })
         try writeReviewRender("en")
         _ = try await first.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         try await Task.sleep(for: .milliseconds(200))

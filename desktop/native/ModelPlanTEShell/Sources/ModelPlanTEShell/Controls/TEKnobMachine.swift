@@ -69,10 +69,17 @@ public struct TEKnobKeyResult: Equatable, Sendable {
 /// Coordinates are logical pt relative to the knob centre, y down. The host routes the whole pointer sequence that
 /// starts on the knob here (capture), feeds keys only while the knob has focus, and calls `poll()` at `nextDeadlineMs`.
 public final class TEKnobMachine {
+#if DEBUG
+  public var params: TEControlParameters {
+    didSet { haptics.windowMs = params.knob.hapticMergeMs }
+  }
+#else
   public let params: TEControlParameters
+#endif
   private var k: TEControlParameters.Knob { params.knob }
   private let clock: TEControlClock
 
+  public private(set) var offered = TEEffortLevel.allCases
   /// The level the tool really uses (orange lamp). Set by the host only.
   public private(set) var real: TEEffortLevel
   /// The compared level (white lamp when it differs from real).
@@ -150,6 +157,7 @@ public final class TEKnobMachine {
   private var mechanical: Double
   private var needle: Needle
   private var bounce: Bounce?
+  private var releasedDrag = false
   private var scroll = Scroll()
   private var notchedLastAt = -Double.infinity
   private var notchedLatched = false
@@ -175,12 +183,19 @@ public final class TEKnobMachine {
   // MARK: read-out
 
   /// A press-and-hold comparison is showing the current level.
+  public var holdingSpace: Bool { space != nil }
   public var comparing: Bool { compareSavedB != nil }
   /// A pointer drag is turning the knob.
   public var dragging: Bool {
     if case .drag = pointer { return true }
     return false
   }
+  /// The released drag still owns its snap until the needle reaches the selected detent.
+  public var settlingAfterDrag: Bool {
+    guard releasedDrag, case let .settle(_, _, start, duration) = needle else { return false }
+    return clock.nowMs - start < duration
+  }
+
   /// The drag mode of the pointer gesture in progress, if any.
   public var dragMode: TEKnobDragMode? {
     switch pointer {
@@ -292,19 +307,33 @@ public final class TEKnobMachine {
 
   /// The subscription, model or permission changed: rebuild on the new real level and gate.
   @discardableResult
-  public func resetSubject(real level: TEEffortLevel, enabled on: Bool) -> [TEKnobEvent] {
+  public func resetSubject(real level: TEEffortLevel, enabled on: Bool, offered levels: [TEEffortLevel] = TEEffortLevel.allCases) -> [TEKnobEvent] {
     begin()
+    offered = TEEffortLevel.allCases.filter(levels.contains)
     real = level
-    enabled = on
+    enabled = on && offered.contains(level)
     rebuild()
     return finish()
+  }
+
+  /// An accepted page frame supersedes local previews, except during a live gesture.
+  /// The page deliberately omits B while comparing A.
+  public func reconcile(preview: TEEffortLevel?) {
+    guard isIdle else { return }
+    let target = preview.flatMap { enabled && offered.contains($0) ? $0 : nil } ?? real
+    previewActive = target != real
+    previewExpiresAt = nil
+    guard target != shown else { return }
+    shown = target
+    settleNeedle(to: k.angle(of: target))
   }
 
   // MARK: pointer
 
   /// Primary press on the knob (cap or ring). The line does not jump to the pointer.
   @discardableResult
-  public func pointerDown(at p: TEPoint, button: TEPointerButton, pointerId: Int) -> [TEKnobEvent] {
+  public func pointerDown(at p: TEPoint, button: TEPointerButton, pointerId: Int,
+                          displayedAngle: Double? = nil, displayedTier: TEEffortLevel? = nil) -> [TEKnobEvent] {
     begin()
     guard enabled else { return finish(.ignored(.locked)) }
     guard button == .primary else { return finish(.ignored(.notPrimaryButton)) }
@@ -312,8 +341,13 @@ public final class TEKnobMachine {
     guard p.length <= k.rimOuterRadiusPt else { return finish(.ignored(.outside)) }
     let now = clock.nowMs
     // grabbing mid-animation takes over from the line's actual angle and keeps the selected level until the next boundary
-    let a = needleAngle
+    if let displayedTier, offered.contains(displayedTier) {
+      shown = displayedTier
+      previewActive = shown != real
+    }
+    let a = displayedAngle.flatMap { $0.isFinite ? $0 : nil } ?? needleAngle
     needle = .fixed(a)
+    releasedDrag = false
     bounce = nil
     mechanical = a
     let mode: TEKnobDragMode = p.length >= k.rimInnerRadiusPt ? .rim : .capCentre
@@ -372,6 +406,7 @@ public final class TEKnobMachine {
       pointer = .none
       // the line snaps to the selected level, never to a separately computed nearest one
       settleNeedle(to: k.angle(of: shown))
+      releasedDrag = true
       previewExpiresAt = previewActive && shown == real ? now + k.previewKeepOnCurrentMs : nil
     case .compare(let c):
       guard c.pointerId == pointerId else { return finish(.ignored(.otherPointer)) }
@@ -435,6 +470,7 @@ public final class TEKnobMachine {
     guard enabled else { return finish(.ignored(.locked)) }
     guard button == .primary else { return finish(.ignored(.notPrimaryButton)) }
     guard case .none = pointer, space == nil else { return finish(.ignored(.busy)) }
+    guard offered.contains(level) else { return finish(.ignored(.locked)) }
     pointer = .label(level, pointerId)
     return finish()
   }
@@ -545,7 +581,7 @@ public final class TEKnobMachine {
         let events = cancel(.escape)
         return TEKnobKeyResult(handled: true, events: events)
       }
-      if previewActive || shown != real {
+      if settlingAfterDrag || previewActive || shown != real {
         returnToCurrent()
         return keyResult(true)
       }
@@ -564,8 +600,8 @@ public final class TEKnobMachine {
       lastKeyStepAt = now
       var latch = keyLatched
       switch key {
-      case .home: jump(to: .low, latch: &latch)
-      case .end: jump(to: .max, latch: &latch)
+      case .home: jump(to: offered.first ?? real, direction: -1, latch: &latch)
+      case .end: jump(to: offered.last ?? real, direction: 1, latch: &latch)
       case .up, .right: step(by: 1, latch: &latch)
       default: step(by: -1, latch: &latch)
       }
@@ -635,6 +671,7 @@ public final class TEKnobMachine {
 
   private func settleNeedle(to target: Double) {
     let from = needleAngle
+    releasedDrag = false
     bounce = nil
     if reduceMotion || abs(from - target) <= k.settleSnapDegrees {
       needle = .fixed(target)
@@ -646,6 +683,10 @@ public final class TEKnobMachine {
   private func rebuild() {
     let wasPreview = previewActive
     let wasComparing = comparing
+    scroll = Scroll()
+    notchedLatched = false
+    keyLatched = false
+    lastKeyStepAt = -Double.infinity
     pointer = .none
     space = nil
     compareSavedB = nil
@@ -662,6 +703,7 @@ public final class TEKnobMachine {
     if wasPreview { emit(.previewEnded) }
     mechanical = k.angle(of: real)
     needle = .fixed(mechanical)
+    releasedDrag = false
   }
 
   private func returnToCurrent() {
@@ -718,25 +760,26 @@ public final class TEKnobMachine {
 
   /// Wheel and keys: n levels; asking past an end is an end stop at once (once per gesture of that device).
   private func step(by n: Int, latch: inout Bool) {
-    let want = shown.rawValue + n
-    let target = shown.moved(by: n)
+    guard let index = offered.firstIndex(of: shown) else { return }
+    let want = index + min(n, offered.count)
+    let target = offered[min(offered.count - 1, max(0, want))]
     if target != shown {
       latch = false
       preview(target)
     }
-    if want > TEEffortLevel.max.rawValue || want < TEEffortLevel.low.rawValue, !latch {
+    if !offered.indices.contains(want), !latch {
       latch = true
       endStop(n > 0 ? 1 : -1)
     }
   }
 
-  private func jump(to level: TEEffortLevel, latch: inout Bool) {
+  private func jump(to level: TEEffortLevel, direction: Int, latch: inout Bool) {
     if level != shown {
       latch = false
       preview(level)
     } else if !latch {
       latch = true
-      endStop(level == .max ? 1 : -1)
+      endStop(direction)
     }
   }
 
@@ -775,14 +818,9 @@ public final class TEKnobMachine {
       delta = -(p.y - d.last.y) * k.degreesPerCapPt
       d.last = p
     case .rim:
-      if d.frozen {
-        // near the centre the angle is meaningless: resume from the pointer's new angle once it is out again
-        if p.length > k.centreResumeRadiusPt { d.frozen = false }
-        d.last = p
-        return
-      }
-      if TEKnobMachine.centreDistance(d.last, p) < k.centreFreezeRadiusPt {
-        d.frozen = true
+      if d.frozen || TEKnobMachine.centreDistance(d.last, p) <= k.centreFreezeRadiusPt {
+        // A chord can enter and leave the dead centre in one event. Rebase at its far endpoint.
+        d.frozen = p.length <= k.centreResumeRadiusPt
         d.last = p
         return
       }
@@ -798,7 +836,8 @@ public final class TEKnobMachine {
     // a reverse cancels the bounce in the same frame
     if let b = bounce, b.dir != dir { bounce = nil }
     let target = mechanical + delta
-    let clamped = Swift.min(k.maxAngle, Swift.max(k.minAngle, target))
+    guard let first = offered.first, let last = offered.last else { return }
+    let clamped = min(k.angle(of: last), max(k.angle(of: first), target))
     let excess = target - clamped
     if excess != 0 {
       // past the stop: the excess is dropped (never banked), only counted to recognise a push
@@ -833,18 +872,15 @@ public final class TEKnobMachine {
   /// Hysteresis: leave the selected level's centre by changeAt (0.56) to change; every check is against the new centre,
   /// so the way back over the same boundary needs 1 − changeAt (0.44); one step may cross several levels.
   func selection(from s: TEEffortLevel, angle a: Double) -> TEEffortLevel {
-    let pos = a / k.degreesPerLevel + 2
-    let need = k.changeAt - 1e-9
-    var level = s
+    guard var i = offered.firstIndex(of: s) else { return real }
+    // Preserve the printed angles. Hysteresis spans the gap between adjacent offered stops.
     while true {
-      let off = pos - Double(level.rawValue)
-      if off >= need && level < .max {
-        level = level.moved(by: 1)
-      } else if off <= -need && level > .low {
-        level = level.moved(by: -1)
-      } else {
-        return level
-      }
+      let center = k.angle(of: offered[i])
+      let next = i + (a > center ? 1 : -1)
+      guard offered.indices.contains(next),
+            abs(a - center) + 1e-9 >= k.changeAt * abs(k.angle(of: offered[next]) - center)
+      else { return offered[i] }
+      i = next
     }
   }
 }

@@ -182,7 +182,7 @@ func antigravityAgyAtLeast(v, min [3]int) bool {
 func antigravityAgyEnv(stubDir string) []string {
 	env := make([]string, 0, len(os.Environ())+3)
 	path := "/usr/bin:/bin"
-	for _, kv := range os.Environ() {
+	for _, kv := range toolcli.Environment(os.Environ()) {
 		k, v, _ := strings.Cut(kv, "=")
 		switch k {
 		case "PATH":
@@ -230,7 +230,7 @@ var (
 // runAntigravityAgy starts one agy process. Consent admission is re-checked immediately before every launch: a
 // Deny, revoke or privacy downgrade committed by another process after the refresh was admitted (the reader lock
 // does not hold the consent lock) launches nothing.
-func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeout time.Duration, args ...string) ([]byte, error) {
+func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeout time.Duration, usage bool, args ...string) ([]byte, error) {
 	if _, blocked := antigravityAdmission(ctx); blocked != "" {
 		return nil, errAntigravityAgyRevoked
 	}
@@ -246,6 +246,11 @@ func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeo
 	var b bytes.Buffer
 	cmd.Stdout = &limited{w: &b, n: antigravityAgyMaxOutput + 1}
 	err = toolcli.Run(cmd)
+	// Starting a usage subprocess spends the quota attempt even if it exits
+	// without a reply. The local version probe only checks compatibility.
+	if usage && cmd.Process != nil {
+		markReadingDispatched(ctx)
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err() // a deadline is a timeout, whatever the killed child exited with
 	}
@@ -293,7 +298,7 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	defer os.RemoveAll(dir)
 	env := antigravityAgyEnv(dir)
 	if !known {
-		out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyVersionTimeout, "--version")
+		out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyVersionTimeout, false, "--version")
 		if errors.Is(err, errAntigravityAgyRevoked) {
 			return revoked
 		}
@@ -314,7 +319,7 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	if antigravityAgyAtLeast(version, antigravityAgyUsageCommandVersion) {
 		args = antigravityAgyArgs
 	}
-	out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyUsageTimeout, args...)
+	out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyUsageTimeout, true, args...)
 	if errors.Is(err, errAntigravityAgyRevoked) {
 		return revoked
 	}
@@ -353,6 +358,7 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 					Name    string `json:"name"`
 					Buckets []struct {
 						ID       string          `json:"id"`
+						Note     json.RawMessage `json:"description"`
 						Window   string          `json:"window"`
 						Fraction *float64        `json:"remaining_fraction"`
 						Reset    json.RawMessage `json:"reset_time"`
@@ -387,6 +393,7 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 		Fraction  *float64        `json:"remainingFraction"`
 		ResetTime json.RawMessage `json:"resetTime,omitempty"`
 		Disabled  bool            `json:"disabled"`
+		Note      string          `json:"description,omitempty"`
 	}
 	type group struct {
 		DisplayName string   `json:"displayName"`
@@ -398,7 +405,15 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 	for _, g := range r.Command.Data.Groups {
 		out := group{DisplayName: g.Name}
 		for _, bk := range g.Buckets {
-			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: bk.Reset, Disabled: bk.Disabled})
+			var note string
+			if json.Unmarshal(bk.Note, &note) != nil {
+				note = "" // a note that is not text is ignored (Token Monitor probe.js:quotaSummaryWindows)
+			}
+			reset := bk.Reset
+			if string(reset) == `""` {
+				reset = nil // an empty reset is no reset, like an omitted one (Token Monitor cliQuota.js:parseCliUsage)
+			}
+			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: reset, Disabled: bk.Disabled, Note: note})
 		}
 		summary.Groups = append(summary.Groups, out)
 	}

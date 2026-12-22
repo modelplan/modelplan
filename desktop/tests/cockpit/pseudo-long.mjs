@@ -19,7 +19,7 @@ export function pseudoLong(text) {
 // Serves i18n.js with every English registration padded. Install before the page loads.
 export async function usePseudoLong(page) {
   await page.addInitScript(`window.__pseudoLong=${pseudoLong.toString()};`);
-  await page.route('**/study/rocket-r1/i18n.js', async route => {
+  await page.route('**/shared/runtime/i18n.js', async route => {
     const response = await route.fetch();
     const source = await response.text();
     // eng.perPage is a number (columns per page), not copy: the pseudo-long locale holds four (D474 §3.1).
@@ -32,7 +32,7 @@ export async function usePseudoLong(page) {
 // Columns per page are a per-language datum (D474 §3.1: zh 6, en 5). Specs about the plugin layout rules (which plugin takes
 // which slot, pinning, paging) are not about the language: they hold the page at `n` columns whatever the language says.
 export async function usePerPage(page, n) {
-  await page.route('**/study/rocket-r1/i18n.js', async route => {
+  await page.route('**/shared/runtime/i18n.js', async route => {
     const response = await route.fetch();
     const source = await response.text();
     const patched = source.replace('tables.en[key] = en;', `tables.en[key] = key === 'eng.perPage' ? '${n}' : en;`).replace('tables[\'zh-CN\'][key] = zh;', `tables['zh-CN'][key] = key === 'eng.perPage' ? '${n}' : zh;`);

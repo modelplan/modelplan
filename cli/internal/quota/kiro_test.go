@@ -21,6 +21,9 @@ func fakeKiro(t *testing.T, usage string) (bin, log string) {
 	dir := t.TempDir()
 	bin, log = filepath.Join(dir, "kiro-cli"), filepath.Join(dir, "calls")
 	script := `#!/bin/sh
+for name in DEEPSEEK_API_KEY KIMI_CODE_API_KEY MINIMAX_CODING_API_KEY OPENCODE_API_KEY Z_AI_API_KEY; do
+  if /usr/bin/printenv "$name" >/dev/null; then exit 42; fi
+done
 echo "args: $*" >> "` + log + `"
 while IFS= read -r line; do
   m=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p'); echo "$m" >> "` + log + `"
@@ -38,6 +41,9 @@ done
 
 func TestKiroUsageOverACP(t *testing.T) {
 	isolateHome(t)
+	for _, key := range []string{"DEEPSEEK_API_KEY", "KIMI_CODE_API_KEY", "MINIMAX_CODING_API_KEY", "OPENCODE_API_KEY", "Z_AI_API_KEY"} {
+		t.Setenv(key, "synthetic-"+key)
+	}
 	bin, log := fakeKiro(t, kiroUsage)
 	t.Setenv("MODELPLAN_KIRO", bin)
 	p := nativePaths(t)

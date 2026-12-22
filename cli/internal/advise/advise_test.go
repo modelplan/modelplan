@@ -64,6 +64,18 @@ func derive(t *testing.T, s *State, d *digest.Digest, as ...quota.Account) []Eve
 	return Derive(Input{Report: quota.Report{Accounts: as}, Digest: d, State: s, Now: now})
 }
 
+// withoutPace drops the user-only pace warnings (WindowPace, WindowNear): tests of other hints
+// assert that hint alone.
+func withoutPace(es []Event) []Event {
+	var out []Event
+	for _, e := range es {
+		if !IsPaceWarning(e.Type) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func types(es []Event) []string {
 	var out []string
 	for _, e := range es {
@@ -325,7 +337,7 @@ func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 		return a
 	}
 	d, s := withResets(ann("r-ann", "upstream-announced", 6*time.Hour)), Load(t.TempDir())
-	es := derive(t, s, d, codex("medium", now.Add(-time.Minute), 48, weekReset))
+	es := withoutPace(derive(t, s, d, codex("medium", now.Add(-time.Minute), 48, weekReset)))
 	if len(es) != 1 || es[0].Type != AnnouncedSurplus || es[0].Window != "weekly" || *es[0].RemainingPercent != 52 ||
 		es[0].Suggest.Effort != "high" || es[0].Public.ID != "r-ann" || es[0].Public.When != "before 16:00" || *es[0].InMinutes != 360 {
 		t.Fatalf("events = %+v", es)
@@ -337,7 +349,7 @@ func TestAnnouncedResetSpendsAheadAndSwitchesBackOnlyOnProof(t *testing.T) {
 	// After the announced time the week still shows its old reset: not proof, so no switch back.
 	// Having spent ahead, 70% used with most of the week to go is now tight, and says so.
 	later := now.Add(7 * time.Hour)
-	same := Derive(Input{Report: quota.Report{Accounts: []quota.Account{codex("high", later, 70, weekReset)}}, Digest: d, State: s, Now: later})
+	same := withoutPace(Derive(Input{Report: quota.Report{Accounts: []quota.Account{codex("high", later, 70, weekReset)}}, Digest: d, State: s, Now: later}))
 	if len(same) != 1 || same[0].Type != WindowTight {
 		t.Fatalf("unproven reset = %v", types(same))
 	}
@@ -567,7 +579,7 @@ func TestEarlyHeavyUseIsTightAndOffersACheaperModelThatKeepsAbility(t *testing.T
 		t.Fatalf("headroom %s, pace %s", a.Headroom, a.Windows[0].Pace)
 	}
 	d.Resets = nil
-	es := derive(t, Load(t.TempDir()), d, a)
+	es := withoutPace(derive(t, Load(t.TempDir()), d, a))
 	if len(es) != 1 || es[0].Type != WindowTight || es[0].Suggest.Label != "Low" {
 		t.Fatalf("events = %v", types(es))
 	}
@@ -666,7 +678,7 @@ func TestProvisionalConfigurationsStayOutOfCrossModelAlternatives(t *testing.T) 
 		a := quota.Account{Source: "codex", ObservedAt: now, Harness: &quota.Harness{Model: "gpt-6-astra", Effort: "medium"},
 			Windows: []quota.Window{{Kind: "weekly", UsedPercent: f(72), ResetsAt: &weekReset, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: now}}}
 		quota.Evaluate(&a, now)
-		es := derive(t, Load(t.TempDir()), d, a)
+		es := withoutPace(derive(t, Load(t.TempDir()), d, a))
 		if len(es) != 1 || es[0].Type != WindowTight {
 			t.Fatalf("events = %v", types(es))
 		}

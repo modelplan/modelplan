@@ -185,6 +185,44 @@ import ModelPlanWire
         if denied { return .init("Off. Turn it on to read this path.", "已关闭；打开后才会读取此路径。") }
         return .init("Not granted. Select this path and confirm to allow it.", "尚未授权；选择该读取路径并确认后才会授权。")
     }
+    public static func routeDiagnosticLine(_ fact: WireReaderRouteFact) -> SettingsText {
+        let title: SettingsText
+        switch fact.route {
+        case "pasted-key": title = .init("Pasted API key", "手动输入的 API 密钥")
+        case "saved-login": title = .init("ZCode saved sign-in", "ZCode 已保存的登录")
+        case "api-key": title = .init("OpenCode Go API key", "OpenCode Go API 密钥")
+        case "stored-key": title = .init("OpenCode stored key", "OpenCode 已保存的密钥")
+        case "history": title = .init("Local history", "本机历史")
+        default: title = .init("Reading path", "读取路径")
+        }
+        let presence: SettingsText = fact.presence == "present" ? .init("Present", "存在") : fact.presence == "absent" ? .init("Absent", "不存在") : .init("Unknown", "未知")
+        let grant: SettingsText
+        switch fact.consent {
+        case "granted": grant = .init("Permission granted", "权限已授予")
+        case "denied": grant = .init("Permission refused", "权限已拒绝")
+        case "outdated": grant = .init("Permission outdated", "权限已过期")
+        default: grant = .init("Permission undecided", "权限尚未决定")
+        }
+        let admission: SettingsText = fact.admitted ? .init("Admitted", "已准入") : .init("Not admitted", "未准入")
+        let reason: SettingsText
+        switch fact.reason {
+        case "ready": reason = .init("Ready", "就绪")
+        case "not_detected": reason = .init("Source not found", "未找到来源")
+        case "not_selected": reason = .init("Another source is selected", "已选择其他来源")
+        case "last_login_expired": reason = .init("Last sign-in expired; sign in again", "上次登录已过期；请重新登录")
+        case "consent_required": reason = .init("Permission needed", "需要授权")
+        case "consent_denied": reason = .init("Permission refused", "授权已拒绝")
+        case "consent_outdated": reason = .init("Review permission", "请重新确认授权")
+        case "keychain_required": reason = .init("Keychain permission needed", "需要钥匙串授权")
+        case "native_off": reason = .init("Native readers off", "原生读取器已关闭")
+        case "privacy_off", "privacy_passive": reason = .init("Privacy mode blocks this path", "隐私模式禁用此路径")
+        case "history_off": reason = .init("History reading off", "历史读取已关闭")
+        case "cleanup_pending": reason = .init("Cleanup pending", "等待清理")
+        default: reason = .init("Unavailable", "不可用")
+        }
+        return .init("\(title.english) · \(presence.english) · \(grant.english) · \(admission.english) · \(reason.english)",
+                     "\(title.chinese) · \(presence.chinese) · \(grant.chinese) · \(admission.chinese) · \(reason.chinese)")
+    }
     private func label(_ text: SettingsText, secondary: Bool = false, heading: Bool = false) {
         let field = NSTextField(wrappingLabelWithString: text.value(language))
         field.font = heading ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: secondary ? 12 : 13)
@@ -341,7 +379,12 @@ import ModelPlanWire
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.pickOne")
         }
         // The three former small-print paragraphs in one (FR-9-11).
-        label(FirstRunCopy.smallPrint, secondary: true)
+        let smallPrint = FirstRunCopy.smallPrint
+        if let afterDone = controller.facts?.firstRunUsage?.afterDone {
+            label(SettingsText(afterDone.en + " " + smallPrint.english, afterDone.zh + " · " + smallPrint.chinese), secondary: true)
+        } else {
+            label(smallPrint, secondary: true)
+        }
         arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.import")
         updateScanTimer()
     }
@@ -426,6 +469,9 @@ import ModelPlanWire
         }
         // D90 / FR-9-05: first run keeps its single consent; a detected key-only tool says where a key can be added later.
         if ReaderKeyProvider(rawValue: id) != nil, tool.detected { line(Self.firstRunKeyLine, id: prefix + "keylater." + id) }
+        if let history = controller.facts?.firstRunUsage?.toolHistory[id] {
+            line(SettingsText(history.en, history.zh), id: prefix + "history." + id)
+        }
         // D87 slice 8: what the tool still needs, from the same table as the Subscriptions rows (the card replaced toolRow here).
         // The Keychain prompt is already said by the row's own keychain line above: say it once.
         let saidKeychain = tool.promptsKeychain && tool.detected && tool.block != .unsupportedLogin && !tool.scopes.isEmpty
@@ -525,6 +571,11 @@ import ModelPlanWire
             column.addArrangedSubview(field); wrappingLabels.append(field)
             field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
+        if settings {
+            for route in controller.facts?.readerRoutes ?? [] where route.scope.hasPrefix(id + ".") {
+                line(Self.routeDiagnosticLine(route), id: prefix + "route." + route.scope + "." + route.route)
+            }
+        }
         // An unsupported login is not read at all, so its row says only why (D52). A supported tool
         // that is merely signed out still says what will be read once the user signs in.
         if tool.detected, tool.block != .unsupportedLogin, !tool.scopes.isEmpty { line(Self.readLine(tool), id: prefix + "reads." + id) }
@@ -562,6 +613,13 @@ import ModelPlanWire
             } else if !settings {
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
+        }
+        if settings, tool.detected, controller.openCodeAPIKeyOffer(forTool: id) != nil {
+            let allow = synchronousButton(.init("Allow API key reading…", "允许读取 API 密钥…"),
+                id: prefix + "apiKey.allow." + id, enabled: controller.canMutate) { [weak self] in
+                    self?.controller.requestOpenCodeAPIKey(forTool: id)
+                }
+            column.addArrangedSubview(allow)
         }
         // D529: a row that cannot read for want of a key, while OpenCode's own store has one, offers to read it (once).
         if settings, tool.detected, controller.openCodeStoredKeyOffer(forTool: id) != nil {
@@ -618,10 +676,11 @@ import ModelPlanWire
     }
     /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).
     public static func toolName(_ tool: String) -> SettingsText {
-        let names = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "gemini": "Gemini CLI",
-                     "grok": "Grok Build", "kimi": "Kimi Code", "zai": "ZCode / GLM", "qwen": "Qwen", "opencodego": "OpenCode Go",
-                     "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax"]
-        return names[tool].map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
+        for provider in GeneratedProviders.catalogue.providers where provider.firstRunTitle {
+            if provider.id == tool { return SettingsText(provider.en, provider.zh) }
+            if let name = provider.displayAliases?[tool] { return SettingsText(name, name) }
+        }
+        return .init("Other tool", "其他工具")
     }
     /// G3-105: presence is what the engine detects, so say what was found. OpenCode installed is not an
     /// OpenCode Go subscription; D230: the engine reports the OpenCode Go account path as detected only when
@@ -636,18 +695,23 @@ import ModelPlanWire
     static func hasOpenCodeGoSubscription(_ tool: FirstRunTool) -> Bool { ToolKeyLines.hasOpenCodeGoSubscription(tool) }
     /// G3-105 / #954 / D90: see `ToolKeyLines.keyMissingLine` (nonisolated, so the row model can use it too).
     static func keyMissingLine(_ tool: FirstRunTool, keyEntry: Bool = false) -> SettingsText? { ToolKeyLines.keyMissingLine(tool, keyEntry: keyEntry) }
+    private static func firstRunDisclosure(_ id: String, authFile: String = "", host: String = "") -> SettingsText {
+        let copy = GeneratedProviders.catalogue.providers.first { $0.id == id }!.firstRunDisclosure!
+        func resolve(_ value: String) -> String {
+            value.replacingOccurrences(of: "{authFile}", with: authFile).replacingOccurrences(of: "{host}", with: host)
+        }
+        return .init(resolve(copy.en), resolve(copy.zh))
+    }
     /// G3-155 (D369): ZCode's QR-code / OAuth sign-in, a read of the saved login; off until ticked. The promise is the D369
     /// one: read-only, on this Mac, nothing uploaded (the account request goes to Z.ai's own usage endpoint with that login).
     /// b8-owner-37: the tick also allows the sign-in's Keychain read (D380), so the line says macOS may ask once.
-    static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded). macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
-                                              "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）。macOS 可能询问一次钥匙串权限，请选“始终允许”。")
+    static let zcodeOptInTitle = firstRunDisclosure("zai")
     /// D529: OpenCode's stored OpenCode Go key, read only with this consent, in memory for the quota request, never kept.
     /// macrevb-1388-8: the copy names where the key goes (OpenCode's own usage endpoint, opencode.ai) instead of promising
     /// that nothing leaves the Mac.
     static let openCodeStoreTitle = SettingsText("OpenCode Go · Read the key OpenCode saved (sent only to opencode.ai to look up quota; never stored)",
                                                  "OpenCode Go · 读取 OpenCode 已保存的密钥（只发送给 opencode.ai 查询额度，不保存）")
-    static let openCodeStoreOptInTitle = SettingsText("OpenCode Go key found in OpenCode · tick to read it and send it only to opencode.ai to look up quota (never stored)",
-                                                      "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它，只发送给 opencode.ai 查询额度（不保存）")
+    static let openCodeStoreOptInTitle = firstRunDisclosure("opencodego")
     static let openCodeStoreOfferLine = SettingsText("OpenCode has an OpenCode Go key saved. ModelPlan reads it only if you allow it, sends it only to opencode.ai to look up quota, and never stores it.",
                                                      "OpenCode 里保存了 OpenCode Go 密钥。只有你允许后 ModelPlan 才会读取，只发送给 opencode.ai 查询额度，不会保存。")
     static let openCodeStoreOfferButton = SettingsText("Read the key OpenCode saved…", "读取 OpenCode 已保存的密钥…")
@@ -658,8 +722,7 @@ import ModelPlanWire
     /// D564: the one-time Settings notice and the first-run line for the default-on Codex saved sign-in.
     static let codexSavedLoginNotice = SettingsText("ModelPlan now reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only) and sends it only to \(CodexSavedLogin.host) to look up usage. You can turn it off here at any time.",
                                                     "ModelPlan 现在会读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读），仅发往 \(CodexSavedLogin.host) 查询用量。可随时在此关闭。")
-    static let codexSavedLoginFirstRunLine = SettingsText("Also reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only, sent only to \(CodexSavedLogin.host)); you can turn it off in Settings.",
-                                                          "同时读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读，仅发往 \(CodexSavedLogin.host)）；可在设置中关闭。")
+    static let codexSavedLoginFirstRunLine = firstRunDisclosure("codex", authFile: CodexSavedLogin.authFile, host: CodexSavedLogin.host)
     static let historyOfferLine = SettingsText("Local history is not being read, so this tool's usage tab and 7/30-day views stay empty.",
                                                "本机历史记录尚未读取，所以这个工具的用量页和 7/30 天视图是空的。")
     static let historyOfferButton = SettingsText("Also read its local history…", "同时读取它的本机历史记录…")
@@ -671,29 +734,9 @@ import ModelPlanWire
     /// Keychain part follows the paths' access class (D61), not the vendor.
     static func readLine(_ tool: FirstRunTool) -> SettingsText {
         let base: SettingsText
-        switch tool.tool {
-        case "claude":
-            base = .init("Reads the Claude Code sign-in saved in its credentials file or the Keychain, and its local history.",
-                         "读取 Claude Code 保存在凭据文件或钥匙串里的登录，以及本机历史记录。")
-        case "codex":
-            base = .init("Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
-                         "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。")
-        case "cursor":
-            base = .init("Reads the sign-in Cursor saved in its local database, and its local history.",
-                         "读取 Cursor 本地数据库里保存的登录，以及本机历史记录。")
-        case "grok":
-            base = .init("Reads the sign-in Grok saved in ~/.grok, and its local history.",
-                         "读取 Grok 保存在本机的登录，以及本机历史记录。")
-        case "kiro":
-            base = .init("Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
-                         "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。")
-        case "opencodego":
-            base = .init("Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
-                         "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。")
-        case "zai":
-            base = .init("Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
-                         "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。")
-        default:
+        if let disclosure = GeneratedProviders.catalogue.providers.first(where: { $0.id == tool.tool })?.readDisclosure {
+            base = .init(disclosure.en, disclosure.zh)
+        } else {
             var english: [String] = [], chinese: [String] = []
             let routes = Set(tool.routes.map(\.rawValue))
             if routes.contains("saved_login_api") { english.append("the sign-in it saved on this Mac"); chinese.append("它在本机保存的登录") }
@@ -955,16 +998,18 @@ import ModelPlanWire
     private func renderConfirmation(_ facts: WireConsentFacts) {
         if case .confirmation(let confirmation) = controller.phase {
             let ids = Set(confirmation.intent.allowIDs + confirmation.intent.denyIDs + confirmation.intent.forgetIDs)
-            if compactTools, case .choose = confirmation.intent.mutation {
-                // A tool choice names the tool once, not each of its reading paths.
+            switch (compactTools, confirmation.intent.mutation) {
+            case (true, .choose), (true, .revokeTool):
+                // A whole-tool change names the tool once, not each of its reading paths.
                 var seen = Set<String>()
                 for scope in facts.scopes where ids.contains(scope.scope) && seen.insert(scope.tool).inserted { label(Self.toolName(scope.tool)) }
-            } else {
+            default:
                 for scope in facts.scopes where ids.contains(scope.scope) { label(scopeTitle(scope)) }
             }
             switch confirmation.intent.mutation {
             case .allow: label(.init("Confirm the selected reading paths?", "确认授权所选读取路径？"))
             case .revoke: label(.init("Revoke this specific reading permission?", "撤销这一项读取授权？"))
+            case .revokeTool: label(.init("Revoke reading permission for the entire tool?", "撤销此工具的全部读取授权？"))
             case .forget: label(.init("Forget this saved decision and request cleanup?", "忘记这一项已保存的决定并请求清理？"))
             case .choose: label(.init("Save these reading choices?", "保存这些读取选择？"))
             }

@@ -22,6 +22,8 @@ private actor ActivityJourneyEngine: EngineClient {
         let value = EngineDeliveryContext(sessionID: "activity-\(starts)", floor: .init(storeEpoch: "activity-\(starts)", generation: 1), revision: UInt64(starts))
         context = value
         await store.consume(.connection(.ready(value))); await store.consume(.context(value))
+        try await publishLifecycleConsent(store, for: value)
+        try await publish(rows)
         return value
     }
     func publish(_ rows: WireRowsSnapshot) async throws {

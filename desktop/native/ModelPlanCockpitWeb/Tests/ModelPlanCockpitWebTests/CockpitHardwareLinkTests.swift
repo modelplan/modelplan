@@ -131,6 +131,47 @@ import XCTest
     .knobDrag(.init(partId: "knob", pointerGen: gen, mode: .rim, phase: phase, tier: tier))
   }
 
+  func testTourSurvivesFrameDeliveryAndIsClearedByNextFrame() throws {
+    let rig = try Rig()
+    let rectangles = [
+      HardwareTourRect(x: 14, y: 46, width: 88, height: 370),
+      HardwareTourRect(x: 14, y: 414, width: 340, height: 52),
+      HardwareTourRect(x: 430, y: 404, width: 150, height: 124),
+      HardwareTourRect(x: 104, y: 344, width: 460, height: 70),
+      HardwareTourRect(x: 478, y: 14, width: 88, height: 36),
+    ]
+    for (index, rect) in rectangles.enumerated() {
+      let step = index + 1
+      var message = rig.frameMessage(.h, focus: "lcd-main")
+      var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+      let spot = ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height]
+      frame["tour"] = ["step": step, "rect": spot, "lockReason": "Locked during the tour", "lockedParts": ["key-alert"]] as [String: Any]
+      message["frame"] = frame
+      XCTAssertTrue(rig.post(message))
+      XCTAssertEqual(rig.shell.frames.last?.tour, HardwareTour(step: step, rect: rect,
+          lockReason: "Locked during the tour", lockedParts: ["key-alert"]))
+      XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "lcd-main")))
+    }
+
+    var message = rig.frameMessage(.h)
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    let rect = ["x": 14, "y": 46, "width": 88, "height": 370]
+    let invalidTours: [[String: Any]] = [
+      ["step": 0, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 1, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 6, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 1, "rect": ["x": 80, "y": 90, "width": 0, "height": 50], "lockReason": "Locked", "lockedParts": ["key-alert"]],
+    ]
+    for bad in invalidTours {
+      frame["tour"] = bad
+      message["frame"] = frame
+      XCTAssertThrowsError(try rig.bridge.acceptHardwareFrame(Rig.text(message), source: rig.source))
+    }
+
+    rig.frame(.h)
+    XCTAssertNil(rig.shell.frames.last?.tour)
+  }
+
   // MARK: inputs
 
   func testInputsReachThePageInOrderOneAtATimeAndOnce() throws {
@@ -315,6 +356,7 @@ import XCTest
     }
     for message in [
       changeFrame("extra", true), changeFrame("previewTier", NSNull()), changeFrame("previewTier", "XL"), changeFrame("sliderPosition", 3),
+      changeFrame("inputLock", ["reason": "Reminders", "allowedParts": [""]]),
       changeFrame("context", "another"), changeFrame("viewRevision", 9), change { $0["through"] = "9999" }, change { $0["through"] = nil },
       change { $0["extra"] = "x" }, change { $0["pageId"] = UUID().uuidString }, change { $0["generation"] = "6" },
     ] {
@@ -334,6 +376,7 @@ import XCTest
     var message = rig.frameMessage(.m, focus: "knob")
     var frame = try XCTUnwrap(message["frame"] as? [String: Any])
     frame["previewTier"] = "XH"; frame["recommendedTier"] = "H"; frame["sliderPosition"] = 1
+    frame["inputLock"] = ["reason": "Reminders", "allowedParts": ["key-alert", "key-page-usage"]] as [String: Any]
     // More than any Deck has parts: the limits of a reply leave room for them.
     frame["legends"] = (1...24).map { ["partId": "key-\($0)", "text": "GPT\nSol", "detail": "XH", "icon": "openai", "recommended": true, "dimmed": false] as [String: Any] }
     message["frame"] = frame
@@ -549,6 +592,103 @@ import XCTest
     XCTAssertEqual(rig.calls.count, 3)
     XCTAssertEqual(rig.event(1), cancel(3), "numbered like the newest input sent, so press 4 still counts")
     XCTAssertEqual(rig.event(2)?["pointerGen"] as? Int, 4)
+  }
+
+  // MARK: the end of a trackpad gesture on the tape (it has no pointer number)
+
+  private func tape(_ phase: HardwareTapeScrollPhase, _ delta: Int = 0) -> HardwareInputEvent {
+    .tapeScroll(.init(phase: phase, x: 150, y: 320, delta: delta))
+  }
+  private func tapePhases(_ rig: Rig) -> [String] {
+    rig.calls.indices.compactMap { index in
+      guard let event = rig.event(index), event["kind"] as? String == "tapeScroll" else { return nil }
+      return event["phase"] as? String
+    }
+  }
+
+  func testAFullQueueStillDeliversTheEndOfATapeGestureOnce() throws {
+    let rig = try Rig()
+    rig.shell.make(tape(.began))
+    for delta in 1...31 { rig.shell.make(tape(.changed, delta)) }
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.shell.make(tape(.ended))
+    // The next gesture starts and ends while the queue is still full: none of it reaches the page, and one end is enough.
+    rig.shell.make(tape(.began))
+    rig.shell.make(tape(.ended))
+    rig.answerAll(from: 0)
+    XCTAssertEqual(tapePhases(rig), ["began"] + Array(repeating: "changed", count: 31) + ["ended"])
+    XCTAssertEqual(rig.delivery.outstanding, 0)
+  }
+
+  func testAQueueFullOfOtherMessagesStillDeliversTheEndOfATapeGesture() throws {
+    let rig = try Rig()
+    rig.shell.make(tape(.began))
+    rig.answerAll(from: 0)
+    for _ in 0..<32 { rig.delivery.send(#"{"type":"tick"}"#) }
+    rig.shell.make(tape(.ended))
+    XCTAssertEqual(tapePhases(rig), ["began"])
+    // No frame and no new input: the first call that completes makes room, and the end takes it before a refill can.
+    rig.calls[1].complete(.accepted)
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.delivery.send(#"{"type":"tick"}"#)
+    XCTAssertEqual(rig.delivery.outstanding, 32, "the refill is the one that is refused")
+    rig.answerAll(from: 2)
+    XCTAssertEqual(tapePhases(rig), ["began", "ended"])
+    XCTAssertEqual(rig.delivery.outstanding, 0)
+  }
+
+  func testTheOwedEndOfATapeGestureSurvivesASecondLossAndGoesBeforeTheNextGesture() throws {
+    let rig = try Rig()
+    rig.shell.make(tape(.began))
+    rig.answerAll(from: 0)
+    for gen in 1...32 { rig.shell.press(gen) }
+    rig.shell.make(tape(.ended))
+    // The end gets the first free place, and the queue is dropped (hidden without a clear) before the page has it.
+    rig.frame(.h, through: rig.sequence(1))
+    rig.calls[1].complete(.accepted)
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.delivery.invalidate()
+    rig.calls[2].complete(.accepted)
+    XCTAssertEqual(tapePhases(rig), ["began"])
+    rig.shell.make(tape(.began))
+    rig.shell.make(tape(.changed, 5))
+    rig.answerAll(from: 3)
+    XCTAssertEqual(tapePhases(rig), ["began", "ended", "began", "changed"])
+  }
+
+  func testAFailedEndOfATapeGestureNeverEndsTheNextOne() throws {
+    let rig = try Rig()
+    rig.shell.make(tape(.began))
+    rig.answerAll(from: 0)
+    rig.shell.make(tape(.ended))
+    rig.calls[1].complete(.failed)
+    rig.answerAll(from: 2)
+    XCTAssertEqual(tapePhases(rig), ["began", "ended", "ended"], "nobody knows how far it got")
+    // Here the next gesture is already queued behind the call that dies: its own end releases the tape.
+    rig.shell.make(tape(.began))
+    rig.answerAll(from: 3)
+    rig.shell.make(tape(.ended))
+    rig.shell.make(tape(.began))
+    rig.calls[4].complete(.failed)
+    rig.shell.make(tape(.changed, 5))
+    rig.shell.make(tape(.ended))
+    rig.answerAll(from: 5)
+    XCTAssertEqual(tapePhases(rig).dropFirst(3), ["began", "ended", "began", "changed", "ended"])
+  }
+
+  func testAClearDropsTheOwedEndOfATapeGesture() throws {
+    let rig = try Rig()
+    rig.shell.make(tape(.began))
+    rig.answerAll(from: 0)
+    for gen in 1...32 { rig.shell.press(gen) }
+    rig.shell.make(tape(.ended))
+    try rig.clear(adopting: nil)
+    rig.calls[1].complete(.accepted)
+    try rig.cleared(call: 2)
+    rig.frame(.h)
+    rig.shell.make(tape(.began))
+    rig.answerAll(from: 3)
+    XCTAssertEqual(tapePhases(rig), ["began", "began"], "the page's clear ended the old gesture")
   }
 
   func testAShellThatConnectsLateGetsTheNewestFrame() throws {

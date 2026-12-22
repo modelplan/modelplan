@@ -1,57 +1,203 @@
 // SPDX-License-Identifier: MIT
 import AppKit
-import OSLog
+import Metal
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
-import ModelPlanTEWindowLayout
+import QuartzCore
 import WebKit
 
 @MainActor final class NativeDeckMount: NSView, CockpitDeckMount {
-    let layout: ShellLayout
+    private let resources: NativeDeckResources
+    var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
+    var shadowHull: (frame: CGRect, radius: CGFloat)? {
+        let scene = metal.scene
+        guard let content = window?.contentView, let device = scene.uniforms["uDevice"], device.count == 2,
+              let radius = scene.uniforms["uPlateR"]?.first, metal.frame.width > 0 else { return nil }
+        let scale = metal.frame.width / scene.canvasPoints.width
+        // place() offsets the padded Metal canvas so the hull begins at the mount's origin.
+        let hull = CGRect(x: 0, y: 0, width: device[0] * scale, height: device[1] * scale)
+        let visible = hull.intersection(bounds)
+        guard !visible.isEmpty else { return nil }
+        let frame = convert(visible, to: nil).intersection(content.convert(content.bounds, to: nil))
+        guard !frame.isEmpty else { return nil }
+        return (frame, convert(CGSize(width: radius * scale, height: 0), to: nil).width)
+    }
     let lcd: LCDHostView
     let controls = TEControlLayer()
+    let tourOverlay: DeckTourOverlay
     var onInput: ((HardwareInput) -> Void)?
+    var nextPointer: () -> Int = { 0 }
+    lazy var input = DeckInput(deck: self)
+    var ownsDeckInput: Bool { input.ownsDeckInput }
+    func routeKey(_ event: NSEvent) -> Bool {
+        if event.type == .keyDown { dismissKnobHint() }
+        return input.route(event)
+    }
+    func setInputSuspended(_ suspended: Bool) {
+        if suspended { dismissKnobHint() }
+        tourOverlay.isHidden = suspended
+        input.setSuspended(suspended)
+    }
+    func routeScroll(_ event: NSEvent) { input.routeScroll(event) }
+    func pointerPressed() { input.pointerPressed() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { input.attach(to: window) }
+        else if lastFrame != nil { input.cancel(.controlRemoved) }
+    }
+    private var knobTracking: NSTrackingArea?
+    private var knobHintTask: Task<Void, Never>?
+    private var knobHintTarget: KnobHintTarget?
+    private var knobHintPanel: HelpOverlayPanel?
+    private var knobLearned = false
+    private enum KnobHintTarget: Equatable { case cap, tier(TEEffortLevel) }
     private(set) var lastFrame: HardwareFrame?
     private var presentation: CockpitAppearance
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
     override var isFlipped: Bool { true }
 
-    static func make(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
-        do {
-            guard StaticDockPreviewHost.hasTEFont else { throw CocoaError(.fileNoSuchFile) }
-            return try NativeDeckMount(appearance: appearance, bundle: bundle)
-        } catch {
-            Logger(subsystem: "ai.modelplan.cockpit", category: "native-deck")
-                .error("Native TE resources or renderer unavailable; using web shell (\(String(describing: type(of: error)), privacy: .public))")
-            return nil
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let knobTracking { removeTrackingArea(knobTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited,
+            .mouseMoved, .activeInKeyWindow], owner: self)
+        addTrackingArea(area)
+        knobTracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { dismissKnobHint() }
+    override func mouseMoved(with event: NSEvent) {
+        guard NSEvent.pressedMouseButtons == 0, input.knob.enabled, let knob = input.parts["knob"] else {
+            dismissKnobHint()
+            return
+        }
+        let point = controls.layoutPoint(inParent: convert(event.locationInWindow, from: nil))
+        let target: KnobHintTarget?
+        if let tier = input.tier(at: point) { target = .tier(tier) }
+        else {
+            let rect = knob.part.rect
+            target = hypot(point.x - (rect.x + rect.w / 2), point.y - (rect.y + rect.h / 2)) <= rect.w / 2 ? .cap : nil
+        }
+        guard target != knobHintTarget else { return }
+        dismissKnobHint()
+        guard let target else { return }
+        knobHintTarget = target
+        typealias Timing = TEDesignParams.KnobAddendum.Values
+        let delay = target == .cap && knobLearned ? Timing.hintLaterMs : Timing.hintFirstMs
+        knobHintTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay)))
+            guard !Task.isCancelled, let self, self.knobHintTarget == target,
+                  self.input.knob.enabled, let window = self.window, window.isKeyWindow else { return }
+            self.showKnobHint(self.knobHintText(target, english: self.presentation.locale == .en), in: window)
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self.hideKnobHintPanel()
         }
     }
 
-    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil) throws {
-        guard let url = TEWindowLayoutResource.deckURL else { throw CocoaError(.fileNoSuchFile) }
-        layout = try ShellLayout.decode(Data(contentsOf: url))
-        guard let deck = layout.surfaces.first(where: { $0.id == "range-lever" }) else {
-            throw CocoaError(.fileReadCorruptFile)
+    private func knobHintText(_ target: KnobHintTarget, english: Bool) -> String {
+        switch target {
+        case .cap:
+            if lastFrame?.previewTier != nil {
+                return english ? "Hold to see current, release to compare · Click to return" : "按住看当前，松开继续比较 · 点一下回当前"
+            }
+            if knobLearned { return english ? "Turn the edge or scroll to try a tier" : "沿边转或滚动试档" }
+            return english ? "Turn the edge or drag the center vertically. Click a tier to jump." : "沿边转，中心上下拖 · 点档位可直跳"
+        case .tier(let tier):
+            let current = lastFrame?.currentTier?.rawValue == tier.code
+            let recommended = lastFrame?.recommendedTier?.rawValue == tier.code
+            let action = current ? (english ? "current (click to return)" : "当前（点一下回到当前）")
+                : (english ? "click to preview" : "点一下预演")
+            return ([tier.code, TEControlStrings.levelName(tier, english ? .en : .zh)] +
+                (recommended ? [english ? "★ recommended" : "★ 推荐"] : []) + [action]).joined(separator: " · ")
         }
+    }
+
+    static func knobHintFrame(chassis: CGRect, size: CGSize) -> CGRect {
+        CGRect(x: chassis.maxX - 20 - size.width, y: chassis.minY - 8 - size.height,
+               width: size.width, height: size.height)
+    }
+
+    private func showKnobHint(_ text: String, in window: NSWindow) {
+        let label = NSTextField(labelWithString: text)
+        label.font = StaticDockPreviewHost.teWidgetFont(11, .medium)
+        label.textColor = NSColor(calibratedRed: 242/255, green: 242/255, blue: 238/255, alpha: 1)
+        label.setAccessibilityElement(false)
+        let size = label.intrinsicContentSize
+        let frame = Self.knobHintFrame(chassis: window.convertToScreen(convert(bounds, to: nil)),
+                                      size: CGSize(width: size.width + 16, height: size.height + 8))
+        let panel = HelpOverlayPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = true
+        panel.sharingType = window.sharingType
+        panel.collectionBehavior = window.collectionBehavior
+        let background = NSView(frame: CGRect(origin: .zero, size: frame.size))
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 5
+        background.layer?.backgroundColor = NSColor(calibratedRed: 28/255, green: 28/255, blue: 30/255, alpha: 0.9).cgColor
+        label.frame = CGRect(origin: CGPoint(x: 8, y: 4), size: size)
+        background.addSubview(label)
+        panel.contentView = background
+        window.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        knobHintPanel = panel
+    }
+
+    private func hideKnobHintPanel() {
+        guard let panel = knobHintPanel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        knobHintPanel = nil
+    }
+
+    func dismissKnobHint() {
+        knobHintTask?.cancel()
+        knobHintTask = nil
+        knobHintTarget = nil
+        hideKnobHintPanel()
+    }
+
+    /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
+    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
+         device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+        let resources = try NativeDeckResources(main: main)
+        self.resources = resources
+        let deck = resources.surface
         surface = deck
         presentation = appearance
-        metal = try TEShellView(scene: .bundled(appearance.theme == .night ? "black" : "silver"), layout: deck)
+        guard let device else { throw NativeDeckResources.Failure.device }
+        guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
+                                           layout: deck, brandMarks: resources.marks)
+        else { throw NativeDeckResources.Failure.shader }
+        metal = shell
         lcd = LCDHostView(surface: deck)
+        tourOverlay = DeckTourOverlay(surface: deck, hullRadius: shell.scene.uniforms["uPlateR"]?.first ?? 15)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
         metal.wantsLayer = true
         lcd.wantsLayer = true
         controls.wantsLayer = true
+        // Control frames are fixed in layout points; the parent supplies the scale.
+        controls.autoresizesSubviews = false
         addSubview(metal)
         addSubview(lcd)
         addSubview(controls)
+        tourOverlay.wantsLayer = true
+        addSubview(tourOverlay)
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        controls.tierAtPoint = { [weak self] point in
+            guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
+            return self.input.tier(at: point)
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -62,6 +208,7 @@ import WebKit
     }
 
     func place(in bounds: CGRect, scale: CGFloat) {
+        if frame != bounds { dismissKnobHint() }
         frame = bounds
         let canvas = metal.scene.canvasPoints
         let origin = metal.scene.uniforms["uOrigin"] ?? []
@@ -75,21 +222,28 @@ import WebKit
         lcd.place(scale: scale)
         controls.frame = self.bounds
         controls.bounds = surfaceBounds
+        tourOverlay.frame = self.bounds
+        tourOverlay.bounds = surfaceBounds
     }
 
     func update(_ appearance: CockpitAppearance) {
-        if appearance.theme != presentation.theme,
-           let scene = try? TEShellScene.bundled(appearance.theme == .night ? "black" : "silver") {
-            metal.show(scene)
-        }
+        if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance
+        input.setKeySounds(appearance.teKeySounds)
+        input.knob.reduceMotion = appearance.reduceMotion || appearance.teMotionOff
+        input.lever.reduceMotion = input.knob.reduceMotion
         if let lastFrame { paint(lastFrame) }
     }
 
     func clear() {
+        input.clear()
         lastFrame = nil
+        tourOverlay.tour = nil
         controls.legends = []
+        controls.range = nil
+        controls.paintRangePreview(nil, lever: 0, reduceMotion: true)
+        controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
         controls.disabled = []
@@ -97,31 +251,65 @@ import WebKit
     }
 
     func apply(_ frame: HardwareFrame) {
+        let previous = lastFrame
+        if let previous, previous.context != frame.context || previous.viewRevision != frame.viewRevision {
+            input.clear()
+            controls.legends = []
+        }
+        if frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
+            frame.recommendedTier != previous?.recommendedTier || frame.disabled != previous?.disabled { dismissKnobHint() }
+        knobLearned = knobLearned || frame.previewTier != nil
         lastFrame = frame
+        tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
-        controls.recommendedTier = frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
-        paint(frame)
+        controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
+        input.update(frame, previous: previous)
+        if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
+           previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
+           frame.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .white,
+           !controls.disabled.contains("key-alert"), window?.isVisible == true,
+           !presentation.reduceMotion, !presentation.teMotionOff {
+            controls.pulseAlert()
+        }
     }
 
-    private func paint(_ frame: HardwareFrame) {
+    func paint(_ frame: HardwareFrame) {
         var lamps = frame.lamps.filter { !$0.partId.hasPrefix("tier-lamp-") }
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = frame.previewTier?.rawValue == code
+            let preview = input.knob.enabled && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
-        let level = (frame.previewTier ?? frame.currentTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+        // Main tracks the presented knob angle. With no known current effort the needle follows the preview
+        // (or, failing that, the recommendation) at its detent, because there is no real position to hold.
+        let known = frame.currentTier != nil
+        let fallbackTier = frame.previewTier ?? frame.recommendedTier
+        let level = known ? input.knob.shown : fallbackTier.flatMap { TEEffortLevel(code: $0.rawValue) }
+        let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
+        let angle = local ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        metal.apply(hardware: hardware, pressed: [:], knobAngle: level.map(TEControlParameters.d26.knob.angle),
-                    leverPosition: frame.sliderPosition.map(Double.init), focus: nil,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
+        controls.paintRangePreview(frame.sliderPreview, lever: input.lever.position,
+                                   reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
+        metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
+                    leverPosition: input.lever.position, focus: input.focusRing,
+                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
     }
+
+    // A physical model key is empty only when the page marks it unavailable and supplies no legend.
+    var blankModelKeys: Set<String> {
+        let printed = Set(controls.legends.map(\.partId))
+        return Set(controls.disabled.filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
+    }
+}
+
+private final class RangePreviewMark: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 @MainActor final class TEControlLayer: NSView {
@@ -132,8 +320,130 @@ import WebKit
     var disabled = Set<String>() { didSet { if disabled != oldValue { needsDisplay = true } } }
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
+    private lazy var rangePreview: NSView = {
+        let mark = RangePreviewMark()
+        mark.wantsLayer = true
+        mark.alphaValue = 0
+        addSubview(mark)
+        return mark
+    }()
+    private var previewVisible = false
+
+    func paintRangePreview(_ preview: Int?, lever: Double, reduceMotion: Bool) {
+        let visible = preview != nil
+        guard visible || previewVisible || reduceMotion else { return }
+        let mark = rangePreview
+        if let preview, let slider = surface?.parts.first(where: { $0.kind == .slider }) {
+            let position = Double(preview) / 1000
+            let start = P.rangeFirst - P.rangePitch / 2
+            let end = start + 3 * P.rangePitch
+            let x = min(end - 1, max(start + 1, start + position * P.rangePitch - 0.5))
+            mark.frame = CGRect(x: x, y: slider.rect.y + slider.rect.h - 6, width: 1, height: 4)
+            let onThumb = position >= lever && position <= lever + 1
+            mark.layer?.backgroundColor = deckColor(onThumb ? P.white : (presentation?.theme == .night ? B.range : S.range))
+        }
+        if reduceMotion {
+            mark.layer?.removeAllAnimations()
+            mark.alphaValue = visible ? 0.55 : 0
+        } else if visible != previewVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.09
+                mark.animator().alphaValue = visible ? 0.55 : 0
+            }
+        }
+        previewVisible = visible
+    }
+
     override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    // Both the mount and control layer are flipped. Map the physical frame directly
+    // to the design bounds, including the independently rounded canvas height.
+    func layoutPoint(inParent point: CGPoint) -> CGPoint {
+        guard frame.width > 0, frame.height > 0 else { return point }
+        return CGPoint(x: bounds.minX + (point.x - frame.minX) * bounds.width / frame.width,
+                       y: bounds.minY + (point.y - frame.minY) * bounds.height / frame.height)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // The printed tiers extend beyond the knob view. Resolve them in the
+        // control layer before AppKit tests individual subviews.
+        let local = layoutPoint(inParent: point)
+        if !isHiddenOrHasHiddenAncestor, bounds.contains(local), tierAtPoint?(local) != nil,
+           let knob = subviews.first(where: { ($0 as? DeckPartView)?.id == "knob" }),
+           !knob.isHiddenOrHasHiddenAncestor {
+            return knob
+        }
+        let hit = super.hitTest(point)
+        if let knob = hit as? DeckPartView, knob.part.kind == .knob {
+            let rect = knob.part.rect
+            // The enclosing responder frame also includes gaps between the printed tiers.
+            // Preserve the original knob face hit region for points outside a tier.
+            if !CGRect(x: rect.x, y: rect.y, width: rect.w, height: rect.h).contains(local) { return nil }
+        }
+        return hit === self ? nil : hit
+    }
+
+    var tierAtPoint: ((CGPoint) -> TEEffortLevel?)?
+    private var tierTracking: NSTrackingArea?
+    private var hoveredTier: TEEffortLevel? { didSet { if hoveredTier != oldValue { needsDisplay = true } } }
+    private var lastAlertPulse: CFTimeInterval = -.infinity
+    private var alertWakeTime: CFTimeInterval = -.infinity
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tierTracking { removeTrackingArea(tierTracking) }
+        let tracking = NSTrackingArea(rect: .zero,
+            options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
+            owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        tierTracking = tracking
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        guard let parent = superview else { return }
+        hoveredTier = tierAtPoint?(layoutPoint(inParent: parent.convert(event.locationInWindow, from: nil)))
+    }
+    override func mouseExited(with event: NSEvent) { hoveredTier = nil }
+
+    func suppressAlertAfterWake() { alertWakeTime = CACurrentMediaTime() }
+
+    func clearAlertPulse() {
+        layer?.sublayers?.first { $0.name == "alert-pulse" }?.removeFromSuperlayer()
+    }
+
+    func pulseAlert() {
+        let now = CACurrentMediaTime()
+        guard now - lastAlertPulse >= 2, now - alertWakeTime >= 10, let layer,
+              let lamp = surface?.parts.first(where: { $0.id == "key-alert-lamp" }) else { return }
+        lastAlertPulse = now
+        let rect = lamp.rect
+        let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
+        let halo = CAShapeLayer()
+        halo.name = "alert-pulse"
+        halo.frame = CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)
+        halo.fillColor = NSColor.clear.cgColor
+        halo.strokeColor = NSColor(white: 0.96, alpha: 0.65).cgColor
+        halo.lineWidth = 1
+        halo.opacity = 0
+        let lens = CGRect(x: 8 - rect.w / 2, y: 8 - rect.h / 2, width: rect.w, height: rect.h)
+        let spread = CABasicAnimation(keyPath: "path")
+        spread.duration = 0.5
+        spread.fromValue = CGPath(ellipseIn: lens, transform: nil)
+        spread.toValue = CGPath(ellipseIn: lens.insetBy(dx: -7, dy: -7), transform: nil)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.duration = 0.5
+        fade.fromValue = 1
+        fade.toValue = 0
+        let pulse = CAAnimationGroup()
+        pulse.animations = [spread, fade]
+        pulse.duration = 0.5
+        layer.addSublayer(halo)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { halo.removeFromSuperlayer() }
+        halo.add(pulse, forKey: "alert-pulse")
+        CATransaction.commit()
+    }
 
     var currentTier: HardwareTier? { didSet { if currentTier != oldValue { needsDisplay = true } } }
     private var marks = [String: DeckMark]()
@@ -166,7 +476,10 @@ import WebKit
                 let code = part.id.dropFirst("tier-lamp-".count).uppercased()
                 guard let i = TEEffortLevel(code: code)?.rawValue else { continue }
                 let current = currentTier?.rawValue == code
-                let color = dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier)
+                let hovering = hoveredTier?.code == code && !disabled.contains("knob") &&
+                    !disabled.contains("knob-tier-" + code.lowercased())
+                let hoverInk: [Double] = [28, 29, 31]
+                let color = hovering ? hoverInk : (dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier))
                 DeckLine(code, P.tierSize, P.semibold, color, P.tierTracking)
                     .draw(ctx, P.tierX[i], P.tierBaseline[i], align: P.tierAlign[i])
                 if recommendedTier?.rawValue == code {

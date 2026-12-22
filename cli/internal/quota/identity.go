@@ -120,7 +120,7 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 			}
 		}
 	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
 	if !ok {
 		return ""
 	}
@@ -182,6 +182,13 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 // never reads a credential: refs come from cached readings, or from a lookup by a key the caller
 // already holds for its own read.
 func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
+	return markOpenCodeStoreRefsWithLock(cache, refs, func() (func(), bool) {
+		return consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
+	})
+}
+
+// When lock is nil the caller already holds subscriptions.lock.
+func markOpenCodeStoreRefsWithLock(cache string, refs []string, lock func() (func(), bool)) error {
 	want := map[string]bool{}
 	for _, r := range refs {
 		if r != "" {
@@ -203,11 +210,13 @@ func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
 	if m, ok := readSubscriptionMap(cache); !ok || !pending(m) {
 		return nil // nothing to mark (an unreadable map is Forget's to report), so no lock or write
 	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
-	if !ok {
-		return errors.New("identity cleanup busy")
+	if lock != nil {
+		unlock, ok := lock()
+		if !ok {
+			return errors.New("identity cleanup busy")
+		}
+		defer unlock()
 	}
-	defer unlock()
 	m, ok := readSubscriptionMap(cache)
 	if !ok {
 		return nil
@@ -312,16 +321,19 @@ const zcodeLoginBasis = "zcode-login:zai"
 // On ZCode's QR-code sign-in (D632) it is the sign-in's local reference while that
 // route is the one production selects and the sign-in is still the good reading's.
 func ZCodeSubscription(cache string, admission consent.Admission, now time.Time) string {
-	ref, _, _ := zcodeBinding(cache, admission, now)
-	return ref
+	return zcodeBinding(cache, admission, now).ref
 }
 
-// zcodeBinding is ZCodeSubscription with what identifies the binding: the generation the good
-// reading was filed under and the route's own files, whose modification time bounds when that
-// account can have become the current one (zcodeBindingSince).
-func zcodeBinding(cache string, admission consent.Admission, now time.Time) (ref, generation string, files []string) {
+// zcodeAccountBinding ties the reference to the good reading's storefront and generation.
+type zcodeAccountBinding struct {
+	ref, storefront, generation string
+	// The route's files bound when the account became current (zcodeBindingSince).
+	files []string
+}
+
+func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcodeAccountBinding {
 	if IdentityOff() {
-		return "", "", nil
+		return zcodeAccountBinding{}
 	}
 	home, _ := os.UserHomeDir()
 	state, mode := admission.State(), admission.Mode()
@@ -329,33 +341,28 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) (ref
 	// a GLM source chosen in ModelPlan's own connections file takes the route from ZCode.
 	configured := home == "" || glmSourceConfigured(Paths{ConnectionsFile: profile.ConfigFile(home, "connections.json"), CodexBarFile: profile.ConfigFile(home, "codexbar.json")})
 	if configured {
-		return "", "", nil
+		return zcodeAccountBinding{}
 	}
 	g, ok := defaultZCodeGrant(home, state, mode, configured)
 	// The provider-file key route is selected unless its file was classified keyless (G3-158, the
 	// same rule as applyZCodeLogin); then the sign-in is. A selected key route never falls back.
 	if ok && !(ZCodeLoginPresent(home) && zcodeProviderCachedKeyless(cache, ZCodeProviderConfig(home))) {
 		if !g.StillValid() {
-			return "", "", nil
+			return zcodeAccountBinding{}
 		}
 		s := loadZaiConfigState(cache)
 		generation := readerGenerationID(g.Generation)
 		if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
 			!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
 			(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) || !zcodeReadingCurrent(s.Good, now) {
-			return "", "", nil
+			return zcodeAccountBinding{}
 		}
-		return s.Good.SubscriptionRef, generation, []string{ZCodeProviderConfig(home)}
+		return zcodeAccountBinding{
+			ref: s.Good.SubscriptionRef, storefront: s.Good.Region, generation: generation,
+			files: []string{ZCodeProviderConfig(home)},
+		}
 	}
-	ref, generation = zcodeSignInSubscription(cache, home, admission, now)
-	if ref == "" {
-		return "", "", nil
-	}
-	dir := ZCodeLoginDir(home)
-	for _, name := range zcodeStampFiles {
-		files = append(files, filepath.Join(dir, name))
-	}
-	return ref, generation, files
+	return zcodeSignInBinding(cache, home, admission, now)
 }
 
 // zcodeReadingCurrent (ZC-4): a reading binds only while it still says something now: at least one
@@ -373,27 +380,28 @@ func zcodeReadingCurrent(e *codexbarEntry, now time.Time) bool {
 	return false
 }
 
-// zcodeSignInSubscription (D632; review PRIV-2, ACT-1): the sign-in's reference while production
+// zcodeSignInBinding (D632; review PRIV-2, ACT-1): the sign-in's reference while production
 // would select the sign-in route (applyZCodeLogin), its scope and Keychain choice are allowed, the
 // sign-in files are present, and the account they name now (the projection's stamp for exactly the
 // current file metadata; nothing is opened here) is the account the good reading was filed under.
-func zcodeSignInSubscription(cache, home string, admission consent.Admission, now time.Time) (string, string) {
+func zcodeSignInBinding(cache, home string, admission consent.Admission, now time.Time) zcodeAccountBinding {
 	scope := consent.ScopeZaiAccountUsageSavedLogin
 	state, mode := admission.State(), admission.Mode()
 	if mode != consent.Automatic || nativeOff() || !state.AllowsScope(scope, mode) || admission.CleanupPending(scope) ||
 		state.ScopeKeychainStatus(scope, mode) != "allowed" || !ZCodeLoginPresent(home) {
-		return "", ""
+		return zcodeAccountBinding{}
 	}
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
-	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, cache))) {
-		return "", ""
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) &&
+		(!zaiStaleDefaultKeyEnv(r) || zaiManualKeyMayBePresent(cache)))) {
+		return zcodeAccountBinding{}
 	}
-	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(cache, "zai")) {
-		return "", ""
+	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || zaiManualKeyMayBePresent(cache)) {
+		return zcodeAccountBinding{}
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))
 	if stamp == "" || strings.HasPrefix(stamp, zcodeUnresolved) {
-		return "", ""
+		return zcodeAccountBinding{}
 	}
 	fence := state.Fence()
 	generation := readerGenerationID(fence.StoreEpoch + ":" + strconv.FormatUint(state.Revoked[scope], 10) + ":zcode-login:" + stamp)
@@ -402,9 +410,14 @@ func zcodeSignInSubscription(cache, home string, admission consent.Admission, no
 		!state.CaptureAllowed(s.Good.Admission, scope) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
 		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) || !zcodeReadingCurrent(s.Good, now) ||
 		subscriptionBasisOf(cache, s.Good.SubscriptionRef) != zcodeLoginBasis {
-		return "", ""
+		return zcodeAccountBinding{}
 	}
-	return s.Good.SubscriptionRef, generation
+	binding := zcodeAccountBinding{ref: s.Good.SubscriptionRef, storefront: s.Good.Region, generation: generation}
+	dir := ZCodeLoginDir(home)
+	for _, name := range zcodeStampFiles {
+		binding.files = append(binding.files, filepath.Join(dir, name))
+	}
+	return binding
 }
 
 // subscriptionBasisOf names the identity basis a reference was made under, "" when it is not known.

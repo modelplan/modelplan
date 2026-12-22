@@ -136,8 +136,8 @@ test("an error, a partial list or a list that is not all of that completed attem
   // 150 jobs read with max 100: the second page is never fetched, so the list is partial and read again next time.
   f.addRun(8, "b", [green(Array.from({ length: 150 }, (_, i) => "j" + i))]);
   const big = await gh.get("/actions/runs/8");
-  assert.equal((await gh.runJobs(big, 100)).length, 100);
-  await gh.runJobs(big, 100);
+  await assert.rejects(gh.runJobs(big, 100), /incomplete jobs list/);
+  await assert.rejects(gh.runJobs(big, 100), /incomplete jobs list/);
   assert.equal(f.count(/\/runs\/8\/attempts\/1\/jobs/), 2);
   // The whole list (two pages) is kept.
   assert.equal((await gh.runJobs(big)).length, 150);
@@ -190,12 +190,26 @@ test("macrev2-1535-1: a failed or partial shared read is shared by the overlappi
   f.state.fail.clear();
   assert.equal((await gh.runJobs(run)).length, 2);
   assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 2, "the failure was not kept");
-  // A cut list (max 100) is never handed to a caller that asked for the whole list, nor kept.
+  // A cut list (max 100) rejects without affecting the concurrent complete read.
   const big = await gh.get("/actions/runs/8");
-  const [cut, whole] = await Promise.all([gh.runJobs(big, 100), gh.runJobs(big)]);
-  assert.equal(cut.length, 100); assert.equal(whole.length, 150);
+  const [, whole] = await Promise.all([assert.rejects(gh.runJobs(big, 100), /incomplete jobs list/), gh.runJobs(big)]);
+  assert.equal(whole.length, 150);
   await gh.runJobs(big, 100);
   assert.equal(f.count(/\/runs\/8\/attempts\/1\/jobs/), 3, "cut read 1 page, whole read 2 pages, then the kept whole list serves the cut caller too");
+});
+
+test("job and review readers reject incomplete or malformed list responses", async (t) => {
+  const f = fakeGitHub();
+  f.addRun(8, "b", [{ ...green(Array.from({ length: 101 }, (_, i) => "j" + i)), status: "in_progress" }]);
+  const gh = withFake(t, f);
+  const run = await gh.get("/actions/runs/8");
+  await assert.rejects(gh.runJobs(run, 100), /incomplete jobs list/);
+  assert.equal((await gh.runJobs(run)).length, 101);
+
+  f.state.reviews.set(7, "");
+  await assert.rejects(gh.all("/pulls/7/reviews"), /invalid list response/);
+  f.state.reviews.set(7, []);
+  assert.deepEqual(await gh.all("/pulls/7/reviews"), []);
 });
 
 // --- stacked evaluations (settleStack), cached against uncached ----------------------------------------------------------
@@ -361,4 +375,19 @@ test("evaluate.mjs reads every job list through gh.runJobs (no direct /jobs read
   const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(src, /\/jobs[?\x60"]/);
   assert.ok((src.match(/gh\.runJobs\(/g) ?? []).length >= 6);
+});
+
+test("#2312 job evidence from an unfinished run is bound to its attempt and confirmed before green", async (t) => {
+  const f = fakeGitHub();
+  const active = { status: "in_progress", jobs: [{ name: "native-smoke", status: "completed", conclusion: "success" }] };
+  f.addRun(7, "a", [active]);
+  const gh = withFake(t, f);
+  const run = await gh.get("/actions/runs/7");
+  const read = () => gh.runJobs(run, 500, { confirmAttempt: true });
+  assert.equal((await read())[0].conclusion, "success");
+  assert.deepEqual(await gh.confirmJobAttempts(), [], "the same running attempt may supply finished jobs");
+  await read();
+  f.state.runs.get(7).attempts.push(green(["native-smoke"]));
+  assert.deepEqual(await gh.confirmJobAttempts(), [{ run: 7, attempt: 1, now: 2, status: "completed" }]);
+  assert.equal(f.count(/\/runs\/7\/attempts\/1\/jobs/), 2, "a running attempt's list is not cached");
 });

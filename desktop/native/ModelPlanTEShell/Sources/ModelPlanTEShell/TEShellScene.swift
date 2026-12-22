@@ -47,11 +47,27 @@ public struct TEShellScene: Codable, Sendable {
 
   public static let themes = TEShellVisuals.themes
 
-  public static func bundled(_ theme: String) throws -> TEShellScene {
-    guard let url = TEShellVisuals.sceneURL(theme) else {
+  public static func bundled(_ theme: String, main: Bundle = .main) throws -> TEShellScene {
+    guard let url = TEShellVisuals.sceneURL(theme, main: main) else {
       throw TEShellError.missingScene(theme)
     }
     return try load(url)
+  }
+
+  /// Throws if the renderer could not draw the scene: a draw that fails leaves the view empty.
+  public func checkDrawable() throws {
+    // pack() zero-fills a missing uniform, so every uniform the shader reads must be complete here: a zero size or
+    // scale leaves the hull undrawn instead of refusing the scene.
+    for (name, slot) in TEShellUniforms.layout where !TEShellUniforms.unset.contains(name) {
+      guard let values = uniforms[name], values.count == slot.stride * slot.count,
+            values.allSatisfy({ Float($0).isFinite })
+      else { throw TEShellError.encode("incomplete scene uniform \(name)") }
+    }
+    for name in ["uCanvas", "uDevice", "uDpr", "uRecK"] where uniforms[name]?.allSatisfy({ Float($0) > 0 }) != true {
+      throw TEShellError.encode("invalid scene geometry \(name)")
+    }
+    _ = try TEShellUniforms.pack(uniforms)
+    _ = try TEShellParams.pack(params)
   }
 
   public static func load(_ url: URL) throws -> TEShellScene {

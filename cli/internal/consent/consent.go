@@ -67,6 +67,9 @@ type State struct {
 	ReadingGeneration uint64 `json:"readingGeneration,omitempty"`
 	// extensionOnly marks the pending commit as touching only extension scopes; never stored.
 	extensionOnly bool
+	// Cleanup IDs are copied into immutable admission views without exposing receipts.
+	cleanupPending    map[string]bool
+	disconnectPending []string
 }
 
 // Receipt is committed with permissions. Results contain only public consent
@@ -176,6 +179,9 @@ func Current() (State, string) {
 // persisted refusal/revocation always wins. Passive permits only credential-free
 // local/runtime reads and explicitly configured environment keys.
 func (s State) Allows(tool, class, mode string) bool {
+	if s.disconnectCleanupPending(tool) {
+		return false
+	}
 	if s.SchemaVersion == 2 {
 		id := s.scopeFor(tool, class)
 		if class == "keychain" {

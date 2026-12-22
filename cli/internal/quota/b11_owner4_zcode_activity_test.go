@@ -233,18 +233,18 @@ func TestB11Owner4ZCodeActivityEndToEnd(t *testing.T) {
 			if root, _, running := zcodeActivityRow(t, o, cache, now); root != "" || running {
 				t.Fatalf("a non-GLM endpoint still watches ZCode (root %q, running %v)", root, running)
 			}
-			// ZC-5: switching the main model back to GLM does not relabel the turn that started on the
-			// other provider; a turn started after the switch is the GLM plan's.
-			writeZCodeCLIConfigAt(t, home, "https://open.bigmodel.cn/api/paas/v4", s(4*time.Minute+10*time.Second))
+			// ZC-5: returning to the reading's storefront leaves the other provider's turn
+			// unbound. A turn started after the return can light the subscription.
+			writeZCodeCLIConfigAt(t, home, "https://api.z.ai/api/coding/paas/v4", s(4*time.Minute+10*time.Second))
 			now = s(4*time.Minute + 12*time.Second)
 			writeLog(zcodeLogLine("model.request.started", "sess_1", "turn_3", s(4*time.Minute+11*time.Second)), now)
 			if root, _, running := zcodeActivityRow(t, o, cache, now); root == "" || running {
-				t.Fatalf("switching back to GLM relabelled a non-GLM turn (root %q, running %v)", root, running)
+				t.Fatalf("after returning to the verified storefront, want an open gate and no running turn (root %q, running %v)", root, running)
 			}
 			now = s(4*time.Minute + 16*time.Second)
 			writeLog(zcodeLogLine("turn.started", "sess_1", "turn_4", s(4*time.Minute+15*time.Second)), now)
 			if root, _, running := zcodeActivityRow(t, o, cache, now); root == "" || !running {
-				t.Fatalf("a turn started on BigModel does not light (root %q, running %v)", root, running)
+				t.Fatalf("a turn started on the verified storefront does not light (root %q, running %v)", root, running)
 			}
 			// Local history withdrawn: nothing of ZCode is watched, whatever the endpoint.
 			b11DenyLocalHistory(t)

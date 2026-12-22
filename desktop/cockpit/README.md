@@ -2,11 +2,11 @@
 # Cockpit web bundle — U11 interface only
 
 A standalone local web surface for the Go `cockpit/query` display contract.
-Native WKWebView construction, scheme serving, registration and final-package
-proof belong to the native integration lane. This bundle is not reached from the
-production app constructor yet. No porthole imagery is displayed and no live 3D
-code is included. Published U12 PNGs may be carried with the verified public
-runtime pack; this view does not bind or render them.
+The official macOS app draws the TE Deck and its hardware controls in AppKit
+and Metal. This bundle supplies the LCD content in a WKWebView. The same
+bundle supplies the complete TE web shell if the Mac or app package cannot
+draw the native Deck. The standalone web build and browser tests exercise
+the web surface directly.
 
 ## Build and test
 
@@ -35,7 +35,8 @@ runtime is added. Playwright and TypeScript are development dependencies only.
 
 `generate-wire.mjs` derives `generated/wire.ts`, including `WireCockpitData`,
 from the Go-generated `schema/app-cli/app-server.json`. `npm run generate` updates
-it; `npm run check` rejects drift. The reachable schema is also the production
+it; `npm run check` rejects drift. For a contract change or merge conflict,
+follow the [complete wire regeneration procedure](../../clients/swift/ModelPlanWire/README.md#one-source-and-reproducible-generation). The reachable schema is also the production
 runtime validator. Unknown fields, unsupported generator keywords, invalid enum
 values, malformed timestamps, duplicate keys, unsafe numbers and invalid
 identities fail closed. The renderer uses verified subscription references from the Go DTO; otherwise it uses session-only row-and-route keys. Colliding fallback keys receive ordered `#1`, `#2`, … suffixes and are retired on replacement rather than treated as durable identities. The renderer does not calculate recommendations.
@@ -194,7 +195,7 @@ week grid), its `column` or `screen` result may also carry `draw(ctx)`. The host
 column's cell rows, or the screen body under the framework's title bar) and calls `draw` with that `area`, its size, the
 cockpit `tokens`, a per-plugin `memo` shared by column and screen, `opening` and `redraw()`. The key, underline, pin,
 "+" menu, bottom line, title bar and lifecycle stay the framework's; a draw that throws falls back to the cells or lines,
-a size change draws again, and focus on a `data-focus` element survives every redraw. Plugin strings live in `study/rocket-r1/strings/plugins.js`, each drawn
+a size change draws again, and focus on a `data-focus` element survives every redraw. Plugin strings live in `shared/runtime/strings/plugins.js`, each drawn
 one with a `<key>Short` form. `src/plugin-layout.ts` is the pure page rule: columns = max(3, subscriptions + plugins),
 at most six per page, subscriptions first; unpinned plugins only fill free slots of the last page; up to two pinned
 plugins stay on page 1. `src/plugin-host.ts` turns empty slots into plugin keys and columns drawn like subscription keys

@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ZaiConfigSource is a CLIJIT-authorised selected profile, never an automatic
@@ -31,7 +34,7 @@ type zaiConfigSourceKey struct{}
 func RefreshConfiguredZai(ctx context.Context, cache string, source ZaiConfigSource, now time.Time) ZaiConfigResult {
 	ctx = context.WithValue(ctx, zaiConfigSourceKey{}, source)
 	if _, blocked := zaiConfigAdmission(ctx); blocked == "" && cache != "" {
-		unlock, ok := lockFile(filepath.Join(cache, "observed", "native.lock"), now, 2*nativeTimeout)
+		unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "native.lock"))
 		if ok {
 			defer unlock()
 			collectZaiConfig(ctx, nil, cache, now)
@@ -186,7 +189,7 @@ func zaiConfiguredKeyCode(source ZaiConfigSource) (region, key, state, code stri
 			}
 			key = auth[source.OpenCodeProvider].Key
 		}
-	case "zcode":
+	case toolid.ZCodeSource:
 		region, key, state, code = zcodeProviderKey(b)
 		if state != "" {
 			return "", "", state, code
@@ -257,7 +260,9 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 		authorization = key
 	}
 	e := fetchZaiAuthorization(ctx, &client, region, key, authorization, now)
-	if e.Status != "ok" {
+	if e.Status == "ok" {
+		e.Region = region
+	} else {
 		// Existing parser messages can contain provider text; never propagate it.
 		state = "upstream_changed"
 		if strings.Contains(e.Error, "rejected") {

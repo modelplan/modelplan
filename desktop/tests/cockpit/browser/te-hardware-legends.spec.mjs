@@ -34,9 +34,6 @@ async function open(page, { name = 'normal', locale = 'en', native, change = dat
   return { receive, frame, clear: () => page.evaluate(raw => window.modelPlanCockpit.clear(raw), send('clear', { viewRevision: '4' })) };
 }
 
-// The shell prints the prototype's English; on the web body these two keys still have their own words.
-const PROTOTYPE_WORDS = { 'key-next': ['Next', 'Page'], 'key-page-where': ['Where', 'Projects'] };
-
 /** The print as the web body shows it: visible words without spaces, artwork, and what is faded. */
 const webPrint = page => page.evaluate(roles => {
   const print = {}, faded = element => !!element && Number(getComputedStyle(element).opacity) < 1;
@@ -58,15 +55,16 @@ const framePrint = frame => {
 
 for (const name of Object.keys(FIXTURES)) for (const locale of ['en', 'zh-CN']) {
   test(`the shell prints what the web body prints: ${name}, ${locale}`, async ({ page }) => {
-    await open(page, { name, locale });
-    const web = await webPrint(page);
-    if (locale === 'en') for (const [id, [body, shellWord]] of Object.entries(PROTOTYPE_WORDS)) {
-      expect(web.print[id].words).toBe(body);
-      web.print[id].words = shellWord;
-    }
     const { frame } = await open(page, { name, locale, native: true });
     const last = await frame();
-    expect(framePrint(last)).toEqual(web);
+    await open(page, { name, locale });
+    await expect.poll(() => webPrint(page)).toEqual(framePrint(last));
+    const web = await webPrint(page);
+    // One print path (teShellKeyWords): the web body and the shell print the same words, including Page and Where.
+    if (locale === 'en') {
+      expect(web.print['key-next'].words).toBe('Page');
+      expect(web.print['key-page-where'].words).toBe('Where');
+    }
     for (const { partId } of last.legends) if (!partId.startsWith('key-range-')) expect(partIds.has(partId), partId).toBe(true);
   });
 }
@@ -96,7 +94,7 @@ test('the English words are the prototype\'s', async ({ page }) => {
   const { legends } = await frame();
   expect(Object.fromEntries(legends.filter(({ partId }) => !/^key-(sub-|model-\d)/.test(partId)).map(({ partId, text }) => [partId, text]))).toEqual({
     'key-close': 'Close', 'key-all': 'All', 'key-next': 'Page', 'key-alert': 'Alerts', 'key-page-quota': 'Quota', 'key-page-usage': 'Usage',
-    'key-page-where': 'Projects', 'key-page-models': 'Models', 'key-model-more': 'More', 'key-range-today': 'Today', 'key-range-7d': '7d', 'key-range-30d': '30d' });
+    'key-page-where': 'Where', 'key-page-models': 'Models', 'key-range-today': 'Today', 'key-range-7d': '7d', 'key-range-30d': '30d' });
 });
 
 test('a change of the print alone sends a frame, and a clear wipes it', async ({ page }) => {
@@ -113,4 +111,51 @@ test('a change of the print alone sends a frame, and a clear wipes it', async ({
   expect(legends.filter(legend => legend.partId.startsWith('key-model-') && legend.partId !== 'key-model-more')).toEqual([]);
   expect(legends.filter(legend => legend.icon && legend.partId.startsWith('key-sub-'))).toEqual([]);
   expect(recommendedTier).toBeUndefined();
+});
+
+test('native tour sends every page highlight and keeps populated model faces', async ({ page }) => {
+  const full = scenes.models().data;
+  const { receive, frame } = await open(page, { native: true, change: () => full });
+  const modelPart = partId => partId.startsWith('key-model-');
+  const modelLegends = frame => frame.legends.filter(({ partId }) => modelPart(partId));
+  const modelLamps = frame => frame.lamps.filter(({ partId }) => modelPart(partId));
+  const original = await frame();
+  expect(modelLegends(original)).toHaveLength(4);
+  expect(modelLamps(original)).toHaveLength(4);
+  const show = () => receive('appearance', { ...appearance, theme: 'day', teTour: true });
+  const visibility = visible => receive('visibility', { visible, occluded: false, key: visible });
+  await show();
+  const border = page.locator('.te-tour-border');
+  const rectangles = [[14, 46, 88, 370], [14, 414, 340, 52], [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]];
+  const unlocked = [
+    ['key-all', 'key-sub-1', 'key-next'],
+    ['key-page-quota', 'key-page-usage', 'key-page-where', 'key-page-models'],
+    ['knob'], [], ['key-close'],
+  ];
+  const hull = [...new Set(unlocked.flat()), 'key-alert', 'range-lever', 'key-model-1'];
+  for (const [step, coordinates] of rectangles.entries()) {
+    if (step === 1) await page.locator('[data-tour=next]').click();
+    else if (step) await page.keyboard.press('ArrowRight');
+    const current = await frame();
+    const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map((key, index) => [key, coordinates[index]]));
+    expect(current.tour).toMatchObject({ step: step + 1, lockReason: 'Locked during the tour', rect });
+    await expect(page.locator('[data-tour-step]')).toHaveAttribute('data-tour-step', String(step + 1));
+    expect(hull.filter(partId => !current.tour.lockedParts.includes(partId))).toEqual(unlocked[step]);
+    expect(await border.evaluate(node => ['left', 'top', 'width', 'height'].map(key => parseFloat(node.style[key])))).toEqual(coordinates);
+    expect(modelLegends(current)).toEqual(modelLegends(original));
+    expect(modelLamps(current)).toEqual(modelLamps(original));
+    expect(current.disabled.filter(({ partId }) => modelPart(partId))).toEqual([]);
+  }
+
+  await page.locator('[data-tour=back]').click();
+  expect((await frame()).tour).toMatchObject({ step: 4 });
+  await visibility(false);
+  expect((await frame()).tour).toBeUndefined();
+  await visibility(true);
+  expect((await frame()).tour).toMatchObject({ step: 1 });
+  const { context, viewRevision } = await frame();
+  await receive('hardware', { visible: true, occluded: false, key: true, input: { context, viewRevision,
+    event: { kind: 'key', key: 'Escape', code: 'Escape', modifiers: [], isRepeat: false } } });
+  expect((await frame()).tour).toBeUndefined();
+  expect(modelLegends(await frame())).toEqual(modelLegends(original));
 });

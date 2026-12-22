@@ -55,6 +55,8 @@ type Row struct {
 	Accounts         []Account    `json:"accounts"`
 	ExpiresAt        *time.Time   `json:"expiresAt" null:"coalesced"`
 	StateAfterExpiry *ExpiryState `json:"stateAfterExpiry" null:"coalesced"`
+	// QuotaDisplay (Q2, quotaDisplayV1) is the verdict of a row that has no account, such as one waiting for consent.
+	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
 }
 
 // ExpiryState is a conservative, non-fresh latch, never another full row.
@@ -118,6 +120,25 @@ type Account struct {
 	FreshUntil       *time.Time        `json:"freshUntil" null:"coalesced"`
 	LastFailure      *Failure          `json:"lastFailure" null:"coalesced"`
 	Windows          []Window          `json:"windows"`
+	// NextChangeAt (Q1, windowDeadlinesV1): the earliest instant after the snapshot at which a value of
+	// this account changes meaning from the clock alone (a window's stale hint, validity or display
+	// deadline, the wallet's display deadline, the fresh account going stale, an activity lamp going
+	// out). A client asks for a new snapshot then. Absent when nothing is scheduled.
+	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
+	// QuotaDisplay (Q2, quotaDisplayV1) is the one verdict every surface draws, as a timeline: the first entry holds at
+	// the snapshot, each later one from its From on (quota_display.go).
+	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
+
+	WidgetRefill *WidgetRefill `json:"widgetRefill,omitempty" null:"forbidden"`
+
+	expiredQuotaReading bool `json:"-"` // The builder discarded a quota value at its display deadline.
+}
+
+// WidgetRefill identifies a confirmed new reading for one quota window. Consumers
+// use the same observation timestamp at most once, on an already displayed window.
+type WidgetRefill struct {
+	WindowID string    `json:"windowId" schema:"maxLength=160"`
+	At       time.Time `json:"at"`
 }
 
 // AccountToday contains only observed values; omission means unknown.
@@ -156,6 +177,10 @@ type Credits struct {
 	// BaselineSince is when that peak was seen. Both absent when unknown or not positive; API accounts only.
 	Baseline      *float64   `json:"baseline,omitempty" null:"forbidden" schema:"minimum=0"`
 	BaselineSince *time.Time `json:"baselineSince,omitempty" null:"forbidden"`
+	// ObservedAt/DisplayUntil (Q1, windowDeadlinesV1): when this balance was read, and the instant after
+	// which it is no longer shown (its own retention ceiling, independent of every window). Absent when unknown.
+	ObservedAt   *time.Time `json:"observedAt,omitempty" null:"forbidden"`
+	DisplayUntil *time.Time `json:"displayUntil,omitempty" null:"forbidden"`
 }
 
 type Failure struct {
@@ -185,8 +210,19 @@ type Window struct {
 	// Full marks a limit that may run over (Copilot overage): 100% used is full, not used up (D507). It rides on the window
 	// because an unbound reading has no subscription ref for the per-subscription forecast list to key on. Absent otherwise.
 	Full bool `json:"full,omitempty" null:"forbidden"`
+	// DisplayUntil (Q1, windowDeadlinesV1): after this instant the window's value is no longer shown;
+	// a client drops RemainingPercent then and asks for a new snapshot. It is the earlier of the window's
+	// reset and the retention ceiling after this window's own observation, never renewed by a failed or
+	// partial refresh. DisplayEnds names which clock set it. Both absent when no deadline is known.
+	DisplayUntil *time.Time `json:"displayUntil,omitempty" null:"forbidden"`
+	DisplayEnds  DisplayEnd `json:"displayEnds,omitempty" null:"forbidden"`
+	// NextChangeAt (Q1): the earliest instant after the snapshot at which this window changes meaning from
+	// the clock alone: its stale hint (StaleHintAfter after observation), ValidUntil, or DisplayUntil.
+	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
 	// Forecast stays out of the rows contract; the cockpit details project it when negotiated.
 	Forecast *WindowForecast `json:"-"`
+
+	expiredValue bool `json:"-"` // A known percentage was dropped at DisplayUntil.
 }
 
 // WindowForecast is the quota engine's outlook for one window. RunsOutAt is set only
@@ -211,4 +247,48 @@ type Projection struct {
 	ConsentGeneration uint64      `json:"consentGeneration"`
 	Rows              []Row       `json:"rows"`
 	RowsSummary       RowsSummary `json:"rowsSummary"`
+}
+
+// QuotaDisplay is the verdict from From on; the first entry of a timeline has no From and holds at the snapshot.
+type QuotaDisplay struct {
+	From  *time.Time `json:"from,omitempty" null:"forbidden"`
+	State QuotaState `json:"state"`
+	// Available: this subscription can be used now. PayAsYouGo: what is left of it is billed per use.
+	// ReadingUsable: the reading is fresh, or kept for at most an hour, whatever is left of it.
+	Available     bool `json:"available"`
+	PayAsYouGo    bool `json:"payAsYouGo"`
+	ReadingUsable bool `json:"readingUsable"`
+	// Order sorts available subscriptions: ascending by text, the one that lasts longest first, pay-as-you-go last.
+	Order string `json:"order" schema:"maxLength=24"`
+	// LimitingWindowID is the displayed plan-wide window after the D661 hold. TightestWindowID is the tighter of the two cells.
+	LimitingWindowID string `json:"limitingWindowId,omitempty" null:"forbidden"`
+	TightestWindowID string `json:"tightestWindowId,omitempty" null:"forbidden"`
+	// Cells (D794) are the overview's short and long cell, always two.
+	Cells []QuotaCell `json:"cells" schema:"minItems=2,maxItems=2"`
+	// Windows holds the windows whose value is shown; any other window has no reading to draw.
+	Windows []QuotaWindowDisplay `json:"windows"`
+	// AvailabilityNotice is the contribution to the All conclusion when this account has no usable quota.
+	AvailabilityNotice *QuotaAvailabilityNotice `json:"availabilityNotice,omitempty" null:"forbidden"`
+}
+
+// QuotaAvailabilityNotice carries ready-to-render copy and its precedence across visible accounts.
+type QuotaAvailabilityNotice struct {
+	Priority          int   `json:"priority"`
+	ShowWithAvailable bool  `json:"showWithAvailable,omitempty" null:"forbidden"`
+	Heading           Text  `json:"heading"`
+	Detail            *Text `json:"detail,omitempty" null:"forbidden"`
+}
+
+// QuotaCell names the window one overview cell shows; absent when the group has no plan-wide window. Scoped marks a
+// model-scoped window standing in because it is strictly tighter.
+type QuotaCell struct {
+	WindowID string `json:"windowId,omitempty" null:"forbidden"`
+	Scoped   bool   `json:"scoped,omitempty" null:"forbidden"`
+}
+
+type QuotaWindowDisplay struct {
+	ID    string     `json:"id"`
+	State QuotaState `json:"state"`
+	// RunsOutAt is present only for a trusted early run-out.
+	RunsOutAt *time.Time `json:"runsOutAt,omitempty" null:"forbidden"`
 }

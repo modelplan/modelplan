@@ -38,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      busy: ${{ steps.find.outputs.busy }}
       sha: ${{ steps.find.outputs.sha }}
       artifact: ${{ steps.find.outputs.artifact }}
       run: ${{ steps.find.outputs.run }}
@@ -51,6 +52,17 @@ jobs:
           SUBJECT_RUN: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
+          # Owner-approved train rule (2026-12-21): a scheduled walk leaves the hosted Macs to a queued or running main
+          # train. A dispatch is release evidence and always runs. An unreadable status runs the walk.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            busy=false
+            for status in queued pending waiting requested in_progress; do
+              count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&status=$status&per_page=1" --jq .total_count) || { echo "Running: train status unreadable"; busy=false; break; }
+              if [ "$count" != 0 ]; then busy=true; fi
+            done
+            echo "busy=$busy" >> "$GITHUB_OUTPUT"
+            if [ "$busy" = true ]; then echo "Skipping the scheduled walkthrough: a main train is queued or running, hosted Macs go to the train first" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          fi
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/${SUBJECT_REF//\//%2F}" -q .sha)
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "could not resolve $SUBJECT_REF to a commit" >&2; exit 1
@@ -73,13 +85,11 @@ jobs:
           fi
           { echo "sha=$sha"; echo "artifact=$name"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
   walkthrough:
-    # Three legs in parallel (WALKTHROUGH.md "Dogfood seed"): the synthetic walk (every step, en, artifact
-    # walkthrough-<sha>) and the dogfood walk (realistic seed, light desktop, a subset that covers every surface) in
-    # zh-Hans and en (artifacts walkthrough-dogfood-<lang>-<sha>). A dogfood leg never fails the run: its pictures go
-    # to the coordinator's vision review, and a step it could not walk shows there as a gap.
+    # Keep the default synthetic gate. The four dogfood variants provide the packaged D766 evidence for both
+    # finishes and languages. Capture failures stay visible in their manifest and as non-blocking leg failures.
     name: walkthrough (${{ matrix.leg }})
     needs: resolve
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
+    if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
     runs-on: macos-15
     timeout-minutes: 45
     continue-on-error: ${{ matrix.leg != 'synthetic' }}
@@ -94,11 +104,23 @@ jobs:
           - leg: dogfood-zh
             seed: seed-dogfood.json
             language: zh-Hans
+            finish: silver
             prefix: walkthrough-dogfood-zh
           - leg: dogfood-en
             seed: seed-dogfood.json
             language: en
+            finish: silver
             prefix: walkthrough-dogfood-en
+          - leg: dogfood-zh-black
+            seed: seed-dogfood.json
+            language: zh-Hans
+            finish: black
+            prefix: walkthrough-dogfood-zh-black
+          - leg: dogfood-en-black
+            seed: seed-dogfood.json
+            language: en
+            finish: black
+            prefix: walkthrough-dogfood-en-black
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,11 +187,14 @@ jobs:
           ARTIFACT: ${{ needs.resolve.outputs.artifact }}
           SEED: ${{ matrix.seed }}
           LANGUAGE: ${{ matrix.language }}
+          FINISH: ${{ matrix.finish }}
         run: |
           dir=desktop/native/verification/walkthrough
+          finish=()
+          if [ -n "$FINISH" ]; then finish=(--finish "$FINISH"); fi
           python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough" --home "$RUNNER_TEMP/profile" \
             --helper "$RUNNER_TEMP/walkthrough_input" --steps "$dir/steps.json" --seed "$dir/$SEED" \
-            --language "$LANGUAGE" --source-sha "$SHA" --artifact "$ARTIFACT"
+            --language "$LANGUAGE" "${finish[@]}" --source-sha "$SHA" --artifact "$ARTIFACT"
       - name: Summarise
         if: always()
         run: cat "$RUNNER_TEMP/walkthrough/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
@@ -188,6 +213,7 @@ jobs:
     needs: resolve
     runs-on: macos-15
     timeout-minutes: 30
+    if: ${{ needs.resolve.outputs.busy != 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:

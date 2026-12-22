@@ -76,7 +76,9 @@ and separately exercise the unknown fallback.
 
 Window keys and titles are allow-listed. Unknown limits/pools become other,
 unknown harness plans become `{id: "unknown"}`, and existing art keys are reused
-or left null. Window ids use role, duration and the sanitized keys; collisions
+or left null. A row lists its windows plan-wide first, then per-model ones, each group short to long
+(session, daily, weekly, monthly, other), never in the provider's order or by id text.
+Window ids use role, duration and the sanitized keys; collisions
 are ordered by reset/observation time and numeric tie-breakers, never provider
 text. No positional or hashed account preference key is allocated.
 

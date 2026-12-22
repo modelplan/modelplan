@@ -14,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func TestD726_CopilotSwitchErasesRetainedGeneration(t *testing.T) {
@@ -27,7 +30,7 @@ func TestD726_CopilotSwitchErasesRetainedGeneration(t *testing.T) {
 	if got := collectCopilot(first, nil, cache, now); got.Status != "ok" {
 		t.Fatal(got)
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic failure")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic failure")
 	at := now.Add(NativeEvery)
 	if got := collectCopilot(second, nil, cache, at); len(got.Windows) != 0 {
 		t.Fatalf("new generation borrowed the previous reading: %+v", got)
@@ -305,7 +308,7 @@ func TestD726CodexLoginSwitchDoesNotCarryWallet(t *testing.T) {
 func TestD726CodexAbsentAuthStillFencesWalletByVerifiedSubscription(t *testing.T) {
 	isolateHome(t)
 	cache := t.TempDir()
-	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-a@example.com")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_CODEX_EMAIL", "account-a@example.com")
 	good, _ := fakeCodex(t, acctResponse)
 	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
 		t.Fatal(err)
@@ -319,7 +322,7 @@ func TestD726CodexAbsentAuthStillFencesWalletByVerifiedSubscription(t *testing.T
 	if saved := loadAccount(cache); saved.LoginGeneration != codexLoginAbsent || saved.Usage == nil {
 		t.Fatalf("fixture did not exercise an unbound local login generation: %+v", saved)
 	}
-	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-b@example.com")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_CODEX_EMAIL", "account-b@example.com")
 	accountB, _ := fakeCodex(t, acctResponse)
 	if err := RefreshCodexAccount(context.Background(), cache, accountB, acctNow.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -457,7 +460,7 @@ func TestD726KiroSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
 func TestD726CopilotSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
 	_ = lcCopilot(t)
 	verifyRuntimeReplacement(t, "copilot", func() {
-		t.Setenv("MODELPLAN_TEST_COPILOT_QUOTA", `{"quotaSnapshots":{"chat":{"entitlementRequests":-1}}}`)
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_QUOTA", `{"quotaSnapshots":{"chat":{"entitlementRequests":-1}}}`)
 	})
 }
 
@@ -549,5 +552,143 @@ func TestD726ClaudeWindowlessSuccessIsNotAFailure(t *testing.T) {
 	entry = state.Entries[0]
 	if entry.Account == nil || len(entry.Account.Windows) != 0 || !entry.Account.ObservedAt.Equal(expired) {
 		t.Fatalf("successful windowless response lost its observation clock after expiry: %+v", entry)
+	}
+}
+
+// Q1 ("last read"): a failed or partial refresh never renews an old window's ceiling; sleeping past it,
+// a revoked grant or a changed account leaves no old value.
+func TestQ1_D726_PartialOrFailedRefreshNeverRenewsAWindowsCeiling(t *testing.T) {
+	start := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	weeklyObserved := start.Add(-20 * time.Hour)
+	previous := displayReading{lastGoodAt: start.Add(-time.Hour), windows: []Window{
+		{Kind: "five_hour", UsedPercent: ptr(60), ObservedAt: start.Add(-time.Hour), ResetsAt: readerTime(start.Add(2 * time.Hour))},
+		{Kind: "weekly", UsedPercent: ptr(30), ObservedAt: weeklyObserved, ResetsAt: readerTime(start.Add(120 * time.Hour))},
+	}}
+	ceiling := func(r displayReading, kind string) *time.Time {
+		for _, w := range r.windows {
+			if w.Kind == kind {
+				return retentionCeiling(quotaWindowObservedAt(w, r.lastGoodAt))
+			}
+		}
+		return nil
+	}
+	want := weeklyObserved.Add(QuotaWindowKeep)
+	partial := decideDisplay(previous, displayAttempt{ok: true, observedAt: start, windows: []Window{
+		{Kind: "five_hour", UsedPercent: ptr(65), ObservedAt: start, ResetsAt: readerTime(start.Add(2 * time.Hour))},
+	}}, start, displayBoundary{})
+	if got := ceiling(partial, "weekly"); got == nil || !got.Equal(want) {
+		t.Fatalf("partial refresh moved the weekly ceiling to %v, want %v", got, want)
+	}
+	failed := decideDisplay(partial, displayAttempt{code: "network"}, start.Add(30*time.Minute), displayBoundary{})
+	if got := ceiling(failed, "weekly"); got == nil || !got.Equal(want) {
+		t.Fatalf("failed refresh moved the weekly ceiling to %v, want %v", got, want)
+	}
+	if got := decideDisplay(failed, displayAttempt{code: "network"}, want, displayBoundary{}); ceiling(got, "weekly") != nil {
+		t.Fatalf("weekly window outlived its ceiling: %+v", got.windows)
+	}
+	if got := decideDisplay(failed, displayAttempt{code: "network"}, start.Add(25*time.Hour), displayBoundary{}); len(got.windows) != 0 {
+		t.Fatalf("waking past 24 h kept %+v", got.windows)
+	}
+	for name, boundary := range map[string]displayBoundary{"revoked": {consentRevoked: true}, "signed out": {signedOut: true}, "account changed": {accountChanged: true}} {
+		if got := decideDisplay(failed, displayAttempt{code: "network"}, start.Add(time.Hour), boundary); len(got.windows) != 0 {
+			t.Errorf("%s kept %+v", name, got.windows)
+		}
+	}
+}
+
+// Q1 replay: the same synthetic report, projected by the production path on a fixed clock, as a new
+// client (windowDeadlinesV1) and an old one reads it. Each value leaves at its own deadline; the old
+// reader never sees the additive fields; the whole message stays under 1 MiB.
+func TestQ1_D726_DisplayDeadlinesReplayForNewAndOldReaders(t *testing.T) {
+	start := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	shortObserved, weeklyObserved, walletObserved := start.Add(-time.Hour), start.Add(-20*time.Hour), start.Add(-23*time.Hour)
+	report := func(clock time.Time) Report {
+		a := Account{Source: "native:kimi", Via: "native", Plan: "pro", ObservedAt: shortObserved,
+			Credits: &Credits{Balance: ptr(12), Unit: "credits", ObservedAt: walletObserved},
+			Windows: []Window{
+				{Kind: "five_hour", WindowMinutes: 300, UsedPercent: ptr(60), ObservedAt: shortObserved, ResetsAt: readerTime(start.Add(2 * time.Hour))},
+				{Kind: "weekly", WindowMinutes: 10080, UsedPercent: ptr(30), ObservedAt: weeklyObserved, ResetsAt: readerTime(start.Add(120 * time.Hour))},
+			}}
+		a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, clock)
+		Evaluate(&a, clock)
+		return Report{EvaluatedAt: clock, Accounts: []Account{a}, Sources: []SourceStatus{{Source: "native:kimi", Status: "ok"}}}
+	}
+	project := func(clock time.Time, negotiated bool) (rows.Account, []byte) {
+		t.Helper()
+		in := rows.Input{Now: clock, ConsentGeneration: 7,
+			Catalogue: []rows.CatalogueEntry{{ToolID: "kimi", Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: "kimi", State: rows.ConsentAllowed, Generation: 7}}}
+		AppendReportRows(&in, report(clock), false)
+		p := rows.Build(in)
+		if err := rows.Validate(in, p); err != nil {
+			t.Fatalf("at %s: %v", clock.Format(time.RFC3339), err)
+		}
+		message := wire.Success[wire.RowsSnapshot]{JSONRPC: wire.JSONRPC, ID: json.RawMessage("1"), Result: wire.Envelope[wire.RowsSnapshot]{SessionID: "s", StoreEpoch: "e", ConsentGeneration: 7,
+			Data: wire.RowsSnapshot{Sequence: 1, Projection: wire.ProjectWithEvents(p, nil, false, false, false, false, false, false, false, false, negotiated)}}}
+		b, err := json.Marshal(message)
+		if err != nil || len(b) > 1<<20 {
+			t.Fatalf("message %d bytes, %v", len(b), err)
+		}
+		var decoded wire.Success[wire.RowsSnapshot]
+		if err := json.Unmarshal(b, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range decoded.Result.Data.Projection.Rows {
+			if row.ID == "kimi" && len(row.Accounts) == 1 {
+				return row.Accounts[0], b
+			}
+		}
+		t.Fatalf("no kimi account at %s", clock.Format(time.RFC3339))
+		return rows.Account{}, nil
+	}
+	shown := func(a rows.Account, role rows.Role) bool {
+		for _, w := range a.Windows {
+			if w.Role == role {
+				return w.RemainingPercent != nil
+			}
+		}
+		return false
+	}
+	a, _ := project(start, true)
+	for _, w := range a.Windows {
+		switch w.Role {
+		case rows.RoleSession:
+			if w.DisplayUntil == nil || !w.DisplayUntil.Equal(start.Add(2*time.Hour)) || w.DisplayEnds != rows.DisplayEndReset {
+				t.Errorf("short window: %v %q, want its reset", w.DisplayUntil, w.DisplayEnds)
+			}
+		case rows.RoleWeekly:
+			if w.DisplayUntil == nil || !w.DisplayUntil.Equal(weeklyObserved.Add(QuotaWindowKeep)) || w.DisplayEnds != rows.DisplayEndRetention {
+				t.Errorf("weekly window: %v %q, want its own 24 h ceiling", w.DisplayUntil, w.DisplayEnds)
+			}
+		}
+	}
+	if a.Credits == nil || a.Credits.DisplayUntil == nil || !a.Credits.DisplayUntil.Equal(walletObserved.Add(QuotaWindowKeep)) {
+		t.Errorf("wallet: %+v, want its own ceiling", a.Credits)
+	}
+	if a.NextChangeAt == nil || !a.NextChangeAt.After(start) {
+		t.Errorf("next change = %v", a.NextChangeAt)
+	}
+	for _, step := range []struct {
+		after                 time.Duration
+		wallet, short, weekly bool
+	}{
+		{0, true, true, true},
+		{time.Hour, false, true, true},
+		{2 * time.Hour, false, false, true},
+		{4 * time.Hour, false, false, false},
+	} {
+		clock := start.Add(step.after)
+		for _, negotiated := range []bool{true, false} {
+			a, b := project(clock, negotiated)
+			if (a.Credits != nil) != step.wallet || shown(a, rows.RoleSession) != step.short || shown(a, rows.RoleWeekly) != step.weekly {
+				t.Errorf("+%s negotiated=%v: wallet=%v short=%v weekly=%v, want %v %v %v", step.after, negotiated, a.Credits != nil, shown(a, rows.RoleSession), shown(a, rows.RoleWeekly), step.wallet, step.short, step.weekly)
+			}
+			for _, key := range []string{"displayUntil", "displayEnds", "nextChangeAt"} {
+				// An old reader never sees the additive keys; a new one sees all of them while values remain.
+				if has := strings.Contains(string(b), "\""+key+"\""); !negotiated && has || negotiated && step.after == 0 && !has {
+					t.Errorf("+%s negotiated=%v: %q present=%v", step.after, negotiated, key, has)
+				}
+			}
+		}
 	}
 }

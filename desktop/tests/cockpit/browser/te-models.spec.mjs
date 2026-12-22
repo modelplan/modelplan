@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { assertChartOrder } from '../chart-order.mjs';
+import { decodePng } from '../png-pixel.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { withEffortComparisons } from '../te-comparison-fixture.mjs';
-import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { deckTools, teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
+import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
+import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
@@ -61,13 +65,13 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
   const messageCount = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowRight');
   const values = page.locator('[data-role=comparison-value]');
-  await expect(values).toHaveText(['+3%', '2.00×', '0.50×']);
+  await expect(values).toHaveText(['+3%', '×2.0', '×0.5']);
   const abilityBar = values.first().locator('..').locator('.te-bar i');
   expect(await abilityBar.evaluateAll(segments => segments.findLastIndex(segment => segment.classList.contains('lit'))))
     .toBeGreaterThanOrEqual(await abilityBar.evaluateAll(segments => segments.findIndex(segment => segment.classList.contains('needle'))));
   target.abilityBaseline = target.abilityTarget = target.abilityDelta = target.abilityRelative = target.abilityPercent = null;
   expect(await receive('display', { data })).toBe(true);
-  await expect(values).toHaveText(['—', '2.00×', '0.50×']);
+  await expect(values).toHaveText(['—', '×2.0', '×0.5']);
   await dial.press('ArrowLeft');
   await dial.press('ArrowRight');
   await dial.press('Enter');
@@ -80,10 +84,13 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
   await page.getByRole('button', { name: 'All', exact: true }).click();
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await dial.press('ArrowLeft');
-  await expect(values).toHaveText(['−3%', '0.50×', '2.00×']);
+  await expect(values).toHaveText(['−3%', '×0.5', '×2.0']);
+  const maxCaption = page.locator('.te-comparison small').nth(1);
+  await expect(maxCaption).toHaveText('vs MAX · API $/task');
+  expect(await maxCaption.evaluate(line => line.getBoundingClientRect().width)).toBeLessThanOrEqual(131);
 
   expect(await receive('shell', { ...shell, range: '30d' })).toBe(true);
-  await expect(page.locator('.te-lower h2')).toHaveText('Current XH ' + model.name);
+  await expect(page.locator('.te-lower h2')).toContainText('Now XH Luna 6');
   await expect(values).toHaveText(['—', '—', '—']);
   const comparisons = data.details.effortComparisons;
   delete data.details.effortComparisons;
@@ -110,6 +117,184 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
   data.calculatedOn = '2026-11-05';
   expect(await receive('display', { data })).toBe(true);
   await expect(dial).toBeEnabled();
+});
+
+test('D791: with no known current effort the knob turns from the recommended one, and nothing is marked current', async ({ page }) => {
+  test.setTimeout(60000);
+  const { data, models, session } = ownerModels();
+  const live = { model: models[2].id, tokens: 0, current: null };
+  const liveData = structuredClone(data);
+  liveData.details.recentSessions = [session(live.model, 2, '2026-11-04T12:29:00Z', 'medium', 0)];
+  const { fallbackLadders } = withoutCurrentEfforts(liveData).details.effortComparisons;
+  withoutCurrentEfforts(data);
+  const comparisons = data.details.effortComparisons;
+  comparisons.fallbackLadders.push(...fallbackLadders);
+  comparisons.recent30d = comparisons.recent30d.map(scope => scope.scope === 'all' ? { ...scope, liveModels: [live] } : scope);
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const receive = await openOwnerModels(page, data);
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const detents = page.locator('[data-role=te-detent]'), detentKeys = page.locator('[data-role=te-detent-key]');
+  const display = page.locator('[data-role=te-dot]');
+  const heading = page.locator('.te-lower h2'), values = page.locator('[data-role=comparison-value]');
+  const map = page.locator('[data-role=te-effort-map]');
+  const pointer = () => detents.evaluateAll(labels => labels.findIndex(label => label.classList.contains('current')));
+  // D-knob review A: the previewed effort lights its lamp white; no orange arc; XH and MAX start at x 542.
+  const previewLamps = async (preview, observed) => {
+    expect(await page.locator('.te-dial-lamp.preview').evaluateAll(l => l.map(n => n.dataset.level))).toEqual(preview);
+    expect(await page.locator('.te-dial-lamp.observed').evaluateAll(l => l.map(n => n.dataset.level))).toEqual(observed);
+    for (const key of await detentKeys.all()) await expect(key).toHaveCSS('box-shadow', 'none');
+    for (const code of ['XH', 'MAX']) {
+      expect(await page.locator('[data-role=te-detent]', { hasText: new RegExp('^' + code + '$') }).evaluate(n => n.getBBox().x)).toBeCloseTo(542, 1);
+    }
+  };
+  const unmarked = async () => {
+    await expect(page.locator('.te-deck .observed')).toHaveCount(0);
+    await expect(map.locator('circle.current')).toHaveCount(0);
+    await expect(page.locator('[data-role=te-rocket], .te-dot .cur')).toHaveCount(0);
+    await expect(page.locator('[data-role=te-screen]')).not.toContainText(/current|now/i);
+    expect(await display.getAttribute('aria-label')).not.toMatch(/now/i);
+  };
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  // The first model is in the ranking; the third has only a live record and follows it.
+  const keys = page.locator('[data-role=te-model-key]');
+  expect(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node => node.title)))
+    .toEqual([...comparisons.recent30d[0].models.map(entry => models.find(model => model.id === entry.model).name), models[2].name]);
+  await expect(keys.first().locator('b')).toHaveText('★M');
+  const { name } = models.find(model => model.id === comparisons.recent30d[0].models[0].model);
+  const shortName = ({ 'GPT-6 Luna': 'Luna 6', 'GPT-6.2 Sol': 'Sol 6.2' })[name];
+
+  await expect(dial).toBeEnabled();
+  expect(await pointer()).toBe(1);
+  await expect(heading).toContainText('★M ' + shortName);
+  await expect(values).toHaveText(['±0%', '×1.0', '×1.0']);
+  await expect(page.locator('[data-role=comparison-now]')).toHaveText(Array(3).fill('Recommended ★M'));
+  await expect(display).toHaveAttribute('aria-label', name + ' Recommended M');
+  expect(await display.locator('text.name').first().evaluate(caption => caption.getBBox().x + caption.getBBox().width)).toBeLessThanOrEqual(64);
+  await unmarked();
+
+  const from = await page.evaluate(() => window.sent.length);
+  await dial.press('ArrowRight');
+  expect(await pointer()).toBe(2);
+  await expect(heading).toContainText('Preview H ' + shortName);
+  await expect(values).toHaveText(['+17%', '×1.8', '×0.8']);
+  await expect(page.locator('[data-role=comparison-now]')).toHaveText(Array(3).fill('Recommended ★M'));
+  await expect(display).toHaveAttribute('aria-label', `Preview ${name} H · Recommended M`);
+  await expect(display.locator('text.note')).toHaveCount(0);
+  await detentKeys.nth(4).hover();
+  await expect(detentKeys.nth(4)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(detents.nth(4)).toHaveCSS('fill', 'rgb(28, 29, 31)');
+  await previewLamps(['H'], []);
+  await unmarked();
+  // Held still, the knob shows the recommended effort again (A/B); let go, the preview is back.
+  const box = await dial.boundingBox(), centre = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(...centre);
+  await page.mouse.down();
+  await expect(heading).toContainText('★M ' + shortName);
+  await page.mouse.up();
+  await expect(heading).toContainText('Preview H ' + shortName);
+  await dial.press('Enter');
+  await expect(heading).toContainText('★M ' + shortName);
+  await previewLamps([], []);
+  // A drag, a detent and a 3D request without plottable current tiers.
+  await page.mouse.down();
+  await page.mouse.move(centre[0], centre[1] - 78, { steps: 6 });
+  await page.mouse.up();
+  await expect(heading).toContainText('Preview MAX ' + shortName);
+  await previewLamps(['MAX'], []);
+  await detentKeys.nth(0).click();
+  await expect(heading).toContainText('Preview L ' + shortName);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(map).toHaveAttribute('data-view', 'ladder');
+  await unmarked();
+  expect(await page.evaluate(at => window.sent.slice(at).filter(message => message.type === 'action'), from)).toEqual([]);
+
+  // The live-only model turns too.
+  await keys.nth(2).click();
+  await expect(keys.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(dial).toBeEnabled();
+  await dial.press('ArrowRight');
+  await expect(heading).toContainText('Preview H Astra 6.2');
+  // An incomplete delivery omits this model’s comparison ladder.
+  comparisons.fallbackLadders = comparisons.fallbackLadders.filter(ladder => ladder.model !== models[2].id);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(dial).toBeDisabled();
+  await keys.first().click();
+  await expect(dial).toBeEnabled();
+
+  // A request with an effort arrives: the same knob now has a current effort and says so.
+  const known = ownerModels().data;
+  expect(await receive('display', { data: withEffortComparisons(known) })).toBe(true);
+  await expect(heading).toContainText(/^Now H /);
+  await expect(page.locator('[data-role=te-detent].observed')).toHaveText('H');
+});
+
+test('P1 hidden member leaves the visible model’s recommended preview available', async ({ page }) => {
+  const { data, models, session } = ownerModels();
+  const hidden = '1122334455667788';
+  const claude = data.projection.rows.find(row => row.id === 'claude');
+  claude.accounts[0].subscriptionRef = hidden;
+  claude.accounts[0].accountLocator = hidden;
+  data.subscriptions.push({ subscriptionRef: hidden, accounts: [{ tool: 'claude', account: claude.accounts[0] }] });
+  data.details.recentSessions.push({ ...session(models[3].id, 3, '2026-11-04T12:18:00Z', 'max', 500), subscriptionRef: hidden, source: 'claude' });
+  withoutCurrentEfforts(data);
+  const receive = await openOwnerModels(page, data);
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  await expect(dial).toBeEnabled();
+  await expect(page.getByTitle(models[3].name, { exact: true })).toBeVisible();
+  expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: true, hiddenMembers: [hidden] })).toBe(true);
+  await expect(page.getByTitle(models[3].name, { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle(models[0].name, { exact: true })).toBeVisible();
+  await expect(dial).toBeEnabled();
+  await dial.press('ArrowRight');
+  await expect(page.locator('.te-lower h2')).toContainText('Preview H Luna 6');
+  await expect(page.locator('[data-role=comparison-now]')).toHaveText(Array(3).fill('Recommended ★M'));
+  await expect(page.locator('.te-dial-lamp.observed')).toHaveCount(0);
+});
+
+test('P1 published detents work without a recommendation in All, a subscription, and More', async ({ page }) => {
+  const { data, models, session } = ownerModels();
+  for (const [i, model] of models.entries()) {
+    model.recommended = '';
+    model.efforts = model.efforts.filter(level => ['low', 'high'].includes(level.effort));
+    model.efforts.forEach(level => { level.star = false; });
+    if (i > 1) data.details.recentSessions.push(session(model.id, i, '2026-11-04T12:18:00Z', '', 500 - i));
+  }
+  withoutCurrentEfforts(data);
+  data.details.effortComparisons.fallbackLadders = models.map(model => ({
+    model: model.id, current: '', efforts: ['low', 'high'], targets: [],
+  }));
+  await openOwnerModels(page, data);
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const keys = page.locator('[data-role=te-detent-key]');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-model-key]').first().locator('b')).toHaveText('');
+  await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', models[0].name);
+  await expect(page.locator('[data-role=te-dot] circle.on, [data-role=te-dot] circle.star')).toHaveCount(0);
+  await expect(page.locator('.te-effort-map .focus circle.unused')).toHaveCount(1);
+  await expect(page.locator('.te-effort-map .focus .model-name')).toContainText('H');
+  await expect(page.locator('.te-effort-map .focus')).not.toContainText('★');
+  const comparison = page.locator('.te-compare-head');
+  await expect(comparison.locator('.te-badge')).toHaveText('H');
+  await expect(comparison.locator('.te-compare-name')).toHaveAttribute('aria-label', models[0].name);
+  for (const scope of ['All', 'subscription']) {
+    if (scope === 'subscription') await page.locator('[data-role=te-subscription]').first().click();
+    await expect(dial).toBeEnabled();
+    await expect(keys.nth(1)).toBeDisabled();
+    await keys.nth(2).click();
+    await expect(page.locator('.te-lower h2')).toContainText('Preview H Luna 6');
+    await expect(page.locator('[data-role=comparison-value]')).toHaveText(['—', '—', '—']);
+    await expect(page.locator('.te-dial-lamp.observed')).toHaveCount(0);
+    await expect(page.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'H');
+  }
+  await page.locator('[data-role=te-model-key]').last().click();
+  await page.getByRole('button', { name: models[3].name, exact: true }).click();
+  await expect(dial).toBeEnabled();
+  await dial.press('ArrowLeft');
+  await expect(page.locator('.te-lower h2')).toContainText('Preview L Sol 6.1');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['—', '—', '—']);
 });
 
 test('D697 and D698: the Models key opens the effort ladder, toggles its wireframe, and previews without applying an effort', async ({ page }) => {
@@ -148,9 +333,11 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map).toHaveAttribute('data-view', 'ladder');
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
-  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
-  // Bravo, Charlie and Delta share one endpoint, so none of those series can own a name there.
-  await expect(map.locator('.model-name')).toHaveText(['Alpha']);
+  await expect(page.getByRole('heading', { name: 'Now ★M Alpha' })).toBeVisible();
+  // All four used models appear at their reference tier, with only the selected model's ladder.
+  await expect(map.locator('g.focus > .model-name')).toHaveText('Alpha');
+  await expect(map.locator('[data-role=te-model-point] circle.used-model')).toHaveCount(3);
+  await expect(map.locator('g.secondary > polyline:not(.te-label-leader)')).toHaveCount(0);
   await expect(page.locator('[data-role=te-model-key]').first()).toContainText('Alpha');
   await key.click({ force: true });
   await expect(map).toHaveAttribute('data-view', 'wireframe');
@@ -159,11 +346,12 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
   await expect(map.locator('[data-role=te-preview-point]')).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'Preview L Alpha' })).toBeVisible();
-  await expect(page.locator('.te-comparison + p')).toContainText('API price');
-  await expect(page.locator('.te-comparison + p')).toHaveCSS('white-space', 'nowrap');
-  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
+  // D26 compare19: each column carries its caption ("每任务 API 价" / "API $/task"); there is no sentence under the columns.
+  await expect(page.locator('.te-comparison small').nth(1)).toContainText('API $/task');
+  await expect(page.locator('.te-comparison small').nth(1)).toHaveCSS('white-space', 'nowrap');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '×0.5', '×2.0']);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Now ★M Alpha' })).toBeVisible();
   const more = page.getByRole('button', { name: 'More +1' });
   await expect(more).toBeEnabled();
   await expect(more.locator('.te-model-window')).toHaveCSS('background-color', 'rgb(10, 10, 11)');
@@ -203,14 +391,14 @@ test('TE-03: failed quota keeps the current comparison and its read-only preview
   await expect(retry).toBeVisible();
   await page.getByRole('button', { name: 'Models', exact: true }).click({ force: true });
   const comparison = page.locator('[data-role=comparison-value]');
-  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible({ timeout: 2000 });
-  await expect(comparison).toHaveText(['±0%', '1.00×', '1.00×']);
+  await expect(page.getByRole('heading', { name: 'Now ★M Alpha' })).toBeVisible({ timeout: 2000 });
+  await expect(comparison).toContainText(['±0%', '×1.0', '×1.0']);
   const before = await page.evaluate(() => window.sent.length);
   await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
-  await expect(comparison).toHaveText(['−25%', '0.50×', '2.00×']);
+  await expect(comparison).toContainText(['−25%', '×0.5', '×2.0']);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Current ★M Alpha' })).toBeVisible();
-  await expect(comparison).toHaveText(['±0%', '1.00×', '1.00×']);
+  await expect(page.getByRole('heading', { name: 'Now ★M Alpha' })).toBeVisible();
+  await expect(comparison).toContainText(['±0%', '×1.0', '×1.0']);
   expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), before)).toEqual([]);
   await page.getByRole('button', { name: 'Quota', exact: true }).click();
   await expect(retry).toBeVisible();
@@ -246,7 +434,9 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await key.click({ force: true });
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map.locator('[data-role=te-tier-label]')).toHaveText(['L', 'M', '★H', 'XH', 'MAX'], { timeout: 2000 });
-  await expect(map.locator('.model-name')).toHaveText(['Alpha']);
+  await expect(map.locator('g.focus > .model-name')).toHaveText('Alpha');
+  await expect(map.locator('[data-role=te-model-point] circle.used-model')).toHaveCount(1);
+  await expect(map.locator('[data-role=te-selected-used-point]')).toHaveCount(1);
   await expect(map.locator('circle.current')).toHaveCount(1);
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
   const starColour = await map.locator('[data-role=te-recommended-point] .star').evaluate(el => getComputedStyle(el).fill);
@@ -254,29 +444,34 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await expect(map.locator('[data-role=te-cost-tick]')).toHaveText(['×0.5', '×1', '×2', '×4', '×8']);
   await expect(map.locator('[data-role=te-ability-tick]')).toContainText(['50', '60', '70']);
   await expect(map.locator('[data-role=te-frontier]')).toHaveCount(1);
-  await expect(page.locator('.te-comparison').locator('..').getByRole('heading')).toContainText('Current M');
+  await expect(page.locator('.te-comparison').locator('..').getByRole('heading')).toContainText('Now M');
   await expect(page.locator('[data-role=comparison-value]').first()).toHaveCSS('font-size', '19px');
   await key.click({ force: true });
   await expect(map).toHaveAttribute('data-view', 'wireframe');
-  await expect(map.locator('[data-role=te-tier-drop]')).toHaveCount(6);
+  // D26 map3d19: one pole per model at its current tier; there are no drop lines from every tier point.
+  await expect(map.locator('[data-role=te-tier-drop]')).toHaveCount(0);
+  expect(await map.locator('polyline.te-pole').count()).toBeGreaterThan(0);
   await expect(map.locator('[data-role=te-axis-label]')).toHaveText(['Ability ↑', 'Cost →', 'Speed ↗']);
-  await expect(page.locator('.te-screen-title')).toContainText('Models · 3D');
-  await expect(page.locator('.te-screen-title b')).toHaveCSS('white-space', 'nowrap');
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText('Models · 3D');
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title b')).toHaveCSS('white-space', 'nowrap');
 
   alpha.efforts.find(tier => tier.effort === 'high').time = null;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await expect(map).toHaveAttribute('data-view', 'ladder');
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveText('★H');
   await expect(map.locator('circle.current')).toHaveCount(1);
-  await expect(page.locator('.te-screen-title')).toContainText('Some tiers lack published speed');
-  await expect(page.locator('.te-map-header')).toHaveText('Some tiers lack published speed · showing flat view · Turn to compare');
-  await expect(page.getByRole('heading', { name: 'Current M Alpha' })).toBeVisible();
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText('Some tiers lack published speed');
+  await expect(page.locator('.te-map-header small:first-child')).toHaveText('Some tiers lack published speed · showing flat view');
+  // The hint belongs to the compare row (D26 compare19), not to the page header.
+  await expect(page.locator('.te-compare-head small')).toHaveText('Turn to compare');
+  await expect(page.getByRole('heading', { name: 'Now M Alpha' })).toBeVisible();
 
   for (const model of [alpha, bravo]) for (const effort of model.efforts) effort.time = null;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await expect(map).toHaveAttribute('data-view', 'ladder');
-  await expect(page.locator('.te-screen-title')).toContainText('No published speed');
-  await expect(page.locator('.te-map-header')).toHaveText('No published speed · showing flat view · Turn to compare');
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText('No published speed');
+  await expect(page.locator('.te-map-header small:first-child')).toHaveText('No published speed · showing flat view');
+  await expect(page.locator('[data-role=te-model-count]')).toHaveCount(0);
 });
 
 test('D712 Models keeps the English heading, legend and hint aligned on one row', async ({ page }) => {
@@ -299,16 +494,17 @@ test('D712 Models keeps the English heading, legend and hint aligned on one row'
   const key = page.getByRole('button', { name: 'Models', exact: true });
   await key.click({ force: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  const header = page.locator('.te-screen-title');
+  const header = page.locator('.te-screen > .te-top > .te-screen-title');
   for (const [view, legend] of [['ladder', 'Ability × relative cost'], ['wireframe', /[Cc]ost × speed/]]) {
     await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', view);
     await expect(header.locator('small').first()).toContainText(legend);
     await expect(header.locator('small').first()).toHaveCSS('font-size', '11px');
     expect(await header.evaluate(node => {
-      const [title, legend, hint] = [...node.querySelectorAll('b, small')].map(el => el.getBoundingClientRect());
-      return Math.abs(title.y - legend.y) <= 1 && Math.abs(title.y - hint.y) <= 1 &&
-        title.right <= legend.left && legend.right <= hint.left && hint.right <= node.getBoundingClientRect().right;
+      // The hint moved to the compare row (D26 compare19); the header carries the title and the legend only.
+      const [title, legend] = [...node.querySelectorAll('b, small')].map(el => el.getBoundingClientRect());
+      return Math.abs(title.y - legend.y) <= 1 && title.right <= legend.left && legend.right <= node.getBoundingClientRect().right;
     })).toBe(true);
+    await expect(page.locator('.te-compare-head small')).toContainText(/Turn to compare/);
     if (view === 'ladder') await key.click();
   }
 });
@@ -318,7 +514,7 @@ async function openOwnerModels(page, data, theme = 'day', range = '30d') {
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
-  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme, reduceMotion: true }, shell: { ...shell, range } })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -353,13 +549,17 @@ async function expectLocalChartLabels(chart) {
     for (const label of labels) {
       const tier = label.getAttribute('data-role') === 'te-tier-label';
       const series = label.closest('g.focus, g.secondary');
-      const owner = tier ? label.closest('g:has(> circle)')?.querySelector(':scope > circle') :
-        Array.from(series.querySelectorAll(':scope > g > circle')).at(-1);
-      if (!owner) { findings.push(label.textContent + ' has no point'); continue; }
-      const x = owner.cx.baseVal.value, y = owner.cy.baseVal.value;
+      // In 3D a model names itself beside the top of its pole (D26 map3d19), also the selected one, which draws tier points as well.
+      const pole = !tier ? series?.querySelector('polyline.te-pole') : null;
+      // Ruling 1216 A4: the selected model's name tries the line's tail first and then its other points from the back, so it stands beside the nearest of them.
+      const owners = tier ? [label.closest('g:has(> circle)')?.querySelector(':scope > circle')] :
+        pole ? [] : Array.from(series.querySelectorAll(':scope > g > circle'));
+      if (!owners.filter(Boolean).length && !pole) { findings.push(label.textContent + ' has no point'); continue; }
+      const spots = owners.filter(Boolean).length ? owners.filter(Boolean).map(owner => [owner.cx.baseVal.value, owner.cy.baseVal.value]) :
+        [pole.getAttribute('points').split(' ').pop().split(',').map(Number)];
       const box = label.getBBox();
-      const distance = Math.hypot(Math.max(box.x - x, x - box.x - box.width, 0),
-        Math.max(box.y - y, y - box.y - box.height, 0));
+      const distance = Math.min(...spots.map(([x, y]) => Math.hypot(Math.max(box.x - x, x - box.x - box.width, 0),
+        Math.max(box.y - y, y - box.y - box.height, 0))));
       if (distance > 12.5) findings.push(`${label.textContent} is ${distance.toFixed(1)} px from its point`);
     }
     return findings;
@@ -382,7 +582,7 @@ test('D698: Models includes unbound and unscored session models without attribut
   await modelsPage.click();
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map.locator('title').first()).toBeAttached();
-  await expect(page.getByTitle(models[1].name, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button').and(page.getByTitle(models[1].name, { exact: true }))).toBeVisible();
   await expect(map.locator('title').filter({ hasText: models[1].name }).first()).toBeAttached();
 
   const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
@@ -414,8 +614,8 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(unscored).toBeVisible();
   await expect(page.getByRole('button', { name: 'More +1', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'More +1', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Unscored Nova', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Unlisted Foreign', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Unscored Nova · Unlisted', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Unlisted Foreign/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: models[2].name, exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await unscored.click();
@@ -450,15 +650,16 @@ test('AUD-02: the legacy ranking uses the engine\'s aggregates only on the day i
     ] }] };
   const receive = await openOwnerModels(page, data, 'day', 'today');
   const zulu = page.getByTitle('Unscored Zulu', { exact: true });
+  const zuluKey = zulu.and(page.locator('[data-role=te-model-key]'));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await page.locator('[data-role=te-subscription]').first().click();
-  await expect(zulu).toBeVisible();
+  await expect(zuluKey).toBeVisible();
   for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
     expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
     await expect(zulu).toHaveCount(0);
   }
   expect(await receive('display', { data })).toBe(true);
-  await expect(zulu).toBeVisible();
+  await expect(zuluKey).toBeVisible();
   void models;
 });
 
@@ -484,6 +685,189 @@ function ownerModels() {
   return { data, models, session };
 }
 
+test('the dot caption repaints when a snapshot peer enters or leaves the model keys', async ({ page }) => {
+  const { data, models } = ownerModels();
+  models[0].name = 'Qwen 3 (0902)';
+  models[1].name = 'Qwen 3 (1017)';
+  const peer = data.details.recentSessions.pop();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  const dot = page.locator('[data-role=te-dot]');
+  const caption = dot.locator('text.name').first();
+  const label = 'Qwen 3 (0902) H';
+  await expect(caption).toHaveText('Qwen 3');
+  await expect(dot).toHaveAttribute('aria-label', label);
+
+  data.details.recentSessions.push(peer);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(caption).toHaveText('Qwen 3 (0902)');
+  await expect(dot).toHaveAttribute('aria-label', label);
+
+  data.details.recentSessions.pop();
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(caption).toHaveText('Qwen 3');
+  await expect(dot).toHaveAttribute('aria-label', label);
+});
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      const { data, models, session } = ownerModels();
+      mutators.rich(data);
+      const [astra, sol] = models;
+      Object.assign(astra, { id: 'model-a', name: 'GPT-6.3 Astra' });
+      Object.assign(sol, { id: 'model-b', name: 'GPT-6.2 Sol' });
+      data.details.publishedModels = [astra, sol];
+      const today = data.history.usage.today;
+      const [first, unlisted, unknown, last] = today.sessions;
+      const longName = 'Aurora Frontier Research Preview Extended 2026';
+      Object.assign(unlisted, { model: null, modelDisplay: longName, effort: null });
+      Object.assign(unknown, { model: null, effort: null });
+      last.model = sol.id;
+      Object.assign(data.history.cost.models.today[1], { source: first.source, pricedTokens: 1_400_000, estimatedUsd: 1.4 });
+      data.details.recentSessions = [astra, sol].map((model, index) => ({
+        ...session(model.id, index, '2026-11-04T12:20:00Z', 'high', 40_000 - index * 10_000),
+        subscriptionRef: first.subscriptionRef,
+      }));
+      withEffortComparisons(data);
+      data.details.effortComparisons.today[0].models.push({ model: 'unknown', modelDisplay: longName, tokens: 6_000, current: null });
+      const receive = await openOwnerModels(page, data, theme, 'today');
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      const deck = page.locator('[data-role=te-deck]');
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+      await mkdir(out, { recursive: true });
+      const capture = async view => {
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        await expect(page.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+        await page.screenshot({ path: join(out, `${finish}-${locale}-${view}.png`), scale: 'css', animations: 'disabled' });
+      };
+      const marker = locale === 'en' ? 'Unlisted' : '未收录';
+      await page.locator('[data-act=page3]').click();
+      const keys = page.locator('[data-role=te-model-key]');
+      await expect(keys.first()).toContainText('Astra 6.3');
+      await expect(keys.nth(1)).toContainText('Sol 6.2');
+      await expect(keys.nth(2).locator('.te-model-bottom b')).toContainText(marker);
+      await expect(page.locator('[data-role=te-dot] text.name').first()).toHaveText('Astra 6.3');
+      const chartNames = page.locator('[data-role=te-effort-map] .model-name');
+      await expect(chartNames.filter({ hasText: 'Astra 6.3' })).toBeVisible();
+      await expect(chartNames.filter({ hasText: 'Sol 6.2' })).toBeVisible();
+      await capture('models');
+      await page.locator('[data-role=te-dial]').press('ArrowRight');
+      await expect(page.locator('.te-compare-name')).toHaveText('Astra 6.3');
+      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText('+10%');
+      await capture('comparison');
+
+      await page.locator('[data-act=page2]').click();
+      const name = page.locator('.te-where-model .te-name').filter({ hasText: longName });
+      const row = name.locator('..');
+      await expect(row).toContainText(marker);
+      await expect(page.locator('[data-role=te-where-sessions]')).toContainText(locale === 'en' ? 'Unknown model' : '未知型号');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      expect(await name.evaluate(node => {
+        const marker = node.nextElementSibling;
+        return getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth &&
+          marker.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right;
+      })).toBe(true);
+      await capture('where');
+
+      await page.locator('[data-role=te-subscription]').first().click();
+      await page.locator('[data-act=page1]').click();
+      await expect(page.locator('.te-usage-name').filter({ hasText: 'Astra 6.3' })).toBeVisible();
+      await expect(page.locator('.te-usage-name').filter({ hasText: 'Sol 6.2' })).toBeVisible();
+      await capture('usage');
+
+      data.history.usage.today = { ...today, sessions: [], sessionCount: 0, projects: [], projectCount: 0 };
+      expect(await receive('display', { data })).toBe(true);
+      await page.locator('[data-act=page2]').click();
+      await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'Sessions can’t be linked to an account' : '会话无法归到账号');
+      await capture('where-unlinked');
+
+      // #2044: more rows than the four in view, then the longest notice over three linked and three unassigned rows.
+      await page.getByRole('button', { name: locale === 'en' ? 'All' : '全部', exact: true }).click();
+      const listed = count => Array.from({ length: count }, (_, index) => ({ ...first, title: `Session ${index + 1}`,
+        sessionRef: `00000000000000d${index}` }));
+      const show = async (sessions, bindings) => {
+        data.history.usage.today = { ...today, sessions, sessionCount: sessions.length, ...(bindings && { bindings }) };
+        expect(await receive('display', { data })).toBe(true);
+        await expect(page.locator('.te-where-session')).toHaveCount(sessions.length);
+      };
+      await show(listed(8));
+      await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 8');
+      await capture('where-overflow');
+      const reasons = ['signed_out_at_read', 'two_accounts', 'imported_without_session'];
+      await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
+        reasons.map(reason => ({ source: first.source, state: 'unbound', subscriptionRef: null, sessions: 1, reason,
+          pricedTokens: 0, tokens: first.tokens, costUsd: null })));
+      await expect(page.locator('[data-role=te-where-more]')).toBeVisible();
+      await capture('where-overflow-notice');
+    });
+  }
+}
+
+test('TE display visual evidence: provider contract model names', async ({ page }) => {
+  const out = process.env.COCKPIT_TE_VISUAL_OUT;
+  test.skip(!out, 'Run in the visual job to collect TE captures.');
+  await mkdir(out, { recursive: true });
+  test.setTimeout(60_000);
+  const { data, models, session } = ownerModels();
+  const shown = models.slice(0, 3);
+  shown[0].name = 'GPT-6 Luna 1104';
+  shown[2].name = 'Experimental Deep Reasoning Model Extended Preview 6.2';
+  const expected = ['Luna 6', 'Sol 6.2', shown[2].name];
+  const { history } = mutators.rich(scenes.default().data);
+  const { today } = history.usage;
+  const ref = data.subscriptions[0].subscriptionRef;
+  data.details.recentSessions = shown.map((model, index) =>
+    session(model.id, index, '2026-11-04T12:20:00Z', 'high', (3 - index) * 1000));
+  const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+  const sessions = data.details.recentSessions.map(({ totalTokens, ...entry }, index) => ({ ...today.sessions[0], ...entry,
+    projectRef: null, projectKind: 'none', projectState: 'none', title: `Session ${index + 1}`,
+    tokens: tokens(totalTokens), share: totalTokens / 6000 }));
+  data.history = { ...history, sources: ['codex'], subscriptions: [{ ...history.subscriptions[0], subscriptionRef: ref }],
+    cost: { ...history.cost, models: { ...history.cost.models, today: sessions.map(entry => ({
+      source: 'codex', model: entry.model, pricedTokens: 0, unpricedTokens: entry.tokens.total, estimatedUsd: 0,
+    })) } },
+    usage: { ...history.usage, today: { ...today, sessions, sessionCount: sessions.length,
+      projects: [], projectCount: 0, tokens: tokens(6000) } },
+  };
+  const receive = await openOwnerModels(page, withEffortComparisons(data), 'day', 'today');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const deck = page.locator('[data-role=te-deck]');
+  const pageKeys = deck.locator('[data-role=te-page-key]');
+  expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+  for (const [locale, labels] of [['en', ['Usage', 'Where', 'Models']], ['zh-CN', ['用量', '去向', '模型']]]) {
+    for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      for (const [index, surface, selector] of [
+        [1, 'usage', '[data-role=te-usage-rows]'],
+        [2, 'where', '[data-role=te-where-sessions]'],
+        [3, 'model-keys', '[data-role=te-model-key]'],
+      ]) {
+        const pageKey = pageKeys.nth(index);
+        await expect(pageKey).toHaveAccessibleName(labels[index - 1]);
+        await pageKey.click();
+        const area = deck.locator(selector);
+        for (const [modelIndex, model] of shown.entries()) {
+          const named = index === 3 ? area.and(page.getByTitle(model.name, { exact: true })).locator('.te-model-window > span:first-child') :
+            area.getByTitle(model.name, { exact: true });
+          await expect(named).toBeVisible();
+          // A name too wide for its key moves the version to the second line, beside the effort.
+          const wrapped = index === 3 && modelIndex === 2;
+          await expect(named).toHaveText(wrapped ? model.name.replace(/ 6\.2$/, '') : expected[modelIndex]);
+          if (wrapped) await expect(area.and(page.getByTitle(model.name, { exact: true })).locator('.te-model-bottom > span')).toHaveText('6.2');
+        }
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.fonts.ready);
+        await expect(deck.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+        await deck.screenshot({ path: join(out, `contract-${surface}-${finish}-${locale}-1x.png`), scale: 'css', animations: 'disabled' });
+      }
+    }
+  }
+});
+
 test('D766: keyboard focus shows on the effort controls and clears on pointer input', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
@@ -495,14 +879,67 @@ test('D766: keyboard focus shows on the effort controls and clears on pointer in
   await page.locator('[data-role=te-model-key]:enabled').last().focus();
   await page.keyboard.press('Tab');
   await expect(dial).toBeFocused();
-  await expect(dial).toHaveCSS('outline-width', '2px');
-  await expect(dial).toHaveCSS('outline-color', 'rgb(223, 96, 76)');
+  await expect(dial).toHaveCSS('outline-width', '1px');
+  await expect(dial).toHaveCSS('outline-color', 'rgb(65, 66, 68)');
   await page.keyboard.press('Tab');
   await expect(low).toBeFocused();
-  await expect(low).toHaveCSS('outline-width', '2px');
+  await expect(low).toHaveCSS('outline-width', '1px');
+  await expect(low).toHaveCSS('outline-color', 'rgb(65, 66, 68)');
   await dial.click();
   await dial.focus();
   await expect(dial).toHaveCSS('outline-width', '0px');
+});
+
+test('Deck focus ring contrasts with the silver range plate and the black page-key plate', async ({ page }) => {
+  const { data } = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  const luminance = rgb => rgb.reduce((sum, channel, i) => {
+    const v = channel / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  for (const [theme, selector, ink] of [
+    ['day', '[data-act=today]', [65, 66, 68]],
+    ['night', '[data-act=page0]', [255, 241, 222]],
+  ]) {
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+    const key = page.locator(selector);
+    await page.keyboard.press('Tab');
+    await key.focus();
+    await expect(key).toHaveCSS('outline-color', `rgb(${ink.join(', ')})`);
+    const { x, y, width } = await key.boundingBox();
+    const image = decodePng(await page.screenshot({ scale: 'css' }));
+    const rgb = (px, py) => [...image.data.subarray((py * image.width + px) * image.channels,
+      (py * image.width + px) * image.channels + 3)];
+    const middle = Math.floor(x + width / 2);
+    const top = Math.floor(y) - 2;
+    const ring = rgb(middle, top);
+    const plate = rgb(middle, top - 1);
+    const [dark, light] = [luminance(ring), luminance(plate)].sort((a, b) => a - b);
+    expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test('a disabled effort key replaces the comparison hint through its timed fade', async ({ page }) => {
+  const receive = await openOwnerModels(page, withoutCurrentEfforts(scenes.models().data));
+  expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: false })).toBe(true);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const note = page.locator('.te-compare-head small');
+  const resting = await note.textContent();
+  const key = page.getByRole('button', { name: 'MAX', exact: true });
+  await expect(key).toBeDisabled();
+  const { x, y, width, height } = await key.boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(note).toHaveText('This model has no such tier');
+  const samples = await note.evaluate(element => {
+    const animation = element.getAnimations()[0];
+    animation.pause();
+    return [0, 90, 3000, 3090].map(time => {
+      animation.currentTime = time;
+      return Math.round(Number(getComputedStyle(element).opacity));
+    });
+  });
+  expect(samples).toEqual([0, 1, 1, 0]);
+  await expect(note).toHaveText(resting);
 });
 
 test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent actions', async ({ page }, testInfo) => {
@@ -511,7 +948,7 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const dial = page.getByRole('button', { name: 'Effort preview' });
   const comparison = page.locator('.te-lower h2');
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   const deck = await page.locator('[data-role=te-deck]').boundingBox();
   const hitZones = [
     ['L', 444.15, 479.8], ['M', 444.15, 433.8], ['H', 484, 410.8],
@@ -523,16 +960,21 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
     expect(Math.abs(zone.y - deck.y - y)).toBeLessThan(0.02);
     expect([zone.width, zone.height]).toEqual([32, 30]);
   }
-  await dial.click({ position: { x: 36, y: 14 } });
-  await expect(comparison).toHaveText('Preview XH GPT-6 Luna', { timeout: 1500 });
+  await page.getByRole('button', { name: 'XH', exact: true }).click();
+  await expect(comparison).toContainText('Preview XH Luna 6', { timeout: 1500 });
   await dial.click({ position: { x: 36, y: 58 } });
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.getByRole('button', { name: 'MAX', exact: true }).hover();
   await page.mouse.down();
-  await expect(comparison).toHaveText('Preview MAX GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.mouse.up();
+  await expect(comparison).toContainText('Preview MAX Luna 6');
   await expect(page.locator('.te-dial-index')).toHaveCSS('transform', 'matrix(-0.5, 0.866025, -0.866025, -0.5, 0, 0)');
   await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
+  await expect(page.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'MAX');
+  await expect(page.locator('.te-dial-lamp.preview')).toHaveCSS('background-image', /radial-gradient/);
+  for (const key of await page.locator('[data-role=te-detent-key]').all()) await expect(key).toHaveCSS('box-shadow', 'none');
+  expect(await page.locator('[data-role=te-detent]', { hasText: /^MAX$/ }).evaluate(n => n.getBBox().x)).toBeCloseTo(542, 1);
   expect(await page.locator('[data-role=te-effort-map]').evaluate(svg => {
     const ticks = [...svg.querySelectorAll('[data-role=te-ability-tick]')].map(tick => tick.getBBox());
     const left = Math.max(...ticks.map(box => box.x + box.width));
@@ -541,38 +983,136 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await page.mouse.move(2, 2);
   await captureOwnerModels(page, receive, testInfo, 'effort');
   await page.getByRole('button', { name: 'M', exact: true }).press('Space');
-  await expect(comparison).toHaveText('Preview M GPT-6 Luna');
+  await expect(comparison).toContainText('Preview M Luna 6');
   await dial.click();
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.getByRole('button', { name: 'L', exact: true }).click();
   await page.getByRole('button', { name: 'H', exact: true }).click();
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
 
   await dial.hover();
   await page.mouse.wheel(0, -1);
   await page.mouse.wheel(0, -20);
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   // The tiny delta and half-threshold movement never advance a detent.
   await page.mouse.wheel(0, -40);
-  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
   await page.mouse.wheel(0, -30);
-  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
   await dial.press('Enter');
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
 
   const { x, y, width, height } = await dial.boundingBox();
   const center = [x + width / 2, y + height / 2];
   await page.mouse.move(...center);
   await page.mouse.down();
-  await page.mouse.move(center[0] + 26, center[1]);
+  await page.mouse.move(center[0], center[1] - 26);
   await page.mouse.up();
-  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
+  await page.mouse.move(...center);
   await page.mouse.down();
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.mouse.up();
-  await expect(comparison).toHaveText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
   await page.keyboard.press('Escape');
-  await expect(comparison).toHaveText('Current H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
+});
+
+test('PA-03: rim direction, centre diagonal and Escape stay with the knob gesture', async ({ page }) => {
+  const { data } = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).press('Enter');
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const pointer = page.locator('.te-dial-index');
+  const comparison = page.locator('.te-lower h2');
+  const box = await dial.boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const moveTo = degrees => {
+    const angle = degrees * Math.PI / 180, radius = box.width * 21 / 72;
+    return page.mouse.move(cx + radius * Math.sin(angle), cy - radius * Math.cos(angle));
+  };
+  const angle = () => pointer.evaluate(node => {
+    const rotation = new DOMMatrix(getComputedStyle(node).transform);
+    return Math.atan2(rotation.b, rotation.a) * 180 / Math.PI;
+  });
+
+  for (const grip of [90, -90]) {
+    await dial.press('Enter');
+    await moveTo(grip);
+    await page.mouse.down();
+    await moveTo(grip + 30);
+    expect(Math.abs(await angle() - 30)).toBeLessThan(3);
+    await expect(comparison).toContainText('Now H');
+    await moveTo(grip + 60);
+    await expect(comparison).toContainText('Preview XH');
+    await moveTo(grip + 240); // A single chord passes right through the centre.
+    expect(Math.abs(await angle() - 60)).toBeLessThan(3);
+    await moveTo(grip + 200);
+    expect(Math.abs(await angle() - 20)).toBeLessThan(3);
+    await expect(comparison).toContainText('Now H');
+    await page.mouse.up();
+  }
+
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 30, cy - 26);
+  await expect(comparison).toContainText('Preview XH');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(comparison).toContainText('Now H');
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 30, cy - 16);
+  await expect(comparison).toContainText('Preview XH');
+  expect(Math.abs(await angle() - 16 * 60 / 26)).toBeLessThan(3);
+  // Observe the snap in the release event, before a loaded runner can spend its 116 ms.
+  await dial.evaluate(node => {
+    node.addEventListener('pointerup', () => {
+      const needle = node.parentElement.querySelector('.te-dial-index');
+      node.dataset.releaseDuration = String(needle.getAnimations().find(animation => animation.playState === 'running')
+        ?.effect.getTiming().duration);
+    }, { once: true });
+  });
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(dial).toHaveAttribute('data-release-duration', '116');
+  await expect(comparison).toContainText('Now H');
+  await expect.poll(angle).toBeCloseTo(0, 0);
+});
+
+test('PA-04: knob keyboard endpoints and held comparison reject unrelated input', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).press('Enter');
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const comparison = page.locator('.te-lower h2');
+  await dial.focus();
+
+  for (const [key, label] of [
+    ['ArrowRight', 'Preview XH'], ['ArrowLeft', 'Now H'],
+    ['Home', 'Preview L'], ['End', 'Preview MAX'],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(comparison).toContainText(label);
+  }
+  await page.keyboard.down('Space');
+  await expect(comparison).toContainText('Now H');
+  await page.keyboard.down('Space');
+  await expect(comparison).toContainText('Now H');
+  await page.keyboard.up('Space');
+  await expect(comparison).toContainText('Preview MAX');
+
+  await dial.hover({ force: true });
+  await page.mouse.wheel(-320, 0);
+  await expect(comparison).toContainText('Preview MAX');
+  await page.getByRole('button', { name: 'L', exact: true }).hover({ force: true });
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  await expect(comparison).toContainText('Preview MAX');
 });
 
 test('b14-owner-29 / D771: crowded effort and model labels never overlap', async ({ page }, testInfo) => {
@@ -596,16 +1136,24 @@ test('b14-owner-29 / D771: crowded effort and model labels never overlap', async
     await page.evaluate(() => document.fonts.ready);
     await expectLocalChartLabels(chart);
     await expect(chart.locator('[data-role=te-recommended-point] [data-role=te-tier-label]')).toHaveText('★M');
-    await expect(chart.locator('g:has(> circle.current) [data-role=te-tier-label]')).toBeVisible();
-    await expect(chart.locator('.secondary .model-name')).toHaveCount(0);
-    const labels = chart.locator('.model-name, [data-role=te-tier-label]');
+    // The flat view rings the current tier and labels it; in 3D the current tier is the pole, named by the model's own label.
+    if (view === 'ladder') await expect(chart.locator('g:has(> circle.current) [data-role=te-tier-label]')).toBeVisible();
+    else await expect(chart.locator('g.focus > .model-name')).toBeVisible();
+    // The flat view compares used reference-tier points; the 3D view retains the full ladders.
+    if (view === 'ladder') {
+      await expect(chart.locator('[data-role=te-model-point] circle.used-model')).toHaveCount(7);
+      await expect(chart.locator('g.secondary > polyline:not(.te-label-leader)')).toHaveCount(0);
+    }
+    // Ruling 1216 A4: the selected model's name is always drawn; when no free place exists it takes the first one anyway (data-forced) and is exempt from the clearance checks.
+    if (view === 'ladder') await expect(chart.locator('g.focus > .model-name')).toHaveCount(1);
+    const labels = chart.locator('.model-name:not([data-forced]), [data-role=te-tier-label]');
     expect(await labels.evaluateAll(nodes => {
       const boxes = nodes.map(node => node.getBBox());
       return boxes.length >= 2 && boxes.every((a, i) => boxes.slice(i + 1).every(b =>
         a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y));
     }), view).toBe(true);
     expect(await chart.evaluate(svg => {
-      const boxes = [...svg.querySelectorAll('.model-name, [data-role=te-tier-label]')].map(label => label.getBBox());
+      const boxes = [...svg.querySelectorAll('.model-name:not([data-forced]), [data-role=te-tier-label]')].map(label => label.getBBox());
       const lines = svg.querySelectorAll('g.focus > polyline, g.secondary > polyline, [data-role=te-frontier] polyline:first-child');
       return [...lines].every(line => {
         const length = line.getTotalLength();
@@ -651,8 +1199,12 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await page.getByRole('button', { name: 'Where', exact: true }).click();
   const where = page.locator('[data-role=te-where-sessions]');
-  await expect(where).toContainText(astra.name);
-  await expect(where).toContainText(oldSol.name);
+  const historicalAstra = where.getByTitle(astra.name, { exact: true });
+  const historicalSol = where.getByTitle(oldSol.name, { exact: true });
+  await expect(historicalAstra).toHaveText('Astra 6.2');
+  await expect(historicalAstra).toHaveAttribute('aria-label', astra.name);
+  await expect(historicalSol).toHaveText('Sol 6.1');
+  await expect(historicalSol).toHaveAttribute('aria-label', oldSol.name);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const chart = page.locator('[data-role=te-effort-map]');
   await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });
@@ -665,8 +1217,10 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   assertChartOrder(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node =>
     ({ id: node.title, pos: node.getBoundingClientRect().left }))), [luna.name, oldSol.name, sol.name], 'Model key order');
   await page.getByRole('button', { name: 'More +1' }).click();
-  await page.getByRole('button', { name: astra.name }).click();
-  await expect(page.locator('.te-lower h2')).toHaveText('GPT-6.2 Astra');
+  await page.locator('.te-lower').getByRole('button', { name: astra.name, exact: true }).click();
+  const comparisonName = page.locator('.te-lower h2 .te-compare-name');
+  await expect(comparisonName).toHaveText('Astra 6.2');
+  await expect(comparisonName).toHaveAttribute('title', astra.name);
   await expectLocalChartLabels(chart);
   await expect(chart.locator('[data-role=te-recommended-point] [data-role=te-tier-label]')).toHaveText('★M');
   await captureOwnerModels(page, receive, testInfo, 'history');
@@ -687,14 +1241,67 @@ test('b15-owner-15 (D26 map3d19): the 3D view sets a small rocket on the top of 
   // The signed glyph: two paths, scaled .9, centred on the pole and standing on its top.
   await expect(rockets.first().locator('path')).toHaveCount(2);
   await expect(rockets.first()).toHaveAttribute('transform', /scale\(\.9\)$/);
-  const ring = await map.locator('circle.current').boundingBox();
-  const glyph = await map.locator('g.focus [data-role=te-rocket]').boundingBox();
-  expect(Math.abs(glyph.x + glyph.width / 2 - (ring.x + ring.width / 2))).toBeLessThan(1);
-  expect(glyph.y + glyph.height).toBeLessThanOrEqual(ring.y + ring.height / 2 + 1);
+  // The rocket stands on the top of the pole (no ring any more: the prototype has none).
+  await expect(map.locator('circle.current')).toHaveCount(0);
+  const tip = await map.locator('g.focus polyline.te-pole').evaluate(node => node.getAttribute('points').split(' ').pop().split(',').map(Number));
+  const at = (await map.locator('g.focus [data-role=te-rocket]').getAttribute('transform')).match(/translate\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
+  expect(Math.abs(at[0] - tip[0])).toBeLessThan(.6);
+  expect(Math.abs(at[1] - (tip[1] - 9))).toBeLessThan(.6);
   // White for the selected model, grey for the others.
   const ink = locator => locator.evaluate(node => getComputedStyle(node.querySelector('path')).stroke);
   expect(await ink(map.locator('g.focus [data-role=te-rocket]'))).toBe(await map.locator('g.focus polyline').first().evaluate(node => getComputedStyle(node).stroke));
 });
+
+// Review CR-1863-3d: every plotted model draws a rocket at its current tier, so a model with no speed there sends the view back to flat.
+for (const lacks of [false, true]) {
+  test('CR-1863-3d: 3D ' + (lacks ? 'falls back to flat when a plotted model lacks speed at its current tier' : 'keeps one rocket per plotted model'), async ({ page }) => {
+    const { data, models } = ownerModels();
+    // The second model has speed at its other tiers but, in the failing case, none at its current one (high).
+    if (lacks) models[1].efforts.find(effort => effort.effort === 'high').time = null;
+    data.details.publishedModels = models;
+    await openOwnerModels(page, withEffortComparisons(data));
+    const key = page.getByRole('button', { name: 'Models', exact: true });
+    const map = page.locator('[data-role=te-effort-map]');
+    await key.click(); await key.click();
+    if (lacks) {
+      await expect(map).toHaveAttribute('data-view', 'ladder');
+      await expect(map.locator('[data-role=te-rocket]')).toHaveCount(0);
+    } else {
+      await expect(map).toHaveAttribute('data-view', 'wireframe');
+      const plotted = await map.locator('g.focus, g.secondary').count();
+      expect(plotted).toBeGreaterThan(1);
+      await expect(map.locator('[data-role=te-rocket]')).toHaveCount(plotted);
+    }
+  });
+}
+
+for (const missing of ['current', 'ability', 'cost']) {
+  test(`D26 macrevd-1896-2: 3D falls back when a plotted model has no current ${missing === 'current' ? 'tier' : missing}`, async ({ page }) => {
+    const { data, models } = ownerModels();
+    withEffortComparisons(data);
+    if (missing === 'current') {
+      const ranked = data.details.effortComparisons.recent30d.find(scope => scope.scope === 'all').models;
+      ranked.find(entry => entry.model === models[1].id).current = null;
+    } else {
+      models[1].efforts.find(effort => effort.effort === 'high')[missing] = null;
+    }
+    await openOwnerModels(page, data);
+    const key = page.getByRole('button', { name: 'Models', exact: true });
+    const map = page.locator('[data-role=te-effort-map]');
+    await key.click();
+    const used = map.locator('[data-role=te-model-point]:has(.used-model)');
+    await expect(map.locator('g.focus')).toHaveCount(1);
+    await expect(used).toHaveCount(1);
+    await expect(map.locator('.unused-model')).toHaveCount(2);
+    await key.click();
+    await expect(map).toHaveAttribute('data-view', 'ladder');
+    await expect(map.locator('g.focus')).toHaveCount(1);
+    await expect(used).toHaveCount(1);
+    await expect(map.locator('.unused-model')).toHaveCount(2);
+    await expect(used.locator('title')).toContainText(models[1].name);
+    await expect(map.locator('.te-pole, [data-role=te-rocket]')).toHaveCount(0);
+  });
+}
 
 test('te-small-web-fixes-1215: the Models page with no subscription is the Quota page\'s empty block under a bare title', async ({ page }) => {
   const made = scenes.empty();
@@ -707,7 +1314,7 @@ test('te-small-web-fixes-1215: the Models page with no subscription is the Quota
   expect(await receive('display', { data: made.data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(page.locator('.te-screen-title b')).toHaveText('Models · All');
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title b')).toHaveText('Models · All');
   await expect(page.locator('.te-lower h2')).toHaveText('No subscriptions yet');
   await expect(page.locator('.te-lower [data-primary]')).toHaveAttribute('data-act', 'subscriptions');
   // Nothing to compare: no legend or hint on the title line and nothing drawn above.
@@ -720,6 +1327,1226 @@ test('te-small-web-fixes-1215: the Models page with no subscription is the Quota
   await expect(page.locator('.te-lower')).not.toContainText('No subscriptions yet');
   expect(await receive('shell', { ...shell, busy: false })).toBe(true);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
-  await expect(page.locator('.te-screen-title b')).toHaveText('模型 · 全部');
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title b')).toHaveText('模型 · 全部');
   await expect(page.locator('.te-top')).not.toContainText('转旋钮比较');
 });
+
+// Designer's native review, section two 10-14: values from p2-23-review-zh.md.
+test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rule, black small screen, failed read dims', async ({ page }) => {
+  const made = scenes.default();
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
+  expect(await receive('display', { data: mutators.failed(made.data) })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  const title = page.locator('.te-screen > .te-top > .te-screen-title');
+  const style = await title.evaluate(node => { const b = getComputedStyle(node.querySelector('b')), s = getComputedStyle(node);
+    return { size: b.fontSize, weight: b.fontWeight, spacing: b.letterSpacing, bg: s.backgroundColor, rule: s.borderBottomColor, width: s.borderBottomWidth }; });
+  expect(style).toMatchObject({ size: '11px', weight: '700', bg: 'rgba(0, 0, 0, 0)', rule: 'rgb(34, 34, 33)', width: '1px' });
+  expect(style.spacing === 'normal' || parseFloat(style.spacing) === 0).toBe(true);
+  const light = await page.locator('.te-screen').evaluate(node => { const s = getComputedStyle(node, '::after'); return { image: s.backgroundImage, events: s.pointerEvents }; });
+  expect(light.image).toContain('linear-gradient');
+  expect(light.image).toContain('rgba(255, 255, 255, 0.035)');
+  expect(light.events).toBe('none');
+  // The failed subscription dims like an exhausted one.
+  await expect(page.locator('.te-sub[data-exhausted=true]')).toHaveCount(1);
+  // Black body: the model small screen is #060607 (the LCD text round, #1879).
+  expect(await receive('appearance', { ...appearance, theme: 'night', reduceMotion: true })).toBe(true);
+  expect(await page.locator('.te-model-window').first().evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(6, 6, 7)');
+});
+
+test('te-native-review-13: the title line is at y 96-97, x 114-550 and the time band line at y 320.5', async ({ page }) => {
+  const made = scenes.default();
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
+  expect(await receive('display', { data: made.data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  const box = sel => page.locator(sel).first().evaluate(n => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(v => +v.toFixed(1)); });
+  const title = await box('.te-screen-title');
+  // The border is the last pixel row of the title box: y 96 to 97, from x 114 to 550.
+  expect([title[0], title[3] - 1, title[2], title[3]]).toEqual([114, 96, 550, 97]);
+  // The words keep their place (x 138), and what is below does not move.
+  expect((await box('.te-screen-title b'))[0]).toBe(138);
+  expect((await box('.te-time'))[1]).toBe(320.5);
+});
+
+test('te-native-review-obs: the chart has a name, the comparison drops "vs —" with no current effort, the empty Projects line is spaced', async ({ page }) => {
+  const { data } = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const chart = page.locator('[data-role=te-effort-map]');
+  const chartGroup = chart.and(page.getByRole('group', { name: /Effort ladder · .+ · showing .+ · recommended .+/ }));
+  await expect(chartGroup).toBeVisible();
+  await expect(chartGroup.getByRole('button', { name: / · Used · / }).first()).toBeVisible();
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(chart.and(page.getByRole('group', { name: /档位梯子图 · .+ · 显示 .+ · 推荐 .+/ }))).toBeVisible();
+  expect(await receive('appearance', { ...appearance, locale: 'en', reduceMotion: true })).toBe(true);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(chart.and(page.getByRole('img', { name: /^3D effort ladder/ }))).toBeVisible();
+  await page.getByRole('button', { name: 'Where', exact: true }).click();
+  const empty = page.locator('.te-where-empty');
+  if (await empty.count()) {
+    const gap = await empty.evaluate(node => node.getBoundingClientRect().top - document.querySelector('.te-screen > .te-top > .te-screen-title').getBoundingClientRect().bottom);
+    expect(gap).toBeGreaterThanOrEqual(13);
+  }
+});
+
+// Designer ruling 1216 part A (design-review-models-rulings-zh.md): the must-fix points of the Models page, each read from the rendered page.
+const barCells = page => page.locator('.te-comparison > div').evaluateAll(columns => columns.map(column => {
+  const cells = [...column.querySelectorAll('.te-bar i')];
+  return { lit: cells.filter(cell => cell.classList.contains('lit')).length, frame: cells.findIndex(cell => cell.classList.contains('needle')) };
+}));
+
+test.describe('B5-KNOB localized comparison', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    for (const known of [false, true]) {
+      test(`${locale} ${known ? 'observed H' : 'recommended M'} at rest and turning to MAX`, async ({ page }) => {
+        const zh = locale === 'zh-CN';
+        const finish = zh ? 'silver' : 'black';
+        const theme = zh ? 'day' : 'night';
+        const { data, models } = ownerModels();
+        const costFixture = independentCost.effortComparison;
+        models[0].efforts.forEach((tier, index) => {
+          tier.ability = [30, 40, 44, 48, 52][index];
+          tier.cost = costFixture.costs[index];
+          tier.time = [40, 60, 90, 110, 120][index];
+        });
+        const receive = await openOwnerModels(page, known ? withEffortComparisons(data) : withoutCurrentEfforts(data), theme);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        await page.locator('[data-act=page3]').click({ force: true });
+        const deck = page.locator('[data-role=te-deck]');
+        await expect(deck).toHaveAttribute('data-finish', finish);
+        await expect(page.locator('html')).toHaveAttribute('lang', locale);
+        const dial = page.locator('[data-role=te-dial]');
+        const badge = page.locator('.te-compare-head .te-badge');
+        const values = page.locator('[data-role=comparison-value]');
+        const marks = page.locator('[data-role=comparison-now]');
+        const base = known ? 'H' : '★M';
+        const restBadge = known ? (zh ? '当前 H' : 'Now H') : '★M';
+        const mark = known ? restBadge : (zh ? '推荐 ★M' : 'Recommended ★M');
+        const captions = (zh ? ['编程任务得分', '每任务 API 价', '按每任务用时'] : ['coding score', 'API $/task', 'by time/task'])
+          .map(caption => (zh ? '比 ' : 'vs ') + base + ' · ' + caption);
+
+        await expect(dial).toBeEnabled();
+        await expect(badge).toHaveText(restBadge);
+        await expect(values).toHaveText(['±0%', '×1.0', '×1.0']);
+        await expect(marks).toHaveText(Array(3).fill(mark));
+        await expect(page.locator('.te-comparison small')).toHaveText(captions);
+        const observed = deck.locator('.te-dial-lamp.observed');
+        if (known) await expect(observed).toHaveAttribute('data-level', 'H');
+        else await expect(observed).toHaveCount(0);
+        await expect(deck.locator('.te-dial-lamp.preview')).toHaveCount(0);
+
+        const cellsAtRest = await barCells(page);
+        expect(cellsAtRest).toEqual(known
+          ? [{ lit: 9, frame: 8 }, { lit: 8, frame: 7 }, { lit: 5, frame: 4 }]
+          : [{ lit: 7, frame: 6 }, { lit: 6, frame: 5 }, { lit: 8, frame: 7 }]);
+        const columns = await page.locator('.te-comparison > div > span:first-child').evaluateAll(labels =>
+          labels.map(label => ({ id: label.textContent, pos: label.getBoundingClientRect().x })));
+        assertChartOrder(columns, zh ? ['能力', '成本', '速度'] : ['Ability', 'Cost', 'Speed'], 'comparison columns');
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        if (!known) {
+          expect(await marks.evaluateAll(labels => labels.every(label => {
+            const bounds = label.getBoundingClientRect();
+            const column = label.parentElement.getBoundingClientRect();
+            return bounds.left >= column.left - 0.5 && bounds.right <= column.right + 0.5;
+          }))).toBe(true);
+        }
+
+        const box = await dial.boundingBox();
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y - 78, { steps: 6 });
+        const previewBadge = zh ? '预演 MAX' : 'Preview MAX';
+        await expect(badge).toHaveText(previewBadge);
+        await expect(values).toHaveText([
+          known ? '+18%' : '+30%',
+          known ? costFixture.maxVsObserved : costFixture.maxVsRecommended,
+          known ? '×0.8' : '×0.5',
+        ]);
+        await expect(marks).toHaveText(Array(3).fill(mark));
+        expect((await barCells(page)).map(cell => cell.frame)).toEqual(cellsAtRest.map(cell => cell.frame));
+        await expect(deck.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'MAX');
+        if (!known) {
+          await expect(observed).toHaveCount(0);
+          await expect(deck.locator('.te-dot text.note')).toHaveCount(0);
+        }
+        await page.mouse.up();
+
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await expect(badge).toHaveText(restBadge);
+        await page.mouse.up();
+        await expect(badge).toHaveText(previewBadge);
+      });
+    }
+  }
+});
+
+test('B5-KNOB: both finishes and languages align every detent and reset to the comparison baseline', async ({ page }, testInfo) => {
+  test.setTimeout(60000);
+  const { data } = ownerModels();
+  const receive = await openOwnerModels(page, withoutCurrentEfforts(data));
+  await page.locator('[data-act=page3]').click();
+  const deck = page.locator('[data-role=te-deck]');
+  const dial = deck.locator('[data-role=te-dial]');
+  const badge = deck.locator('.te-compare-head .te-badge');
+  const tiers = ['L', 'M', 'H', 'XH', 'MAX'];
+
+  async function expectDetent(tier) {
+    await expect(deck.locator('[data-role=te-detent].current')).toHaveText(tier);
+    const error = await deck.evaluate((node, selected) => {
+      function centre(selector) {
+        const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
+        return [x + width / 2, y + height / 2];
+      }
+      const [x, y] = centre('.te-dial-index');
+      const [pointerX, pointerY] = centre('.te-dial-index i');
+      const [markX, markY] = centre(`.te-dial-lamp[data-level="${selected}"]`);
+      const dx = markX - x, dy = markY - y;
+      const px = pointerX - x, py = pointerY - y;
+      return dx * px + dy * py > 0 ? Math.abs(dx * py - dy * px) / Math.hypot(px, py) : Infinity;
+    }, tier);
+    expect(error, `${tier} pointer distance from the lamp centre`).toBeLessThan(0.5);
+  }
+
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      await test.step(`${finish} ${locale}`, async () => {
+        const zh = locale === 'zh-CN';
+        const recommended = '★M';
+        const current = zh ? '当前 H' : 'Now H';
+        const preview = zh ? '预演 ' : 'Preview ';
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        expect(await receive('display', { data })).toBe(true);
+        await expect(deck).toHaveAttribute('data-finish', finish);
+        await expect(page.locator('html')).toHaveAttribute('lang', locale);
+        await expect(dial).toBeEnabled();
+        await expect(badge).toHaveText(recommended);
+        await expectDetent('M');
+
+        await dial.hover();
+        await page.mouse.wheel(0, 60);
+        await expect(badge).toHaveText(preview + 'L');
+        await expectDetent('L');
+        await dial.click();
+        await expect(badge).toHaveText(recommended);
+        await expectDetent('M');
+
+        await dial.press('ArrowLeft');
+        for (const tier of tiers.slice(1)) {
+          await dial.press('ArrowRight');
+          await expectDetent(tier);
+          if (['XH', 'MAX'].includes(tier) && zh === (finish === 'black')) {
+            await deck.getByRole('button', { name: tier, exact: true }).click();
+            await expect(badge).toHaveText(preview + tier);
+            await page.mouse.move(0, 0);
+            await deck.screenshot({ path: testInfo.outputPath(`x133-${finish}-${locale}-${tier.toLowerCase()}.png`) });
+          }
+        }
+        for (const tier of tiers.slice(0, -1).reverse()) {
+          await dial.press('ArrowLeft');
+          await expectDetent(tier);
+        }
+        await dial.click();
+        await expect(badge).toHaveText(recommended);
+
+        expect(await receive('display', { data: withEffortComparisons(ownerModels().data) })).toBe(true);
+        await expect(badge).toHaveText(current);
+        await expectDetent('H');
+        await dial.press('ArrowRight');
+        await expect(badge).toHaveText(preview + 'XH');
+        await dial.click();
+        await expect(badge).toHaveText(current);
+        await expectDetent('H');
+      });
+    }
+  }
+});
+
+test('ruling-1216-A2-A3: the bar scale is fixed over the ladder (the frame never moves) and the values read x1.0, two decimals below x0.2', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const values = page.locator('[data-role=comparison-value]');
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  // The fixture's Luna ladder (current H): cost x0.125..x2.5, speed x0.71..x1.67, ability -52%..+24%. Cells 1-12, frame at the current tier.
+  await expect(values).toHaveText(['±0%', '×1.0', '×1.0']);
+  expect(await barCells(page)).toEqual([{ lit: 9, frame: 8 }, { lit: 5, frame: 4 }, { lit: 7, frame: 6 }]);
+  await dial.focus();
+  await dial.press('ArrowLeft');
+  await expect(values).toHaveText(['−14%', '×0.6', '×1.3']);
+  expect(await barCells(page)).toEqual([{ lit: 8, frame: 8 }, { lit: 3, frame: 4 }, { lit: 9, frame: 6 }]);
+  await dial.press('ArrowLeft');
+  await expect(values).toHaveText(['−52%', '×0.13', '×1.7']);
+  expect(await barCells(page)).toEqual([{ lit: 3, frame: 8 }, { lit: 1, frame: 4 }, { lit: 12, frame: 6 }]);
+});
+
+test('macrevd-1896-4: each metric keys its reference to the current tier', async ({ page }) => {
+  const initial = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(initial.data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const columns = page.locator('.te-comparison > div');
+  const metrics = [['abilityPercent', 'ability'], ['costRatio', 'cost'], ['speedRatio', 'time']];
+  for (const [index, [metric, metricField]] of metrics.entries()) {
+    for (const missing of ['none', 'current', 'preview']) {
+      const { data, models } = ownerModels();
+      const tier = missing === 'current' ? 'high' : 'medium';
+      if (missing !== 'none') models[0].efforts.find(effort => effort.effort === tier)[metricField] = null;
+      withEffortComparisons(data);
+      // A null ability or cost on either side also yields a null ratio in the engine.
+      if (missing !== 'none') {
+        const ladder = data.details.effortComparisons.ladders.find(ladder => ladder.model === models[0].id);
+        for (const target of ladder.targets) {
+          if (missing === 'current' || target.effort === tier) target[metric] = null;
+        }
+      }
+      expect(await receive('display', { data })).toBe(true);
+      const expectedFrames = [8, 4, 6]; // A2 scale for the fixture's published ladder.
+      if (missing === 'current') expectedFrames[index] = -1;
+      const check = async state => {
+        const context = metric + ', missing ' + missing + ', ' + state;
+        expect.soft((await barCells(page)).map(bar => bar.frame), context).toEqual(expectedFrames);
+        const labels = await columns.evaluateAll(nodes => nodes.map(node =>
+          node.querySelector('[data-role=comparison-now]')?.textContent ?? null));
+        expect.soft(labels, context).toEqual(expectedFrames.map(frame => frame < 0 ? null : 'Now H'));
+        if (missing === 'current' || (missing === 'preview' && state === 'preview')) {
+          await expect(columns.nth(index).locator('[data-role=comparison-value]')).toHaveText('—');
+        }
+      };
+      await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Now H');
+      await check('rest');
+      await dial.press('ArrowLeft');
+      await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Preview M');
+      await check('preview');
+      await dial.press('Enter');
+    }
+  }
+});
+
+test('macrevd-1896-5: the selected flat name fits in both languages and finishes', async ({ page }) => {
+  test.setTimeout(60000);
+  const initial = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(initial.data));
+  const chart = page.locator('svg[data-role=te-effort-map]');
+  const label = chart.locator('g.focus > .model-name');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [locale, alphabet] of [['en', 'WideModelW'], ['zh-CN', '深度推理模型超长名称']]) {
+    for (const theme of ['day', 'night']) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      for (const length of [10, 30, 60]) {
+        const { data, models } = ownerModels();
+        const name = alphabet.repeat(length / 10);
+        models[0].name = name;
+        expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+        await expect(chart).toHaveAttribute('data-view', 'ladder');
+        await expect(chart.and(page.getByRole('group', { name: new RegExp(name) }))).toBeVisible();
+        await expect(label).toHaveCount(1);
+        const context = locale + ', ' + theme + ', ' + length;
+        const geometry = await label.evaluate(node => {
+          const svg = node.ownerSVGElement;
+          const bounds = svg.viewBox.baseVal;
+          const box = node.getBBox();
+          const intersects = other => {
+            const b = other.getBBox();
+            return box.x < b.x + b.width && box.x + box.width > b.x &&
+              box.y < b.y + b.height && box.y + box.height > b.y;
+          };
+          return {
+            inside: box.x >= bounds.x && box.y >= bounds.y &&
+              box.x + box.width <= bounds.width && box.y + box.height <= bounds.height,
+            overlaps: [...svg.querySelectorAll('text')].filter(other => other !== node && intersects(other))
+              .map(other => other.textContent),
+            visible: [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE)
+              .map(child => child.textContent).join(''),
+          };
+        });
+        expect.soft(geometry.inside, context).toBe(true);
+        expect.soft(geometry.overlaps, context).toEqual([]);
+        if (length === 10) expect.soft(geometry.visible, context).toBe(name);
+        if (length === 60 && locale === 'zh-CN') {
+          expect.soft(geometry.visible, context).toMatch(/^.+…$/u);
+          expect.soft(name.startsWith(geometry.visible.slice(0, -1)), context).toBe(true);
+          await expect.soft(label.locator('title'), context).toHaveText(name);
+        }
+      }
+    }
+  }
+});
+
+test('ruling-1216-A4: the selected model is named on the line chart, also on the All page', async ({ page }) => {
+  const { data, models } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  const name = page.locator('[data-role=te-effort-map] .focus text.model-name');
+  await expect(name).toHaveAttribute('aria-label', models[0].name);
+  await expect(name).toHaveText('Luna 6' + models[0].name);
+  expect(await name.evaluate(node => { const s = getComputedStyle(node); return [s.fontSize, s.fontWeight, s.fill]; })).toEqual(['11px', '700', 'rgb(240, 240, 236)']);
+});
+
+test('ruling-1216-A5: grid and axis colours of the line chart and the 3D view', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const stroke = selector => page.locator('[data-role=te-effort-map] ' + selector).first().evaluate(node => getComputedStyle(node).stroke);
+  expect(await stroke('polyline.guide')).toBe('rgb(30, 30, 32)');
+  expect(await stroke('polyline.axis')).toBe('rgb(61, 61, 59)');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+  expect(await stroke('polyline.guide')).toBe('rgb(42, 42, 44)');
+  expect(await stroke('polyline.axis')).toBe('rgb(90, 90, 87)');
+});
+
+test('#2051: at MAX the English comparison note starts in lower case and fits with the bar markers', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const badge = page.locator('.te-compare-head .te-badge');
+  await expect(dial).toBeEnabled();
+  for (let step = 0; step < 5 && await badge.textContent() !== 'Preview MAX'; step++) await dial.press('ArrowRight');
+  await expect(badge).toHaveText('Preview MAX');
+  const note = page.locator('.te-compare-head small');
+  const marks = page.locator('[data-role=comparison-now]');
+  await expect(note).toHaveText('compare only, nothing changes');
+  await expect(marks).toHaveText(['Now H', 'Now H', 'Now H']);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await note.evaluate(node => {
+    const line = node.closest('h2').getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth && own.left >= line.left && own.right <= line.right;
+  })).toBe(true);
+  expect(await marks.evaluateAll(nodes => nodes.every(node => {
+    const column = node.parentElement.getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth + 1 && own.left >= column.left - 1 && own.right <= column.right + 1;
+  }))).toBe(true);
+});
+
+test('ruling-1216-A7-A8: English says Best value and Now, a single model has no frontier, the third page key says Where', async ({ page }) => {
+  const { data, models } = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('Where');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('Best value');
+  await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Now H');
+  await expect(page.locator('[data-role=comparison-now]')).toHaveText(['Now H', 'Now H', 'Now H']);
+  await expect(page.locator('.te-comparison')).not.toContainText(/now H/);
+  // One model on the chart: its frontier would be its own line, so neither the line nor its name is drawn.
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('去向');
+  await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('最划算的边界');
+  const single = ownerModels();
+  single.data.details.publishedModels = [single.models[0]];
+  single.data.details.recentSessions = single.data.details.recentSessions.filter(session => session.model === single.models[0].id);
+  const receiveSingle = await openOwnerModels(page, withEffortComparisons(single.data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-effort-map] .focus text.model-name')).toHaveText('Luna 6' + models[0].name);
+  await expect(page.locator('[data-role=te-effort-map] > g.secondary')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-frontier]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-frontier-label]')).toHaveCount(0);
+  expect(await receiveSingle('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(page.locator('[data-role=te-frontier]')).toHaveCount(0);
+});
+
+test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on the signed baselines, at rest, in a preview and in 3D', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const measure = () => page.evaluate(() => {
+    const outer = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+    const ox = outer.left + 4, oy = outer.top + 4;   // the glass corner: screen coordinates of the ruling
+    const lower = document.querySelector('.te-lower');
+    const before = getComputedStyle(lower, '::before'), lowerBox = lower.getBoundingClientRect();
+    const base = node => { const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      node.appendChild(probe); const y = probe.getBoundingClientRect().bottom - oy; probe.remove(); return +y.toFixed(2); };
+    const box = node => { const r = node.getBoundingClientRect(); return { left: +(r.left - ox).toFixed(2), top: +(r.top - oy).toFixed(2), right: +(r.right - ox).toFixed(2), bottom: +(r.bottom - oy).toFixed(2) }; };
+    const q = selector => document.querySelector(selector);
+    const badge = q('.te-compare-head .te-badge'), name = q('.te-compare-name');
+    return {
+      rule: { color: before.backgroundColor, left: +(lowerBox.left - ox + parseFloat(before.left)).toFixed(2), right: +(lowerBox.left - ox + parseFloat(before.left) + parseFloat(before.width)).toFixed(2),
+        top: +(lowerBox.top - oy + parseFloat(before.top)).toFixed(2), height: parseFloat(before.height) },
+      plate: box(badge), gap: +(box(name).left - box(badge).right).toFixed(2),
+      baselines: { plate: base(badge), name: base(name), label: base(q('.te-comparison > div > span')), value: base(q('[data-role=comparison-value]')),
+        now: base(q('[data-role=comparison-now]')), basis: base(q('.te-comparison > div > small')) },
+      bar: box(q('.te-comparison .te-bar')), frame: (() => { const cell = q('.te-comparison .te-bar .needle'), frame = getComputedStyle(cell, '::after'), r = box(cell);
+        return { top: +(r.top + parseFloat(frame.top)).toFixed(2), bottom: +(r.top + parseFloat(frame.top) + parseFloat(frame.height)).toFixed(2) }; })(),
+      barCount: document.querySelectorAll('.te-comparison .te-bar').length,
+    };
+  });
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const near = (actual, target, what) => expect(Math.abs(actual - target), what + ' ' + actual + ' vs ' + target).toBeLessThanOrEqual(0.4);
+  const check = async state => {
+    const m = await measure();
+    expect(m.rule.color, state).toBe('rgb(34, 34, 33)');
+    expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 233, 1]);
+    near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
+    near(m.gap, 10, state + ' plate to name');
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 348 };
+    for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
+    near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
+    near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
+    // Nothing is cut: the last line (its descenders) stays inside the 352 px glass.
+    expect(m.baselines.basis + 3, state + ' basis descenders').toBeLessThanOrEqual(352);
+  };
+  await check('rest');
+  await dial.focus();
+  await dial.press('ArrowLeft');
+  await check('preview');
+  await dial.press('ArrowRight');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+  await check('3d');
+});
+
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), baselines unchanged, plate text at 251.5 in a box that does not move', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const measure = () => page.evaluate(() => {
+    const outer = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+    const oy = outer.top + 4;
+    const base = node => { const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      node.appendChild(probe); const y = probe.getBoundingClientRect().bottom - oy; probe.remove(); return +y.toFixed(2); };
+    const font = node => { const s = getComputedStyle(node); return [s.fontSize, s.fontWeight]; };
+    const q = selector => document.querySelector(selector), all = selector => [...document.querySelectorAll(selector)];
+    const badge = q('.te-compare-head .te-badge'), box = badge.getBoundingClientRect();
+    return {
+      plate: { font: font(badge), baseline: base(badge), top: +(box.top - oy).toFixed(2), bottom: +(box.bottom - oy).toFixed(2) },
+      name: base(q('.te-compare-name')),
+      titles: all('.te-comparison > div > span:not(.te-bar)').map(font), titleBase: base(q('.te-comparison > div > span:not(.te-bar)')),
+      nows: all('[data-role=comparison-now]').map(font), nowBase: base(q('[data-role=comparison-now]')),
+      notes: all('.te-comparison > div > small').map(font), noteBase: base(q('.te-comparison > div > small')),
+    };
+  });
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const near = (actual, target, what) => expect.soft(Math.abs(actual - target), what + ' ' + actual + ' vs ' + target).toBeLessThanOrEqual(0.3);
+  const check = async state => {
+    const m = await measure();
+    expect(m.plate.font, state + ' plate 11/700').toEqual(['11px', '700']);
+    near(m.plate.baseline, 251.5, state + ' plate baseline');
+    near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
+    near(m.name, 253, state + ' name baseline');
+    for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
+    for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
+    expect(m.nows.length, state).toBeGreaterThan(0);
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 348, state + ' note baseline');
+  };
+  await check('rest');
+  await dial.focus();
+  await dial.press('ArrowLeft');
+  await check('preview');
+});
+
+test('ruling-1216c-3: a forced model name may cross a line but never text; current tier and star keep their places, the name comes before the other tiers', async ({ page }) => {
+  const { data, models } = ownerModels();
+  for (let i = 0; i < 8; i++) models.push({ ...structuredClone(models[2]), id: 'owner-extra-' + i, name: 'GPT-6.2 Astra Extended Reasoning ' + i });
+  for (const [index, model] of models.entries()) {
+    for (const [rank, effort] of model.efforts.entries()) {
+      effort.ability = 50 + rank * 0.05;
+      effort.cost = rank < 2 ? 1 + rank * 0.2 : 90 + rank * 0.1;
+    }
+    data.details.recentSessions.push({ ...data.details.recentSessions[0], model: model.id,
+      sessionRef: '00000000000000c' + index.toString(16), effort: 'low' });
+  }
+  await openOwnerModels(page, withEffortComparisons(data), 'night');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart).toHaveAttribute('data-view', 'ladder');
+  await page.evaluate(() => document.fonts.ready);
+  const result = await chart.evaluate(svg => {
+    const box = node => { const b = node.getBBox(); return { left: b.x, right: b.x + b.width, top: b.y, bottom: b.y + b.height }; };
+    const touch = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const name = svg.querySelector('g.focus > .model-name');
+    const current = svg.querySelector('g:has(> circle.current) [data-role=te-tier-label]');
+    const star = svg.querySelector('[data-role=te-recommended-point] [data-role=te-tier-label]');
+    const others = [...svg.querySelectorAll('text')].filter(node => node !== name);
+    const nameBox = name && box(name);
+    return {
+      named: !!name, current: !!current, star: !!star, forced: !!name?.hasAttribute('data-forced'),
+      inside: !!nameBox && nameBox.left >= 0 && nameBox.right <= 413 && nameBox.top >= 0 && nameBox.bottom <= 192,
+      touching: nameBox ? others.filter(node => touch(nameBox, box(node))).map(node => node.textContent) : ['no name'],
+    };
+  });
+  expect(result.named && result.current && result.star, JSON.stringify(result)).toBe(true);
+  expect(result.inside, JSON.stringify(result)).toBe(true);
+  expect(result.touching, 'the name touches no text: ' + JSON.stringify(result)).toEqual([]);
+});
+
+test('ruling-1216c-4: the hint reads "Turn to compare · Models again = 3D" on the flat chart and "= flat" in 3D', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const hint = page.locator('.te-compare-head small');
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'ladder');
+  await expect(hint).toHaveText('Turn to compare · Models again = 3D');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+  await expect(hint).toHaveText('Turn to compare · Models again = flat');
+});
+
+// Keep these captures in the existing exact-head cockpit-te-visual job.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: edge cases ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      await mkdir(out, { recursive: true });
+      const receive = await openOwnerModels(page, teEdgeFixture('where-eight'), theme, '30d');
+      await page.clock.setFixedTime(new Date(edgeClock));
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+      const capture = async scenario => {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.allSettled(document.getAnimations().filter(animation =>
+            Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+        });
+        await expect(page.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+        await page.screenshot({ path: join(out, `${finish}-${locale}-${scenario}.png`), scale: 'css', animations: 'disabled' });
+      };
+      await page.locator('[data-act=page2]').click();
+      await expect(page.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
+      await capture('where-eight');
+      expect(await receive('display', { data: teEdgeFixture('where-notices') })).toBe(true);
+      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toBeVisible();
+      await capture('where-notices');
+      expect(await receive('display', { data: teEdgeFixture('where-other-sessions') })).toBe(true);
+      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toContainText(locale === 'en' ? 'More sessions fall outside this list' : '还有会话未列出');
+      await capture('where-other-sessions');
+      expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
+      await page.locator('[data-role=te-subscription]').first().click();
+      await page.locator('[data-act=page1]').click();
+      const marker = locale === 'en' ? '· Unlisted' : '· 未收录';
+      const usageRows = page.locator('[data-role=te-usage-rows]');
+      for (const name of unpublishedNames) {
+        const header = usageRows.getByRole('rowheader').filter({ has: page.getByTitle(`${name} ${marker}`, { exact: true }) });
+        await expect(header).toBeVisible();
+        await expect(header.getByTitle(`${name} ${marker}`, { exact: true })).toHaveText(name);
+        await expect(header.locator('.te-unlisted')).toHaveText(marker);
+      }
+      // The published model has no marker, and no row shows the raw id.
+      await expect(usageRows.getByRole('rowheader')).toHaveCount(3);
+      await expect(usageRows.locator('.te-unlisted')).toHaveCount(unpublishedNames.length);
+      await expect(usageRows).not.toContainText('unknown');
+      await capture('usage-unpublished');
+      expect(await receive('display', { data: teEdgeFixture('alerts-unread') })).toBe(true);
+      const key = page.locator('[data-role=te-alert]');
+      await expect(key).toHaveAttribute('data-unread', '1');
+      await expect(key).toHaveAttribute('aria-pressed', 'false');
+      await capture('alerts-unread');
+      await key.press('Enter');
+      await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+      await key.press('Enter');
+      expect(await receive('display', { data: teEdgeFixture('alerts-acknowledged') })).toBe(true);
+      await expect(key).toHaveAttribute('data-unread', '0');
+      await expect(key).toHaveAttribute('aria-pressed', 'false');
+      await capture('alerts-acknowledged');
+    });
+  }
+}
+
+// The Deck pages and the pages that wait for consent (#2487, for the design round of #2416).
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Deck pages ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      await mkdir(out, { recursive: true });
+      const receive = await openOwnerModels(page, teEdgeFixture('deck'), theme, '30d');
+      await page.clock.setFixedTime(new Date(edgeClock));
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      const deck = page.locator('[data-role=te-deck]'), screen = deck.locator('[data-role=te-screen]');
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      const capture = async scenario => {
+        await page.mouse.move(0, 0);
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.allSettled(document.getAnimations().filter(animation =>
+            Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished));
+        });
+        await expect(screen).toHaveCSS('opacity', '1');
+        await page.screenshot({ path: join(out, `${finish}-${locale}-${scenario}.png`), scale: 'css', animations: 'disabled' });
+      };
+      const pageKeys = deck.locator('[data-role=te-page-key]'), all = deck.locator('[data-role=te-all]');
+      const first = deck.locator('[data-role=te-subscription]').first();
+      await expect(screen.locator('[data-role=quota-value]').first()).toBeVisible();
+      await capture('deck-quota-overview');
+      await deck.locator('[data-role=te-subscription]').nth(1).click();
+      await expect(screen.locator('.te-screen-title')).toContainText(deckTools.second);
+      await capture('deck-quota-single');
+      await all.click();
+      await pageKeys.nth(1).click();
+      await expect(screen.locator('[data-role=te-usage-rows]')).toContainText(deckTools.second);
+      await capture('deck-usage');
+      await pageKeys.nth(2).click();
+      await expect(screen.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
+      await capture('deck-where');
+      await pageKeys.nth(3).click();
+      await expect(screen.locator('[data-role=te-effort-map]')).toBeVisible();
+      await capture('deck-models');
+      await pageKeys.nth(0).click();
+      await page.keyboard.press('?');
+      await expect(page.locator('dialog[open]')).toBeVisible();
+      await capture('deck-keyboard-help');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
+      expect(await receive('display', { data: teEdgeFixture('deck-waiting') })).toBe(true);
+      expect(await receive('detected', { tools: deckTools.waiting })).toBe(true);
+      for (const [index, name] of ['usage', 'where', 'models'].entries()) {
+        await pageKeys.nth(index + 1).click();
+        await first.click();
+        await expect(screen.locator('[data-role=consent-title]')).toContainText(deckTools.waiting[0].name);
+        await expect(pageKeys.nth(index + 1)).toHaveAttribute('aria-pressed', 'true');
+        await capture(`deck-waiting-${name}`);
+        await all.click();
+        await expect(screen.locator('[data-role=consent-title]')).toHaveCount(0);
+      }
+    });
+  }
+}
+
+// #2118 (D541): two unpublished names (one of them long), a long published name and a long subscription name.
+function unlistedScreens() {
+  const { data, models } = ownerModels();
+  models[0].name = 'GLM-5.3-Flash';
+  delete data.details.effortComparisons;
+  data.details.recentSessions = [];
+  data.details.sessions = [];
+  data.projection.rows[0].name = { en: 'ZCode / GLM', zh: 'ZCode / GLM' };
+  const ref = data.subscriptions[0].subscriptionRef;
+  const { history } = mutators.rich(scenes.default().data);
+  const used = (model, modelDisplay, tokens) =>
+    ({ model, ...modelDisplay && { modelDisplay }, effort: null, lastObservedAt: '2026-11-04T12:20:00Z', tokens });
+  const ranked = [used('unknown', 'Aurora', 5000), used(models[0].id, null, 4000), used(models[1].id, null, 3000),
+    used('unknown', 'Aurora Frontier', 2000)];
+  const tokens = { total: 14_000, input: 14_000, output: 0, cacheRead: 0, cacheWrite: 0, complete: true };
+  const window = base => ({ ...base, sessions: [], sessionCount: 0, projects: [], projectCount: 0, tokens,
+    bindings: [{ source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 1, tokens, pricedTokens: 0, costUsd: null }],
+    subscriptionProjects: [{ subscriptionRef: ref, sessionCount: 0, projects: [], otherProjects: 0, models: ranked }] });
+  const measured = { state: 'measured', tokens: tokens.total, unit: 'total' };
+  data.history = { ...history, sources: ['codex'], subscriptions: [{ ...history.subscriptions[0], subscriptionRef: ref,
+    usage: { today: measured, recent7d: measured, recent30d: measured } }],
+    usage: { ...history.usage, today: window(history.usage.today), recent7d: window(history.usage.recent7d),
+      recent30d: window(history.usage.recent30d) } };
+  return data;
+}
+
+const markerStyle = node => {
+  const style = getComputedStyle(node);
+  return [style.fontSize, style.fontWeight, style.color, node.scrollWidth <= node.clientWidth];
+};
+const mutedMarker = ['11px', '500', 'rgb(149, 149, 146)', true];
+
+test('#2118: the Unlisted marker stays whole on every surface and only the name truncates', async ({ page }) => {
+  const receive = await openOwnerModels(page, unlistedScreens());
+  const deck = page.locator('[data-role=te-deck]');
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  for (const [locale, marker] of [['en', '· Unlisted'], ['zh-CN', '· 未收录']]) {
+    for (const theme of ['day', 'night']) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      const pageKeys = deck.locator('[data-role=te-page-key]');
+
+      await pageKeys.nth(0).click();
+      const home = deck.locator('.te-home-usage-detail');
+      await expect(home.locator('.te-unlisted')).toHaveText(marker);
+      expect(await home.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      await expect(home.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
+      expect(await home.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(home.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+
+      await pageKeys.nth(1).click();
+      const rows = deck.locator('[data-role=te-usage-rows]');
+      for (const name of ['Aurora', 'Aurora Frontier']) {
+        const full = `${name} ${marker}`;
+        const header = rows.getByRole('rowheader').filter({ has: page.getByTitle(full, { exact: true }) });
+        await expect(header).toHaveAccessibleName(new RegExp(`${name}\\s*${marker}`));
+        await expect(header.getByTitle(full, { exact: true })).toHaveText(name);
+        await expect(header.getByTitle(full, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
+        await expect(header.locator('.te-unlisted')).toHaveText(marker);
+        expect(await header.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+        expect(await header.evaluate(node => node.offsetWidth)).toBe(88);
+        await expect(header.locator('..').locator('.star')).toHaveCount(0);
+      }
+      expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+
+      await pageKeys.nth(3).click();
+      await deck.locator('[data-role=te-model-key]').and(page.getByTitle('Aurora', { exact: true })).click();
+      const lower = deck.locator('.te-lower');
+      await expect(lower.locator('h2')).toHaveText('Aurora');
+      await expect(lower.locator('h2 .te-name')).toHaveAttribute('title', 'Aurora ' + marker);
+      expect(await lower.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      await expect(deck.locator('.te-dot text.note')).toHaveText(marker);
+      await expect(deck.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', 'Aurora ' + marker);
+
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+      const extra = deck.locator('button[data-act="extra:0"]');
+      await expect(extra.locator('.te-name')).toHaveText('Aurora Frontier');
+      expect(await extra.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+    }
+  }
+});
+
+test('TE display visual evidence: unlisted models and long names', async ({ page }) => {
+  const out = process.env.COCKPIT_TE_VISUAL_OUT;
+  test.skip(!out, 'Run in the visual job to collect TE captures.');
+  await mkdir(out, { recursive: true });
+  test.setTimeout(60_000);
+  const receive = await openOwnerModels(page, unlistedScreens());
+  const deck = page.locator('[data-role=te-deck]');
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  await page.getByRole('button', { name: '30 days', exact: true }).click();
+  const shoot = async name => {
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(deck.locator('[data-role=te-screen]')).toHaveCSS('opacity', '1');
+    await deck.screenshot({ path: join(out, `unlisted-${name}-1x.png`), scale: 'css', animations: 'disabled' });
+  };
+  for (const [locale, heading] of [['en', 'Usage · ZCode / GLM'], ['zh-CN', '用量 · ZCode / GLM']]) {
+    for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await expect(deck).toHaveAttribute('data-finish', finish);
+      const pageKeys = deck.locator('[data-role=te-page-key]');
+      await pageKeys.nth(0).click();
+      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toBeVisible();
+      await shoot(`home-${finish}-${locale}`);
+      await pageKeys.nth(1).click();
+      await expect(deck.locator('.te-screen > .te-top .te-screen-title > b')).toHaveAttribute('title', heading);
+      await expect(deck.locator('[data-role=te-usage-rows] .te-unlisted')).toHaveCount(2);
+      await shoot(`usage-${finish}-${locale}`);
+      await pageKeys.nth(3).click();
+      await deck.locator('[data-role=te-model-key]').and(page.getByTitle('Aurora', { exact: true })).click();
+      await shoot(`models-${finish}-${locale}`);
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+      await shoot(`more-${finish}-${locale}`);
+      await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+    }
+  }
+});
+
+function comparisonFixture(used, close = false) {
+  const { data, models, session } = ownerModels();
+  const first = data.subscriptions[0];
+  const secondRef = '00000000000000b1';
+  const secondRow = data.projection.rows[1];
+  secondRow.accounts[0].subscriptionRef = secondRef;
+  data.subscriptions.push({ subscriptionRef: secondRef, accounts: [{ tool: secondRow.id, account: secondRow.accounts[0] }] });
+  const catalog = Array.from({ length: used + 6 }, (_, index) => {
+    const ability = close && index === 1 ? 10.5 : 10 + index * 5;
+    const cost = 1 + index;
+    return {
+      ...models[0], id: 'comparison-' + index, name: 'Model ' + (index + 1),
+      efforts: [
+        { effort: 'low', label: 'Low', ability: ability - 3, cost: cost * .65, time: 24, star: false },
+        { effort: 'medium', label: 'Medium', ability, cost, time: 30, star: true },
+        { effort: 'high', label: 'High', ability: ability + 3, cost: cost * 1.35, time: 42, star: false },
+      ],
+    };
+  });
+  data.details.publication.models = catalog.slice(0, 3);
+  data.details.publishedModels = catalog;
+  data.details.subscriptions = [first.subscriptionRef, secondRef].map((subscriptionRef, parity) => ({
+    subscriptionRef, credits: null, today: [], resetCounts: [],
+    reportedModels: catalog.filter((_, index) => index % 2 === parity).map(model => model.id),
+  }));
+  data.details.recentSessions = catalog.slice(0, used).map((model, index) => ({
+    ...session(model.id, index.toString(16), '2026-11-04T12:20:00Z', 'medium', (used - index) * 1000),
+    subscriptionRef: index % 2 ? secondRef : first.subscriptionRef,
+    source: index % 2 ? 'claude' : 'codex',
+  }));
+  return withEffortComparisons(data);
+}
+
+test('model comparison: nine used and six unused cap the reference points and keep the ninth selectable', async ({ page }) => {
+  const data = comparisonFixture(9);
+  const outsideRoster = data.details.publishedModels.at(-1);
+  outsideRoster.efforts.find(effort => effort.star).ability = 1;
+  for (const subscription of data.details.subscriptions) {
+    subscription.reportedModels = subscription.reportedModels.filter(model => model !== outsideRoster.id);
+  }
+  const receive = await openOwnerModels(page, data, 'night');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart.locator('g.secondary > polyline:not(.te-label-leader)')).toHaveCount(0);
+  await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(8);
+  await expect(chart.locator('.unused-model')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 models');
+  await page.getByRole('button', { name: 'More +6', exact: true }).click();
+  await page.locator('[data-act="extra:5"]').click();
+  await expect(chart.locator('g.focus > polyline')).toHaveCount(1);
+  expect(await chart.locator('g.focus > polyline').evaluate(line => line.getTotalLength())).toBeGreaterThan(0);
+  await expect(chart.locator('.used-model')).toHaveCount(8);
+  await expect(chart.locator('.model-name')).toHaveCount(8);
+  await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: 'Model 8' }).locator('.model-name')).toHaveCount(0);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true })).toBe(true);
+  await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 个型号');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
+  await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(9);
+  await expect(chart.locator('.unused-model')).toHaveCount(6);
+  await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: outsideRoster.name })).toHaveCount(1);
+  await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 个型号');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: false })).toBe(true);
+  await expect(chart.locator('.used-model')).toHaveCount(8);
+  await expect(chart.locator('.unused-model')).toHaveCount(0);
+});
+
+test('model comparison: five used and six unused fill three rings and keep the selected ring across pages', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5), 'day');
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  const rings = chart.locator('.unused-model');
+  await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(5);
+  await expect(rings).toHaveCount(3);
+  await expect(page.locator('[data-role=te-model-count]')).toHaveCount(0);
+  const names = () => rings.evaluateAll(nodes => nodes.map(node => node.parentElement.querySelector('title').textContent.split(' · ')[0]));
+  const before = await names();
+  await rings.first().click();
+  await expect(chart.locator('g.focus > polyline')).toHaveCount(1);
+  await expect(chart.locator('[data-role=te-selected-model-ring]')).toHaveCount(1);
+  await expect(chart.locator('[data-role=te-selected-model-ring][tabindex]')).toHaveCount(0);
+  expect(await names()).toEqual(before);
+  await page.locator('[data-act=page1]').press('Enter');
+  await models.press('Enter');
+  await expect(chart.locator('g.focus .model-name')).toContainText(before[0]);
+});
+
+// Advance the real, element-scoped animations deterministically without waiting for WebKit frames.
+async function pauseComparisonDelays(page) {
+  await page.locator('.te-top').evaluate(node => {
+    const animate = node.animate;
+    node.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (keyframes.length === 0 && [350, 3000].includes(options.duration)) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+      return animation;
+    };
+  });
+}
+
+async function advanceComparisonDelay(page, duration, elapsed = duration) {
+  await page.locator('.te-top').evaluate((node, { duration, elapsed }) => {
+    const animation = node.getAnimations().find(entry =>
+      entry.playState !== 'finished' && entry.effect.getTiming().duration === duration);
+    if (!animation) throw Error(`Expected the ${duration} ms comparison delay`);
+    if (elapsed < duration) {
+      animation.currentTime = elapsed;
+    } else {
+      animation.finish();
+      // A paused WebKit page can defer the native finish event until it renders again.
+      animation.dispatchEvent(new Event('finish'));
+    }
+  }, { duration, elapsed });
+}
+
+test('model comparison: hover dwell and focus retain all bars and fade after leaving', async ({ page }) => {
+  const receive = await openOwnerModels(page, comparisonFixture(5));
+  await page.locator('[data-act=page3]').press('Enter');
+  expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await pauseComparisonDelays(page);
+  const lower = page.locator('.te-lower');
+  await lower.evaluate(node => {
+    const animate = node.animate;
+    node.animate = function (keyframes, options) {
+      if (options.duration === 90) this.dataset.testFade = String(options.duration);
+      return animate.call(this, keyframes, options);
+    };
+  });
+  const temporary = lower.locator('[data-role=te-model-comparison]');
+  const used = page.locator('[data-role=te-model-point] .used-model').first();
+  const ring = page.locator('[data-role=te-model-point]:has(.unused-model)').first();
+  const assertBars = async () => {
+    expect(await lower.locator('.te-comparison .te-bar').evaluateAll(bars => bars.map(bar => bar.children.length))).toEqual([12, 12, 12]);
+    await expect(lower.locator('.te-comparison .te-bar .needle')).toHaveCount(3);
+  };
+
+  await used.hover({ force: true });
+  await advanceComparisonDelay(page, 350, 300);
+  expect(await temporary.count()).toBe(0);
+  await advanceComparisonDelay(page, 350);
+  await expect(temporary).toBeVisible();
+  await assertBars();
+  await expect(temporary).not.toContainText('not used');
+  await page.clock.runFor(5000);
+  expect(await page.locator('.te-top').evaluate(node => node.getAnimations().some(
+    animation => animation.effect.getTiming().duration === 3000))).toBe(false);
+  await expect(temporary).toBeVisible();
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000, 2999);
+  await expect(temporary).toBeVisible();
+  await advanceComparisonDelay(page, 3000);
+  await expect(temporary).toHaveCount(0);
+  await expect(lower).toHaveAttribute('data-test-fade', '90');
+  await lower.evaluate(node => delete node.dataset.testFade);
+
+  await ring.focus();
+  await expect(temporary).toContainText('· not used');
+  await assertBars();
+  await page.clock.runFor(5000);
+  expect(await page.locator('.te-top').evaluate(node => node.getAnimations().some(
+    animation => animation.effect.getTiming().duration === 3000))).toBe(false);
+  await expect(temporary).toBeVisible();
+  await page.locator('[data-act=page3]').focus();
+  await advanceComparisonDelay(page, 3000, 2999);
+  await expect(temporary).toBeVisible();
+  await advanceComparisonDelay(page, 3000);
+  await expect(temporary).toHaveCount(0);
+  await expect(lower).toHaveAttribute('data-test-fade', '90');
+});
+
+test('model comparison: pointer re-entry cancels restore and the next leave starts a fresh delay', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  await page.locator('[data-act=page3]').press('Enter');
+  await pauseComparisonDelays(page);
+  const name = page.locator('.te-compare-name');
+  const first = page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle');
+  const second = page.getByRole('button', { name: /^Model 3 · Used/ }).locator('circle');
+  const delays = () => page.locator('.te-top').evaluate(node => node.getAnimations().filter(animation =>
+    animation.playState !== 'finished').map(animation => [animation.effect.getTiming().duration, animation.currentTime]));
+
+  await first.hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await expect(name).toHaveText('Model 2');
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000, 2900);
+  await first.hover({ force: true });
+  expect(await delays()).toEqual([[350, 0]]);
+  await advanceComparisonDelay(page, 350, 100);
+  await expect(name).toHaveText('Model 2');
+  await page.mouse.move(0, 0);
+  expect(await delays()).toEqual([[3000, 0]]);
+  await advanceComparisonDelay(page, 3000, 2999);
+  await expect(name).toHaveText('Model 2');
+  await advanceComparisonDelay(page, 3000);
+  await expect(name).toHaveText('Model 1');
+
+  await first.hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000, 2900);
+  await second.hover({ force: true });
+  expect(await delays()).toEqual([[350, 0]]);
+  await advanceComparisonDelay(page, 350, 349);
+  await expect(name).toHaveText('Model 2');
+  await advanceComparisonDelay(page, 350);
+  await expect(name).toHaveText('Model 3');
+});
+
+test('model comparison: one Tab stop walks every point in cost order and reverses', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  await page.locator('[data-act=page3]').press('Enter');
+  const points = page.locator('[data-role=te-model-point]');
+  const tabStop = page.locator('[data-role=te-model-point][tabindex="0"]');
+  const costs = (await points.evaluateAll(nodes => nodes.map(node => Number(node.dataset.cost)))).sort((a, b) => a - b);
+  expect(costs).toHaveLength(7);
+  await expect(tabStop).toHaveCount(1);
+  await tabStop.focus();
+  for (const cost of costs) {
+    await expect(tabStop).toBeFocused();
+    await expect(tabStop).toHaveAttribute('data-cost', String(cost));
+    if (cost !== costs.at(-1)) await page.keyboard.press('ArrowRight');
+  }
+  for (const cost of costs.slice(0, -1).reverse()) {
+    await page.keyboard.press('ArrowLeft');
+    await expect(tabStop).toBeFocused();
+    await expect(tabStop).toHaveAttribute('data-cost', String(cost));
+  }
+});
+
+test('model comparison: hover and focus temporarily take precedence over an effort preview', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await pauseComparisonDelays(page);
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowRight');
+  const badge = page.locator('.te-compare-head .te-badge');
+  const name = page.locator('.te-compare-name');
+  const preview = page.locator('[data-role=te-preview-point]');
+  await expect(badge).toHaveText('Preview H');
+
+  await page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle').hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await expect(name).toHaveText('Model 2');
+  await expect(badge).toHaveText('★M');
+  await expect(preview).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000);
+  await expect(name).toHaveText('Model 1');
+  await expect(badge).toHaveText('Preview H');
+
+  await page.getByRole('button', { name: /^Model 11 · Unused/ }).focus();
+  await expect(name).toHaveText('Model 11');
+  await expect(badge).toHaveText('★M');
+  await expect(preview).toHaveCount(1);
+  await models.focus();
+  await advanceComparisonDelay(page, 3000);
+  await expect(name).toHaveText('Model 1');
+  await expect(badge).toHaveText('Preview H');
+});
+
+test('model comparison: repaint restores surviving focus and releases removed targets', async ({ page }) => {
+  const data = comparisonFixture(5);
+  const receive = await openOwnerModels(page, data);
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await pauseComparisonDelays(page);
+  const ring = page.getByRole('button', { name: /^Model 11 · Unused/ });
+  const name = page.locator('.te-compare-name');
+  await ring.focus();
+  await expect(name).toHaveText('Model 11');
+  const original = await ring.elementHandle();
+
+  data.details.publishedModels.at(-1).efforts.find(effort => effort.star).ability += 1;
+  expect(await receive('display', { data })).toBe(true);
+  expect(await original.evaluate(node => node.isConnected)).toBe(false);
+  await expect(ring).toBeFocused();
+  await expect(ring).toHaveAttribute('tabindex', '0');
+  await expect(name).toHaveText('Model 11');
+
+  const smaller = comparisonFixture(2);
+  expect(await receive('display', { data: smaller })).toBe(true);
+  await expect(ring).toHaveCount(0);
+  const used = page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle');
+  await used.hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await expect(name).toHaveText('Model 2');
+
+  smaller.details.publishedModels.at(-1).efforts.find(effort => effort.star).ability += 1;
+  expect(await receive('display', { data: smaller })).toBe(true);
+  await page.mouse.move(0, 0);
+  await advanceComparisonDelay(page, 3000);
+  await expect(name).toHaveText('Model 1');
+});
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Models comparison ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      test.skip(!out, 'Run in the visual job to collect TE captures.');
+      test.setTimeout(120000);
+      await mkdir(out, { recursive: true });
+      const nine = comparisonFixture(9), five = comparisonFixture(5), close = comparisonFixture(5, true);
+      const receive = await openOwnerModels(page, nine, theme);
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(new Date(now.getTime() + 1000));
+      await pauseComparisonDelays(page);
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
+      const models = page.locator('[data-act=page3]');
+      const deck = page.locator('[data-role=te-deck]');
+      const chart = deck.locator('[data-role=te-effort-map]');
+      const temporary = deck.locator('[data-role=te-model-comparison]');
+      const used = chart.locator('[data-role=te-model-point] .used-model').first();
+      const ring = chart.locator('[data-role=te-model-point]:has(.unused-model)').first();
+      const capture = async scenario => {
+        await page.evaluate(() => document.fonts.ready);
+        await deck.screenshot({ path: join(out, `${scenario}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+      };
+
+      await models.press('Enter');
+      await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(8);
+      await expect(chart.locator('.unused-model')).toHaveCount(0);
+      await capture('models-nine-used');
+      await deck.locator('[data-act=model3]').press('Enter');
+      await deck.locator('[data-act="extra:5"]').press('Enter');
+      await expect(chart.locator('.model-name')).toHaveCount(8);
+      expect(await chart.locator('g.focus > polyline').evaluate(line => line.getTotalLength())).toBeGreaterThan(0);
+      await capture('models-ninth-selected');
+
+      expect(await receive('display', { data: five })).toBe(true);
+      await deck.locator('[data-act=model0]').press('Enter');
+      await expect(chart.locator('.unused-model')).toHaveCount(3);
+      await capture('models-five-used-rings');
+      await used.hover({ force: true });
+      await advanceComparisonDelay(page, 350);
+      await expect(temporary).toBeVisible();
+      await capture('models-compare-hover');
+      await page.mouse.move(0, 0);
+      await ring.focus();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowRight');
+      await expect(temporary.locator('.te-compare-unused')).toBeVisible();
+      await capture('models-compare-ring-focus');
+      await ring.locator('circle').click();
+      await expect(chart.locator('[data-role=te-selected-model-ring]')).toBeVisible();
+      await capture('models-ring-selected');
+      await deck.locator('[data-act=model0]').press('Enter');
+      await models.press('Enter');
+      await expect(chart).toHaveAttribute('data-view', 'wireframe');
+      await capture('models-3d');
+
+      await models.press('Enter');
+      expect(await receive('display', { data: close })).toBe(true);
+      await used.hover({ force: true });
+      await advanceComparisonDelay(page, 350);
+      await expect(deck.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
+      await capture('models-compare-close');
+    });
+  }
+}
+
+for (const scale of [1, 3]) {
+  test(`TE display visual evidence: Models compare fade ${scale}x`, async ({ browser, baseURL }) => {
+    const out = process.env.COCKPIT_TE_VISUAL_OUT;
+    test.skip(!out, 'Run in the visual job to collect TE captures.');
+    test.setTimeout(120000);
+    await mkdir(out, { recursive: true });
+    const context = await browser.newContext({ baseURL, deviceScaleFactor: scale });
+    try {
+      const page = await context.newPage();
+      const receive = await openOwnerModels(page, comparisonFixture(5));
+      await page.locator('[data-act=page3]').press('Enter');
+      expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(new Date(now.getTime() + 1000));
+      await pauseComparisonDelays(page);
+      const lower = page.locator('.te-lower');
+      await lower.evaluate(node => {
+        const animate = node.animate;
+        node.animate = function (keyframes, options) {
+          const animation = animate.call(this, keyframes, options);
+          if (options.duration === 90) { animation.pause(); animation.currentTime = 0; }
+          return animation;
+        };
+      });
+      const deck = page.locator('[data-role=te-deck]');
+      const capture = frame => deck.screenshot({ path: join(out, `models-fade-${frame}-${scale}x.png`), scale: 'device' });
+      await page.locator('[data-role=te-model-point] .used-model').first().hover({ force: true });
+      await advanceComparisonDelay(page, 350);
+      const temporary = deck.locator('[data-role=te-model-comparison]');
+      await expect(temporary).toBeVisible();
+      await page.mouse.move(0, 0);
+      await advanceComparisonDelay(page, 3000, 2999);
+      await expect(deck.locator('[data-role=te-model-comparison]')).toBeVisible();
+      await capture('2999ms');
+      await advanceComparisonDelay(page, 3000);
+      await expect(temporary).toHaveCount(0);
+      for (const frame of [0, 45, 90]) {
+        await lower.evaluate((node, time) => {
+          const fade = node.getAnimations().find(animation => animation.effect.getTiming().duration === 90);
+          if (!fade) throw Error('Expected the 90 ms comparison fade');
+          fade.currentTime = time;
+        }, frame);
+        await capture(`${3000 + frame}ms`);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,37 +52,17 @@ type nativeReader struct {
 	Fetch   func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry
 	// Balance: a prepaid-balance reader (DeepSeek, D543). It returns the sanitised balance beside the entry; the
 	// balance is kept in nativeSnap.Balances, never in the entry, and the reading has no windows.
-	Balance  func(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits)
-	Managed  func(context.Context, *http.Client, readerContext) readerOutcome
-	Profiles func() []ReaderProfile
-	Budget   *nativeReadBudget
+	Balance    func(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits)
+	Managed    func(context.Context, *http.Client, readerContext) readerOutcome
+	Profiles   func() []ReaderProfile
+	BudgetPath func(string) string
 	// LoginFiles: the profile's sign-in files besides its AccountFile, stamped (never opened) so
 	// a new sign-in can end a failure back-off (G3-103). They are not part of the profile key.
 	LoginFiles func(ReaderProfile) []string
 }
 
-// Shared by saved-login and existing explicitly configured key routes. Callers
-// hold native.lock while reserving/finishing; Due reads ModelPlan state only.
-type nativeReadBudget struct {
-	Due     func(string, time.Time) bool
-	Reserve func(string, time.Time) error
-	Finish  func(string, time.Time) error
-}
-
 func (n *nativeReader) budgetDue(cache string, now time.Time) bool {
-	return n.Budget == nil || n.Budget.Due(cache, now)
-}
-func (n *nativeReader) reserveBudget(cache string, now time.Time) error {
-	if n.Budget == nil {
-		return nil
-	}
-	return n.Budget.Reserve(cache, now)
-}
-func (n *nativeReader) finishBudget(cache string, next time.Time) error {
-	if n.Budget == nil {
-		return nil
-	}
-	return n.Budget.Finish(cache, next)
+	return n.BudgetPath == nil || readBudgetDue(n.BudgetPath(cache), now)
 }
 
 func nativePrivacyAllows() bool {
@@ -114,7 +95,6 @@ func legacyNativeReader(p Paths, provider string) bool {
 type readerAdapter interface {
 	contract.Provider
 	Detect(context.Context) adapterTarget
-	ConsentScope() string
 	DiagnosticRoute() string
 	Read() *nativeReader
 	ParseWindows(json.RawMessage, time.Time) codexbarEntry
@@ -129,18 +109,21 @@ type adapterTarget struct {
 var readerAdapters = map[string]readerAdapter{}
 
 func registerReaderAdapter(adapter readerAdapter) {
-	scope, ok := consent.Definition(adapter.ConsentScope())
-	if !ok || scope.Class == consent.Local {
-		panic("invalid reader adapter scope")
+	vendor := adapter.Vendor()
+	for _, route := range adapter.Routes() {
+		scope, ok := consent.Definition(route.Permission)
+		if !ok || scope.Class == consent.Local || scope.Tool != vendor {
+			panic("invalid reader adapter scope")
+		}
 	}
-	if readerAdapters[scope.Tool] != nil || adapter.Vendor() != scope.Tool {
+	if readerAdapters[vendor] != nil {
 		panic("duplicate reader adapter")
 	}
 	if err := providers.Register(adapter); err != nil {
 		panic("invalid reader adapter routes: " + err.Error())
 	}
-	readerAdapters[scope.Tool] = adapter
-	nativeReaders[scope.Tool] = adapter.Read()
+	readerAdapters[vendor] = adapter
+	nativeReaders[vendor] = adapter.Read()
 }
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.
@@ -435,7 +418,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		return errors.New("no native provider is on")
 	}
-	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
+	unlock, ok := consent.TryCacheLock(filepath.Join(p.Cache, "observed", "native.lock"))
 	if !ok {
 		for _, x := range on {
 			// P2-06: the doctor's refresh lost the shared lock before any read: note the cause.
@@ -451,6 +434,36 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	// D692: black-box rounds for this refresh. Each is written after the publication; one whose
 	// reading was not published while consent changed keeps only a consent skip, no answers (D692-3).
 	var pendingRounds []nativeBlackboxRound
+	// Every read of this round that took a reservation. settleReadings ends them all in one place, whichever
+	// way the refresh returns, while native.lock is still held; readingEnd.keeps decides for each.
+	var readings []*roundReading
+	var generations map[string]uint64
+	settled := false
+	settleReadings := func(publishErr error) {
+		if settled {
+			return
+		}
+		settled = true
+		changed := errors.Is(publishErr, consent.ErrChanged) || !consent.CurrentFence(state.Fence())
+		var current map[string]uint64
+		if changed && len(readings) > 0 {
+			// A refused publication never reaches its key check. Read the completed
+			// replacements under the same lock before settling the discarded reads.
+			if unlockKeys, err := lockManualKeys(p.Cache); err == nil {
+				current = manualKeyGenerations(p.Cache)
+				unlockKeys()
+			}
+		}
+		for _, r := range readings {
+			r.end.consentChanged = changed
+			if current != nil && ManualKeyProvider(r.provider) && current[r.provider] != generations[r.provider] {
+				r.end.keyChanged = true
+			}
+			r.end.unsent = r.end.unsent || (changed || r.end.keyChanged) && !r.sent.Load()
+			r.lease.settle(r.end)
+		}
+	}
+	defer func() { settleReadings(nil) }()
 	defer func() {
 		for _, pending := range pendingRounds {
 			r := pending.round
@@ -482,7 +495,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	if lockErr != nil {
 		return lockErr
 	}
-	generations := manualKeyGenerations(p.Cache)
+	generations = manualKeyGenerations(p.Cache)
 	previous := map[string]codexbarEntry{}
 	old, keptErr := loadNativeKept(p.Cache)
 	if keptErr != nil {
@@ -581,8 +594,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			reserve = antigravityRecheck // the reader's own gates hold the other states for five minutes or more
 		}
 		attemptCtx := roundCtx
+		lease := leaseReading(p.Cache, x.Provider, now)
 		var reserveErr error
-		if x.Provider == "zai" || runtimeBudget {
+		openCodeGo := x.Provider == "opencodego"
+		trackAttempt := x.Provider == "zai" || openCodeGo || runtimeBudget || n.BudgetPath != nil
+		if trackAttempt {
 			route := ""
 			if x.Provider == "zai" {
 				route = zaiSelectedSource(p)
@@ -604,8 +620,16 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			continue
 		}
-		if err := n.reserveBudget(p.Cache, now); err != nil {
+		lease.hold()
+		attemptCtx, sent := trackReadingDispatch(attemptCtx)
+		reading := &roundReading{provider: x.Provider, lease: lease, sent: sent}
+		readings = append(readings, reading)
+		if err := lease.reserveBudget(n.BudgetPath); err != nil {
 			return err
+		}
+		if !consent.CurrentFence(state.Fence()) {
+			reading.end.unsent = true
+			return consent.ErrChanged
 		}
 		var observation *zaiReadObservation
 		if x.Provider == "zai" {
@@ -617,7 +641,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
 		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
 		fence := state.Fence()
-		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool { return consent.CurrentFence(fence) })
+		var stopped atomic.Bool
+		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool {
+			if consent.CurrentFence(fence) {
+				sent.Store(true)
+				return true
+			}
+			stopped.Store(true)
+			return false
+		})
 		loginRoute := zcodeLoginRoute(p, x.Provider)
 		var key string
 		var bal *Credits
@@ -626,6 +658,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var stampScope string // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
+			reading.received(attemptCtx, e, now, false)
 		} else {
 			if x.Provider != "opencodego" {
 				// PRIV-05 (D529): OpenCode Go resolves its permitted source first and loads only that
@@ -678,14 +711,22 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
 				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 			}
+			reading.received(attemptCtx, e, now, stopped.Load())
+			reading.end.unsent = stopped.Load() && !sent.Load()
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
-			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
-			// provider's request-budget reservation stays, and the next due read uses the new key.
+			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it.
+			// Its reservation goes with it (settleReadings), unless the provider asked for a wait.
 			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
-				if x.Provider == "zai" {
-					if err := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, now.Add(nativeRetryAfter)); err != nil {
+				reading.end.keyChanged = true
+				if x.Provider == "zai" || openCodeGo && reading.end.serverWait {
+					next := now.Add(nativeRetryAfter)
+					if openCodeGo {
+						next = laterRefreshTime(now.Add(reserve), currentReaderAttempt(attemptCtx).serverUntil)
+					}
+					if err := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next); err != nil {
 						return err
 					}
+					lease.hold()
 				}
 				bb.Result(ReaderErrorCode(e.ErrorCode), e.ErrorCode == zaiNoLimitsCode, 0)
 				bb.Cache("dropped", "key_changed")
@@ -805,15 +846,24 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				next = now.Add(antigravityRecheck) // not running is not a failure
 			}
 		}
-		if err := n.finishBudget(p.Cache, next); err != nil {
+		if attempt := currentReaderAttempt(attemptCtx); n.BudgetPath != nil && attempt != nil {
+			next = laterRefreshTime(next, attempt.serverUntil)
+		}
+		if err := lease.budget.finish(next); err != nil {
 			return err
 		}
 		var finishErr error
-		if x.Provider == "zai" || runtimeBudget {
+		if openCodeGo {
+			// Legacy scheduling gates on NextAttemptAt. Include the server hold
+			// even if the reading itself is dropped before publication.
+			next = laterRefreshTime(next, currentReaderAttempt(attemptCtx).serverUntil)
+		}
+		if trackAttempt {
 			finishErr = finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
 		} else {
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
 		}
+		lease.hold()
 		if finishErr != nil {
 			if !diagnostic && x.Provider != "zai" {
 				return finishErr
@@ -836,7 +886,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 		return err
 	}
-	if err := consent.Publish(state.Fence(), func() error {
+	dropped := map[string]bool{} // providers whose reading the publication left out: their key changed
+	publishErr := consent.Publish(state.Fence(), func() error {
 		// D90: the short snapshot-write lock (the one SetManualKey / RemoveManualKey take while they bump a generation).
 		// A reading of a manual-key provider whose key changed since this refresh began is dropped, so the previous
 		// account's quota is never published after a successful key change. Save waits here for at most one write.
@@ -849,6 +900,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		kept := s.Providers[:0]
 		for _, e := range s.Providers {
 			if ManualKeyProvider(e.Provider) && current[e.Provider] != generations[e.Provider] {
+				dropped[e.Provider] = true
 				continue
 			}
 			kept = append(kept, e)
@@ -884,8 +936,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			pending.round.Commit()
 		}
 		return nil
-	}); err != nil {
-		return err
+	})
+	for _, r := range readings {
+		r.end.keyChanged = r.end.keyChanged || dropped[r.provider]
+		r.end.published = publishErr == nil && !r.end.keyChanged
+	}
+	settleReadings(publishErr)
+	if publishErr != nil {
+		return publishErr
 	}
 	if len(pendingRounds) > 0 {
 		// D692-7: the card each round led to, from the production projection of what was just published.
@@ -895,6 +953,24 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	return refreshErr
+}
+
+// roundReading is one provider's read inside a native refresh, from its reservation to the publication.
+type roundReading struct {
+	provider string
+	lease    *readingLease
+	sent     *atomic.Bool
+	end      readingEnd
+}
+
+// received records what the read brought back. stopped: the consent change refused a dispatch, so the
+// error is not the provider's. Typed collectors return a failure without a code
+// when consent stops a read after dispatch. Their provider floors still apply.
+func (r *roundReading) received(ctx context.Context, e codexbarEntry, now time.Time, stopped bool) {
+	attempt := currentReaderAttempt(ctx)
+	r.end.serverWait = e.ErrorCode == "http_429" || attempt != nil && attempt.serverUntil.After(now)
+	stopped = stopped || e.ErrorCode != "" && errors.Is(ctx.Err(), context.Canceled) // a withdrawal cancels the read in flight
+	r.end.failed = e.Status != "ok" && e.ErrorCode != "consent_required" && !stopped
 }
 
 // nativePublishHook is a test seam: it runs inside the publish write, after the generations were compared.
@@ -1056,8 +1132,14 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		e, ok := by[x.Provider]
 		e, ok = nativeJoin(p, x, e, ok, now)
 		bal := s.balance(x.Provider)
+		if ok && e.Balance != nil {
+			bal = e.Balance
+		}
 		var revisionWindows []Window
+		expired := false
+		accountCount := len(r.Accounts)
 		if ok {
+			expired = e.expiredQuotaReading || expiredQuotaWindows(e.Windows, e.ObservedAt, now, e.PoolKey, true)
 			revisionWindows = append([]Window(nil), e.Windows...)
 			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
 		}
@@ -1093,7 +1175,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "not read yet"
 		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter && (len(e.Windows) > 0 || bal != nil):
 			st.Status, st.Reason = "stale", "Kimi reading older than 60 minutes"
-			account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+			account := Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt,
 				Windows: append([]Window(nil), e.Windows...), Via: "native", Subscription: e.binding("api-key"),
 				ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 			r.Accounts = append(r.Accounts, account)
@@ -1108,7 +1190,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if (x.Provider == "zai" || readingSurvivesFailure(e.ErrorCode) || e.ErrorCode == "runtime_missing" && stabilityReader(x.Provider)) &&
 				(len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
-				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
+				account := Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
 					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 				if len(account.Windows) > 0 || account.Credits != nil {
 					r.Accounts = append(r.Accounts, account)
@@ -1123,7 +1205,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if x.Provider == "cursor" {
 				basis = "cursor-auth"
 			}
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
+			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
 				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		if x.Provider == "zai" && x.Blocked == "" && st.Status == "missing" && st.ErrorCode == "" {
@@ -1135,8 +1217,24 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			}
 		}
 		r.Sources = append(r.Sources, st)
+		if len(r.Accounts) > accountCount {
+			r.Accounts[accountCount].expiredQuotaReading = expired
+		} else if ok && x.Blocked == "" && (st.Status == "empty" || st.Status == "stale") &&
+			e.Status == "ok" && !e.ObservedAt.After(now) {
+			account := Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt,
+				Via: "native", Subscription: e.binding("api-key"), expiredQuotaReading: expired}
+			// API balances have an independent deadline. Carry only a past balance
+			// from this admitted capture for rows to withdraw and classify.
+			if x.Provider == "deepseek" && bal != nil && !bal.ObservedAt.IsZero() &&
+				!now.Before(bal.ObservedAt.Add(QuotaWindowKeep)) {
+				account.Credits = bal
+			}
+			if expired || account.Credits != nil {
+				r.expiredAccounts = append(r.expiredAccounts, account)
+			}
+		}
 		if ok && len(revisionWindows) > 0 {
-			r.RevisionAccounts = append(r.RevisionAccounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+			r.RevisionAccounts = append(r.RevisionAccounts, Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt,
 				Windows: []Window{}, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding("api-key"),
 				ReportedModels: e.ReportedModels, Cards: e.Cards, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)})
 			r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: st.Source, Status: e.Status, ErrorCode: e.ErrorCode})
@@ -1277,7 +1375,7 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 		!readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, "") {
 		ok = false
 	}
-	if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
+	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.Balance != nil || e.expiredQuotaReading) && !captureAllowed(p, x.Provider, e.Admission, false) {
 		ok = false
 	}
 	return e, ok
