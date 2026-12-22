@@ -135,6 +135,11 @@ import ModelPlanResources
             case .subscription(let key): owner?.coordinator?.selectScope(key)
             }
         }
+        application.teDeckScope = { [weak owner] in
+            guard let scope = owner?.coordinator?.selectedScope, scope != "all" else { return .all }
+            return .subscription(scope)
+        }
+        owner.closesDeck = { [weak application] in application?.teDeckAsksToClose() ?? false }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
@@ -394,6 +399,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var finishTETour: (() -> Void)?
     var historyConsent: ((String) -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
+    /// #2624: the app's entry decision for a close the Deck's page asks for (`teDeckAsksToClose`).
+    var closesDeck: (() -> Bool)?
     var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
@@ -612,6 +619,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
+        page.closesThroughEntry = { [weak self] in self?.closesDeck?() ?? false }
         // Spec item 4: a detached cockpit gives the app its Dock icon and Cmd-Tab entry, through the one presence.
         if let presence {
             let adapter = DetachedCockpitPresence(page: page)
@@ -954,7 +962,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
     var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
-    func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
+    var isOverlapped: Bool { wantsVisible && owner.coordinator?.isOverlapped == true }
+    func goHome() {
+        guard wantsVisible else { return }
+        // Not shown yet: the open that is under way takes the attached place.
+        if owner.coordinator?.presented == true { owner.coordinator?.goHome() } else { owner.shell.detached = false }
+    }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }

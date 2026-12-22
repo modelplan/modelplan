@@ -77,6 +77,7 @@ import ModelPlanWire
         defer { app.removeStatusItem(); app.composition.dock.close() }
         XCTAssertEqual(app.composition.latestSettings?.effective.skin, .graphite, "the release does not write a TE skin preference")
         app.installStatusItem(); app.renderMenu()
+        app.teEntry.doubleClickMs = { 0 }    // every click below is a press of its own
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")
         XCTAssertNotNil(glance.content, "the factory installs the page content")
         let content = PageContent()
@@ -120,6 +121,19 @@ import ModelPlanWire
         XCTAssertEqual(glance.phase, .hidden, "Glance hands off to the Deck")
         XCTAssertEqual(console.shows, 1, "the Deck opens")
         XCTAssertEqual(content.hides, 3)
+        // #2624: the mark closes the open Deck and does not turn it into the Glance; the next press looks again.
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        XCTAssertFalse(console.isShowing)
+        XCTAssertEqual(glance.phase, .hidden)
+        XCTAssertEqual(content.shows, 3)
+        // The shortcut only ever opens.
+        app.performShortcut(.openCockpit); app.performShortcut(.openCockpit)
+        XCTAssertTrue(console.isShowing)
+        // The Deck's own close (its key, ⌘W, the last Esc) goes through the same decision, once.
+        XCTAssertTrue(app.teDeckAsksToClose())
+        XCTAssertFalse(console.isShowing)
+        XCTAssertFalse(app.teDeckAsksToClose(), "nothing is left to close")
     }
 
     /// Six subscriptions, read now: one Glance bank of four and a second page.
@@ -214,7 +228,7 @@ import ModelPlanWire
         let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
         environment.route = { routed.append($0); _ = entry.handle($0) }
         let glance = TEGlanceWindow(environment: environment)
-        entry.performers.showGlance = { origin, offers, display in glance.show(origin: origin, offersDeck: offers, display: display) }
+        entry.performers.showGlance = { offers, display in glance.show(origin: .mark, offersDeck: offers, display: display) }
         entry.performers.closeGlance = { glance.close() }
         content.route = { glance.environment.route($0) }
         glance.content = content

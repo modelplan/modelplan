@@ -240,6 +240,8 @@ struct DockHelpInteraction: Equatable {
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
+    /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
+    var teCardAllowed: ((String) -> Bool)?
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -3067,7 +3069,7 @@ struct DockHelpInteraction: Equatable {
             guard let self, self.cardGeneration == token else { return }
             self.dismissCard()
         }
-        card.onAction = nil
+        card.onAction = nil; card.onPress = nil
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
@@ -3083,6 +3085,7 @@ struct DockHelpInteraction: Equatable {
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
               content.revision == (application?.snapshot.revision ?? 0) else { dismissCard(); return }
+        if usesTEWidget, cardID != id, teCardAllowed?(id) == false { dismissCard(); return }
         let opensDrawer = usesTEWidget && (cardID != id || cardPanel?.isVisible != true || cardDrawerClose != nil)
         cardDrawerClose?.cancel()
         cardDrawerClose = nil
@@ -3130,6 +3133,11 @@ struct DockHelpInteraction: Equatable {
             } else if let open = self.subscriptionCockpitRequested { open(id) } else { self.openConsole() }
         }
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
+        // #2624: the TE card is a part of its cell: a press on it is a press on the cell.
+        card.onPress = !usesTEWidget || isPluginCard(id) ? nil : { [weak self] pressed in
+            guard let self, self.cardIsCurrent(pressed, revision: content.revision, token: token, feed: feed) else { return }
+            _ = self.activateTETile(pressed)
+        }
         let unavailable = !cardUsesSettings(id) && !cockpitEntryEnabled
         var style = Self.prototypeCardStyle
         // D37 (11-06): Settings is in the widget's right-click menu.
