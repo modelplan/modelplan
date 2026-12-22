@@ -20,7 +20,11 @@ public enum TELeverEvent: Equatable, Sendable {
 /// release settles into the detent in 96 / 148 / 182 ms (under 0.6, one, two detents) and seats the last ≤0.35 pt; only
 /// the release commits one screen update. x is the pointer's position along the track in pt from its leading edge.
 public final class TELeverMachine {
+#if DEBUG
+  public var params: TEControlParameters.Lever
+#else
   public let params: TEControlParameters.Lever
+#endif
   private let clock: TEControlClock
 
   /// The committed position (the app's range), 0 ..< positions.

@@ -9,7 +9,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { icon, writeKey } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
-import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent } from './quota.js';
+import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent, returnsWithinQuota } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -99,9 +99,10 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');
     }
+    const returns = returnsWithinQuota(row, now);
     for (const window of windows) {
       if (!blocked.length && window.runOut !== null) add(row, window.runOut, 'forecast', window);
-      const overage = window.full && window.remaining === 0 && !blocked.length;
+      const overage = window.remaining === 0 && window.reset === returns;
       const long = (window.wire.durationSeconds ?? 0) >= 24 * HOUR / 1000;
       if (c.glance || overage || long || window.runOut !== null) {
         if (blocked.includes(window) && events.some(event => event.row === row && event.at === window.reset && event.kind === 'restore')) continue;

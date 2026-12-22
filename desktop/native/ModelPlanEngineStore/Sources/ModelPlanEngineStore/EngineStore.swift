@@ -5,6 +5,7 @@ import ModelPlanEngineStoreCore
 import ModelPlanWire
 
 // Keep the native facade stable while the portable package owns value storage.
+public typealias RowsAcceptance = ModelPlanEngineStoreCore.RowsAcceptance
 public typealias EngineStoreSnapshot = ModelPlanEngineStoreCore.EngineStoreSnapshot
 public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStoreFeatureFailure
 
