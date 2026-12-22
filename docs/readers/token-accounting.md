@@ -28,6 +28,9 @@ replay and are identified by response ID. Equal counters later in the fork are i
 A typed usage record or settings event that names the fork's own thread ends its replay, whatever
 the time or counters. Only a rollout's first header gives its identity; a copied parent header does
 not. Equal responses that two threads each recorded as their own are both counted.
+A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix or
+the leading burst), so its counted usage does not shrink. The live observer or an import that
+parses it again supplies the ownership. If its source file is gone, the earlier rule stays.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or

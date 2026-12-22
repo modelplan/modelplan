@@ -164,7 +164,7 @@ func TestAccountingForkSiblingsKeepOwnResponses(t *testing.T) {
 		for _, line := range append(lines, forkCount(time.Minute, 10)) {
 			p.line(0, 0, []byte(line))
 		}
-		return usageFile{Source: "codex", Session: usageHash(p.session), Parent: p.parent, Started: p.started, Records: p.records}
+		return usageFile{Source: "codex", Session: usageHash(p.session), Parent: p.parent, Started: p.started, Ownership: ownershipRead, Records: p.records}
 	}
 	first, second := file("first", "parent", "first"), file("second", "parent", "second")
 	copied := first
@@ -231,7 +231,7 @@ func TestAccountingForkMatchesLongestReplay(t *testing.T) {
 		if want == 0 {
 			continue // the leading-burst rule decides
 		}
-		f := usageFile{Source: "codex", Session: "child", Parent: "parent", Started: forkAt, Records: replay}
+		f := usageFile{Source: "codex", Session: "child", Parent: "parent", Started: forkAt, Ownership: ownershipRead, Records: replay}
 		l := accountingLedger{Files: map[string]usageFile{"p": {Source: "codex", Session: "parent", Records: history}}}
 		if got := len(replay) - len(withoutForkReplay(f, l)); got != want {
 			t.Fatalf("parent %v, child %v: %d records taken as replay, want %d", parent, child, got, want)

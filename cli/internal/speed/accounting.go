@@ -61,6 +61,7 @@ type usageFile struct {
 	LiveObserved bool          `json:"liveObserved,omitempty"` // Size/Modified describe a real live scan, not an import
 	Tiered       bool          `json:"tiered,omitempty"`       // the records carry their speed tier (WP-06); older entries are rescanned
 	Pending      bool          `json:"pending,omitempty"`      // the file holds a response dated after the scan; it is read again until the clock passes it
+	Ownership    int           `json:"ownership,omitempty"`    // how far the records' Own is known: ownershipUnread and following (Codex only)
 	Session      string        `json:"session,omitempty"`
 	Parent       string        `json:"parent,omitempty"`
 	Started      time.Time     `json:"started,omitempty"`
@@ -76,6 +77,32 @@ type usageFile struct {
 	// a rollback before it must re-read the file even when other records remain.
 	RetentionFrom string `json:"retentionFrom,omitempty"`
 }
+
+// Codex thread ownership in a stored log. Until every record's ownership was read, a missing Own
+// proves nothing and fork replay keeps the rule those records were counted under.
+const (
+	ownershipUnread  = 0 // scanned before ownership was read: the live observer reads the log again
+	ownershipPartial = 1 // read, but the log keeps records the read did not find
+	ownershipRead    = 2
+)
+
+// keepOwnership gives a stored record the ownership a new read of its log found; false when the
+// record's ownership is still unknown. read: record key to Own; old: the stored log's state.
+func keepOwnership(r *usageRecord, read map[string]bool, old int) bool {
+	if own, ok := read[r.Key]; ok {
+		r.Own = own
+		return true
+	}
+	return old == ownershipRead
+}
+func readOwnership(records []usageRecord) map[string]bool {
+	read := make(map[string]bool, len(records))
+	for _, r := range records {
+		read[r.Key] = r.Own
+	}
+	return read
+}
+
 type accountingLedger struct {
 	Version int                  `json:"version"`
 	Files   map[string]usageFile `json:"files"`
@@ -227,7 +254,8 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		}
 		key := fileKey(path)
 		old, exists := l.Files[key]
-		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() && old.Cutoff.Equal(start) && old.RetentionFrom != "" && retention >= old.RetentionFrom {
+		unread := source == "codex" && old.Ownership == ownershipUnread
+		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !unread && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() && old.Cutoff.Equal(start) && old.RetentionFrom != "" && retention >= old.RetentionFrom {
 			continue
 		}
 		// Sampling 11-22 (1146 A3): a selected file whose responses all predate the retention
@@ -248,10 +276,11 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		if err != nil {
 			continue
 		}
-		// A legacy (untiered) file is rescanned once to learn its speed tiers. The recording-day start is
+		// A legacy file (untiered, or a Codex log whose thread ownership was never read) is rescanned
+		// once to learn them. The recording-day start is
 		// computed in today's time zone and may be later than when the file was first recorded, so an
-		// unchanged legacy file keeps every record it already has and only gains tiers by response identity.
-		legacy := exists && old.LiveObserved && !old.Tiered && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano()
+		// unchanged legacy file keeps every record it already has and only gains them by response identity.
+		legacy := exists && old.LiveObserved && (!old.Tiered || unread) && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano()
 		// A response this file already recorded live, under this grant, stays eligible on every reparse (an append
 		// too, sampling 11-21 S12): the recomputed recording-day start never drops it. Only live records count: an
 		// imported copy never makes its response live, so "Remove imported history" still removes it (S11).
@@ -286,16 +315,24 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		for _, r := range records {
 			fresh[r.Key] = true
 		}
+		ownership := ownershipUnread
+		var owned map[string]bool
+		if source == "codex" {
+			ownership, owned = ownershipRead, readOwnership(p.records)
+		}
 		for _, r := range old.Records {
 			keep := r.Imported
 			if legacy && !fresh[r.Key] {
 				keep = true // no longer parsed (or filtered): never delete a recorded response
 			}
 			if keep && old.Source == source && sameEpoch(old.Epoch, epoch) && !r.At.Before(floor) && day(r.At) >= windowFrom(now, 35) {
+				if source == "codex" && !keepOwnership(&r, owned, old.Ownership) {
+					ownership = ownershipPartial
+				}
 				records = append(records, r)
 			}
 		}
-		next := usageFile{LiveObserved: true, Tiered: true, Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
+		next := usageFile{LiveObserved: true, Tiered: true, Ownership: ownership, Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
 		// Re-reading a pending file changes nothing until the clock passes its response; an
 		// identical entry is not a change, so the ledger is not rewritten meanwhile.
 		if len(records) == 0 {
@@ -901,6 +938,9 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 	if f.Source != "codex" || f.Parent == "" || f.Parent == f.Session {
 		return f.Records
 	}
+	if f.Ownership != ownershipRead {
+		return withoutUnprovenReplay(f, l)
+	}
 	// Replay ends at the first record the fork is known to own, whatever its time. A rollout
 	// without ownership markers has only its startup to go by: records dated up to the fork
 	// instant, or in the burst that follows. Equal counters later are an independent response.
@@ -977,6 +1017,33 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		}
 		return own
 	}
+	return withoutLeadingBurst(f)
+}
+
+// withoutUnprovenReplay is the rule for a log whose thread ownership was not read yet: replay is
+// the parent's prefix only. The wider match of withoutForkReplay would take a response the fork
+// owns, and that was counted, for a copy.
+func withoutUnprovenReplay(f usageFile, l accountingLedger) []usageRecord {
+	var parent []usageRecord
+	for _, candidate := range l.Files {
+		if candidate.Session == f.Parent {
+			parent = candidate.Records
+			break
+		}
+	}
+	n := 0
+	for n < len(f.Records) && n < len(parent) && !f.Records[n].Response && !f.Records[n].Own && f.Records[n].usageBuckets == parent[n].usageBuckets {
+		n++
+	}
+	if n > 0 {
+		return f.Records[n:]
+	}
+	return withoutLeadingBurst(f)
+}
+
+// withoutLeadingBurst drops a usage burst rewritten to the fork instant when no parent usage
+// matches it.
+func withoutLeadingBurst(f usageFile) []usageRecord {
 	if len(f.Records) < 2 || f.Records[0].Response || f.Records[1].Response || f.Records[0].Own || f.Records[1].Own {
 		return f.Records
 	}
@@ -1128,6 +1195,11 @@ func claudeCacheWrites(raw json.RawMessage, fallback int64) int64 {
 // A partial import replaces only its own intervals. Live observations are an
 // independent contribution and must survive both imports and import removal.
 func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
+	// The import just parsed the log, so its records carry their thread ownership.
+	var owned map[string]bool
+	if incoming.Source == "codex" {
+		incoming.Ownership, owned = ownershipRead, readOwnership(incoming.Records)
+	}
 	if old.Source != incoming.Source || !sameEpoch(old.Epoch, incoming.Epoch) {
 		return incoming
 	}
@@ -1145,8 +1217,14 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 			r.Imported = true
 		}
 		if !r.Imported || !inRange(ranges, r.At) {
+			if incoming.Source == "codex" && !keepOwnership(&r, owned, old.Ownership) {
+				incoming.Ownership = ownershipPartial
+			}
 			incoming.Records = append(incoming.Records, r)
 		}
+	}
+	if incoming.Source == "codex" && old.LiveObserved && old.Ownership == ownershipUnread {
+		incoming.Ownership = ownershipUnread // the live observer still owes the log a full read
 	}
 	return incoming
 }
