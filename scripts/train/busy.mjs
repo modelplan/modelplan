@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Hosted macOS capacity while main trains wait (owner-approved train rule, 2026-12-21).
 //   busy:      a scheduled macOS job that is not train evidence waits for another day while a main train is queued
-//              or running. Called through train-idle.yml.
+//              or running. Called by the workflow itself.
 //   supersede: a pushed main train that is about to start cancels its own run when a newer train, already queued or
-//              running, contains its commit. Called by train.yml's first job, never by hand.
+//              running, contains its commit. Called by a step of train.yml's plan job, never by hand.
 // Any failed read fails open: the job or the train runs as before.
 //   node scripts/train/busy.mjs busy|supersede   GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT,
 //   GITHUB_SHA, GITHUB_EVENT_NAME, GITHUB_OUTPUT
@@ -38,7 +38,8 @@ async function activeTrains(gh) {
   return [...runs.values()];
 }
 
-export async function main(mode, env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), say = console.log } = {}) {
+export const CANCEL_WAIT_MS = 90_000;
+export async function main(mode, env, { pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), say = console.log } = {}) {
   const out = (lines) => env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, lines.join("\n") + "\n");
   if (mode === "busy") {
     let result;
@@ -66,6 +67,8 @@ export async function main(mode, env, { gh = client({ token: env.GITHUB_TOKEN, r
   say(`Cancelling this train: run ${newer.id} at ${newer.head_sha} is ${newer.status} and contains ${env.GITHUB_SHA}. That train's result covers this commit, and green moves only to a commit with its own passing train.`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Superseded by run ${newer.id} (${newer.head_sha}); cancelled before any leg started.\n`);
   await gh.post(`/actions/runs/${env.GITHUB_RUN_ID}/cancel`, undefined, { retry: false });
+  // Hold the plan job until GitHub stops it, so that no leg starts. If GitHub does not, the train runs.
+  await pause(CANCEL_WAIT_MS);
   return { cancelled: true, by: newer.id };
 }
 

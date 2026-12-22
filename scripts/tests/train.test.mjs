@@ -262,7 +262,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
   assert.equal(calls.length + hostedCalls.length + 2, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call and one pool selector");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
-  assert.match(text, /\n  plan:\n    needs: superseded\n    if: \$\{\{ !cancelled\(\) && github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}\n/);
+  assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.

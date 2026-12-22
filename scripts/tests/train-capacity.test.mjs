@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { main, supersededBy, trainBusy } from "../train/busy.mjs";
+import { CANCEL_WAIT_MS, main, supersededBy, trainBusy } from "../train/busy.mjs";
 import { trainVerdict } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -40,7 +40,7 @@ test("(b) a starting push train cancels itself only when a newer queued or runni
   const own = train(10, A, "in_progress");
   for (const status of ["queued", "pending", "in_progress"]) {
     const gh = fake([own, train(11, B, status)]);
-    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet }), { cancelled: true, by: 11 }, status);
+    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet, pause: async () => {} }), { cancelled: true, by: 11 }, status);
     assert.deepEqual(gh.writes, ["/actions/runs/10/cancel"]);
   }
   for (const [name, runs] of [
@@ -48,7 +48,7 @@ test("(b) a starting push train cancels itself only when a newer queued or runni
     ["a newer train that does not contain it", [own, train(11, C, "queued")]], ["another branch", [own, train(11, B, "queued", { head_branch: "x" })]],
   ]) {
     const gh = fake(runs);
-    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet }), { cancelled: false }, name);
+    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet, pause: async () => {} }), { cancelled: false }, name);
     assert.deepEqual(gh.writes, [], name);
   }
 });
@@ -57,8 +57,6 @@ test("(b) a dispatch, a rerun or a reserved release candidate is never skipped",
   const contains = async () => true, runs = [train(11, B, "queued")];
   assert.equal(await supersededBy({ own: train(10, A, "in_progress", { event: "workflow_dispatch" }), runs, contains }), null);
   assert.equal(await supersededBy({ own: train(10, A, "in_progress", { run_attempt: 2 }), runs, contains }), null, "a rerun and a candidate reservation are attempt 2 or later");
-  const { superseded } = doc("train.yml").jobs;
-  assert.match(superseded.if, /github\.event_name == 'push' && github\.run_attempt == '1' \}\}$/);
 });
 
 test("fail open: an unreadable status runs the job or the train", async () => {
@@ -67,46 +65,63 @@ test("fail open: an unreadable status runs the job or the train", async () => {
   assert.match(lines[0], /^Running: train status unreadable/);
   for (const fail of ["list", "get"]) {
     const gh = fake([train(10, A, "in_progress"), train(11, B, "queued")], { fail });
-    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet }), { cancelled: false }, fail);
+    assert.deepEqual(await main("supersede", env(10, A), { gh, say: quiet, pause: async () => {} }), { cancelled: false }, fail);
     assert.deepEqual(gh.writes, []);
   }
   const moved = fake([train(10, C, "in_progress"), train(11, B, "queued")]);
-  assert.deepEqual(await main("supersede", env(10, A), { gh: moved, say: quiet }), { cancelled: false }, "the run read back is not this commit");
+  assert.deepEqual(await main("supersede", env(10, A), { gh: moved, say: quiet, pause: async () => {} }), { cancelled: false }, "the run read back is not this commit");
 });
 
 test("(b) a skipped train is no evidence: its commit gets no train-ok, and the newer train is judged as before", () => {
   const run = train(10, A, "completed", { conclusion: "cancelled", html_url: "x" });
-  const jobs = [{ name: "superseded", status: "completed", conclusion: "cancelled", runner_name: "GitHub Actions 1", run_attempt: 1, head_sha: A },
-    { name: "plan", status: "completed", conclusion: "skipped", run_attempt: 1, head_sha: A }];
+  const jobs = [{ name: "plan", status: "completed", conclusion: "cancelled", runner_name: "GitHub Actions 1", steps: [], run_attempt: 1, head_sha: A },
+    { name: "train-native", status: "completed", conclusion: "skipped", run_attempt: 1, head_sha: A }];
   const v = trainVerdict({ run, jobs, sha: A });
   assert.equal(v.state, "void");
   assert.match(v.reasons.join(" "), /cancelled before any leg started/);
 });
 
-test("(b) wiring: the first job decides before plan, which still runs when the check fails", () => {
-  const { jobs } = doc("train.yml");
-  assert.equal(Object.keys(jobs)[0], "superseded");
-  assert.deepEqual(jobs.superseded.permissions, { contents: "read", actions: "write" });
-  assert.equal(jobs.superseded.steps.at(-1).run, "node scripts/train/busy.mjs supersede");
-  assert.equal(jobs.plan.needs, "superseded");
-  assert.match(jobs.plan.if, /^\$\{\{ !cancelled\(\) && /);
+test("(b) the plan job is held after the cancel request, so no leg can start first", async () => {
+  const order = [], gh = fake([train(10, A, "in_progress"), train(11, B, "queued")]);
+  const post = gh.post; gh.post = async (path) => { order.push("cancel"); return post(path); };
+  await main("supersede", env(10, A), { gh, say: quiet, pause: async (ms) => { order.push(ms); } });
+  assert.deepEqual(order, ["cancel", CANCEL_WAIT_MS]);
 });
 
-test("(a) wiring: only scheduled runs wait; a failed check runs the job; release dispatches always run", () => {
-  const idle = doc("train-idle.yml");
-  assert.deepEqual(idle.permissions, { contents: "read", actions: "read" });
-  assert.equal(idle.jobs.check.steps.at(-1).run, "node scripts/train/busy.mjs busy");
-  for (const [file, job] of [["reader-perf-macos.yml", "reader-perf-macos"], ["test-build-walkthrough.yml", "resolve"]]) {
-    const { jobs } = doc(file);
-    assert.equal(jobs["train-idle"].uses, "./.github/workflows/train-idle.yml", file);
-    assert.equal(jobs["train-idle"].if, "${{ github.event_name == 'schedule' }}", file);
-    assert.deepEqual(jobs["train-idle"].permissions, { contents: "read", actions: "read" }, file + ": the caller grants what the nested job asks for");
-    assert.equal(jobs[job].needs, "train-idle", file);
-    assert.match(jobs[job].if, /^\$\{\{ !cancelled\(\) && /, file);
-    assert.match(jobs[job].if, /needs\.train-idle\.outputs\.busy != 'true'/, file);
-    assert.doesNotMatch(jobs[job].if, /workflow_dispatch' && needs\.train-idle/, file + ": a dispatch never waits");
+// GitHub skips a job without a status function when any ancestor was skipped, even behind a job that ran through
+// !cancelled(). Returns the jobs that would be lost that way.
+function silentlySkipped(jobs) {
+  const needs = (id) => [jobs[id].needs ?? []].flat(), status = (id) => /\b(?:always|cancelled|failure|success)\(\)/.test(String(jobs[id].if ?? ""));
+  const ancestors = (id, seen = new Set()) => { for (const k of needs(id)) if (!seen.has(k)) { seen.add(k); ancestors(k, seen); } return [...seen]; };
+  return Object.keys(jobs).filter((id) => !status(id) && ancestors(id).filter(status).some((m) => ancestors(m).some((k) => jobs[k].if !== undefined)));
+}
+
+test("(b) wiring: a dispatch, a rerun and a reserved candidate keep every leg", () => {
+  const { jobs } = doc("train.yml");
+  assert.equal(jobs.plan.needs, undefined, "no job in front of plan: a skipped one would skip every leg");
+  assert.deepEqual(silentlySkipped(jobs), []);
+  const steps = jobs.plan.steps.filter((s) => s.with?.path === ".train-superseded" || /busy\.mjs supersede$/.test(s.run ?? ""));
+  assert.equal(steps.length, 2);
+  for (const step of steps) {
+    assert.equal(step.if, "${{ github.event_name == 'push' && github.run_attempt == '1' }}");
+    assert.equal(step["continue-on-error"], true, "fail open");
   }
+  assert.ok(steps[1]["timeout-minutes"] * 60_000 > CANCEL_WAIT_MS);
+  const guarded = structuredClone(jobs);
+  guarded.superseded = { if: "push only" }; guarded.plan.needs = "superseded"; guarded.plan.if = "${{ !cancelled() }}";
+  assert.ok(silentlySkipped(guarded).includes("hosted-ci"), "the review finding of 2026-12-22 is caught");
+});
+
+test("(a) wiring: only a scheduled run waits; a failed check runs the job; a release dispatch runs every job", () => {
+  const perf = doc("reader-perf-macos.yml").jobs;
+  assert.equal(perf["train-idle"].if, "${{ github.event_name == 'schedule' }}");
+  assert.deepEqual(perf["train-idle"].permissions, { contents: "read", actions: "read" });
+  assert.equal(perf["reader-perf-macos"].if, "${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}");
   const walk = doc("test-build-walkthrough.yml").jobs;
-  assert.equal(walk.walkthrough.needs, "resolve");
-  assert.equal(walk["notch-geometry"].needs, "resolve", "both macOS jobs follow the skipped resolve");
+  for (const jobs of [perf, walk]) assert.deepEqual(silentlySkipped(jobs), []);
+  assert.equal(walk.resolve.needs, undefined);
+  const check = walk.resolve.steps.find((s) => s.id === "train");
+  assert.equal(check.if, "${{ github.event_name == 'schedule' }}");
+  assert.equal(check["continue-on-error"], true);
+  for (const id of ["walkthrough", "notch-geometry"]) assert.match(walk[id].if, /^\$\{\{ needs\.resolve\.outputs\.busy != 'true'/, id);
 });

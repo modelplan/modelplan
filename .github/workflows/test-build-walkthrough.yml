@@ -31,25 +31,34 @@ concurrency:
 jobs:
   # The workflow token reaches only the steps that call gh, as step env (sol-1298-1): never a job or workflow env, so
   # the candidate's packager, its Swift packages and tests and the walked app run without it (workflow-policy.test.mjs).
-  # Owner-approved train rule (2026-12-21): a scheduled run (a dispatch is release evidence and always runs) leaves the hosted Macs to a queued or running main train.
-  train-idle:
-    if: ${{ github.event_name == 'schedule' }}
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/train-idle.yml
   resolve:
-    needs: train-idle
     # The subject is resolved once, for every leg and the geometry job: a full commit sha (never empty, never a ref read
     # again later) and, when one exists, the desktop.yml run holding its packaged app.
-    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.train-idle.outputs.busy != 'true')) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      busy: ${{ steps.train.outputs.busy }}
       sha: ${{ steps.find.outputs.sha }}
       artifact: ${{ steps.find.outputs.artifact }}
       run: ${{ steps.find.outputs.run }}
     steps:
+      # Owner-approved train rule (2026-12-21): a scheduled walk leaves the hosted Macs to a queued or running main train. A
+      # dispatch is release evidence and always runs. If the check fails, busy stays empty and the walk runs.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: ${{ github.event_name == 'schedule' }}
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: train
+        if: ${{ github.event_name == 'schedule' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/busy.mjs busy
       - name: Find the subject commit and its packaged test app
         id: find
         env:
@@ -85,7 +94,7 @@ jobs:
     # finishes and languages. Capture failures stay visible in their manifest and as non-blocking leg failures.
     name: walkthrough (${{ matrix.leg }})
     needs: resolve
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
+    if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
     runs-on: macos-15
     timeout-minutes: 45
     continue-on-error: ${{ matrix.leg != 'synthetic' }}
@@ -207,6 +216,7 @@ jobs:
     # seed"); the coordinator's build gate requires this job. The SPI flag compiles the gated classes, as desktop.yml
     # cockpit-spi-tests does on main. The candidate's packages and tests run here: no token in this job.
     needs: resolve
+    if: ${{ needs.resolve.outputs.busy != 'true' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:

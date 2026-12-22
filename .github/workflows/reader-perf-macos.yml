@@ -15,7 +15,20 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: ./.github/workflows/train-idle.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      busy: ${{ steps.check.outputs.busy }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/busy.mjs busy
   reader-perf-macos:
     needs: train-idle
     # Fail open: a skipped or failed check runs the job.
