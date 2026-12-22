@@ -70,7 +70,11 @@ func (j *importJob) projectName(cwd string) string {
 	}
 	if !j.namerReady {
 		j.namerReady = true
-		j.namer = projector(j.cache, true)
+		// The live resolver's rules, but it is never saved: a name learned from imported history is kept only
+		// in imported.json, which Remove and a revoke delete. It still reads what live recording remembered.
+		if key := projectKey(j.cache); key != nil {
+			j.namer = newProjectResolver(j.cache, key, true).resolve
+		}
 	}
 	if j.namer == nil {
 		return ""
@@ -78,8 +82,7 @@ func (j *importJob) projectName(cwd string) string {
 	if name, ok := j.names[cwd]; ok {
 		return name
 	}
-	_, label := j.namer(j.source, cwd, nativeProject{})
-	name := safeName(label)
+	name := safeName(j.namer(j.source, cwd, nativeProject{}).Label)
 	if j.names == nil {
 		j.names = map[string]string{}
 	}

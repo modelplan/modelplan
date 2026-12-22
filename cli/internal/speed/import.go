@@ -450,7 +450,7 @@ type importJob struct {
 	noProjects        bool
 	projectLabelsFile string
 	projectRescan     span // covered time read solely for folder names
-	namer             func(source, cwd string, np nativeProject) (ref, label string)
+	namer             func(source, cwd string, np nativeProject) projectInfo
 	namerReady        bool
 	names             map[string]string // cwd -> label, so a folder is resolved once per run
 	namesUnread       bool              // a log could not be read while names were owed: the migration is not done

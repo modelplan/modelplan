@@ -484,6 +484,10 @@ func TestImportedNamesFollowTheLiveNamingRules(t *testing.T) {
 	if !reflect.DeepEqual(got, map[string]int{"widgets": 1, "gadgets": 1}) {
 		t.Fatalf("kept names: %v", got)
 	}
+	// Nothing learned from the import is written beside imported.json, which is what Remove deletes.
+	if _, err := os.Stat(rememberPath(f.cache)); !os.IsNotExist(err) {
+		t.Fatalf("the import persisted worktree labels: %v", err)
+	}
 	live := projector(f.cache, true)
 	for _, cwd := range cwds {
 		if _, label := live("claude-code", cwd, nativeProject{}); label != "" && got[label] == 0 {
