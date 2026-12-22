@@ -644,7 +644,7 @@
     {
       "id": "cockpit-open",
       "title": "Open the Deck from the widget top key",
-      "expected": "The widget top key opens the Deck. The first-open guide appears before the quota page.",
+      "expected": "The widget top key opens the Deck. Since #1912 and #1975 (21235de12), the first-open guide starts at step 1 of 5.",
       "prototype": "TE Deck",
       "actions": [
         {
@@ -659,7 +659,7 @@
         },
         {
           "op": "await",
-          "target": "label:Enter Start",
+          "target": "label:Step 1 of 5",
           "timeout": 20
         },
         {
@@ -672,7 +672,7 @@
       },
       "checks": [
         {
-          "opened": "label:Enter Start"
+          "opened": "label:Step 1 of 5"
         },
         {
           "absent": "value:Cockpit unavailable"
@@ -685,15 +685,15 @@
     },
     {
       "id": "tour-1",
-      "title": "TE Deck tour introduction",
-      "expected": "The first Deck open shows the introduction to the six-page guide.",
+      "title": "TE Deck tour opens",
+      "expected": "The first Deck open shows the five-step guide with Next and Skip on its first page.",
       "requires": [
         "cockpit-open"
       ],
       "actions": [
         {
           "op": "await",
-          "target": "label:Enter Start",
+          "target": "label:Step 1 of 5",
           "timeout": 12
         },
         {
@@ -706,10 +706,13 @@
       },
       "checks": [
         {
-          "opened": "label:Enter Start"
+          "opened": "label:Step 1 of 5"
         },
         {
-          "opened": "label:Esc For later"
+          "opened": "label:→ Next"
+        },
+        {
+          "opened": "label:Esc Skip"
         }
       ],
       "requirement": "D641"
@@ -717,18 +720,14 @@
     {
       "id": "tour-2",
       "title": "TE Deck tour: Subscription keys",
-      "expected": "The tour advances to subscription keys.",
+      "expected": "The first guide page covers subscription keys. #1912 and #1975 start directly here, so no Start button is pressed.",
       "requires": [
         "tour-1"
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label:Enter Start"
-        },
-        {
           "op": "await",
-          "target": "label^:1 / 5 · ",
+          "target": "label:Step 1 of 5",
           "timeout": 12
         },
         {
@@ -741,7 +740,7 @@
       },
       "checks": [
         {
-          "opened": "label^:1 / 5 · "
+          "opened": "label:Step 1 of 5"
         }
       ],
       "requirement": "D641"
@@ -760,7 +759,7 @@
         },
         {
           "op": "await",
-          "target": "label^:2 / 5 · ",
+          "target": "label:Step 2 of 5",
           "timeout": 12
         },
         {
@@ -773,7 +772,7 @@
       },
       "checks": [
         {
-          "opened": "label^:2 / 5 · "
+          "opened": "label:Step 2 of 5"
         }
       ],
       "requirement": "D641"
@@ -792,7 +791,7 @@
         },
         {
           "op": "await",
-          "target": "label^:3 / 5 · ",
+          "target": "label:Step 3 of 5",
           "timeout": 12
         },
         {
@@ -805,7 +804,7 @@
       },
       "checks": [
         {
-          "opened": "label^:3 / 5 · "
+          "opened": "label:Step 3 of 5"
         }
       ],
       "requirement": "D641"
@@ -824,7 +823,7 @@
         },
         {
           "op": "await",
-          "target": "label^:4 / 5 · ",
+          "target": "label:Step 4 of 5",
           "timeout": 12
         },
         {
@@ -837,7 +836,7 @@
       },
       "checks": [
         {
-          "opened": "label^:4 / 5 · "
+          "opened": "label:Step 4 of 5"
         }
       ]
     },
@@ -855,7 +854,7 @@
         },
         {
           "op": "await",
-          "target": "label^:5 / 5 · ",
+          "target": "label:Step 5 of 5",
           "timeout": 12
         },
         {
@@ -868,14 +867,14 @@
       },
       "checks": [
         {
-          "opened": "label^:5 / 5 · "
+          "opened": "label:Step 5 of 5"
         }
       ]
     },
     {
       "id": "tour-done",
       "title": "Tour done",
-      "expected": "Done closes the bubble and the circles.",
+      "expected": "Finish ends the five-step guide, clears its progress indicator and exposes Quota.",
       "requires": [
         "tour-6"
       ],
@@ -907,6 +906,9 @@
         },
         {
           "absent": "label:Enter Finish"
+        },
+        {
+          "absent": "label:Step 5 of 5"
         }
       ],
       "requirement": "D641"

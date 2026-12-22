@@ -312,9 +312,57 @@ class DogfoodSeed(unittest.TestCase):
         self.assertIn({"opened": {"within": "ax:te.glance", "match": "label^:提醒"}}, chosen["glance-open"]["checks"])
         self.assertEqual(chosen["subscriptions-window"]["actions"][-2]["target"],
                          {"within": "subscriptions-window", "match": "label:接入…"})
-        self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
+        self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:第 1 步，共 5 步")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
         self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
+
+    def test_2578_walk_enters_and_finishes_the_current_five_step_tour(self):
+        # The product starts directly at Step 1 (#1912, #1975). Model the live AX
+        # progress image and buttons, including a single Finish on step 5.
+        frame = [250, 100, 580, 528]
+        for language, progress, next_label, skip_label, finish_label, quota in (
+            ("en", "Step {} of 5", "→ Next", "Esc Skip", "Enter Finish", "Quota"),
+            ("zh-Hans", "第 {} 步，共 5 步", "→ 下一步", "Esc 跳过", "Enter 完成", "额度"),
+        ):
+            with self.subTest(language=language), tempfile.TemporaryDirectory() as out:
+                class TourHost(FakeHost):
+                    def __init__(self):
+                        super().__init__()
+                        self.page = 1
+                        self.visited = [1]
+                        self.windows = [{"id": 7, "onScreen": True, "bounds": frame}]
+                        self.render()
+
+                    def render(self):
+                        if self.page <= 5:
+                            children = [
+                                {"role": "AXImage", "label": progress.format(self.page), "frame": [300, 300, 100, 20]},
+                                {"role": "AXButton", "label": finish_label if self.page == 5 else next_label,
+                                 "frame": [300, 340, 100, 30]},
+                            ]
+                            if self.page < 5:
+                                children.append({"role": "AXButton", "label": skip_label,
+                                                 "frame": [420, 340, 100, 30]})
+                        else:
+                            children = [{"role": "AXButton", "label": quota, "frame": [300, 540, 100, 30]}]
+                        self.tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan",
+                                                  "frame": frame, "children": children}]}
+
+                    def helper(self, *args):
+                        if args[0] == "click" and args[1:] == (350, 355):
+                            self.page += 1
+                            self.visited.append(self.page)
+                            self.render()
+                        return super().helper(*args)
+
+                host = TourHost()
+                journey = [step for step in d.select_steps(self.STEPS, self.SEED, language)
+                           if step["id"] == "cockpit-open" or step["id"].startswith("tour-")
+                           and step["id"] != "tour-invite-skipped"]
+                records = walker(host, Path(out), journey).walk_steps()
+                self.assertEqual([(r["step"], r["status"]) for r in records],
+                                 [(step["id"], "pass") for step in journey], records)
+                self.assertEqual(host.visited, [1, 2, 3, 4, 5, 6])
 
     def test_zh_quit_title_is_the_apps_menu_item(self):
         """ghglm-1298-1: the zh-Hans status menu says 退出 ModelPlan (EngineRowsText.quit)."""
