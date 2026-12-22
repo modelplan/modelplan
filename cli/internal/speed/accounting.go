@@ -531,30 +531,161 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 }
 func accountingOverlay(cache string, l PerfLedger) PerfLedger {
 	l.UsageRows, _, l.UsageSessions = accountingRowsBySession(cache)
+	l.usageScans = scannedUsage(cache)
 	return l
+}
+
+// usageScans says what the response accounting has read, so usage views replace timing usage only there.
+type usageScans struct {
+	live     map[string]string // log key -> source: logs the live observer read for usage
+	imported map[string]bool   // sources whose import read usage; it replaced their timing rows in the same run
+}
+
+func scannedUsage(cache string) *usageScans {
+	l, ok := loadAccounting(cache)
+	if !ok {
+		return nil
+	}
+	s := &usageScans{live: map[string]string{}, imported: map[string]bool{}}
+	for key, f := range l.Files {
+		// An import reads a log only up to the live ledger's start, so its records say nothing about
+		// the log's live turns; records without a live scan are taken for imported, as elsewhere. A
+		// log without a record has no usage that could repeat its turns.
+		live := false
+		for _, r := range f.Records {
+			if r.Imported || !f.LiveObserved {
+				s.imported[f.Source] = true
+			} else {
+				live = true
+			}
+		}
+		if live {
+			s.live[key] = f.Source
+		}
+	}
+	return s
+}
+
+// scanned: the session's log was read for usage, so its timing usage repeats counted responses.
+func (l *PerfLedger) scanned(s *PerfSession) bool {
+	if l.usageScans != nil {
+		return l.usageScans.live[s.Key] == s.Source
+	}
+	for _, r := range l.UsageSessions[s.Key] {
+		if r.Source == s.Source {
+			return true
+		}
+	}
+	return false
 }
 
 // accounted is used by usage views only. Configuration-level timing samples stay
 // intact, and their eligible output/timing sums remain the sole basis of t/s.
+//
+// Accounting replaces a timing row's usage only where it read the same logs. The sessions tell a
+// live row's logs apart: usage of a log never read for accounting stays, usage of a read one is
+// dropped. Usage no session explains (a pruned session, an import made before the accounting)
+// stays only on days without any accounted response; elsewhere it may be a repeat.
 func (v PerfView) accounted() PerfView {
-	sources := map[string]bool{}
+	sources, days := map[string]bool{}, map[[2]string]bool{}
 	for _, r := range v.Ledger.UsageRows {
 		sources[r.Source] = true
+		days[[2]string{r.Source, r.Day}] = true
 	}
 	if len(sources) == 0 {
 		return v
 	}
+	read, unread := map[bindingDayKey]PerfRow{}, map[bindingDayKey]PerfRow{}
+	for i := range v.Ledger.Sessions {
+		s := &v.Ledger.Sessions[i]
+		if !sources[s.Source] {
+			continue
+		}
+		by := unread
+		if v.Ledger.scanned(s) {
+			by = read
+		}
+		for _, d := range s.Days {
+			key := bindingDayKey{source: s.Source, day: d.Day, model: d.Model, effortStatus: d.EffortStatus, effort: d.Effort, speed: d.Speed, epoch: bindingDayEpoch(s.GrantEpoch)}
+			day := PerfRow{ObservedRequests: d.ObservedRequests, ObservedOutputTokens: d.ObservedOutputTokens}
+			if d.Kinds != nil {
+				day.TokenKinds = *d.Kinds
+			}
+			sum := by[key]
+			sum.addUsage(day)
+			by[key] = sum
+		}
+	}
 	rows := append([]PerfRow(nil), v.Ledger.Rows...)
+	first := map[bindingDayKey]int{} // several parsers can have rows of one configuration: the first takes their usage
 	for i := range rows {
 		r := &rows[i]
-		if sources[r.Source] {
-			r.TokenKinds = TokenKinds{}
-			r.ObservedRequests = 0
-			r.ObservedOutputTokens = 0
+		if !sources[r.Source] {
+			continue
+		}
+		if r.Origin == OriginImport {
+			scans := v.Ledger.usageScans
+			if days[[2]string{r.Source, r.Day}] || scans != nil && scans.imported[r.Source] {
+				r.setUsage(PerfRow{})
+			}
+			continue
+		}
+		key := r.bindingDayKey()
+		if j, ok := first[key]; ok {
+			sum := rows[j]
+			sum.addUsage(*r)
+			rows[j].setUsage(sum)
+			r.setUsage(PerfRow{})
+			continue
+		}
+		first[key] = i
+	}
+	for key, i := range first {
+		r, legacy := &rows[i], unread[key]
+		if legacy.ObservedRequests >= r.ObservedRequests {
+			continue // no read log contributed
+		}
+		if !days[[2]string{r.Source, r.Day}] {
+			repeated := read[key]
+			if repeated.ObservedRequests == 0 {
+				continue
+			}
+			legacy = PerfRow{}
+			if r.ObservedRequests > repeated.ObservedRequests {
+				legacy.TokenKinds = bindingDayRemainingKinds(r.TokenKinds, repeated.TokenKinds)
+				legacy.ObservedRequests = r.ObservedRequests - repeated.ObservedRequests
+				legacy.ObservedOutputTokens = max(0, r.ObservedOutputTokens-repeated.ObservedOutputTokens)
+			}
+		}
+		r.setUsage(legacy)
+	}
+	for i := range rows {
+		// Timing rows record the parts only; without their total a kept row would hide the counted one.
+		r := &rows[i]
+		if !sources[r.Source] || r.ObservedRequests == 0 {
+			continue
+		}
+		if total, ok := (SessionDay{Kinds: &r.TokenKinds, ObservedOutputTokens: r.ObservedOutputTokens}).CompleteTotal(); ok {
+			r.TotalTokens = &total
 		}
 	}
 	v.Ledger.Rows = append(rows, v.Ledger.UsageRows...)
 	return v
+}
+
+// addUsage adds b's observed usage; a token kind either side does not know stays unknown.
+func (r *PerfRow) addUsage(b PerfRow) {
+	if b.ObservedRequests == 0 {
+		return
+	}
+	r.TokenKinds.add(b.TokenKinds, r.ObservedRequests == 0)
+	r.ObservedRequests += b.ObservedRequests
+	r.ObservedOutputTokens = sat(r.ObservedOutputTokens, b.ObservedOutputTokens)
+}
+
+// setUsage replaces the row's observed usage and leaves its timing samples.
+func (r *PerfRow) setUsage(b PerfRow) {
+	r.TokenKinds, r.ObservedRequests, r.ObservedOutputTokens = b.TokenKinds, b.ObservedRequests, b.ObservedOutputTokens
 }
 
 type accountingParser struct {

@@ -34,6 +34,15 @@ A cached log whose ownership was never read keeps the narrower earlier rule (the
 the leading burst), so its counted usage does not shrink. The live observer or an import that
 parses it again supplies the ownership. If its source file is gone, the earlier rule stays.
 
+Usage views replace timing usage with response accounting only where accounting read the same log.
+The session records name each live row's logs. Timing usage of a log the live accounting scan never
+read (it was recorded before the accounting existed and its log is gone or unchanged) stays, with
+unknown token kinds left unknown. Imported rows are replaced once an import has read usage for
+their source. Usage that no session record explains stays only on days without any accounted
+response, because on the other days it may repeat one. A Claude Code transcript that repeats
+responses of another, never scanned transcript can still count them twice: the timing ledger keeps
+no response identity to match.
+
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
 paths. It retains 35 local days. A live observer fills its first local day; older
