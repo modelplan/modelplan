@@ -471,27 +471,37 @@ test("desktop.yml runs the hosted native smoke only on merge groups whose candid
   }
 });
 
-test("#2298: native smoke's Swift guard passes only when the D695 test ran and passed", () => {
+test("#2298: the train's cockpit SPI check passes only when the D695 test ran and passed", () => {
   const name = "testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose";
-  const lines = wfText(DESKTOP).split("\n      - name: Compile app integration and guard cockpit prewarm bundle admission\n")[1]?.split("\n");
-  assert.ok(lines, "native-smoke keeps the Swift guard step");
-  const body = [];
-  for (const l of lines.slice(lines.indexOf("        run: |") + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
-  const dir = mkdtempSync(join(tmpdir(), "smoke-guard-"));
-  writeFileSync(join(dir, "swift"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/args"\nprintf "%s\\n" "$SWIFT_OUTPUT"\nexit "$SWIFT_EXIT"\n', { mode: 0o755 });
-  const step = (output, exit) => spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", body.join("\n")], {
-    env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, SWIFT_OUTPUT: output, SWIFT_EXIT: String(exit) } }).status;
-  const line = (verdict) => `Test Case '-[ModelPlanAppIntegrationTests.CommunityCockpitEntryTests ${name}]' ${verdict} (0.066 seconds).`;
-  assert.equal(step(line("passed"), 0), 0);
-  const args = readFileSync(join(dir, "args"), "utf8").split("\n");
-  assert.ok(args.includes("desktop/native/ModelPlanAppIntegration") && args.includes("-DMODELPLAN_TEST_ONLY_SPI"), args.join(" "));
-  assert.ok(args.includes(`CommunityCockpitEntryTests/${name}$`), args.join(" "));
-  for (const [why, output, exit] of [["failed", line("failed"), 1], ["skipped", line("skipped"), 0], ["missing", "Executed 0 tests", 0],
-    ["failing build after a pass line", line("passed"), 1], ["compile error", "error: compile", 1]]) assert.notEqual(step(output, exit), 0, why);
+  const passed = (suite, test, verdict = "passed") => `Test Case '-[ModelPlanAppIntegrationTests.${suite} ${test}]' ${verdict} (0.066 seconds).`;
+  const others = [passed("TEGlanceMountTests", "testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply"),
+    passed("NativeDeckMountTests", "testLCDEnvelopeExcludesKeysAndSeams"),
+    passed("NativeDeckMountTests", "testBrandEdgesHavePartialCoverageAtBothBackingScales"),
+    passed("D726ReaderRouteJourneys", "testD726_ConsentToRealReaderCardByRoute")];
+  assert.ok(wfText(".github/workflows/train.yml").includes("uses: ./.github/actions/train-mac/cockpit-spi-tests\n"), "the train runs the action");
+  // The same step twice: the composite action the train runs, and the desktop.yml job it mirrors.
+  for (const [path, pad] of [[".github/actions/train-mac/cockpit-spi-tests/action.yml", 6], [DESKTOP, 8]]) {
+    const lines = wfText(path).split(`- name: Require the bundled Glance page to render the engine reply\n`)[1].split("\n");
+    const body = [];
+    for (const l of lines.slice(lines.indexOf(`${" ".repeat(pad)}run: |`) + 1)) { if (l.trim() && !l.startsWith(" ".repeat(pad + 2))) break; body.push(l.slice(pad + 2)); }
+    const dir = mkdtempSync(join(tmpdir(), "train-guard-"));
+    mkdirSync(join(dir, "cockpit-spi-tests"));
+    // Only the app integration run gets the canned output; the resource package's run before it succeeds.
+    writeFileSync(join(dir, "swift"), '#!/bin/sh\ncase "$*" in *ModelPlanAppIntegration*) ;; *) exit 0 ;; esac\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/args"\nprintf "%s\\n" "$SWIFT_OUTPUT"\nexit "$SWIFT_EXIT"\n', { mode: 0o755 });
+    const step = (d695, exit = 0) => spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", body.join("\n")], {
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, SWIFT_OUTPUT: [...others, d695].join("\n"), SWIFT_EXIT: String(exit) } }).status;
+    assert.equal(step(passed("CommunityCockpitEntryTests", name)), 0, path);
+    const args = readFileSync(join(dir, "args"), "utf8").split("\n");
+    assert.ok(args.includes("-DMODELPLAN_TEST_ONLY_SPI"), path);
+    assert.ok(args.some((a) => a.includes(`|CommunityCockpitEntryTests/${name})`)), args.join(" "));
+    for (const [why, d695, exit] of [["failed", passed("CommunityCockpitEntryTests", name, "failed"), 1],
+      ["skipped", passed("CommunityCockpitEntryTests", name, "skipped"), 0], ["missing", "Executed 4 tests", 0],
+      ["failing run after a pass line", passed("CommunityCockpitEntryTests", name), 1]]) assert.notEqual(step(d695, exit), 0, `${path}: ${why}`);
+  }
 });
 
-test("#2298: native smoke leaves Go tests to the CI cli job, which runs every package", () => {
-  assert.doesNotMatch(jobBlocks(wfText(DESKTOP)).get("native-smoke").join("\n"), /actions\/setup-go|go test/);
+test("#2298: native smoke adds no Go or app integration build", () => {
+  assert.doesNotMatch(jobBlocks(wfText(DESKTOP)).get("native-smoke").join("\n"), /actions\/setup-go|go test|ModelPlanAppIntegration/);
   const cli = jobBlocks(wfText(CI)).get("cli").join("\n");
   assert.ok(cli.includes("runs-on: ubuntu-latest"));
   assert.match(cli, /working-directory: cli\n        run: go vet \.\/\.\.\. && go test \.\/\.\.\.\n/);

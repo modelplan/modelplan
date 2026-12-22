@@ -45,7 +45,7 @@ runs:
         # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
         swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/cockpit-spi-tests/resource-lookup-build" --jobs 2
         swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-tests/cockpit-spi-build" --jobs 2 \
-          -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
+          -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests|D726ReaderRouteJourneys|CommunityCockpitEntryTests/testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose)" 2>&1 | tee "$log"
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
           || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
@@ -55,3 +55,6 @@ runs:
           || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
         grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
           || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
+        # D695, #2298: the cockpit bundle fixture must pass admission; a skip or a rename must not go unseen.
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.CommunityCockpitEntryTests testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose]' passed" "$log" \
+          || { echo "::error::CommunityCockpitEntryTests/testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose did not run and pass"; exit 1; }
