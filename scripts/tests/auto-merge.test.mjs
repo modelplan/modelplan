@@ -2221,6 +2221,66 @@ test("#2565 revoked stack member withdraws its own request even if stack landing
   }
 });
 
+// The operator's freeze command uses the live repository and PR state, independent of the lander switch.
+function freezeFixture(over = {}) {
+  const candidates = [2224, 2308, 2548, 2228, 1908].map(number => pr({ number, id: `PR_${number}`, ...armed, ...over[number] }));
+  const calls = [], lines = [];
+  let allowAutoMerge = true;
+  const gh = {
+    async get(path) {
+      assert.equal(path, "");
+      calls.push(["settings read", allowAutoMerge]);
+      return { allow_auto_merge: allowAutoMerge };
+    },
+    async patch(path, body) {
+      calls.push(["patch", path, body]);
+      if (path === "") allowAutoMerge = body.allow_auto_merge;
+    },
+    async graphql(query, vars) {
+      if (query.includes("disablePullRequestAutoMerge")) {
+        calls.push(["withdraw", vars.id]);
+        const p = candidates.find(p => p.id === vars.id);
+        if (!over.keepArmed) p.autoMergeRequest = null;
+        return {};
+      }
+      const p = candidates.find(p => p.number === vars.number);
+      calls.push(["read", p.number, !!p.autoMergeRequest]);
+      return { repository: { pullRequest: structuredClone(p) } };
+    },
+  };
+  const activate = sw => run(env(sw), { gh, activateFreeze: true, out: line => lines.push(line) });
+  return { activate, calls, lines };
+}
+
+test("#2603 freeze activation withdraws and reads back every trial before setting the variable", async () => {
+  for (const sw of ["off", "canary:7"]) {
+    const { activate, calls } = freezeFixture();
+    assert.equal((await activate(sw)).failed, 0);
+    assert.deepEqual(calls.filter(([kind]) => kind === "withdraw").map(([, id]) => id), [2224, 2308, 2548, 2228, 1908].map(n => `PR_${n}`));
+    assert.deepEqual(calls.filter(([kind, , armed]) => kind === "read" && !armed).map(([, n]) => n), [2224, 2308, 2548, 2228, 1908]);
+    assert.deepEqual(calls.at(-1), ["patch", "/actions/variables/RELEASE_FREEZE", { name: "RELEASE_FREEZE", value: "on" }]);
+  }
+  const { activate, calls } = freezeFixture({ keepArmed: true });
+  assert.notEqual((await activate("off")).failed, 0);
+  assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
+});
+
+test("#2603 freeze activation reports queued trial numbers and waits for the queue", async () => {
+  const { activate, calls, lines } = freezeFixture({ 2224: { isInMergeQueue: true }, 2308: { isInMergeQueue: true } });
+  assert.notEqual((await activate("off")).failed, 0);
+  for (const n of [2224, 2308]) {
+    assert.ok(lines.some(line => line.includes(`#${n}`) && line.includes("queue")));
+    assert.ok(!calls.some(([kind, id]) => kind === "withdraw" && id === `PR_${n}`));
+  }
+  assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
+});
+
+test("#2603 freeze activation disables native arming before draining trial requests", async () => {
+  const { activate, calls } = freezeFixture();
+  assert.equal((await activate("off")).failed, 0);
+  assert.deepEqual(calls.slice(0, 2), [["patch", "", { allow_auto_merge: false }], ["settings read", false]]);
+});
+
 test("#2565 removed #2511 is an ordinary lander candidate again", async () => {
   const original = pr({ number: 2511, id: "PR_2511" });
   assert.deepEqual(submissions((await lander([original], "on")).gh), [["/pulls/2511/merge-async", H]]);
