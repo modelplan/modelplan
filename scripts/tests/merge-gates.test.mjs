@@ -1192,7 +1192,7 @@ async function replayProducerScope(firstPaths, expected, { reason, allRun = fals
   const fuzz = ".github/workflows/transport-fuzz.yml";
   const fuzzId = 100 + R.QUEUE_WORKFLOWS.indexOf(fuzz);
   await gateReplay(async ({ replay, statuses, posts, intercept, requests, setRefs, group, refs }) => {
-    setRefs([]);
+    setRefs([refs[0]]);
     const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 100 + i, "completed", {
       head_sha: group, head_branch: refs[0].ref.slice("refs/heads/".length), run_attempt: 1,
     }));
@@ -1254,7 +1254,7 @@ async function replayNativeSmokeRetry({ stacked = false } = {}) {
   await gateReplay(async ({ replay, posts, statuses, intercept, group, descendant, refs, setRefs }) => {
     const target = stacked ? descendant : group;
     const ref = refs[stacked ? 1 : 0];
-    setRefs([]);
+    setRefs([ref]);
     const now = new Date().toISOString();
     const runs = Object.keys(SHARED_SCOPE_OUTPUTS).map((path, i) => qrun(path, "success", 600 + i, "completed", {
       head_sha: target, head_branch: ref.ref.slice(11), created_at: now, updated_at: now, run_attempt: 1,
@@ -1326,7 +1326,7 @@ test("each restored producer can release a pending gate by finishing last", asyn
     ["transport-fuzz.yml", "Transport fuzz", 50583816262],
   ]) {
     await t.test(name, () => gateReplay(async ({ replay, posts, intercept, setRefs, group, refs }) => {
-      setRefs([]);
+      setRefs([refs[0]]);
       const path = `.github/workflows/${file}`;
       const completed = qrun(path, "success", id, "completed", { name, head_sha: group, head_branch: refs[0].ref.slice(11) });
       const draft = { ...completed, event: "pull_request", conclusion: "skipped",
@@ -2188,7 +2188,7 @@ test("2323: an unreadable carry proof withdraws green and recovery counts the ca
 
 test("a failed queue ref read reports an incomplete stacked refresh", async () => {
   await gateReplay(async ({ replay, posts, intercept, setRefs, refs, group, descendant }) => {
-    setRefs([refs[1]]);
+    setRefs([refs[0], refs[1]]);
     intercept((path) => path === "/git/matching-refs/heads/gh-readonly-queue/main/" ? null : undefined);
 
     const failed = await replay(undefined, "workflow_dispatch", { group_sha: group });
@@ -5621,9 +5621,9 @@ test("D547: runner_probe is a boolean dispatch input that only widens the dispat
   assert.ok(MERGE_GATES_EXPR.endsWith("|| 'ubuntu-latest' }}"));
   // Run name, runner route, concurrency key, guard step and the PR evaluation-times restore condition.
   const body = text.replace(/^\s*#.*$/gm, "");
-  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 6);
+  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 5);
   const probeLines = body.replace(probeRunName, "\n").split("\n").filter((line) => /inputs\.runner_probe/.test(line));
-  assert.deepEqual(probeLines.filter((line) => !/^(?:    runs-on:|      group: merge-gates-|        if: |    && !inputs\.runner_probe && !inputs\.wake && )/.test(line)), []);
+  assert.deepEqual(probeLines.filter((line) => !/^(?:    runs-on:|      group: merge-gates-|        if: )/.test(line)), []);
   // a variant that routes any run to the owner runner, or drops the main-ref check, is refused
   assert.ok(workflowProblems(text.replace("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')", "true"), ".github/workflows/merge-gates.yml").length > 0);
   assert.ok(workflowProblems(text.replace("github.ref == 'refs/heads/main' && (inputs", "(inputs"), ".github/workflows/merge-gates.yml").length > 0);
@@ -6130,7 +6130,7 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
   assert.equal(doc.jobs.gates.concurrency.queue, "max", "publishers remain serialized with queued lifecycle events");
 });
 
-test("#2638: group and admitted batch wakes coalesce without replacing independent work", () => {
+test("#2638: group and admitted comment wakes coalesce without replacing independent work", () => {
   const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
   const unwrap = (expr) => expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").trim();
   const compile = (expr) => new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON", `return (${unwrap(expr)});`);
@@ -6157,10 +6157,9 @@ test("#2638: group and admitted batch wakes coalesce without replacing independe
     { event: "pull_request", name: "merge-gates probe" }, { event: "pull_request_review", name: "merge-gates probe" },
     { event: "workflow_dispatch", head_branch: "feature", path: ".github/workflows/repo-checks.yml" }]) unique(run(overrides));
   const dispatch = context("workflow_dispatch", {});
-  for (const inputs of [{ pr: "7" }, { sha: H }, { pr: "7", sha: H }]) assert.equal(slot(dispatch, inputs), "merge-gates-batch");
-  for (const inputs of [{ queue_head: H, pr: "7" }, { group_sha: H, sha: H }, { queue_recovery: "start", pr: "7" },
-    { runner_probe: true, pr: "7" }, { wake: "1" }]) unique(dispatch, inputs);
-  unique({ ...dispatch, ref: "refs/heads/feature" }, { pr: "7" });
+  // A dispatch re-reads every head; a comment batch skips recently validated ones, so it must not replace a dispatch.
+  for (const inputs of [{ pr: "7" }, { sha: H }, { pr: "7", sha: H }, { queue_head: H }, { group_sha: H },
+    { queue_recovery: "start" }, { runner_probe: true }, { wake: "1" }]) unique(dispatch, inputs);
   unique(context("schedule", {}));
   const markers = ["VERDICT", "REVIEWER:", "GLMREV", "DESIGN:", "DESIGN (sonnet):", "DESIGN-ACCEPTED", "REVIEW-TIER:",
     "VERIFIED:", "EVIDENCE-DEFERRED:", "VISUAL-ACCEPT", "MAC-PIN-ALLOWED:", "codex-review-state", "ordinary text"];
@@ -6237,5 +6236,29 @@ test("#2598: reopening a closed head after exhausted API budget evaluates its cu
     const reopened = await go();
     assert.equal(reopened.code, 0, reopened.out);
     assert.equal(statuses.get(first).state, R.FAILURE, reopened.out);
+  });
+});
+
+test("#2638: a wake of a merged or dequeued group ends without evaluating it", async () => {
+  await gateReplay(async ({ replay, posts, requests, setRefs, refs, group, headRun, dir }) => {
+    // The group's ref is gone; the group stacked on it is still queued and has wakes of its own.
+    setRefs([refs[1]]);
+    for (const [wr, name, inputs] of [
+      [headRun, "workflow_dispatch", { group_sha: group }],
+      [{ ...headRun, event: "merge_group", head_sha: group, head_branch: refs[0].ref.slice("refs/heads/".length) }, "workflow_run"],
+    ]) {
+      const result = await replay(wr, name, inputs);
+      assert.equal(result.code, 0, result.out);
+      assert.match(result.out, /no longer in the merge queue/);
+      assert.deepEqual([...posts], []);
+      assert.deepEqual(requests, ["/git/matching-refs/heads/gh-readonly-queue/main/"]);
+    }
+    // A creation probe that waited until its group had merged ends too (before the merge it must evaluate: macrev2-1941-1).
+    G.git(dir, ["update-ref", "refs/heads/main", group]);
+    const late = await replay({ ...headRun, event: "merge_group", head_sha: group, pull_requests: [],
+      path: ".github/workflows/merge-gates-probe.yml", head_branch: refs[0].ref.slice("refs/heads/".length) });
+    assert.equal(late.code, 0, late.out);
+    assert.match(late.out, /no longer in the merge queue/);
+    assert.deepEqual([...posts], []);
   });
 });

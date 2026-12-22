@@ -253,7 +253,7 @@ test("#2598: cancelled lifecycle evaluations retry their original event at most 
   assert.equal(condition({ ...context, event: { workflow_run: { ...event, run_attempt: 3 } } }, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), false);
 });
 
-test("#2638: replaced batch and group runs cannot start a wake retry", async () => {
+test("#2638: replaced comment batch and group runs cannot start a wake retry", async () => {
   const gate = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc;
   const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
   const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
@@ -262,7 +262,7 @@ test("#2638: replaced batch and group runs cannot start a wake retry", async () 
   const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
   const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
   for (const [event, workflow_run, inputs] of [
-    ["issue_comment", {}, {}], ["workflow_dispatch", {}, { pr: "7" }], ["workflow_dispatch", {}, { sha: SHA }],
+    ["issue_comment", {}, {}],
     ["workflow_run", { event: "merge_group", head_sha: SHA }, {}],
   ]) {
     const display_title = name({ event_name: event, event: { workflow_run } }, inputs, format, startsWith);

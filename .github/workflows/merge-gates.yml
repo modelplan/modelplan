@@ -111,8 +111,8 @@ on:
 # Coalesce pending wakes that read the same live state before they compete for
 # the publisher job. The running workflow is never cancelled. Only admitted
 # comments can replace a batch (keep the predicate equal to the job's if).
-# Lifecycle probes, targeted queue refreshes, recovery and other dispatches
-# keep unique keys.
+# Dispatches, schedules, lifecycle probes and recovery keep unique keys: a
+# comment batch skips recently validated heads, so it must not replace them.
 concurrency:
   group: >-
     ${{ github.event_name == 'workflow_run' && github.event.action == 'completed'
@@ -137,9 +137,6 @@ concurrency:
     || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
     || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
     || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))) && 'merge-gates-batch'
-    || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    && (inputs.pr || inputs.sha) && !inputs.group_sha && !inputs.queue_head && !inputs.queue_recovery
-    && !inputs.runner_probe && !inputs.wake && 'merge-gates-batch')
     || format('merge-gates-run-{0}', github.run_id) }}
   cancel-in-progress: false
 permissions:
