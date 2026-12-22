@@ -27,6 +27,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localday"
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Buckets use the shared disjoint accounting contract. Codex output is split
@@ -254,7 +255,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		}
 		key := fileKey(path)
 		old, exists := l.Files[key]
-		unread := source == "codex" && old.Ownership == ownershipUnread
+		unread := source == toolid.Codex && old.Ownership == ownershipUnread
 		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !unread && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() && old.Cutoff.Equal(start) && old.RetentionFrom != "" && retention >= old.RetentionFrom {
 			continue
 		}
@@ -317,7 +318,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 		}
 		ownership := ownershipUnread
 		var owned map[string]bool
-		if source == "codex" {
+		if source == toolid.Codex {
 			ownership, owned = ownershipRead, readOwnership(p.records)
 		}
 		for _, r := range old.Records {
@@ -326,7 +327,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 				keep = true // no longer parsed (or filtered): never delete a recorded response
 			}
 			if keep && old.Source == source && sameEpoch(old.Epoch, epoch) && !r.At.Before(floor) && day(r.At) >= windowFrom(now, 35) {
-				if source == "codex" && !keepOwnership(&r, owned, old.Ownership) {
+				if source == toolid.Codex && !keepOwnership(&r, owned, old.Ownership) {
 					ownership = ownershipPartial
 				}
 				records = append(records, r)
@@ -1197,7 +1198,7 @@ func claudeCacheWrites(raw json.RawMessage, fallback int64) int64 {
 func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 	// The import just parsed the log, so its records carry their thread ownership.
 	var owned map[string]bool
-	if incoming.Source == "codex" {
+	if incoming.Source == toolid.Codex {
 		incoming.Ownership, owned = ownershipRead, readOwnership(incoming.Records)
 	}
 	if old.Source != incoming.Source || !sameEpoch(old.Epoch, incoming.Epoch) {
@@ -1217,13 +1218,13 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 			r.Imported = true
 		}
 		if !r.Imported || !inRange(ranges, r.At) {
-			if incoming.Source == "codex" && !keepOwnership(&r, owned, old.Ownership) {
+			if incoming.Source == toolid.Codex && !keepOwnership(&r, owned, old.Ownership) {
 				incoming.Ownership = ownershipPartial
 			}
 			incoming.Records = append(incoming.Records, r)
 		}
 	}
-	if incoming.Source == "codex" && old.LiveObserved && old.Ownership == ownershipUnread {
+	if incoming.Source == toolid.Codex && old.LiveObserved && old.Ownership == ownershipUnread {
 		incoming.Ownership = ownershipUnread // the live observer still owes the log a full read
 	}
 	return incoming
