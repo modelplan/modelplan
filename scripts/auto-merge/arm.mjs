@@ -9,12 +9,12 @@
 // Env: GH_TOKEN (author token), GITHUB_REPOSITORY, AUTO_MERGE_ON_APPROVAL (off | on | canary:<pr>[,<pr>]),
 // AUTO_MERGE_STACKS (off | on | canary:<pr>[,<pr>]; native stacks, off when unset), RELEASE_FREEZE (off | on),
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head),
-// WAKE_HEAD (status, workflow_run and pull_request_target events: the head the event concerns; the run evaluates only PRs
+// WAKE_HEAD (status and workflow_run events: the head the event concerns; the run evaluates only PRs
 // at that head, plus the higher priorities that could hold them, and earlier P2/P3 merge requests that a ready P0/P1
-// withdraws; a PR that leaves that head during the run is not submitted), WAKE_PR, WAKE_ACTION and WAKE_LABEL (pull_request_target: the PR, action and label of the event),
+// withdraws; a PR that leaves that head during the run is not submitted),
 // WAKE_RUN_EVENT (workflow_run: the event of the completed run; pull_request_review is an approval signal),
 // WAKE_BRANCH (workflow_run: the head branch of the completed run, which identifies the approved PR).
-// A pull_request_target or approval wake submits only the PR it concerns, or the stack prefix that ends at it,
+// An approval wake submits only the PR it concerns, or the stack prefix that ends at it,
 // LANDER_READINESS_FILE (optional: not-ready evidence that the workflow carries between runs, evidence.mjs).
 // Each run logs its REST and GraphQL request counts (LANDER_API).
 import { appendFileSync } from "node:fs";
@@ -22,7 +22,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile } from "./evidence.mjs";
-import { LANDING_BLOCKERS, STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
+import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
     ... on StatusContext { context state creator { login } }
@@ -127,28 +127,21 @@ function sweepFailures(out, token) {
   };
 }
 
-// The PRs an event concerns: {head, pr, approval, branch}, all null or false for scheduled and manual runs, which carry no wake.
-// pr: only this PR; approval: only the PR of this branch, and only while GitHub shows it as approved at this head. {skip}: the event cannot clear a
-// blocker. {error}: a PR event or an approval that names no exact PR or head; it never widens to other PRs.
+// The PRs an event concerns: {head, approval, branch}, all null or false for scheduled and manual runs, which carry no wake.
+// approval: only the PR of this branch, and only while GitHub shows it as approved at this head.
+// {error}: a malformed head, or an approval that names no exact branch or head; it never widens to other PRs.
 export function wakeOf(env) {
   const event = env.GITHUB_EVENT_NAME;
-  const wake = { head: null, pr: null, approval: false, branch: null };
-  if (!["status", "workflow_run", "pull_request_target"].includes(event)) return wake;
+  const wake = { head: null, approval: false, branch: null };
+  if (!["status", "workflow_run"].includes(event)) return wake;
   const head = String(env.WAKE_HEAD ?? "").trim();
   if (head && !SHA.test(head)) return { error: "WAKE_HEAD is not a commit SHA" };
-  if (event === "pull_request_target") {
-    const cleared = env.WAKE_ACTION === "ready_for_review"
-      || (env.WAKE_ACTION === "unlabeled" && LANDING_BLOCKERS.includes(env.WAKE_LABEL));
-    if (!cleared) return { skip: "the PR event clears no landing blocker" };
-    if (!/^[1-9]\d*$/.test(String(env.WAKE_PR ?? ""))) return { error: "WAKE_PR is not a pull request number" };
-    wake.pr = Number(env.WAKE_PR);
-  }
   wake.approval = event === "workflow_run" && env.WAKE_RUN_EVENT === "pull_request_review";
   if (wake.approval) {
     wake.branch = String(env.WAKE_BRANCH ?? "");
     if (!wake.branch) return { error: "the approval names no branch" };
   }
-  if (!head && (wake.pr !== null || wake.approval)) return { error: "the event names no head" };
+  if (!head && wake.approval) return { error: "the event names no head" };
   return { ...wake, head: head || null };
 }
 
@@ -167,7 +160,6 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store }) 
   }
   const wake = wakeOf(env);
   if (wake.error) { out(`::error::${wake.error}; nothing done`); return { acted: [], failed: 1 }; }
-  if (wake.skip) { out(`${wake.skip}; nothing to do`); return { acted: [], failed: 0 }; }
   const stacks = parseSwitch(env[STACK_SWITCH]);
   if (stacks.malformed) out(`::warning::${STACK_SWITCH}="${safe(stacks.malformed)}" is not off, on or canary:<pr>; treated as off`);
   gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, requestCounts, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
@@ -178,7 +170,7 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store }) 
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.
   const { runAsync, submitMerge } = await import("./async.mjs");
   return runAsync({ gh, submit: gh.put ?? submitMerge(env, requestCounts), now, out, repo, sw, stacks, loadRequired, only, force, owner, name,
-    releaseFreeze, failures, wake: only === null ? wake.head : null, wakePr: wake.pr, wakeApproval: wake.approval, wakeBranch: wake.branch, store });
+    releaseFreeze, failures, wake: only === null ? wake.head : null, wakeApproval: wake.approval, wakeBranch: wake.branch, store });
 }
 
 // The client counts every request attempt by endpoint family; everything but GraphQL is REST.

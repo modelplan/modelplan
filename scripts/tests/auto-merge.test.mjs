@@ -978,10 +978,12 @@ async function deliver(event_name, event, gh, more = {}) {
   const result = await run(env("on", { GITHUB_EVENT_NAME: event_name, ...wake, ...more }), { gh, now: NOW, out: line => lines.push(line) });
   return { result, lines, gh };
 }
-const prEvent = (action, number, headSha, label, repo = REPO) => ({ action, ...(label ? { label: { name: label } } : {}),
-  pull_request: { number, head: { sha: headSha, repo: { full_name: repo } } } });
 const reviewRun = (head_sha, over = {}) => ({ action: "completed", workflow_run: { name: "merge-gates probe", event: "pull_request_review",
   conclusion: "success", head_sha, head_branch: "branch-7", head_repository: { full_name: REPO }, ...over } });
+// The probe run of a PR event (ready_for_review, a removed label); null when the live probe condition starts no job for it.
+const PROBE = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/merge-gates-probe.yml", import.meta.url), "utf8")).doc;
+const prRun = (action, head_sha, label, over = {}) => expression(PROBE.jobs.probe.if, { event_name: "pull_request",
+  event: { action, ...(label ? { label: { name: label } } : {}) } }) ? reviewRun(head_sha, { event: "pull_request", ...over }) : null;
 const approval = (commit_id, state = "APPROVED") => ({ state, commit_id });
 const H2417 = "0a1db18dd0c624f41f0dbc52749837ae0bb768b3", H2478 = "bd00a107c373e0ffb22631c4138cd9f893e06e8d";
 
@@ -991,7 +993,7 @@ test("D914 #2499 replay #2417: the hold comes off a green, approved head and the
   // The last check completion found the hold, and nothing reported afterwards.
   const before = await deliver("status", { context: "modelplan-gates", sha: H2417 }, fakeGh([held]));
   assert.deepEqual(writes(before.gh), []);
-  const after = await deliver("pull_request_target", prEvent("unlabeled", 2417, H2417, "hold"), fakeGh([free]));
+  const after = await deliver("workflow_run", prRun("unlabeled", H2417, "hold"), fakeGh([free]));
   assert.deepEqual(submissions(after.gh), [["/pulls/2417/merge-async", H2417]]);
   assert.equal(after.result.failed, 0);
 });
@@ -1007,48 +1009,39 @@ test("#2499 ready_for_review and the removal of every landing blocker submit a g
   const wakes = [["ready_for_review"], ...LANDING_BLOCKERS.map(label => ["unlabeled", label])];
   assert.equal(wakes.length, 3);
   for (const [action, label] of wakes) {
-    const { gh } = await deliver("pull_request_target", prEvent(action, 7, H, label), fakeGh([pr()]));
+    const { gh } = await deliver("workflow_run", prRun(action, H, label), fakeGh([pr()]));
     assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]], label ?? action);
   }
-  // Each listed label really blocks, and the workflow condition admits exactly the listed ones.
+  // Each listed label really blocks.
   for (const label of LANDING_BLOCKERS) assert.deepEqual(writes((await lander([pr({ labels: ["priority:P1", label] })], "on")).gh), [], label);
-  assert.deepEqual(JSON.parse(/fromJSON\('([^']+)'\)/.exec(LANDER.jobs.arm.if)[1]), [...LANDING_BLOCKERS]);
 });
 
 test("#2499 other labels and actions, forks and other probe runs start no job", async () => {
   const none = async (name, event) => assert.equal(await deliver(name, event, fakeGh([pr()])), null, JSON.stringify(event));
-  await none("pull_request_target", prEvent("unlabeled", 7, H, "priority:P1"));
-  await none("pull_request_target", prEvent("labeled", 7, H, "hold"));
-  await none("pull_request_target", prEvent("synchronize", 7, H));
-  await none("pull_request_target", prEvent("unlabeled", 7, H, "hold", "someone/modelplan"));
-  await none("pull_request_target", prEvent("ready_for_review", 7, H, undefined, "someone/modelplan"));
+  assert.equal(prRun("unlabeled", H, "priority:P1"), null);
+  for (const conclusion of ["skipped", "cancelled", "failure"]) await none("workflow_run", prRun("unlabeled", H, "hold", { conclusion }));
+  await none("workflow_run", prRun("ready_for_review", H, undefined, { head_repository: { full_name: "someone/modelplan" } }));
   await none("workflow_run", reviewRun(H, { conclusion: "skipped" }));
-  await none("workflow_run", reviewRun(H, { event: "pull_request" }));
   await none("workflow_run", reviewRun(H, { event: "issue_comment" }));
   await none("workflow_run", reviewRun(H, { name: "ci" }));
   await none("workflow_run", reviewRun(H, { head_repository: { full_name: "someone/modelplan" } }));
-  // arm.mjs repeats the action and label rule and refuses a wake that names no exact PR or head: it never widens to a sweep.
-  for (const [more, failed] of [[{ WAKE_ACTION: "unlabeled", WAKE_LABEL: "priority:P1" }, 0], [{ WAKE_ACTION: "labeled", WAKE_LABEL: "hold" }, 0],
-    [{ WAKE_PR: "" }, 1], [{ WAKE_PR: "7 8" }, 1], [{ WAKE_HEAD: "" }, 1], [{ WAKE_HEAD: "abc" }, 1]]) {
-    const { gh, result } = await lander([pr()], "on", { GITHUB_EVENT_NAME: "pull_request_target", WAKE_ACTION: "ready_for_review", WAKE_PR: "7", WAKE_HEAD: H, ...more });
-    assert.deepEqual([gh.calls, result], [[], { acted: [], failed }], JSON.stringify(more));
-  }
+  // An approval that names no exact branch or head is refused: it never widens to a sweep.
   const probe = { GITHUB_EVENT_NAME: "workflow_run", WAKE_RUN_EVENT: "pull_request_review", WAKE_HEAD: H, WAKE_BRANCH: "branch-7" };
   assert.equal(wakeOf(probe).error, undefined);
   for (const missing of ["WAKE_HEAD", "WAKE_BRANCH"]) assert.ok(wakeOf({ ...probe, [missing]: "" }).error, missing);
   // A fork's PR that reached the script would still be refused by the trust rule.
   const fork = await lander([pr({ isCrossRepository: true, headRepository: { nameWithOwner: "someone/modelplan" } })], "on",
-    { GITHUB_EVENT_NAME: "pull_request_target", WAKE_ACTION: "ready_for_review", WAKE_PR: "7", WAKE_HEAD: H });
+    { GITHUB_EVENT_NAME: "workflow_run", WAKE_RUN_EVENT: "pull_request", WAKE_HEAD: H });
   assert.deepEqual(writes(fork.gh), []);
 });
 
 test("#2499 a stale event does nothing, whatever the current head's state", async () => {
   // The head moved from H to H2 after the event; the new head is green.
   const moved = pr({ headRefOid: H2 });
-  for (const event of [["pull_request_target", prEvent("unlabeled", 7, H, "hold")], ["pull_request_target", prEvent("ready_for_review", 7, H)], ["workflow_run", reviewRun(H)]]) {
+  for (const event of [["workflow_run", prRun("unlabeled", H, "hold")], ["workflow_run", prRun("ready_for_review", H)], ["workflow_run", reviewRun(H)]]) {
     const { gh, lines, result } = await deliver(...event, fakeGh([moved], { reviews: { 7: [approval(H)] } }));
     assert.deepEqual([writes(gh), reads(gh, "CANDIDATE"), result.failed], [[], [], 0]);
-    assert.ok(lines.some(line => line.includes("matches this event")), lines.join("\n"));
+    if (event[1].workflow_run.event === "pull_request_review") assert.ok(lines.some(line => line.includes("matches this event")), lines.join("\n"));
   }
   // A review of the old head, a withdrawn approval and a comment do not wake the current head.
   for (const reviews of [[approval(H)], [approval(H2, "DISMISSED")], [approval(H2, "COMMENTED")], []]) {
@@ -1056,24 +1049,22 @@ test("#2499 a stale event does nothing, whatever the current head's state", asyn
     assert.deepEqual([writes(gh), reads(gh, "CANDIDATE")], [[], []], JSON.stringify(reviews));
   }
   // A push between the wake and the submission drops it.
-  const late = await deliver("pull_request_target", prEvent("unlabeled", 7, H, "hold"), fakeGh([pr()], { fresh: [moved] }));
+  const late = await deliver("workflow_run", prRun("unlabeled", H, "hold"), fakeGh([pr()], { fresh: [moved] }));
   assert.deepEqual(writes(late.gh), []);
 });
 
 test("#2499 a wake on a red, pending, still-held or draft head submits nothing", async () => {
   for (const over of [{ contexts: [gate("FAILURE")] }, { contexts: [gate("PENDING")] }, { contexts: [] }, { labels: ["priority:P1", "hold"] },
     { labels: ["priority:P1", "overlap"] }, { isDraft: true }, { reviewDecision: "CHANGES_REQUESTED" }]) {
-    for (const event of [["pull_request_target", prEvent("unlabeled", 7, H, "hold")], ["pull_request_target", prEvent("ready_for_review", 7, H)], ["workflow_run", reviewRun(H)]]) {
+    for (const event of [["workflow_run", prRun("unlabeled", H, "hold")], ["workflow_run", prRun("ready_for_review", H)], ["workflow_run", reviewRun(H)]]) {
       const { gh, result } = await deliver(...event, fakeGh([pr(over)], { reviews: { 7: [approval(H)] } }));
       assert.deepEqual([writes(gh), result], [[], { acted: [], failed: 0 }], JSON.stringify(over));
     }
   }
 });
 
-test("#2499 the wake is bound to its PR: another PR at the same head is not evaluated", async () => {
+test("#2499 an approval wake is bound to its PR: another PR at the same head is not evaluated", async () => {
   const twins = [pr({ number: 7 }), pr({ number: 8 })];
-  const hold = await deliver("pull_request_target", prEvent("unlabeled", 8, H, "hold"), fakeGh(twins));
-  assert.deepEqual(submissions(hold.gh), [["/pulls/8/merge-async", H]]);
   const approved = await deliver("workflow_run", reviewRun(H, { head_branch: "branch-8" }), fakeGh(twins, { reviews: { 8: [approval(H)] } }));
   assert.deepEqual(submissions(approved.gh), [["/pulls/8/merge-async", H]]);
   // Both twins already carry an approval at this head: the run's branch decides which one the review belongs to.
@@ -1102,13 +1093,13 @@ test("#2499 the wake is bound to its PR: another PR at the same head is not eval
 test("#2499 duplicate wakes submit once", async () => {
   const queued = [pr({ isInMergeQueue: true })];
   const gh = fakeGh([pr()], { afterPut: queued, reviews: { 7: [approval(H)] } });
-  for (const event of [["pull_request_target", prEvent("ready_for_review", 7, H)], ["pull_request_target", prEvent("unlabeled", 7, H, "hold")], ["workflow_run", reviewRun(H)], ["workflow_run", reviewRun(H)]])
+  for (const event of [["workflow_run", prRun("ready_for_review", H)], ["workflow_run", prRun("unlabeled", H, "hold")], ["workflow_run", reviewRun(H)], ["workflow_run", reviewRun(H)]])
     assert.equal((await deliver(...event, gh)).result.failed, 0);
   assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]]);
 });
 
-test("#2499 the new wakes keep global priority and the withdrawal of lower requests", async () => {
-  const events = [["pull_request_target", prEvent("unlabeled", 8, H2, "hold")], ["workflow_run", reviewRun(H2, { head_branch: "branch-8" })]];
+test("#2499 an approval wake keeps global priority and the withdrawal of lower requests", async () => {
+  const events = [["workflow_run", reviewRun(H2, { head_branch: "branch-8" })]];
   for (const event of events) {
     const reviews = { 8: [approval(H2)] };
     const waits = await deliver(...event, fakeGh([pr({ number: 7 }), pr({ number: 8, headRefOid: H2, labels: ["priority:P2"] })], { reviews }));
@@ -1124,7 +1115,7 @@ test("#2499 the new wakes keep global priority and the withdrawal of lower reque
 });
 
 test("#2499 a head that moves before the candidate read is never submitted, for every wake", async () => {
-  const events = [["pull_request_target", prEvent("unlabeled", 7, H, "hold")], ["pull_request_target", prEvent("ready_for_review", 7, H)],
+  const events = [["workflow_run", prRun("unlabeled", H, "hold")], ["workflow_run", prRun("ready_for_review", H)],
     ["workflow_run", reviewRun(H)], ["workflow_run", reviewRun(H, { name: "ci", event: "pull_request" })], ["status", { context: "modelplan-gates", sha: H }]];
   const low = pr({ number: 9, id: "PR_9", headRefOid: "c".repeat(40), labels: ["priority:P2"], ...armed });
   for (const event of events) {
@@ -1139,7 +1130,7 @@ test("#2499 a head that moves before the candidate read is never submitted, for 
   const pressed = await deliver("status", { context: "modelplan-gates", sha: H }, fakeGh([pr(), twin], { atCandidate: [pr({ headRefOid: H2 }), twin] }));
   assert.deepEqual(writes(pressed.gh), []);
   // The same for a stack member whose head moves.
-  const stack = await deliver("pull_request_target", prEvent("unlabeled", 21, C, "hold"),
+  const stack = await deliver("workflow_run", prRun("unlabeled", C, "hold"),
     fakeGh([parent(), child()], { atCandidate: [parent(), child({ headRefOid: C2 })] }), { AUTO_MERGE_STACKS: "on" });
   assert.deepEqual([submissions(stack.gh), stack.result.failed], [[], 0]);
   // And for a parent woken by a check: its child does not carry the new head in.
@@ -1148,9 +1139,8 @@ test("#2499 a head that moves before the candidate read is never submitted, for 
   assert.deepEqual([submissions(below.gh), below.result.failed], [[], 0]);
 });
 
-test("#2499 a PR event or an approval submits only its own PR, or the stack prefix that ends at it", async () => {
-  const wakes = (number, head) => [["pull_request_target", prEvent("unlabeled", number, head, "hold")], 
-    ["workflow_run", reviewRun(head, { head_branch: { 20: "feat-a", 21: "feat-b" }[number] ?? `branch-${number}` })]];
+test("#2499 an approval submits only its own PR, or the stack prefix that ends at it", async () => {
+  const wakes = (number, head) => [["workflow_run", reviewRun(head, { head_branch: { 20: "feat-a", 21: "feat-b" }[number] ?? `branch-${number}` })]];
   const on = { AUTO_MERGE_STACKS: "on" };
   const other = pr({ number: 7 });
   const red = { contexts: [gate("FAILURE")] };
@@ -1181,7 +1171,7 @@ test("#2499 only a ready target withdraws lower requests, not a ready parent or 
   const on = { AUTO_MERGE_STACKS: "on" };
   const red = { contexts: [gate("FAILURE")] };
   const low = pr({ number: 9, id: "PR_9", headRefOid: "c".repeat(40), labels: ["priority:P2"], ...armed });
-  const events = [["pull_request_target", prEvent("unlabeled", 21, C, "hold")], ["workflow_run", reviewRun(C, { head_branch: "feat-b" })]];
+  const events = [["workflow_run", reviewRun(C, { head_branch: "feat-b" })]];
   const reviews = { 21: [approval(C)] };
   for (const [name, set, expected] of [
     ["red child, ready P1 parent", [parent(), child(red), low], []],
@@ -1531,7 +1521,7 @@ test("#2471 each run logs its REST and GraphQL request counts", async () => {
   assert.ok(rest > 0 && counts.get("graphql") > 0);
   // The workflow hands the event's head to the run.
   const text = fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8");
-  assert.ok(text.includes("WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.pull_request.head.sha || '' }}"));
+  assert.ok(text.includes("WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}"));
 });
 
 test("the live workflow requires the pinned YAML parser before the token-bearing step", () => {
@@ -1567,12 +1557,11 @@ test("the author-token workflow keeps its trust boundary", () => {
   const bad = [
     ["  schedule:\n", "  pull_request:\n  schedule:\n"],
     ["    workflows: [ci, repo checks, merge-gates probe]", "    workflows: [ci, repo checks, merge-gates probe, merge-gates]"],
-    ["    types: [ready_for_review, unlabeled]", "    types: [ready_for_review, unlabeled, synchronize]"],
-    ["  pull_request_target:\n", "  pull_request_review:\n"],
-    ["(github.event.pull_request.head.repo.full_name == github.repository", "(github.repository == github.repository"],
-    ["[\"hold\",\"overlap\"]", "[\"hold\",\"overlap\",\"other\"]"],
-    [" && github.event.workflow_run.event == 'pull_request_review'", ""],
-    ["          WAKE_PR:", "          TITLE: ${{ github.event.pull_request.title }}\n          WAKE_PR:"],
+    ["  schedule:\n", "  pull_request_target:\n    types: [ready_for_review, unlabeled]\n  schedule:\n"],
+    ["  schedule:\n", "  pull_request_review:\n  schedule:\n"],
+    ["(github.event.workflow_run.head_repository.full_name == github.repository", "(github.repository == github.repository"],
+    ["[\"pull_request\",\"pull_request_review\"]", "[\"pull_request\",\"pull_request_review\",\"issue_comment\"]"],
+    ["          WAKE_BRANCH:", "          TITLE: ${{ github.event.workflow_run.display_title }}\n          WAKE_BRANCH:"],
     ["pyyaml==6.0.2", "pyyaml==6.0.2 ${{ github.head_ref }}"],
     ["    types: [completed]", "    types: [completed, requested]"],
     ["permissions: {}", "permissions:\n  contents: write"],
