@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT
+name: Widget restart unit proof
+on:
+  push:
+    branches: [orchestrator/native-smoke/widget-restart-unit-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: ${{ matrix.case }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: Fixed head
+            sha: a46aeacd9aa76c398fc0b778acc30e5e22d0cdc0
+          - case: Epoch confirmation control
+            sha: df917b8fb283d9ed6e70fb7f583b04eaee69da5c
+          - case: Startup consent control
+            sha: ee1533e024cb5738194b5c4ab5b066eb791da6ee
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source and run targeted assertions
+        shell: bash
+        timeout-minutes: 22
+        env:
+          SOURCE: ${{ matrix.sha }}
+          PROOF_CASE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          fixed=a46aeacd9aa76c398fc0b778acc30e5e22d0cdc0
+          git switch --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git log -1 --format='Source: %H %s'
+          swift --version
+          fixture=clients/swift/tests/fixtures/lifecycle-bootstrap.py
+          epoch_file=clients/swift/ModelPlanEngineClient/Tests/ModelPlanEngineClientTests/LifecycleBootstrapTests.swift
+          consent_file=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/EngineLifecycleNormalEntryTests.swift
+          epoch_test=testStopDuringEpochConfirmationAllowsReplacementBootstrap
+          consent_test=testCompletedProfileEarlyLaunchRecoversCanceledConsentWithMixedReaders
+          epoch_package=clients/swift/ModelPlanEngineClient
+          consent_package=desktop/native/ModelPlanAppIntegration
+
+          run_test() {
+            local package=$1 suite=$2 method=$3 expected_error=${4:-}
+            local log="$RUNNER_TEMP/$method.log" status=0
+            swift test --package-path "$package" --jobs 2 --filter "$suite/$method" 2>&1 | tee "$log" || status=$?
+            if [[ -n "$expected_error" ]]; then
+              test "$status" -ne 0
+              grep -F " $method]' started" "$log"
+              grep -F " $method]' failed" "$log"
+              grep -F "$expected_error" "$log"
+            else
+              test "$status" -eq 0
+              grep -F " $method]' passed" "$log"
+            fi
+          }
+
+          case "$PROOF_CASE" in
+            'Fixed head')
+              run_test "$epoch_package" RealBinaryTests "$epoch_test"
+              run_test "$consent_package" EngineLifecycleNormalEntryTests "$consent_test"
+              ;;
+            'Epoch confirmation control')
+              git restore --source="$fixed" --worktree -- "$epoch_file" "$fixture"
+              git diff --name-only
+              run_test "$epoch_package" RealBinaryTests "$epoch_test" \
+                'LifecycleBootstrapTests.swift:72: error: '
+              ;;
+            'Startup consent control')
+              git restore --source="$fixed" --worktree -- "$consent_file" "$fixture"
+              git diff --name-only
+              run_test "$consent_package" EngineLifecycleNormalEntryTests "$consent_test" \
+                'Current consent was never retried after cancellation'
+              ;;
+            *) exit 1 ;;
+          esac
