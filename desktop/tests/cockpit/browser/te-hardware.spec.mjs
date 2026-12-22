@@ -185,6 +185,15 @@ const SCRIPTS = {
   }]])),
 };
 
+test('#2608 line 3: the steady activity lamp choice reaches the native lamps', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, { native: true });
+  const breathing = async () => (await lastFrame(page)).lamps.filter(lamp => lamp.breathing).length;
+  await expect.poll(breathing).toBeGreaterThan(0);
+  expect(await receive('appearance', { ...appearance, theme: 'day', teSteadyLamp: true })).toBe(true);
+  await expect.poll(breathing).toBe(0);
+});
+
 for (const [title, [name, script]] of Object.entries(SCRIPTS)) {
   test('same states on the web body and the native shell: ' + title, async ({ page }) => {
     const run = async native => {

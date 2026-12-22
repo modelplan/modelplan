@@ -118,6 +118,7 @@ export function paintFinish(c: TE) {
   c.root.dataset.contrast = String(!!c.appearance.teContrast || matchMedia('(prefers-contrast: more)').matches);
   document.documentElement.lang = c.appearance.locale;
   c.root.dataset.reduceMotion = String(c.appearance.reduceMotion || (!c.appearance.teMotionOff && c.reduced.matches));
+  c.root.dataset.steadyLamp = String(c.appearance.teSteadyLamp === true);
 }
 
 export function synchronizeActivityLamps(c: TE) {

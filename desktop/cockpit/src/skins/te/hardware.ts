@@ -80,7 +80,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
       if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
-      else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' });
+      else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' && c.root.dataset.steadyLamp !== 'true' });
       else list.push({ partId, state: Number(button.dataset.unread) > 0 ? 'white' : 'off' });
     }
     return list;
