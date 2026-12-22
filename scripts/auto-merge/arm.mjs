@@ -160,20 +160,20 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store, su
   return result;
 }
 
-export const FREEZE_VARIABLE = "/actions/variables/RELEASE_FREEZE";
+const FREEZE_VARIABLE = "/actions/variables/RELEASE_FREEZE";
 export const FREEZE_POLL_MS = 60 * 1000;
 export const FREEZE_WAIT_MS = 25 * 60 * 1000;
 const FREEZE_SEEN = "Release freeze seen";
 const NONE_UNRESOLVED = "unresolved submissions: none";
 // A frozen run's last word, as an annotation of its job: activation reads it there without any workflow permission.
 const freezeSeen = record => {
-  const open = record && [...record.all()].map(([number, s]) => `#${number} (${safe(s.state)})`);
+  const open = record?.open()?.map(({ number, state }) => `#${number} (${state})`);
   return `::notice title=${FREEZE_SEEN}::${!open ? "submission record unavailable" : open.length ? `unresolved submissions: ${open.join(", ")}` : NONE_UNRESOLVED}`;
 };
 
 // #2648: every lander job runs in one concurrency group (auto-merge-on-approval) and jobs of a group never overlap. So a
-// job that started after the freeze was set and has finished proves that no earlier sweep, listed or not, is still alive;
-// later ones read the freeze again before each submission. Returns what the newest such job reported. The listing only
+// job that started after the freeze was set, has finished and saw it proves that no earlier sweep, listed or not, is still
+// alive, and every later one starts with the new value. Returns what the newest such job reported. The listing only
 // finds that job: when it is late, activation waits longer.
 async function frozenLanderRun(gh, since, { out, clock, wait }) {
   const cutoff = Date.parse(since);
@@ -242,9 +242,10 @@ async function activateReleaseFreeze(env, { gh, out, failures, clock, wait }) {
   if (before.failed) return before;
   try {
     // A retry keeps the earlier change time, so the newest frozen run since then counts.
-    let variable = await gh.get(FREEZE_VARIABLE);
+    let variable = await gh.get(FREEZE_VARIABLE).catch(e => { if (httpStatus(e) !== "404") throw e; });
     if (!releaseFrozen(variable?.value)) {
-      await gh.patch(FREEZE_VARIABLE, { name: "RELEASE_FREEZE", value: "on" });
+      const body = { name: "RELEASE_FREEZE", value: "on" };
+      await (variable ? gh.patch(FREEZE_VARIABLE, body) : gh.post("/actions/variables", body, { retry: false }));
       variable = await gh.get(FREEZE_VARIABLE);
       if (!releaseFrozen(variable?.value)) throw new Error("RELEASE_FREEZE is not set");
     }

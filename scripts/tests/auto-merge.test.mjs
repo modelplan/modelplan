@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
 import { GATE_CREATOR } from "../auto-merge/shadow.mjs";
-import { errorCode, FREEZE_VARIABLE, FREEZE_WAIT_MS, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
-import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence, submissionRecord } from "../auto-merge/evidence.mjs";
+import { errorCode, FREEZE_WAIT_MS, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
+import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence } from "../auto-merge/evidence.mjs";
 import os from "node:os";
 import path from "node:path";
 import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
@@ -178,7 +178,6 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
     async get(path) {
       calls.push(["GET", path]);
       if (path === "/rules/branches/main") return rules;
-      if (path === FREEZE_VARIABLE) return { value: "off" };
       if (commits[path]) return commits[path];
       const pull = /^\/pulls\/(\d+)$/.exec(path);
       if (pull) {
@@ -2281,6 +2280,7 @@ test("#2565 revoked stack member withdraws its own request even if stack landing
 });
 
 const iso = ms => new Date(ms).toISOString();
+const FREEZE_VARIABLE = "/actions/variables/RELEASE_FREEZE";
 const SEEN = "unresolved submissions: none";
 // GitHub's Actions side of a freeze: the variable with its change time, and the finished lander runs. Time moves only in
 // wait. A run's start is relative to NOW, when the variable is set. tick(n): called after the nth wait.
@@ -2292,7 +2292,10 @@ function landerActions({ runs = [frozenRun()], value = "off", changedAt = NOW - 
     set(next) { value = next; changedAt = time; },
     async wait(ms) { time += ms; await tick(++waits); },
     async get(path) {
-      if (path === FREEZE_VARIABLE) return this.variable();
+      if (path === FREEZE_VARIABLE) {
+        if (value instanceof Error) throw value;
+        return this.variable();
+      }
       const [, kind, id] = /^\/(actions\/runs|check-runs)\/(\d+)\/(?:jobs|annotations)$/.exec(path) ?? [];
       const of = runs.find(r => r.id === Number(id));
       if (kind === "actions/runs") return { jobs: [{ id: of.id, status: "completed", started_at: iso(NOW + of.start) }] };
@@ -2316,6 +2319,11 @@ function freezeFixture(over = {}) {
       assert.equal(path, "");
       calls.push(["settings read", allowAutoMerge]);
       return { allow_auto_merge: allowAutoMerge };
+    },
+    async post(path, body) {
+      calls.push(["post", path, body]);
+      actions.set(body.value);
+      return null;
     },
     async patch(path, body) {
       calls.push(["patch", path, body]);
@@ -2407,7 +2415,7 @@ test("#2648 a hidden sweep that submits while the freeze is activated ends befor
         return base.put(...args);
       },
     };
-    // The sweep reads freeze off for the last time and stops right at its submission; then the freeze is activated.
+    // The sweep started with freeze off and stops right at its submission; then the freeze is activated.
     sweep = run(env("on"), { gh, now: NOW, out: quiet });
     await Promise.race([atSubmit, sweep.then(() => assert.fail("the sweep ended without a submission"))]);
     const result = await run(env("on"), { gh, activateFreeze: true, out: line => lines.push(line), clock: actions.clock, wait: actions.wait });
@@ -2422,20 +2430,25 @@ test("#2648 a hidden sweep that submits while the freeze is activated ends befor
   }
 });
 
-test("#2648 a sweep with a cached freeze value reads it again before each submission and holds when it is on or unreadable", async () => {
-  const reads = { on: () => ({ value: "on" }), empty: () => null, unreadable: () => { throw new Error("HTTP 403"); } };
-  for (const [label, read] of Object.entries(reads)) for (const [prs, more] of [[[pr()], {}], [[parent(), child()], stacked()]]) {
-    const gh = fakeGh(prs), get = gh.get, lines = [];
-    gh.get = async path => path === FREEZE_VARIABLE ? read() : get(path);
-    const result = await run(env("on", more), { gh, now: NOW, out: line => lines.push(line) });
-    assert.deepEqual([submissions(gh), result.failed], [[], 0], label);
-    assert.ok(lines.some(line => /submission dropped .*release freeze/.test(line)), lines.join("\n"));
+test("#2648 an absent RELEASE_FREEZE variable is off: sweeps land and never read it", async () => {
+  // GitHub gives the workflow an empty string for a variable that does not exist; fakeGh refuses any read of it.
+  for (const [prs, more, path] of [[[pr()], {}, "/pulls/7/merge-async"], [[parent(), child()], stacked(), "/pulls/21/merge-async"]]) {
+    const { gh, lines, result } = await lander(prs, "on", { ...more, RELEASE_FREEZE: "" });
+    assert.deepEqual(submissions(gh).map(([p]) => p), [path], lines.join("\n"));
+    assert.equal(result.failed, 0);
+    assert.ok(!lines.some(line => line.includes("Release freeze seen")));
   }
-  // On between two submissions of one sweep.
-  const gh = fakeGh([pr(), pr({ number: 8, headRefOid: H2 })]), get = gh.get;
-  gh.get = async path => path === FREEZE_VARIABLE ? { value: submissions(gh).length ? "on" : "off" } : get(path);
-  await run(env("on"), { gh, now: NOW, out: quiet });
-  assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]]);
+});
+
+test("#2648 activation creates the variable when it does not exist, and stops on any other error", async () => {
+  const absent = freezeFixture({ value: new Error("GET /actions/variables/RELEASE_FREEZE: HTTP 404 Not Found") });
+  assert.equal((await absent.activate("on")).failed, 0, absent.lines.join("\n"));
+  assert.deepEqual(absent.calls.filter(([, path]) => path?.startsWith?.("/actions/")), [["post", "/actions/variables", { name: "RELEASE_FREEZE", value: "on" }]]);
+  assert.equal(absent.actions.variable().value, "on");
+  const denied = freezeFixture({ value: new Error("GET /actions/variables/RELEASE_FREEZE: HTTP 403 Forbidden") });
+  assert.notEqual((await denied.activate("on")).failed, 0);
+  assert.ok(denied.lines.some(line => line.startsWith("Release freeze not confirmed")) && !active(denied.lines));
+  assert.ok(!denied.calls.some(([, path]) => path?.startsWith?.("/actions/")));
 });
 
 test("#2648 only a run that started after the freeze was set and reported it confirms activation", async () => {
@@ -2452,58 +2465,64 @@ test("#2648 only a run that started after the freeze was set and reported it con
   assert.ok(!retry.calls.some(([, path]) => path === FREEZE_VARIABLE));
 });
 
-test("#2648 an unresolved submission of a dead sweep is carried until GitHub settles it, and named by the freeze", async () => {
+test("#2648 a submission without a known outcome is carried until GitHub settles it, and stops the freeze", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-submissions-"));
   try {
     const file = path.join(dir, "record.json");
-    const sweep = async (more = {}, change = () => {}, at = NOW, candidate = pr()) => {
+    const sweep = async (more = {}, change = () => {}, candidate = pr(), at = NOW) => {
       const gh = fakeGh([candidate]), lines = [];
       change(gh);
       await run(env("on", { LANDER_READINESS_FILE: file, ...more }), { gh, now: at, out: line => lines.push(line) });
-      return { gh, notice: lines.find(line => line.startsWith("::notice"))?.split("::").at(-1), lines };
+      return { gh, notice: lines.find(line => line.startsWith("::notice"))?.split("::").at(-1) };
     };
-    const open = () => Object.fromEntries(submissionRecord(file).all());
     const frozen = (...args) => sweep({ RELEASE_FREEZE: "on" }, ...args);
+    const saved = () => JSON.parse(fs.readFileSync(file, "utf8")).submissions;
+    const seed = (...submissions) => fs.writeFileSync(file, JSON.stringify({ submissions }));
+    const lost = { number: 7, head: H, uuid: null, state: "response lost" }, pending = { ...lost, uuid: MERGE_UUID, state: "pending" };
     const answer = status => gh => { const get = gh.get; gh.get = async p => p.endsWith(MERGE_UUID) ? { status } : get(p); };
 
-    // The record exists before the request leaves, so a sweep that dies in it leaves it behind.
-    await sweep({}, gh => { gh.put = async () => { assert.equal(open()[7].head, H); throw new Error("socket closed"); }; });
-    const later = NOW + 24 * 3_600_000;
-    assert.equal((await frozen(undefined, later)).notice, "unresolved submissions: #7 (response lost)");
-    for (const settled of [{ isInMergeQueue: true }, { state: "MERGED" }, { headRefOid: H2 }]) {
-      submissionRecord(file).set(7, { head: H, uuid: null, state: "response lost" });
-      assert.equal((await frozen(undefined, later, pr(settled))).notice, SEEN);
-      // The emptied list is left to be saved over the older cache.
-      assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).submissions, []);
-    }
+    // Not restored: the run says so, and leaves a record that the next run can restore.
+    const unavailable = (await frozen()).notice;
+    assert.equal(unavailable, "submission record unavailable");
     assert.equal((await frozen()).notice, SEEN);
-    assert.equal(fs.existsSync(file) && "submissions" in JSON.parse(fs.readFileSync(file, "utf8")), false);
 
-    submissionRecord(file).set(7, { head: H, uuid: MERGE_UUID, state: "pending" });
-    const pending = (await frozen(answer("pending"), later)).notice;
-    assert.equal(pending, "unresolved submissions: #7 (pending)");
-    assert.equal((await frozen()).notice, "unresolved submissions: #7 (unreadable)");
-    // A refusal of a second request says nothing about the first.
-    await sweep({}, gh => { answer("pending")(gh); gh.put = async () => { throw new Error("HTTP 409 already pending"); }; });
-    assert.equal(open()[7].uuid, MERGE_UUID);
+    // The record exists before the request leaves, so a sweep that dies in it leaves it behind. Time settles nothing.
+    seed();
+    await sweep({}, gh => { gh.put = async () => { assert.deepEqual(saved(), [lost]); throw new Error("socket closed"); }; });
+    assert.equal((await frozen(undefined, pr({ isInMergeQueue: true }), NOW + 24 * 3_600_000)).notice, "unresolved submissions: #7 (response lost)");
+    for (const settled of [{ state: "MERGED" }, { state: "CLOSED" }, { headRefOid: H2 }]) {
+      seed(lost, pending);
+      assert.equal((await frozen(undefined, pr(settled))).notice, SEEN);
+      // The emptied list is left to be saved over the older cache.
+      assert.deepEqual(saved(), []);
+    }
+
+    // A second submission of the same PR never replaces the first, whatever becomes of it.
+    const both = "unresolved submissions: #7 (pending), #7 (response lost)";
+    for (const [put, open] of [
+      [async () => ({ status: "enqueued" }), [pending]],
+      [async () => { throw new Error("HTTP 409 already pending"); }, [pending]],
+      [async () => { throw new Error("HTTP 502 Bad Gateway"); }, [pending, lost]],
+    ]) {
+      seed(pending);
+      const { gh } = await sweep({}, gh => { answer("pending")(gh); gh.put = async (...args) => { gh.calls.push(["PUT", ...args]); return put(); }; });
+      assert.equal(submissions(gh).length, 1);
+      assert.deepEqual(saved(), open);
+    }
     // Evidence in the same file does not replace the record.
     const store = evidenceFile(file);
     store.load(NOW); store.save(new Map());
-    assert.equal(open()[7].uuid, MERGE_UUID);
-    assert.equal((await frozen(answer("enqueued"))).notice, SEEN);
+    const open = (await frozen(answer("pending"))).notice;
+    assert.equal(open, both);
+    assert.equal((await frozen(answer("enqueued"))).notice, "unresolved submissions: #7 (response lost)");
 
-    // Refused and accepted requests leave nothing open.
-    await sweep({}, gh => { gh.put = async () => { throw new Error("HTTP 422 refused"); }; });
-    assert.deepEqual(open(), {});
-    const landed = await sweep();
-    assert.deepEqual([submissions(landed.gh).length, open()], [1, {}]);
-
-    const { activate, lines, actions } = freezeFixture({ runs: [frozenRun({ report: pending })] });
-    assert.notEqual((await activate("on")).failed, 0);
-    assert.ok(!active(lines) && lines.some(line => line.startsWith("Release freeze not confirmed") && line.includes("#7 (pending)")), lines.join("\n"));
-    assert.equal(actions.waits(), 0);
-    actions.runs.unshift(frozenRun({ id: 2, start: 200_000 }));
-    assert.equal((await activate("on")).failed, 0);
+    for (const report of [open, unavailable]) {
+      const { activate, lines, actions } = freezeFixture({ runs: [frozenRun({ report })] });
+      assert.notEqual((await activate("on")).failed, 0);
+      assert.ok(!active(lines) && lines.includes(`Release freeze not confirmed: ${report}`), lines.join("\n"));
+      actions.runs.unshift(frozenRun({ id: 2, start: 200_000 }));
+      assert.equal((await activate("on")).failed, 0);
+    }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
