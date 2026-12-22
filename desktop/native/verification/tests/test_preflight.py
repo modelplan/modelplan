@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_fixtures import (APP, ARM64, SHA, X86_64, FakeHost, fat, info, inner_zip, manifest,  # noqa: E402
@@ -120,6 +121,45 @@ class PreflightTests(unittest.TestCase):
             self.assertIn('PF-02', self.failed(self.run_preflight(digest, host=FakeHost(digest, run=run))))
         failed_job = FakeHost(digest, jobs=[dict(name='app-smoke', conclusion='failure')])
         self.assertIn('PF-02', self.failed(self.run_preflight(digest, host=failed_job)))
+
+    def test_shared_train_app_smoke_provenance(self):
+        digest = write_artifact(self.artifacts, NAME)
+        run = dict(repository=dict(full_name=preflight.REPO), path='.github/workflows/train.yml',
+                   head_sha=SHA, run_attempt=1)
+        step = dict(name='app-smoke', status='completed', conclusion='success')
+        sibling = dict(name='u10-candidate', conclusion='failure')
+        job = dict(name='hosted-mac-evidence-v2', conclusion='failure', steps=[step, sibling])
+        for conclusion in ('success', 'failure'):
+            with self.subTest(conclusion=conclusion):
+                jobs = [job | dict(conclusion=conclusion, steps=[step, sibling | dict(conclusion=conclusion)])]
+                host = FakeHost(digest, run=run, jobs=jobs)
+                with patch.object(host, 'gh_api', wraps=host.gh_api) as api:
+                    self.assertEqual(self.failed(self.run_preflight(digest, host=host)), [])
+                    api.assert_any_call(f'repos/{preflight.REPO}/actions/runs/42/attempts/1/jobs?per_page=100')
+
+        green = job | dict(conclusion='success')
+        cases = [
+            ('wrong workflow', run | dict(path='.github/workflows/other.yml'), [green], 'hosted-mac-evidence-v2'),
+            ('wrong repository', run | dict(repository=dict(full_name='fork/modelplan')), [green], None),
+            ('wrong head', run | dict(head_sha='d' * 40), [green], None),
+            ('wrong job', run, [green | dict(name='hosted-mac-checks-v2')], None),
+            ('wrong explicit job', run, [green, green | dict(name='other')], 'other'),
+            ('wrong step', run, [green | dict(steps=[step | dict(name='app-smoke-extra')])], None),
+            ('missing step', run, [green | dict(steps=[])], None),
+            ('duplicate jobs', run, [green, green], None),
+            ('duplicate steps', run, [green | dict(steps=[step, step])], None),
+            ('stale attempt', run | dict(run_attempt=2), [green], None),
+        ]
+        for conclusion in ('failure', 'skipped', 'cancelled', None):
+            cases.append((f'{conclusion} step', run,
+                          [green | dict(steps=[step | dict(conclusion=conclusion)])], None))
+        for label, candidate_run, jobs, explicit_job in cases:
+            with self.subTest(case=label):
+                host = FakeHost(digest, run=candidate_run, jobs=jobs)
+                batch = manifest(digest)
+                if explicit_job:
+                    batch['artifacts']['release']['job'] = explicit_job
+                self.assertEqual(self.failed(self.run_preflight(digest, host=host, manifest=batch)), ['PF-02'])
 
     def test_stale_batch_heads_fail(self):
         digest = write_artifact(self.artifacts, NAME)
