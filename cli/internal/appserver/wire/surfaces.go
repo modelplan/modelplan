@@ -45,8 +45,8 @@ type Surface struct {
 	// Range is the Glance's fixed range, right of the title.
 	Range rows.Text `json:"range"`
 	// Sentence and Note are the Glance's conclusion and its second line. On the widget Sentence is what VoiceOver says
-	// of the tucked-away strip, empty when nothing is remarkable. While a reading is out of date that notice stands in for
-	// the strip's marks, and Note is its second line.
+	// of the tucked-away strip, empty when nothing is remarkable. While a reading is out of date the sentence says so after
+	// the strip's marks, and Note is that notice's second line.
 	Sentence rows.Text `json:"sentence"`
 	Note     rows.Text `json:"note"`
 	// Rows is the first view, RestRows the view behind "+N" (empty while everything fits).
