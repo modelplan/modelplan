@@ -32,7 +32,8 @@ struct CredentialWorker {
 extension ProcessEngineClient {
     /// P2-54: the pasted keys ModelPlan keeps in its own Keychain items, one fixed scope each.
     static let ownKeyScopes = ["zai": "zai.account_usage.api_key", "opencodego": "opencodego.account_usage.api_key"]
-    static func isOwnKey(_ request: WireCredentialRequest) -> Bool { ownKeyScopes[request.provider] == request.scope }
+    /// Whether the request names one of those keys under its own scope. The app's vault asks the same question.
+    public static func isOwnKey(_ request: WireCredentialRequest) -> Bool { ownKeyScopes[request.provider] == request.scope }
 
     func registerIntent(_ grant: WireConsentGrantParams, action: EngineUserAction) throws {
         let scopes = (grant.keychain ?? [:]).filter { $0.value.rawValue == "allow" }.map(\.key)

@@ -13,9 +13,11 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -416,7 +418,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if sessionRead {
 			return nil
 		}
-		for _, provider := range []string{"opencodego", "zai"} {
+		for _, provider := range slices.Sorted(maps.Keys(manualKeyProviders)) {
 			if (selected == nil || selected[provider]) && ManualKeyNeedsApp(p, provider) {
 				return errors.New(ManualKeyNeedsAppText(provider, "en"))
 			}

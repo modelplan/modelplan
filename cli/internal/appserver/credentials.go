@@ -16,7 +16,16 @@ import (
 const credentialQuiet = 15 * time.Second
 
 // manualKeyScopes: the consent scope of each pasted key the app can keep in its Keychain item.
-var manualKeyScopes = map[string]string{"zai": consent.ScopeZaiAccountUsageAPIKey, "opencodego": consent.ScopeOpenCodeGoAccountUsageAPIKey}
+// The scope table names the provider.
+var manualKeyScopes = func() map[string]string {
+	out := map[string]string{}
+	for _, id := range []string{consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey} {
+		if d, ok := consent.Definition(id); ok {
+			out[d.Tool] = id
+		}
+	}
+	return out
+}()
 
 type credentialReply struct {
 	result wire.CredentialResult

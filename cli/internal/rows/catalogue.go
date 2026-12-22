@@ -4,6 +4,7 @@ package rows
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -11,17 +12,20 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
-type title struct{ ID, EN, ZH, Vendor string }
+type title struct {
+	ID, EN, ZH, Vendor string
+	PastedKey          bool // the user pastes a key for this tool in Settings, and the app may keep it (P2-54)
+}
 
 var titles = []title{
-	{"claude", "Claude Code", "Claude Code", "claude"}, {"codex", "Codex", "Codex", "openai"},
-	{"cursor", "Cursor", "Cursor", "cursor"}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot"},
-	{"gemini", "Gemini CLI", "Gemini CLI", ""}, {"grok", "Grok Build", "Grok Build", ""},
-	{"kimi", "Kimi Code", "Kimi Code", "kimi"}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm"},
-	{"qwen", "Qwen", "Qwen", ""}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode"},
-	{"kiro", "Kiro", "Kiro", ""}, {"amp", "Amp", "Amp", ""}, {"droid", "Droid", "Droid", ""},
-	{"antigravity", "Antigravity", "Antigravity", ""}, {"minimax", "MiniMax", "MiniMax", ""},
-	{"deepseek", "DeepSeek API", "DeepSeek API", ""},
+	{"claude", "Claude Code", "Claude Code", "claude", false}, {"codex", "Codex", "Codex", "openai", false},
+	{"cursor", "Cursor", "Cursor", "cursor", false}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot", false},
+	{"gemini", "Gemini CLI", "Gemini CLI", "", false}, {"grok", "Grok Build", "Grok Build", "", false},
+	{"kimi", "Kimi Code", "Kimi Code", "kimi", false}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true},
+	{"qwen", "Qwen", "Qwen", "", false}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true},
+	{"kiro", "Kiro", "Kiro", "", false}, {"amp", "Amp", "Amp", "", false}, {"droid", "Droid", "Droid", "", false},
+	{"antigravity", "Antigravity", "Antigravity", "", false}, {"minimax", "MiniMax", "MiniMax", "", false},
+	{"deepseek", "DeepSeek API", "DeepSeek API", "", false},
 }
 
 // apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota
@@ -41,6 +45,9 @@ func declaredKey(id string) (string, bool) {
 	}
 	key, err := url.PathUnescape(strings.TrimPrefix(id, "declared:"))
 	return key, err == nil && key != "" && declaredID(key) == id
+}
+func takesPastedKey(tool string) bool {
+	return slices.ContainsFunc(titles, func(t title) bool { return t.ID == tool && t.PastedKey })
 }
 func rowTitle(id string) (Name, *string, int) {
 	for i, t := range titles {

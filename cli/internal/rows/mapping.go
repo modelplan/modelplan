@@ -87,7 +87,7 @@ func reasonForTool(tool string, outcome Outcome) Reason {
 	if tool == "opencodego" && outcome.Code == CodeNoPlan {
 		text = Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}
 	}
-	if outcome.Code == CodeKeychainNotFound && (tool == "zai" || tool == "opencodego") {
+	if outcome.Code == CodeKeychainNotFound && takesPastedKey(tool) {
 		// P2-54: the pasted key's own Keychain item was refused, waits for an answer or is gone.
 		text = Text{EN: "Keychain access needed", ZH: "需要允许读取钥匙串"}
 	}

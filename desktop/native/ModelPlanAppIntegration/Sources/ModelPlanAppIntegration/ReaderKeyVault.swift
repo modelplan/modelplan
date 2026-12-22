@@ -117,11 +117,10 @@ protocol ReaderKeyItems: Sendable {
     }
 
     /// The engine's background read. It names a provider and that provider's own scope, nothing else.
-    private nonisolated static let scopes = ["zai": "zai.account_usage.api_key", "opencodego": "opencodego.account_usage.api_key"]
     public nonisolated func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
         let request = operation.request
         var outcome = WireCredentialOutcome.error
-        if Self.scopes[request.provider] == request.scope, !request.interactive {
+        if ProcessEngineClient.isOwnKey(request), !request.interactive {
             switch await read(request.provider) {
             case .key(let key):
                 if let result = try? WireCredentialResult(operationId: request.operationId, outcome: .ok, accessToken: key) { return result }
