@@ -212,8 +212,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       .map(at => item(compactMark && !compactCurrent ? 'retained-reset' : 'reset',
         label + ' · ' + (at === returnsWithinQuota(row, now) ?
           teGlanceConclusion[locale].overage(eventStamp(at)) : review('tapeRecovery') + ' ' + eventStamp(at)), at)).join('') : '';
-    const peakWindows = month ? windows.filter(window => (window.wire.durationSeconds ?? Infinity) >= DAY / 1000) : windows;
-    const outages = monthOutages(peakWindows, now, end);
+    const outages = monthOutages(windows, now, end);
     const usablePeaks: { from: number; to: number }[] = [];
     let from = now;
     for (const outage of outages) {
@@ -222,7 +221,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     }
     if (from < end) usablePeaks.push({ from, to: end });
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
-    const peaks = !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
+    // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
+    const peaks = range === '30d' || !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
         const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;

@@ -668,7 +668,7 @@ test('D831: the read flag of an offered update is a boolean on the appearance me
 
 // #2589: use the generated engine replay of a pasted-key subscription, including its actual row ID,
 // route, quota display and single five-hour window. The published calendar is the separate details seam.
-test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches all strip ranges', () => {
+test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today and seven days, never thirty', () => {
   const f = fixture(), data = engineProviders()['zcode-quota-only'].display;
   const now = Date.parse('2026-11-04T12:00:00Z');
   assert.equal(data.projection.rows[0].accounts[0].route, 'api_key_api');
@@ -685,11 +685,11 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches all s
     const retained = f.retained();
     return tapeHTML(retained, quotaRows(retained, now), undefined, now, range, 'en', value => value.en, undefined, compact);
   };
-  for (const [range, count] of [['today', 1], ['7d', 2], ['30d', 3]]) {
+  for (const [range, count] of [['today', 1], ['7d', 2], ['30d', 0]]) {
     for (const compact of [undefined, () => 'GLM']) {
       const html = render(range, compact);
       assert.equal((html.match(/class="te-tape-peak"/g) ?? []).length, count, range);
-      assert.match(html, /Peak \(tentative\)/);
+      assert.equal(/Peak \(tentative\)/.test(html), count > 0, range);
     }
   }
   // Missing rules are said in the lane's name and tooltip; a lane with data carries no text of its own.

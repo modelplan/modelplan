@@ -753,7 +753,7 @@ test('P2-49 hovering a strip mark shows its legend without starting a preview', 
   await expect(legend).toBeHidden();
 });
 
-test('P2-51 the confirmed ZCode peak is hatched visibly in every range', async ({ page }) => {
+test('P2-51 the ZCode peak is hatched visibly today and in seven days, and not on thirty', async ({ page }) => {
   const deck = await open(page, { locale: 'en' }, data => {
     data.details.peaks = [
       { rowId: 'zcode', status: 'confirmed', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z' },
@@ -761,7 +761,7 @@ test('P2-51 the confirmed ZCode peak is hatched visibly in every range', async (
     ];
   });
   const peak = deck.tape.getByRole('group', { name: 'ZCode', exact: true }).locator('.te-tape-peak');
-  for (const range of ['today', '7d', '30d']) {
+  for (const range of ['today', '7d']) {
     await page.locator(`[data-role=te-range-key][data-act="${range}"]`).click();
     await expect(peak).toHaveCount(2);
     await expect(peak.first()).toBeVisible();
@@ -769,6 +769,10 @@ test('P2-51 the confirmed ZCode peak is hatched visibly in every range', async (
     await expect(peak.first()).toHaveCSS('background-image', /^repeating-linear-gradient/);
     expect((await peak.first().boundingBox()).width).toBeGreaterThan(1);
   }
+  // The approved design draws none on thirty days: a four-hour window there is under 2 pt wide.
+  await page.locator('[data-role=te-range-key][data-act="30d"]').click();
+  await expect(deck.tape).toHaveAttribute('data-range', '30d');
+  await expect(peak).toHaveCount(0);
 });
 
 test('P2-49 the strip paints forecasts dotted and distinguishes open announcements from confirmed resets', async ({ page }) => {
