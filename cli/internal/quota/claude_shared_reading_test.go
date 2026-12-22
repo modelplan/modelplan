@@ -722,3 +722,61 @@ func TestOtherEndpointsNeverPushTheSnapshotOverItsBudget(t *testing.T) {
 	}
 	s.want("the latest writer", 20+40*float64(24*60-3)/(25*60), 20+40*float64(24*60-3)/(25*60))
 }
+
+// All three windows with a full day each, 48 sessions, long fractions and subsecond times.
+func TestThreeFullWindowsStayWithinTheSnapshotBudget(t *testing.T) {
+	python, _ := exec.LookPath("python3")
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(4*24*time.Hour), now.Add(30*time.Hour)
+	largest := int64(0)
+	for i := 0; i <= 25*60; i += 2 {
+		s.at = now.Add(time.Duration(i)*time.Minute + 123456789*time.Nanosecond)
+		used := 20 + 40*float64(i)/(25*60) + 1.0/3
+		s.spend = used
+		s.render(fmt.Sprint("session", i%(2*ccReadingsKept)), used, used)
+		fi, err := os.Stat(snapshotPath(s.cache))
+		if err != nil {
+			t.Fatal(err)
+		}
+		largest = max(largest, fi.Size())
+	}
+	t.Logf("largest %d bytes", largest)
+	if largest > snapshotBudget {
+		t.Fatalf("%d bytes, over the budget of %d", largest, snapshotBudget)
+	}
+	for _, kind := range []string{"five_hour", "weekly", "spend"} {
+		if w := s.window(kind); w == nil || w.UsedPercent == nil || w.LastDayRunout(s.at) == nil && kind == "weekly" {
+			t.Fatalf("%s lost its reading or its day of history: %+v", kind, w)
+		}
+	}
+	if python != "" {
+		root, _ := filepath.Abs("../../../skills/model-plan/scripts/quota.py")
+		raw, err := exec.Command(python, "-B", "-c", `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+accounts, status = q.read_claude_code(sys.argv[2])
+print(status["status"], len(accounts[0]["windows"]))`, root, s.cache).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(raw)) != "ok 3" {
+			t.Fatalf("Python reader: %v %s", err, raw)
+		}
+	}
+}
+
+func TestSnapshotTrimsHistoryOnlyAsALastResort(t *testing.T) {
+	reset := now.Add(24 * time.Hour)
+	snap := ccSnapshot{SchemaVersion: 1, Recent: map[string][]Sample{}, Windows: []Window{{Kind: "weekly", UsedPercent: ptr(50.0), ResetsAt: &reset, ObservedAt: now}}}
+	for i := 0; i < 5000; i++ {
+		snap.Recent["weekly"] = append(snap.Recent["weekly"], Sample{At: now.Add(time.Duration(i-5000) * time.Second), Used: 40, ResetsAt: &reset})
+	}
+	snap.Pools = []ccPool{{Endpoint: "https://gateway.example", History: map[string]string{"weekly": strings.Repeat("1791971880=1,", 1000)}}}
+	newest := snap.Recent["weekly"][4999]
+	b := snap.bounded()
+	var got ccSnapshot
+	if err := json.Unmarshal(b, &got); err != nil || len(b) > snapshotBudget {
+		t.Fatal(err, len(b))
+	}
+	if n := len(got.Recent["weekly"]); n < 100 || !got.Recent["weekly"][n-1].At.Equal(newest.At) || len(got.Windows) != 1 {
+		t.Fatalf("kept %d samples, %d windows", n, len(got.Windows))
+	}
+}

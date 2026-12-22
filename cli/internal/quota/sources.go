@@ -14,6 +14,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -209,16 +210,45 @@ func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	b := marshal(snap)
-	for len(b) > snapshotBudget && len(snap.Pools) > 0 {
-		snap.Pools = snap.Pools[:len(snap.Pools)-1] // the endpoint unused for longest
-		b = marshal(snap)
-	}
-	return writeAtomic(p, b)
+	return writeAtomic(p, snap.bounded())
 }
 
 // snapshotBudget stays under the 64 KB every reader accepts.
 const snapshotBudget = 62 << 10
+
+// bounded is the snapshot as saved, within the budget: a larger one would read as no quota at all.
+// It gives up, in this order, the indentation, the endpoint unused for longest, and the oldest
+// history of the window that has most.
+func (s ccSnapshot) bounded() []byte {
+	b := marshal(s)
+	if len(b) <= snapshotBudget {
+		return b
+	}
+	compact := func() []byte {
+		b, _ := json.Marshal(s)
+		return append(b, '\n')
+	}
+	b = compact()
+	for len(b) > snapshotBudget && len(s.Pools) > 0 {
+		s.Pools = s.Pools[:len(s.Pools)-1]
+		b = compact()
+	}
+	s.Recent = maps.Clone(s.Recent)
+	for len(b) > snapshotBudget {
+		longest := ""
+		for kind, ss := range s.Recent {
+			if len(ss) > len(s.Recent[longest]) {
+				longest = kind
+			}
+		}
+		if longest == "" {
+			break // the windows and sessions alone are far below it
+		}
+		s.Recent[longest] = s.Recent[longest][len(s.Recent[longest])/4+1:]
+		b = compact()
+	}
+	return b
+}
 
 // AttachRecent gives a Claude Code account read from status-line input the shared reading the
 // snapshot keeps for the windows it reports, with their earlier readings, so every session's status
