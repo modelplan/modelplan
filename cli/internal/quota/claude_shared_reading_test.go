@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -384,4 +385,48 @@ func TestManySessionsAndAFullDayFitTheSnapshotBudget(t *testing.T) {
 	if len(b) > 56<<10 {
 		t.Fatalf("%d bytes leave no room under 64 KB", len(b))
 	}
+}
+
+// Claude's shared windows stay in the snapshot while a session on another vendor's endpoint renders
+// without limits; neither reader may present them as that session's quota.
+func TestSkillReadersKeepClaudeWindowsFromAnotherVendorsSession(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python reader parity requires python3")
+	}
+	s := newSharedReading(t)
+	s.render("claude", 92, 75)
+	s.endpoint = "https://api.z.ai/api/anthropic"
+	s.render("vendor", -1, -1)
+	root, _ := filepath.Abs("../../..")
+	script := `import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+accounts, status = q.read_claude_code(sys.argv[2], sys.argv[3], q.parse_time(sys.argv[4]))
+print(len(accounts[0]["windows"]))
+`
+	check := func(step string, want map[string]int) {
+		t.Helper()
+		for session, n := range want {
+			as, _ := readClaudeCode(s.cache, session, s.at)
+			if len(as) != 1 || len(as[0].Windows) != n {
+				t.Fatalf("%s: Go gives session %q %+v, want %d windows", step, session, as, n)
+			}
+			for _, path := range []string{"skills/model-plan/scripts/quota.py", "claude-code/skills/model-plan/scripts/quota.py", "codex/skills/model-plan/scripts/quota.py"} {
+				raw, err := exec.Command(python, "-B", "-c", script, filepath.Join(root, path), s.cache, session, s.at.Format(time.RFC3339)).CombinedOutput()
+				if err != nil || strings.TrimSpace(string(raw)) != fmt.Sprint(n) {
+					t.Fatalf("%s: %s gives session %q %s windows, want %d (%v)", step, path, session, raw, n, err)
+				}
+			}
+		}
+	}
+	// "" and an unknown session read the latest writer.
+	check("vendor rendered last", map[string]int{"claude": 2, "vendor": 0, "": 0, "unknown": 0})
+	s.endpoint = ""
+	s.render("claude", 92, 75)
+	check("Claude rendered last", map[string]int{"claude": 2, "vendor": 0, "": 2, "unknown": 2})
+	s.endpoint = "https://gateway.example/anthropic" // a gateway that passes Claude's limits on
+	s.render("gateway", 92, 75)
+	check("gateway with limits", map[string]int{"gateway": 2, "claude": 2, "vendor": 0})
 }

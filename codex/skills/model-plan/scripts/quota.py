@@ -193,12 +193,13 @@ def read_claude_code(cache, session="", now=None):
         # "sessions" keeps each recent session's own reading, used while under a day old.
         key = s.get("sessionKey") if isinstance(s.get("sessionKey"), str) else ""
         own, own_at = bool(session) and session_key(session) == key, None
+        key_used = key
         if session and not own:
             for x in s.get("sessions") or []:
                 at = parse_time(x.get("observedAt")) if isinstance(x, dict) else None
                 if at and x.get("sessionKey") == session_key(session) and isinstance(x.get("harness"), dict) \
                         and (now - at).total_seconds() < 24 * 3600:
-                    h, own, own_at = x["harness"], True, at
+                    h, own, own_at, key_used = x["harness"], True, at, session_key(session)
                     break
         harness = {k: clip(h.get(k)) for k in ("model", "effort") if clip(h.get(k))}
         if isinstance(h.get("fastMode"), bool):
@@ -227,6 +228,12 @@ def read_claude_code(cache, session="", now=None):
             # Another open session reports other numbers that cannot be ordered against these.
             x["_disputed"] = s.get("conflict") is True
             windows.append(x)
+        # Another vendor pays for a session on a custom endpoint that reported no windows of its
+        # own: the shared ones are Claude's. A snapshot without evidence holds its writer's only.
+        if h.get("endpoint") and s.get("evidence"):
+            mine = [r for r in s.get("readings") or [] if r.get("sessionKey") == key_used]
+            if not mine or not mine[0].get("windows"):
+                windows = []
     except (ValueError, AssertionError, AttributeError, TypeError):
         st["status"] = "invalid"
         return [], st
