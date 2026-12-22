@@ -96,8 +96,15 @@ function sweepFailures(out, token) {
       out(`::error::auto-merge ${stage} failed (${errorCode(error)}) [repository, HTTP ${httpStatus(error)}]`);
     },
     record(number, action, error, head) {
-      numbers.add(number);
       const raw = String(error?.message ?? error);
+      // Match the entire refusal before redaction or truncation can hide a second reason.
+      const diagnostic = action === "submit" ? raw.replace(/^HTTP (?:200|202|405|409|422) /, "") : raw;
+      if ((action === "submit" || action === "async merge") &&
+          /^(?:Pull request could not be added to the merge queue: )?Required status check "[^"\r\n]+" is expected\.$/.test(diagnostic)) {
+        out(`::warning::#${number}: awaiting a required status check; will reconsider on a later run`);
+        return;
+      }
+      numbers.add(number);
       const field = (key) => {
         const quoted = new RegExp(`"${key}"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(raw)?.[1];
         try { return quoted ? JSON.parse(quoted) : ""; } catch { return ""; }
