@@ -457,6 +457,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
     if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The actual Apple silicon Community bundle, with no secrets, live reader or displayed UI.

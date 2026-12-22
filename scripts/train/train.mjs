@@ -182,7 +182,8 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   // Called workflow jobs outside the Mac policy are still part of a full train.
   // A failed task cannot be hidden behind successful Mac evidence. Acquisition
   // substitutions are judged above by the named physical leg or shared job.
-  const unjudged = current.filter((j) => !legs.some((leg) => leg.match(j)) &&
+  const latestJobs = [...new Map([...carried, ...current].sort((a, b) => (a.run_attempt ?? 0) - (b.run_attempt ?? 0)).map((j) => [j.name, j])).values()];
+  const unjudged = latestJobs.filter((j) => !legs.some((leg) => leg.match(j)) &&
     !j.shared && !Object.values(FALLBACK_LEGS).some((task) => fallbackName(task) === j.name) &&
     j.name !== policy.planJob && j.status === "completed" &&
     ["failure", "timed_out", "cancelled"].includes(j.conclusion));

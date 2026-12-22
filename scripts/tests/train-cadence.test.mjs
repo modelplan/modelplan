@@ -45,3 +45,10 @@ test("on-demand reservation dispatches current main while another train runs", a
   assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
   assert.equal((await reserveCandidate({ gh, sha: A })).run, null);
 });
+
+test("a demand dispatch that raced main does not suppress the cadence", async () => {
+  const wrong = { ...run(B), display_title: "main train " + A, conclusion: "failure" };
+  const { gh, posts } = world({ runs: [wrong, run(A)] });
+  assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true);
+  assert.equal(posts.length, 1);
+});

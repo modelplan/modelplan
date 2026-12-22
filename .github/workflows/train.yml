@@ -17,7 +17,7 @@
 # exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
 # (unset = every job skips: no runner is taken and nothing is published).
 name: main train
-run-name: "main train ${{ github.sha }}"
+run-name: "main train ${{ inputs.expected_sha || github.sha }}"
 on:
   workflow_dispatch:
     inputs:
@@ -97,6 +97,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
       issues: write
     uses: ./.github/workflows/desktop.yml

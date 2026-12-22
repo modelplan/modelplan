@@ -7,7 +7,9 @@ export const MISSED_MS = 4 * 60 * 60 * 1000;
 export async function cadence({ gh, dispatch = false, now = Date.now() }) {
   const sha = (await gh.get("/git/ref/heads/main"))?.object?.sha;
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("main SHA unavailable");
-  const runs = trainRuns(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100));
+  const runs = trainRuns(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100))
+    .filter((run) => !/^main train [0-9a-f]{40}$/.test(run.display_title ?? "") ||
+      run.display_title === "main train " + run.head_sha);
   // A queued dispatch counts as requested, but only a run that actually started
   // can satisfy the watchdog. A failed exact-SHA plan cannot satisfy either.
   const latest = runs.find((run) => run.status !== "completed" || run.conclusion !== "cancelled");
@@ -23,8 +25,9 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
       const commit = await gh.get("/commits/" + cursor);
       first = Date.parse(commit?.commit?.committer?.date ?? "");
       if (!Number.isFinite(first)) throw new Error("cannot establish when main changed");
-      if (!started || now - first >= MISSED_MS) break;
+      if (now - first >= MISSED_MS) break;
       cursor = commit.parents?.[0]?.sha;
+      if (!cursor && !started) break;
       if (!cursor) throw new Error("last started train is outside main history");
     }
     if (!Number.isFinite(first)) throw new Error("cannot establish when main changed");
