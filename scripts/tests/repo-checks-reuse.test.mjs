@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+// #2740: repo-checks runs its expensive steps once per head and base. These tests run the shipped inline steps against a
+// scratch merge commit and a local API, and read the step conditions of the shipped workflow.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+const PATH = ".github/workflows/repo-checks.yml", REPO = "modelplan/modelplan";
+const PROOF = "Look for finished full checks of this head and base", REUSED = "Full checks reused";
+const METADATA = "Read the current PR metadata";
+const text = readFileSync(new URL(`../../${PATH}`, import.meta.url), "utf8");
+// The steps of the checks job in order; no YAML parser, so the file runs everywhere.
+const checksJob = text.slice(text.indexOf("\n  checks:\n"), text.indexOf("\n  mac-tail:\n"));
+const steps = checksJob.split(/^ {6}- /m).slice(1).map((block) => {
+  const field = (key) => new RegExp(`^(?: {8})?${key}: (.*)$`, "m").exec(block)?.[1];
+  const lines = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(block)?.[1];
+  return { name: (field("name") ?? field("uses"))?.replace(/^"(.*)"$/, "$1"), if: field("if") ?? "", id: field("id"),
+    run: lines ? lines.replace(/^ {10}/gm, "") : field("run") ?? "" };
+});
+const at = (name) => steps.findIndex((s) => s.name === name);
+const step = (name) => steps[at(name)] ?? assert.fail(`repo-checks.yml has no step "${name}"`);
+const markerStep = () => steps.find((s) => s.name.startsWith("Full checks finished:")) ?? assert.fail("no completion marker");
+const markerFor = (number, head, base) => markerStep().name.replace("${{ github.event.pull_request.number }}", number)
+  .replace("${{ github.event.pull_request.head.sha }}", head).replace("${{ github.event.pull_request.base.sha }}", base);
+
+// A pull_request checkout: a merge commit whose parents are the base and the head.
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "repo-checks-reuse-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  const base = git("rev-parse", "HEAD");
+  git("checkout", "-q", "-b", "pr");
+  git("commit", "-q", "--allow-empty", "-m", "head");
+  const head = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+  git("merge", "-q", "--no-ff", "--no-edit", "pr");
+  const pr = (over = {}) => ({ number: 7, title: "t", body: "b", labels: [], head: { sha: head, ref: "pr" }, base: { sha: base, ref: "main" }, ...over });
+  return { dir, git, base, head, pr };
+}
+
+// Runs one shipped step. `routes` maps an API path to its answer; an unlisted path is a 404.
+async function runStep(f, name, { event = { action: "labeled", pull_request: f.pr() }, routes = {}, env = {} } = {}) {
+  const requests = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const route = url.pathname.replace(`/repos/${REPO}`, "");
+    requests.push(route + url.search);
+    const answer = routes[route];
+    res.writeHead(req.method === "GET" && answer ? 200 : 404, { "content-type": "application/json" });
+    res.end(typeof answer === "string" ? answer : JSON.stringify(answer ?? {}));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const output = join(f.dir, "output"), eventPath = join(f.dir, "event.json");
+  writeFileSync(output, "");
+  writeFileSync(eventPath, JSON.stringify(event));
+  try {
+    const child = spawn("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step(name).run], { cwd: f.dir, env: {
+      PATH: process.env.PATH, HOME: f.dir, RUNNER_TEMP: f.dir, GITHUB_OUTPUT: output, GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: REPO,
+      GITHUB_TOKEN: "t", GITHUB_RUN_ID: "100", GITHUB_RUN_ATTEMPT: "1", GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, ...env } });
+    let log = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => { log += d; });
+    const status = await new Promise((done) => child.on("close", done));
+    return { status, log, requests, outputs: Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("="))) };
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+const LIST = "/actions/workflows/repo-checks.yml/runs";
+const START = Date.parse("2026-12-22T22:00:00Z");
+// Run records as the API answers them. A higher id started later unless `minute` says otherwise.
+function history(f, entries) {
+  const routes = {};
+  const runs = [{ id: 100, status: "in_progress", conclusion: null }, ...entries].map(({ minute, steps: names, job, jobs, ...over }) => {
+    const run = { workflow_id: 5, path: PATH, event: "pull_request", head_sha: f.head, run_attempt: 1, status: "completed", conclusion: "success",
+      repository: { full_name: REPO }, head_repository: { full_name: REPO }, pull_requests: [{ number: 7 }],
+      run_started_at: new Date(START + (minute ?? over.id) * 60_000).toISOString(), ...over };
+    const list = jobs ?? [{ name: "checks", status: "completed", conclusion: "success", run_attempt: run.run_attempt, head_sha: f.head,
+      steps: (names ?? [markerFor(7, f.head, f.base)]).map((n) => ({ name: n, status: "completed", conclusion: "success" })), ...job }, { name: "repo-checks result", conclusion: "success" }];
+    routes[`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`] = { total_count: list.length, jobs: list };
+    return run;
+  });
+  routes[LIST] = { total_count: runs.length, workflow_runs: runs };
+  return routes;
+}
+const judge = async (f, entries, over = {}) => {
+  const { edit, ...options } = over;
+  const routes = history(f, entries);
+  edit?.(routes);
+  const result = await runStep(f, PROOF, { routes, ...options });
+  assert.equal(result.status, 0, result.log);
+  return result;
+};
+const full = (result, why) => assert.equal(result.outputs.reuse, "false", `${why}: ${result.log}`);
+
+test("#2740: a finished full run of the same PR, head and base is reused, also through reused runs", async (t) => {
+  const f = fixture(t);
+  const direct = await judge(f, [{ id: 10 }]);
+  assert.deepEqual(direct.outputs, { exact: "true", reuse: "true" }, direct.log);
+  assert.ok(direct.requests[0].includes(`head_sha=${f.head}`) && direct.requests[0].includes("event=pull_request"));
+  // Five label and body events: reused runs are passed over, whatever their own metadata checks said.
+  const burst = [11, 12, 13, 14].map((id) => ({ id, steps: [REUSED], conclusion: id === 13 ? "failure" : "success" }));
+  assert.equal((await judge(f, [{ id: 10 }, ...burst, { id: 101, status: "pending", conclusion: null }])).outputs.reuse, "true");
+});
+
+test("#2740: evidence of another base, head, PR, repository, event or workflow never counts", async (t) => {
+  const f = fixture(t);
+  const other = "a".repeat(40);
+  for (const [why, entry] of [
+    ["changed base", { steps: [markerFor(7, f.head, other)] }],
+    ["changed head in the marker", { steps: [markerFor(7, other, f.base)] }],
+    ["changed head", { head_sha: other }],
+    ["head of the job", { job: { head_sha: other } }],
+    ["another PR in the marker", { steps: [markerFor(8, f.head, f.base)] }],
+    ["another PR", { pull_requests: [{ number: 8 }] }],
+    ["no PR", { pull_requests: [] }],
+    ["another repository", { repository: { full_name: "x/y" } }],
+    ["a fork's head", { head_repository: { full_name: "x/y" } }],
+    ["no head repository", { head_repository: null }],
+    ["another event", { event: "merge_group" }],
+    ["another workflow", { workflow_id: 6 }],
+    ["another path", { path: ".github/workflows/ci.yml" }],
+  ]) full(await judge(f, [{ id: 10, ...entry }]), why);
+});
+
+test("#2740: missing, failed, cancelled or incomplete evidence runs the full checks", async (t) => {
+  const f = fixture(t);
+  const marker = markerFor(7, f.head, f.base);
+  const marked = (conclusion) => ({ name: marker, status: "completed", conclusion });
+  const good = { name: "checks", conclusion: "success", run_attempt: 1, head_sha: f.head, steps: [marked("success")] };
+  for (const [why, entries] of [
+    ["no earlier run", []],
+    ["missing marker", [{ id: 10, steps: ["source-policy: reader tests"] }]],
+    ["reused-only success", [{ id: 10, steps: [REUSED] }, { id: 11, steps: [REUSED] }]],
+    ["marker skipped", [{ id: 10, job: { steps: [marked("skipped")] } }]],
+    ["marker twice", [{ id: 10, steps: [marker, marker] }]],
+    ["failed run", [{ id: 10, conclusion: "failure" }]],
+    ["cancelled run", [{ id: 10, conclusion: "cancelled" }]],
+    ["failed job", [{ id: 10, job: { conclusion: "failure" } }]],
+    ["no checks job", [{ id: 10, jobs: [] }]],
+    ["two checks jobs", [{ id: 10, jobs: [good, good] }]],
+    ["steps not returned", [{ id: 10, job: { steps: undefined } }]],
+    ["concurrent first events", [{ id: 99, status: "in_progress", conclusion: null }, { id: 101, status: "queued", conclusion: null }]],
+  ]) full(await judge(f, entries), why);
+});
+
+test("#2740: a failed rerun or newer full failure withdraws the older success", async (t) => {
+  const f = fixture(t);
+  const failed = { conclusion: "failure", steps: [], job: { conclusion: "failure" } };
+  full(await judge(f, [{ id: 10, run_attempt: 2, ...failed, minute: 40 }]), "failed rerun of the only proof");
+  full(await judge(f, [{ id: 11 }, { id: 10, run_attempt: 2, ...failed, minute: 40 }]), "failed rerun of an older run");
+  full(await judge(f, [{ id: 10 }, { id: 11, ...failed }]), "newer full failure");
+  full(await judge(f, [{ id: 10 }, { id: 11, ...failed }, { id: 12, steps: [REUSED] }]), "a reused run does not hide the failure");
+  assert.equal((await judge(f, [{ id: 10, ...failed }, { id: 11 }])).outputs.reuse, "true", "an older failure was followed by a full success");
+  // The jobs of the latest attempt decide, not those of an earlier one.
+  full(await judge(f, [{ id: 10, run_attempt: 2, job: { run_attempt: 1 } }]), "jobs of an earlier attempt");
+});
+
+test("#2740: an unavailable, partial or malformed API answer runs the full checks", async (t) => {
+  const f = fixture(t);
+  const jobs = "/actions/runs/10/attempts/1/jobs";
+  for (const [why, edit] of [
+    ["no run list", (r) => { delete r[LIST]; }],
+    ["run list not JSON", (r) => { r[LIST] = "<html>"; }],
+    ["empty answer", (r) => { r[LIST] = {}; }],
+    ["more runs than the page", (r) => { r[LIST].total_count = 101; }],
+    ["this run is not listed", (r) => { r[LIST].workflow_runs.shift(); r[LIST].total_count -= 1; }],
+    ["no start time", (r) => { delete r[LIST].workflow_runs[1].run_started_at; }],
+    ["no job list", (r) => { delete r[jobs]; }],
+    ["more jobs than the page", (r) => { r[jobs].total_count = 101; }],
+  ]) full(await judge(f, [{ id: 10 }], { edit }), why);
+  full(await judge(f, [{ id: 10 }], { env: { GITHUB_API_URL: "http://127.0.0.1:1" } }), "API unreachable");
+  // A long history is not walked without end.
+  full(await judge(f, [{ id: 10 }, ...Array.from({ length: 30 }, (_, i) => ({ id: 20 + i, steps: [REUSED] }))]), "too many reused runs");
+});
+
+test("#2740: a manual rerun stays full, and a checkout of other parents neither reuses nor proves", async (t) => {
+  const f = fixture(t);
+  const rerun = await judge(f, [{ id: 10 }], { env: { GITHUB_RUN_ATTEMPT: "2" } });
+  assert.deepEqual(rerun.outputs, { exact: "true", reuse: "false" });
+  assert.deepEqual(rerun.requests, []);
+  const other = "b".repeat(40);
+  for (const pull_request of [f.pr({ base: { sha: other, ref: "main" } }), f.pr({ head: { sha: other, ref: "pr" } })])
+    assert.deepEqual((await judge(f, [{ id: 10 }], { event: { pull_request } })).outputs, { exact: "false", reuse: "false" });
+  f.git("checkout", "-q", "pr");
+  assert.deepEqual((await judge(f, [{ id: 10 }])).outputs, { exact: "false", reuse: "false" }, "not a merge commit");
+});
+
+const GUARD = "steps.proof.outputs.reuse != 'true'";
+const EVERY_EVENT = "${{ !cancelled() && github.event_name == 'pull_request' }}";
+test("#2740: only the expensive steps carry the guard; everything else runs on every PR event", () => {
+  const unguarded = steps.filter((s) => !s.if.includes(GUARD)).map((s) => [s.name, s.if]);
+  assert.deepEqual(unguarded, [
+    ["actions/checkout@v4", ""],
+    [PROOF, "${{ github.event_name == 'pull_request' }}"],
+    [REUSED, "${{ steps.proof.outputs.reuse == 'true' }}"],
+    ["Scope (which inputs changed)", ""],
+    ["actions/setup-node@v4", ""],
+    ["Verify PR stack and undeclared dependencies", EVERY_EVENT],
+    ["actions/setup-python@v5", ""],
+    ["CLI candidate pin: check out the PR head", EVERY_EVENT],
+    [METADATA, EVERY_EVENT],
+    ["CLI candidate pin: compare candidate or changed native pin to its release tag", EVERY_EVENT],
+    ["PR-open gate lint: warn on missing design IDs or unlisted staging", EVERY_EVENT],
+  ]);
+  // The guard is only ever false when a pull_request step said so: every other event has no proof output and runs in full.
+  const notices = "steps.scope.outputs.notices == 'true'", pr = "github.event_name == 'pull_request'";
+  const allowed = [GUARD, `!cancelled() && ${GUARD}`, `!cancelled() && ${notices} && ${GUARD}`, `!cancelled() && ${pr} && ${GUARD}`].map((c) => `\${{ ${c} }}`);
+  const guarded = steps.filter((s) => s.if.includes(GUARD) && s !== markerStep());
+  for (const s of guarded) assert.ok(allowed.includes(s.if), `${s.name}: ${s.if}`);
+  assert.ok(guarded.length > 40);
+  assert.deepEqual(guarded.filter((s) => s.if.includes(notices)).map((s) => s.name.split(":")[0]), ["third-party notices", "third-party notices"]);
+  assert.equal(step(PROOF).id, "proof");
+  assert.equal(steps.filter((s) => s.id === "proof").length, 1);
+});
+
+test("#2740: the marker follows all expensive work, names PR, head and base, and needs a full success", () => {
+  const marker = markerStep(), index = steps.indexOf(marker);
+  assert.equal(marker.if, `\${{ success() && steps.proof.outputs.exact == 'true' && ${GUARD} }}`);
+  for (const ref of ["number", "head.sha", "base.sha"]) assert.ok(marker.name.includes(`\${{ github.event.pull_request.${ref} }}`), ref);
+  assert.equal(steps.findLastIndex((s) => s.if.includes(GUARD)), index);
+  assert.equal(at(PROOF), 1, "the evidence is read before repository code runs");
+  assert.ok(at("CLI candidate pin: check out the PR head") < at("CLI candidate pin: test the candidate gate"));
+  assert.ok(at(METADATA) > index && at(METADATA) + 1 === at("CLI candidate pin: compare candidate or changed native pin to its release tag"));
+});
+
+test("#2740: metadata checks judge the current PR; stale events and unreadable metadata fail closed", async (t) => {
+  const f = fixture(t);
+  const written = join(f.dir, "pr-event.json");
+  const read = async (event, current) => {
+    rmSync(written, { force: true });
+    const result = await runStep(f, METADATA, { event: { action: "x", pull_request: event }, routes: current ? { "/pulls/7": current } : {} });
+    return { ...result, event: existsSync(written) ? JSON.parse(readFileSync(written, "utf8")) : null };
+  };
+  const candidate = f.pr({ labels: [{ name: "release-candidate" }], body: "new" });
+  // An older removal event that runs late still sees the label that is on the PR now, and the reverse.
+  const late = await read(f.pr(), candidate);
+  assert.equal(late.status, 0, late.log);
+  assert.deepEqual(late.event, { action: "x", pull_request: candidate });
+  assert.deepEqual((await read(candidate, f.pr())).event.pull_request.labels, []);
+  const other = "c".repeat(40);
+  for (const [why, current] of [
+    ["changed head", f.pr({ head: { sha: other, ref: "pr" } })],
+    ["changed base commit", f.pr({ base: { sha: other, ref: "main" } })],
+    ["changed base branch", f.pr({ base: { sha: f.base, ref: "next" } })],
+    ["another PR", f.pr({ number: 8 })],
+    ["empty answer", {}],
+    ["unavailable", null],
+  ]) {
+    const stale = await read(f.pr(), current);
+    assert.notEqual(stale.status, 0, why);
+    assert.equal(stale.event, null, why);
+  }
+  // Both consumers read the refreshed event, never the one that triggered the run.
+  assert.match(step("CLI candidate pin: compare candidate or changed native pin to its release tag").run, /--event "\$RUNNER_TEMP\/pr-event\.json"$/);
+  assert.match(step("PR-open gate lint: warn on missing design IDs or unlisted staging").run, /^ *GITHUB_EVENT_PATH="\$RUNNER_TEMP\/pr-event\.json" python3 "\$RUNNER_TEMP\/pr_open_gate_lint\.py"$/m);
+});
+
+test("#2740: the candidate check follows label addition and removal through the refreshed event", async (t) => {
+  const f = fixture(t);
+  const checker = new URL("../../desktop/native/tools/distribution/check_cli_pin_consistency.py", import.meta.url).pathname;
+  const verdict = async (event, current) => {
+    const result = await runStep(f, METADATA, { event: { pull_request: event }, routes: { "/pulls/7": current } });
+    assert.equal(result.status, 0, result.log);
+    try { return execFileSync("python3", [checker, "--repo", f.dir, "--event", join(f.dir, "pr-event.json")], { encoding: "utf8", stdio: "pipe" }); }
+    catch (error) { return error.status; }
+  };
+  const labelled = f.pr({ labels: [{ name: "release-candidate" }] });
+  // The scratch repository has no pin, so a candidate fails and anything else is not judged.
+  assert.equal(await verdict(f.pr(), labelled), 1, "a stale removal cannot turn the candidate failure green");
+  assert.match(await verdict(labelled, f.pr()), /not a release candidate/);
+});
+
+test("#2740: a stack failure after a metadata edit still fails the job", () => {
+  const stack = step("Verify PR stack and undeclared dependencies");
+  assert.doesNotMatch(stack.if, /event\.action|proof/);
+  assert.match(stack.run, /set -euo pipefail[\s\S]*native-stacks\.mjs" "\$PR_NUMBER" "\$PR_HEAD"$/m);
+  assert.doesNotMatch(checksJob, /continue-on-error/);
+  assert.match(text, /^permissions:\n  contents: read\n  pull-requests: read\n  issues: read\n  actions: read\nconcurrency:/m);
+});
