@@ -38,10 +38,18 @@ Usage views replace timing usage with response accounting only where accounting 
 The session records name each live row's logs. Timing usage of a log the live accounting scan never
 read (it was recorded before the accounting existed and its log is gone or unchanged) stays, with
 unknown token kinds left unknown. Imported rows are replaced once an import has read usage for
-their source. Usage that no session record explains stays only on days without any accounted
-response, because on the other days it may repeat one. A Claude Code transcript that repeats
-responses of another, never scanned transcript can still count them twice: the timing ledger keeps
-no response identity to match.
+their source; before that they give up only the responses from before the live ledger's start that a
+live scan read again, never the rest of the day. Live usage that no session record explains stays only
+on days without any accounted response, because on the other days it may repeat one.
+
+A Claude Code fork (`--resume --fork-session`) copies the responses of the session it continues, with
+their times. When accounting read the fork and never the older log, the older session's timing usage
+gives up those responses, matched by time, model and tokens. The timing ledger stores no response
+identity, so the copies are what the fork's log holds up to the older session's newest request, when it
+holds that request at the same instant, and otherwise what lies within the older session's time before
+the fork's own first timed turn. If a copy fits none of the older session's sums, that one session's
+timing usage is dropped and the accounted responses stand. A turn that never finished in another log
+at the same time and with the same model cannot be told from a copy and is treated as one.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
