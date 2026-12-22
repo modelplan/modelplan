@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolUnavailable } from "../ci-pool/select.mjs";
+import { compileRunProblem } from "../pr-review/sol.mjs";
 import { POOLS, readInventory } from "../ci-pool/inventory.mjs";
 import { parseWorkflowYaml, runnerInventoryProblems, workflowProblems } from "../workflow-policy.mjs";
 import { alertText, collectDeferrals, lastGreenNightly, prOfQueueBranch } from "../ci-pool/deferrals.mjs";
@@ -158,6 +159,24 @@ test("#2430: live selection is off by default, and an untrusted event never read
     const env = jobs[picker].steps.find((s) => s.id === step).env;
     assert.equal(env.RUNNER_INVENTORY, "${{ needs." + source + ".outputs.inventory }}", name);
     assert.doesNotMatch(JSON.stringify(jobs[picker]), /POOL_STATE/, name);
+  }
+});
+
+test("#2585: an inventory failure preserves a successful compile proof, but required job failures do not", () => {
+  const doc = (name) => parseWorkflowYaml(read(".github/workflows/" + name)).doc;
+  const jobs = doc("mac-compile.yml").jobs;
+  const inventoryJob = doc("runner-inventory.yml").jobs.read;
+  const repo = "modelplan/modelplan", sha = "a".repeat(40);
+  const run = { repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml",
+    head_branch: "main", event: "workflow_run", display_title: `mac-compile ${sha}`, status: "completed" };
+  // A failed job with continue-on-error does not fail the enclosing workflow.
+  const proof = (failed, conclusion) => compileRunProblem({ ...run,
+    conclusion: conclusion === "failure" && failed["continue-on-error"] === true ? "success" : conclusion }, repo, sha, 7);
+  assert.equal(decide({ ...base, label: "modelplan-compile", inventory: null, jobs: [] }).pool, "hosted");
+  assert.equal(proof(inventoryJob, "failure"), null, "the hosted compile can vouch after the read fails");
+  for (const id of ["plan", "compile", "compile-hosted", "report"]) {
+    assert.equal(proof(jobs[id], "failure"), "the mac-compile run is failure", id);
+    assert.equal(proof(jobs[id], "cancelled"), "the mac-compile run is cancelled", id);
   }
 });
 
