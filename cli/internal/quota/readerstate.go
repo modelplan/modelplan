@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -646,7 +647,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		s.GenerationDiscards = kept
 	}
 	s.clearPending(profileKey)
-	s.LocalBackoff = e.Status != "ok" && (credentialStageFailure(e) || provider == "claude" && claudeFileExpiredFailure(e) && !dispatched.Load())
+	s.LocalBackoff = e.Status != "ok" && (credentialStageFailure(e) || provider == toolid.Claude && claudeFileExpiredFailure(e) && !dispatched.Load())
 	if e.Status != "ok" {
 		if !out.Invalidate && e.Account == nil && e.ErrorCode != "not_signed_in" {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
