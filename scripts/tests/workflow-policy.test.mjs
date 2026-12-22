@@ -717,7 +717,7 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     assert.ok(text.includes(from), from);
     assert.ok(workflowProblems(text.replace(from, to), MAC_COMPILE_PATH).length > 0, `accepted: ${from} -> ${to}`);
   }
-  assert.ok(macCompileProblems(text.replace("    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
+  assert.ok(macCompileProblems(text.replace("    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
 });
 
 // compile-report-403: the report job reads and posts with the modelplan-gates App token (pattern of merge-gates.yml, #1501).
@@ -831,9 +831,9 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(hosted, /SEED_WRITE: "0"/);
   assert.match(hosted, /export SEED_ROOT=\n/);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
-  // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
-  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
-  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
+  // The pool input, validated in the plan job; a seed is owner-only; a dispatch selects automatically unless it names a pool.
+  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[auto, owner, hosted\]\n        default: auto\n/);
+  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'auto' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
   // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
   assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
@@ -1002,6 +1002,8 @@ esac
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
+    assert.match(go({ POOL: "auto" }).out, /^pool=auto$/m, "#2430: the selector step decides");
+    assert.match(go({ POOL: "auto", SEED: "true", PR: "" }).out, /^pool=owner\npr=0/m, "a seed stays on the owner pool");
     assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
     assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
     const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };

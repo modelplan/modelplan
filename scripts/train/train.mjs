@@ -72,6 +72,10 @@ export function allLegs(policy = POLICY, shared = false) {
   return [...owner, ...hosted];
 }
 
+// Jobs that only choose a runner. When one fails, its leg runs hosted (#2430) and is judged on its own record.
+const SELECTOR_JOB = /^nongui-pool(?: \/ .+)?$/;
+const OK = new Set(["success", "skipped", "neutral"]);
+
 // --- one train run ---------------------------------------------------------------------------------------------------
 // state: pass | fail | pending | unverified (only capacity misses) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
@@ -185,9 +189,13 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   const latestJobs = [...new Map([...carried, ...current].sort((a, b) => (a.run_attempt ?? 0) - (b.run_attempt ?? 0)).map((j) => [j.name, j])).values()];
   const unjudged = latestJobs.filter((j) => !legs.some((leg) => leg.match(j)) &&
     !j.shared && !Object.values(FALLBACK_LEGS).some((task) => fallbackName(task) === j.name) &&
-    j.name !== policy.planJob && j.status === "completed" &&
-    ["failure", "timed_out", "cancelled"].includes(j.conclusion));
+    j.name !== policy.planJob && !SELECTOR_JOB.test(j.name) && j.status === "completed" && !OK.has(j.conclusion));
   for (const j of unjudged) v.failed.push({ key: j.name, cls: "infrastructure", why: "other train job " + j.conclusion });
+  // A first-attempt failure without a failed job is incomplete evidence. On a
+  // retry, the current job records can instead prove recovery from the earlier failure.
+  if (run.run_attempt === 1 && run.conclusion !== "success" && !v.failed.length && !current.some((job) => !OK.has(job.conclusion))) {
+    v.reasons.push("workflow " + run.conclusion + " without a recorded failed job");
+  }
   if (!v.reasons.length) {
     if (!v.failed.length) v.state = "pass";
     else if (v.failed.every((f) => f.cls === "not-acquired")) v.state = "unverified";

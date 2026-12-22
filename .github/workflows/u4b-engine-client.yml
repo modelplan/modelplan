@@ -103,6 +103,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     uses: ./.github/workflows/nongui-pool.yml
 
   # D890 (owner 2026-12-15): the macOS leg never starts on a pull_request (PR_SKIP, scripts/merge-gates/hosted.mjs): transport-linux runs the same

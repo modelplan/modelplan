@@ -1053,6 +1053,19 @@ test("historical reduced proof never earns full green even with full-looking job
   assert.equal(trainVerdict({ run: r, jobs: jobs(r), sha: A }).state, "pass");
 });
 
+test("#2430: a failed pool selector does not invalidate full evidence; any other failed job does", () => {
+  const r = run(A, { conclusion: "failure" });
+  const job = (name, conclusion = "success") => ({ name, head_sha: A, run_attempt: 1, status: "completed", conclusion });
+  const items = jobs(r, { "native-headless": HOSTED });
+  const state = (...extra) => trainVerdict({ run: r, jobs: [...items, ...extra], sha: A }).state;
+  for (const name of ["nongui-pool / pick", "nongui-pool / inventory / read"]) for (const c of ["failure", "cancelled", "timed_out"]) assert.equal(state(job(name, c)), "pass", name + " " + c);
+  assert.equal(state(job("nongui-pool / pick", "failure"), job("hosted-ci / cli", "failure")), "fail", "another job failed as well");
+  assert.equal(state(), "fail", "the failure has no recorded job");
+  assert.equal(state(job("nongui-pool-x / pick", "failure")), "fail", "only the selector");
+  const lost = items.map((j) => j.name.startsWith("train-native-headless") ? { ...j, conclusion: "skipped" } : j);
+  assert.equal(trainVerdict({ run: r, jobs: [...lost, job("nongui-pool / pick", "failure")], sha: A }).state, "fail", "the leg itself must still have run");
+});
+
 test("historical reduced publisher writes failed train-ok without moving green or permitting builds", async () => {
   const r = run(A);
   const plan = { ...jobs(r)[0], steps: [{ name: "Scope selection: inert", status: "completed", conclusion: "success" }] };
