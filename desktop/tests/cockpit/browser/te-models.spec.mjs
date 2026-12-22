@@ -2560,7 +2560,8 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const models = page.locator('[data-act=page3]');
       const chart = page.locator('[data-role=te-effort-map]');
       const temporary = page.locator('[data-role=te-model-comparison]');
-      const used = chart.locator('[data-role=te-model-point]:has(.used-model)').first();
+      // The SVG group's box includes its label; hover the painted point itself.
+      const used = chart.locator('[data-role=te-model-point] .used-model').first();
       const ring = chart.locator('[data-role=te-model-point]:has(.unused-model)').first();
       const more = page.locator('[data-act=model3]');
       await models.press('Enter');
@@ -2584,14 +2585,19 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const badge = page.locator('.te-compare-head .te-badge');
       await expect(badge).toContainText('MAX');
       if (locale === 'en') await expect(page.locator('.te-compare-head small')).toHaveText('compare only, nothing changes');
-      await used.hover({ force: true });
+      await pauseComparisonDelays(page);
+      // At MAX the preview marker can cover the first peer. Hover a visible peer farther along the chart.
+      await chart.locator('[data-role=te-model-point] .used-model').last().hover();
+      await advanceComparisonDelay(page, 350);
       await expect(temporary).toBeVisible();
       await expect(page.locator('[data-role=comparison-now]')).toHaveCount(3);
       await page.mouse.move(0, 0);
-      await expect(temporary).toHaveCount(0, { timeout: 5000 });
+      await advanceComparisonDelay(page, 3000);
+      await expect(temporary).toHaveCount(0);
       await expect(badge).toContainText('MAX');
       await page.locator('[data-act=model0]').press('Enter');
-      await used.hover({ force: true });
+      await used.hover();
+      await advanceComparisonDelay(page, 350);
       await expect(temporary).toBeVisible();
       await page.mouse.move(0, 0);
       await ring.focus();
@@ -2606,7 +2612,8 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(chart.locator('.unused-model')).toHaveCount(0);
       expect(await receive('display', { data: teEdgeFixture('models-close') })).toBe(true);
       await expect(chart.locator('.unused-model')).toHaveCount(3);
-      await used.hover({ force: true });
+      await used.hover();
+      await advanceComparisonDelay(page, 350);
       await expect(page.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
       expect(await receive('display', { data: teEdgeFixture('models-unlisted') })).toBe(true);
       await page.locator('[data-act=model0]').press('Enter');
