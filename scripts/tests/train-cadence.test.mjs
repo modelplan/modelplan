@@ -25,6 +25,8 @@ test("unchanged main skips the scheduled dispatch", async () => {
   const { gh, posts } = world({ runs: [run(B)] });
   assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: false, missed: false, dispatched: false });
   assert.deepEqual(posts, []);
+  const cancelled = world({ runs: [{ ...run(B), conclusion: "cancelled" }] });
+  assert.equal((await cadence({ gh: cancelled.gh, now, dispatch: true })).dispatched, false);
 });
 test("missed tick is a finding at four hours even if a train is waiting", async () => {
   for (const changedAt of [now - MISSED_MS, now - MISSED_MS + 1]) {
@@ -51,4 +53,14 @@ test("a demand dispatch that raced main does not suppress the cadence", async ()
   const { gh, posts } = world({ runs: [wrong, run(A)] });
   assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true);
   assert.equal(posts.length, 1);
+});
+
+test("demand cannot dispatch a historical SHA without an original run", async () => {
+  const { gh, posts } = world({ runs: [] });
+  for (const dryRun of [true, false]) {
+    const result = await reserveCandidate({ gh, sha: A, dryRun });
+    assert.equal(result.dispatch, undefined);
+    assert.match(result.why, /current main/);
+  }
+  assert.deepEqual(posts, []);
 });

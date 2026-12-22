@@ -12,9 +12,10 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
       run.display_title === "main train " + run.head_sha);
   // A queued dispatch counts as requested, but only a run that actually started
   // can satisfy the watchdog. A failed exact-SHA plan cannot satisfy either.
-  const latest = runs.find((run) => run.status !== "completed" || run.conclusion !== "cancelled");
+  const latest = runs.find((run) => run.status !== "completed" || run.conclusion !== "cancelled" || run.run_started_at);
   const changed = latest?.head_sha !== sha;
-  const started = runs.find((run) => run.run_started_at && !["queued", "pending", "waiting", "requested"].includes(run.status));
+  const startedRuns = runs.filter((run) => run.run_started_at && !["queued", "pending", "waiting", "requested"].includes(run.status));
+  const started = startedRuns[0];
   let missed = false;
   if (started?.head_sha !== sha) {
     // Walk main's first-parent history. Side-branch commits may predate their
@@ -31,7 +32,7 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
       if (!cursor) throw new Error("last started train is outside main history");
     }
     if (!Number.isFinite(first)) throw new Error("cannot establish when main changed");
-    const lastStart = Date.parse(started?.run_started_at ?? "") || 0;
+    const lastStart = Math.max(0, ...startedRuns.map((run) => Date.parse(run.run_started_at) || 0));
     missed = now - Math.max(first, lastStart) >= MISSED_MS;
   }
   if (dispatch && changed) {

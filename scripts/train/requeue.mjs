@@ -94,7 +94,10 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
   }
   const plan = reservationPlan({ runs, sha, verdict });
   say({ reservation: plan });
-  if (dryRun || (!plan.run && !plan.dispatch)) return plan;
+  if (!plan.run && !plan.dispatch) return plan;
+  if (plan.dispatch && (await gh.get("/git/ref/heads/main"))?.object?.sha !== sha)
+    return { run: null, why: "candidate without an original train must be current main" };
+  if (dryRun) return plan;
   const fresh = reservationPlan({ runs: await read(), sha, verdict });
   if (fresh.run !== plan.run || fresh.attempt !== plan.attempt || fresh.dispatch !== plan.dispatch) return { run: null, why: "train window changed" };
   if (plan.dispatch) {
