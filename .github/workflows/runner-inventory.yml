@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: runner-inventory
     timeout-minutes: 3
+    # Inventory only routes work. A failed read must not invalidate a successful downstream proof (#2585).
+    continue-on-error: true
     outputs:
       inventory: ${{ steps.read.outputs.inventory }}
     steps:

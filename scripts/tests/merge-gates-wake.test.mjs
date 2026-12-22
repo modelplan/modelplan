@@ -3,13 +3,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RateLimitError, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, parseWakeNote, wakeNote } from "../merge-gates/budget.mjs";
 import { WAKE_SLACK_MS, admitSource, main } from "../merge-gates-wake.mjs";
-import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
+import { isWorkflowFile, parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const root = new URL("../../", import.meta.url);
@@ -41,6 +41,7 @@ test("a burst of failed runs shares one pending slot and dispatches at reset wit
   const slot = (display_title, conclusion = "failure", id = 9) => key({ event: { workflow_run: { display_title, conclusion, id } } },
     (value, prefix) => value.startsWith(prefix), (pattern, value) => pattern.replace("{0}", value));
   assert.equal(slot("merge-gates batch"), slot(`merge-gates group ${SHA}`));
+  assert.notEqual(slot(`merge-gates PR head ${SHA}`), slot(`merge-gates PR head ${SHA}`, "failure", 10));
   const recovery = "merge-gates recovery 2026-12-05T01:54:22.000Z with PR batch";
   assert.notEqual(slot("merge-gates batch"), slot(recovery));
   assert.notEqual(slot(recovery, "success"), slot(recovery));
@@ -269,7 +270,7 @@ test("1946: a rate-limited manual repo-check completion still refreshes the grou
       const body = path === "/rate_limit" ? { resources: { core: { remaining: 5000 } } }
         : path.startsWith("/git/matching-refs/") ? [{ object: { sha: group } }]
         : path === `/commits/${group}` ? { commit: { verification: { verified: true } } }
-        : path === `/commits/${head}/pulls` ? [] : path === "/actions/workflows/merge-gates.yml/runs" ? { workflow_runs: [] } : null;
+        : path === `/commits/${head}/pulls` ? [] : path === `/commits/${group}/status` ? { statuses: [] } : path === "/actions/workflows/merge-gates.yml/runs" ? { workflow_runs: [] } : null;
       res.end(JSON.stringify(body));
     }, dir);
     assert.equal(wake.status, 0, wake.out);
@@ -399,4 +400,30 @@ test("no workflow value is cut inside an expression by a YAML comment", async ()
   for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n)))
     readFileSync(new URL(f, dir), "utf8").split("\n").forEach((line, i) => { if (cut(line)) bad.push(`${f}:${i + 1}`); });
   assert.deepEqual(bad, []);
+});
+
+test("#2564: only a failed App mint retries the original run, with a bounded attempt count", () => {
+  const text = readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8");
+  const step = parseWorkflowYaml(text).doc.jobs.wake.steps.find((s) => s.id === "app_retry");
+  assert.match(step.if, /run_attempt < 3/);
+  assert.match(step.if, /workflow_run.conclusion == 'failure'/);
+  assert.match(step.if, /merge-gates\.yml/);
+  if (spawnSync("jq", ["--version"]).status !== 0) return;
+  const dir = mkdtempSync(join(tmpdir(), "gate-app-retry-"));
+  try {
+    const log = join(dir, "gh.log"), output = join(dir, "output");
+    writeFileSync(join(dir, "gh"), '#!/bin/bash\nif [ "$1" = api ]; then echo "$JOBS"; else echo "$*" >> "$LOG"; fi\n', { mode: 0o755 });
+    for (const [job, retry] of [
+      [{ conclusion: "failure", steps: [{ name: "Report token source (unavailable)", conclusion: "success" }] }, true],
+      [{ conclusion: "failure", steps: [{ name: "Report token source (App)", conclusion: "success" }] }, false],
+      [{ conclusion: "success", steps: [{ name: "Report token source (unavailable)", conclusion: "success" }] }, false],
+    ]) {
+      writeFileSync(log, "");
+      writeFileSync(output, "");
+      execFileSync("bash", ["-e", "-c", step.run], { env: { ...process.env, PATH: dir + ":" + process.env.PATH,
+        JOBS: JSON.stringify({ jobs: [job] }), LOG: log, GITHUB_OUTPUT: output, GH_REPO: "modelplan/modelplan", RUN_ID: "123", ATTEMPT: "1" } });
+      assert.equal(readFileSync(log, "utf8"), retry ? "run rerun 123 --failed\n" : "");
+      assert.equal(readFileSync(output, "utf8"), retry ? "retried=true\n" : "");
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
