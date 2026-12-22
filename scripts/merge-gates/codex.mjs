@@ -134,8 +134,7 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   const openThreadIds = new Set(Array.isArray(threads) ? threads.filter((t) => t?.resolved === false).map((t) => t.firstCommentId) : []);
   const advisories = open.filter((c) => openThreadIds.has(c.id)).length;
   if (st.unresolved && !advisories && !accounted) return pending("Codex reports unresolved findings that cannot be read");
-  // #2504: the native translator (pr-review/app.mjs) reads accounted instead of repeating the clearance rule.
-  return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1", ...(accounted ? { accounted } : {}) };
+  return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
 export const REVIEW_THREADS_QUERY = "query($o:String!,$r:String!,$n:Int!,$cursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{id isOutdated isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
