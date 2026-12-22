@@ -33,6 +33,9 @@ not. Equal responses that two threads each recorded as their own are both counte
 A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix or
 the leading burst), so its counted usage does not shrink. The live observer or an import that
 parses it again supplies the ownership. If its source file is gone, the earlier rule stays.
+A log that was both observed live and imported stores both reads. Once its ownership is read, replay
+is matched on one copy of each response in time order, for the fork and for its parent, so neither
+the second copy nor a day imported later is counted again.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
