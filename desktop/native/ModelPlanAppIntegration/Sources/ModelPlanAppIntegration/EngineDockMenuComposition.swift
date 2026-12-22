@@ -146,8 +146,6 @@ public struct EngineMenuRefreshResult {
         guard !holdsReading else { return }
         holdsReading = true
         activityExpiryTask?.cancel(); activityExpiryTask = nil
-        // The widget is not paused here, so a tracked menu with the fresh values is retired now.
-        adapter.scrubInvalidatedMenus()
         dock.refreshDockContent()
         armHeldExpiry()
         heldReadingDidChange?()
