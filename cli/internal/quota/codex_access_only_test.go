@@ -97,3 +97,17 @@ func TestCodexOAuthAccessOnlySignInHandsOver(t *testing.T) {
 		})
 	}
 }
+
+// With no runtime to ask, a stale access-only sign-in names the sign-in (CodexBar asks to sign in
+// again), not a missing Codex.
+func TestCodexOAuthStaleAccessOnlySignInWithoutRuntime(t *testing.T) {
+	home, _, _, _ := codexOAuthFixture(t)
+	writeCodexAuth(t, home, codexAccessOnly(t, acctNow.Add(-time.Hour)))
+	cache := t.TempDir()
+	if err := RefreshCodexAccount(context.Background(), cache, "", acctNow); err != nil {
+		t.Fatal(err)
+	}
+	if s := loadAccount(cache); s.Status != "error" || s.ErrorCode != "login_expired" {
+		t.Fatalf("snap = %+v", s)
+	}
+}
