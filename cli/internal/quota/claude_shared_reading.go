@@ -45,10 +45,12 @@ type ccReportedUsage struct {
 	Kind     string
 	Used     *float64
 	ResetsAt *time.Time
+	// USD and LimitUSD of a spend window: either can change while the used share does not.
+	USD, LimitUSD *float64
 }
 
-// MarshalText: key|since|observed|subscription|endpoint|flags|kind=used@reset,... with times in Unix
-// milliseconds and resets in seconds; the only flag is u (Unproven).
+// MarshalText: key|since|observed|subscription|endpoint|flags|kind=used@reset/usd/limit,... with times in Unix
+// milliseconds and resets in seconds, amounts only on a spend window; the only flag is u (Unproven).
 func (r ccSessionReading) MarshalText() ([]byte, error) {
 	flags := ""
 	if r.Unproven {
@@ -56,17 +58,24 @@ func (r ccSessionReading) MarshalText() ([]byte, error) {
 	}
 	ws := make([]string, len(r.Windows))
 	for i, w := range r.Windows {
-		used, reset := "", ""
-		if w.Used != nil {
-			used = strconv.FormatFloat(*w.Used, 'g', -1, 64)
-		}
+		used, reset := number(w.Used), ""
 		if w.ResetsAt != nil {
 			reset = strconv.FormatInt(w.ResetsAt.Unix(), 10)
+		}
+		if w.USD != nil || w.LimitUSD != nil {
+			reset += "/" + number(w.USD) + "/" + number(w.LimitUSD)
 		}
 		ws[i] = w.Kind + "=" + used + "@" + reset
 	}
 	return []byte(strings.Join([]string{r.Key, strconv.FormatInt(r.Since.UnixMilli(), 10), strconv.FormatInt(r.ObservedAt.UnixMilli(), 10),
 		r.Ref, r.Endpoint, flags, strings.Join(ws, ",")}, "|")), nil
+}
+
+func number(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*v, 'g', -1, 64)
 }
 
 // UnmarshalText leaves the reading empty, and so forgotten, when a line cannot be read: one bad line
@@ -94,12 +103,20 @@ func (r *ccSessionReading) UnmarshalText(b []byte) error {
 			return nil
 		}
 		u := ccReportedUsage{Kind: kind}
-		if used != "" {
-			v, err := strconv.ParseFloat(used, 64)
+		reset, amounts, _ := strings.Cut(reset, "/")
+		usd, limit, _ := strings.Cut(amounts, "/")
+		for _, x := range []struct {
+			text string
+			to   **float64
+		}{{used, &u.Used}, {usd, &u.USD}, {limit, &u.LimitUSD}} {
+			if x.text == "" {
+				continue
+			}
+			v, err := strconv.ParseFloat(x.text, 64)
 			if err != nil {
 				return nil
 			}
-			u.Used = &v
+			*x.to = &v
 		}
 		if reset != "" {
 			v, err := strconv.ParseInt(reset, 10, 64)
@@ -191,6 +208,30 @@ func (s ccSnapshot) windowsFor(key, endpoint string) (ccPool, []Window) {
 	return p, ws
 }
 
+// endpointOf is the endpoint of a session whose harness entry is gone, from its newest reading. ok is
+// false when it was on an endpoint that has no windows here: the latest writer's are not its own. A
+// session without any reading is not known at all; it is answered as the latest writer.
+func (s ccSnapshot) endpointOf(key, latest string) (endpoint string, ok bool) {
+	var newest *ccSessionReading
+	for i := range s.Readings {
+		if r := &s.Readings[i]; r.Key == key && (newest == nil || r.ObservedAt.After(newest.ObservedAt)) {
+			newest = r
+		}
+	}
+	if newest == nil {
+		return latest, true
+	}
+	if newest.Endpoint == "" {
+		return "", true
+	}
+	for _, p := range s.pools() {
+		if SessionKey(p.Endpoint) == newest.Endpoint {
+			return p.Endpoint, true
+		}
+	}
+	return "", false
+}
+
 // answeredAt is when the newest of ws was reported by a response, else at.
 func answeredAt(ws []Window, at time.Time) time.Time {
 	if len(ws) == 0 {
@@ -269,11 +310,12 @@ func reportedUsage(w Window) ccReportedUsage {
 	if used == nil {
 		used = w.UsedUSD
 	}
-	return ccReportedUsage{Kind: w.Kind, Used: used, ResetsAt: w.ResetsAt}
+	return ccReportedUsage{Kind: w.Kind, Used: used, ResetsAt: w.ResetsAt, USD: w.UsedUSD, LimitUSD: w.LimitUSD}
 }
 
 func (u ccReportedUsage) same(o ccReportedUsage) bool {
-	return u.Kind == o.Kind && (u.Used == nil) == (o.Used == nil) && (u.Used == nil || *u.Used == *o.Used) && sameOrUnknownCycle(u.ResetsAt, o.ResetsAt)
+	equal := func(a, b *float64) bool { return a == b || a != nil && b != nil && *a == *b }
+	return u.Kind == o.Kind && equal(u.Used, o.Used) && equal(u.USD, o.USD) && equal(u.LimitUSD, o.LimitUSD) && sameOrUnknownCycle(u.ResetsAt, o.ResetsAt)
 }
 
 // below: less used than o in the same cycle.
@@ -339,9 +381,12 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	for i, w := range own {
 		usage[i] = reportedUsage(w)
 	}
-	endpoint, ref := snap.Harness.Endpoint, ""
-	if snap.Identity != nil && endpoint == "" {
-		ref = snap.Identity.Ref // the signed-in Claude account pays for nothing on another endpoint
+	endpoint, account, ref := snap.Harness.Endpoint, "", ""
+	if snap.Identity != nil {
+		account = snap.Identity.Ref
+	}
+	if endpoint == "" {
+		ref = account // the signed-in Claude account pays for nothing on another endpoint
 	}
 	base := ccPool{}
 	var readings []ccSessionReading
@@ -349,16 +394,15 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		readings = prev.Readings
 		for _, p := range prev.pools() {
 			switch {
+			case p.Endpoint == "" && p.Ref != "" && account != "" && p.Ref != account:
+				// Another subscription, also when another endpoint is the first to render under it: its
+				// predecessor's numbers and history say nothing about it.
 			case p.Endpoint == endpoint:
 				base = p
 			case len(p.Windows) > 0 && now.Sub(p.ObservedAt) < ccSessionAge && len(snap.Pools) < ccPoolsKept:
 				snap.Pools = append(snap.Pools, p.stored())
 			}
 		}
-	}
-	if base.Ref != "" && ref != "" && base.Ref != ref {
-		// Another subscription: its predecessor's numbers and history say nothing about it.
-		base = ccPool{}
 	}
 	snap.WindowsRef = ref
 	if ref == "" && endpoint == "" {
@@ -600,7 +644,7 @@ func disputes(r ccSessionReading, shared []Window, ref string, now time.Time) bo
 		}
 		s := reportedUsage(w)
 		same := sameOrUnknownCycle(u.ResetsAt, s.ResetsAt)
-		if s.Used == nil || same && *u.Used != *s.Used || !same && r.Unproven {
+		if s.Used == nil || same && !u.same(s) || !same && r.Unproven {
 			return true
 		}
 	}

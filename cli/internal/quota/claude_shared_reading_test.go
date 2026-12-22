@@ -1026,3 +1026,160 @@ func TestEarlyResetToAnotherSessionsOldNumberIsAdopted(t *testing.T) {
 	s.render("current", 3, 3)
 	s.want("repeats", 3, 3)
 }
+
+// skillWindows is the used share per window that each skill reader gives a session.
+func (s *sharedReading) skillWindows(session string) map[string]string {
+	s.t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		return nil
+	}
+	root, _ := filepath.Abs("../../..")
+	out := map[string]string{}
+	for _, path := range []string{"skills/model-plan/scripts/quota.py", "claude-code/skills/model-plan/scripts/quota.py", "codex/skills/model-plan/scripts/quota.py"} {
+		raw, err := exec.Command(python, "-B", "-c", `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+ws = q.read_claude_code(sys.argv[2], sys.argv[3], q.parse_time(sys.argv[4]))[0][0]["windows"]
+print(" ".join("%s=%g/%g" % (w["kind"], w["usedPercent"] or 0, w.get("limitUsd") or 0) for w in ws))`, filepath.Join(root, path), s.cache, session, s.at.Format(time.RFC3339)).CombinedOutput()
+		if err != nil {
+			s.t.Fatalf("%s: %v %s", path, err, raw)
+		}
+		out[path] = strings.TrimSpace(string(raw))
+	}
+	return out
+}
+
+// goWindows is the same for the Go reader.
+func (s *sharedReading) goWindows(session string) string {
+	s.t.Helper()
+	as, _ := readClaudeCode(s.cache, session, s.at)
+	var out []string
+	for _, w := range as[0].Windows {
+		used, limit := 0.0, 0.0
+		if w.UsedPercent != nil {
+			used = *w.UsedPercent
+		}
+		if w.LimitUSD != nil {
+			limit = *w.LimitUSD
+		}
+		out = append(out, fmt.Sprintf("%s=%g/%g", w.Kind, used, limit))
+	}
+	return strings.Join(out, " ")
+}
+
+func (s *sharedReading) wantEverywhere(step, session, want string) {
+	s.t.Helper()
+	if got := s.goWindows(session); got != want {
+		s.t.Fatalf("%s: Go gives %q %q, want %q", step, session, got, want)
+	}
+	for path, got := range s.skillWindows(session) {
+		if got != want {
+			s.t.Fatalf("%s: %s gives %q %q, want %q", step, path, session, got, want)
+		}
+	}
+}
+
+// The harness entry of a session goes after eight others; its reading, which names the endpoint, stays.
+// The session keeps its own endpoint's windows, and none when that endpoint has none.
+func TestSessionKeepsItsEndpointAfterItsHarnessEntryIsGone(t *testing.T) {
+	claude := "five_hour=75/0 weekly=92/0"
+	for _, tc := range []struct {
+		claudes     int
+		lastWithout bool
+	}{{ccSessionsKept + 1, false}, {1, false}, {ccSessionsKept + 1, true}} {
+		s := newSharedReading(t)
+		s.render("claude first", 92, 75)
+		s.endpoint = "https://gateway.example/v1"
+		s.render("gateway", 7, -1)
+		s.endpoint = "https://vendor.example/v1"
+		s.render("vendor", -1, -1)
+		s.endpoint = ""
+		for i := 0; i < tc.claudes; i++ {
+			s.render(fmt.Sprint("claude", i), 92, 75)
+		}
+		if tc.lastWithout {
+			s.render("starting", -1, -1)
+		}
+		step := fmt.Sprintf("%d Claude sessions, then one without limits: %v", tc.claudes, tc.lastWithout)
+		s.wantEverywhere(step, "vendor", "")
+		s.wantEverywhere(step, "gateway", "weekly=7/0")
+		s.wantEverywhere(step, "claude first", claude)
+		s.wantEverywhere(step, "never seen", claude)
+	}
+	// The other way round: a Claude session read after many on a vendor's endpoint.
+	s := newSharedReading(t)
+	s.render("claude", 92, 75)
+	s.endpoint = "https://vendor.example/v1"
+	for i := 0; i <= ccSessionsKept; i++ {
+		s.render(fmt.Sprint("vendor", i), -1, -1)
+	}
+	s.wantEverywhere("many vendor sessions", "claude", claude)
+}
+
+// Issue 2567: a response can change the limit, or the amount below a rounded share, and nothing else.
+func TestChangedSpendLimitIsANewResponse(t *testing.T) {
+	s := newSharedReading(t)
+	s.endpoint = "https://gateway.example/v1"
+	reset := s.weekly.Unix()
+	render := func(session string, percent any, used, limit float64) {
+		t.Helper()
+		s.at = s.at.Add(time.Minute)
+		raw, _ := json.Marshal(map[string]any{"session_id": session, "model": map[string]string{"id": "synthetic"}, "rate_limits": map[string]any{
+			"spend_limit": map[string]any{"used_percentage": percent, "used_usd": used, "limit_usd": limit, "resets_at": reset, "period": "monthly"}}})
+		var in StatuslineInput
+		if err := json.Unmarshal(raw, &in); err != nil {
+			t.Fatal(err)
+		}
+		in.Endpoint = s.endpoint
+		if err := RecordClaudeCode(s.cache, in, s.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(step string, used, limit float64) {
+		t.Helper()
+		if w := s.window("spend"); w == nil || *w.UsedUSD != used || *w.LimitUSD != limit {
+			t.Fatalf("%s: %+v, want %v of %v", step, w, used, limit)
+		}
+	}
+	render("a", nil, 90, 100)
+	render("idle", nil, 90, 100)
+	render("a", nil, 90, 200)
+	want("raised", 90, 200)
+	s.wantEverywhere("raised", "a", "spend=0/200")
+	render("idle", nil, 90, 100)
+	want("an idle session repeats the old limit", 90, 200)
+	render("a", nil, 90, 50)
+	want("lowered", 90, 50)
+	render("b", 45, 90, 200)
+	render("b", 45, 90.4, 200)
+	want("the amount moved within one percent", 90.4, 200)
+}
+
+// Issue 2560, first item: the account changes while only another endpoint renders. On main the old
+// account's windows were overwritten then, so they must not survive here.
+func TestAccountSwitchSeenFromAnotherEndpointVoidsTheOldWindows(t *testing.T) {
+	s := newSharedReading(t)
+	home, _ := os.UserHomeDir()
+	login := func(id string) {
+		t.Helper()
+		if err := os.WriteFile(ClaudeConfigFile(home), []byte(`{"oauthAccount":{"accountUuid":"`+id+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login("synthetic-one")
+	s.render("claude", 92, 75)
+	s.endpoint = "https://gateway.example/v1"
+	s.render("gateway", 7, -1)
+	s.wantEverywhere("same account", "claude", "five_hour=75/0 weekly=92/0")
+	login("synthetic-number-two")
+	s.render("gateway", 7, -1)
+	s.wantEverywhere("after the switch", "claude", "")
+	s.wantEverywhere("after the switch", "gateway", "weekly=7/0")
+	s.endpoint = ""
+	s.render("claude", 92, 75)
+	s.want("the first account's numbers repeated", -1, -1)
+	s.render("claude", 4, 2)
+	s.want("the second account", 4, 2)
+}

@@ -214,17 +214,22 @@ def read_claude_code(cache, session="", now=None):
         # Sessions share windows only on one endpoint: the top level is the latest writer's, "pools"
         # holds the others in use (history as "unix=used,..." in each window's cycle).
         top = s.get("harness") if isinstance(s.get("harness"), dict) else {}
+        # key|since|observed|subscription|endpoint|flags|windows
+        rows = [f for f in (x.split("|") for x in s.get("readings") or [] if isinstance(x, str)) if len(f) == 7]
         src, endpoint = s, h.get("endpoint") or ""
+        known = [f for f in rows if session and not own and f[0] == session_key(session)]
+        if known:  # its harness entry is gone, but its newest reading names its endpoint
+            newest = max(known, key=lambda f: int(f[2]))[4]
+            names = [""] + [p.get("endpoint") or "" for p in [top] + (s.get("pools") or []) if isinstance(p, dict)]
+            endpoint = next((e for e in names if session_key(e) == newest), None)
         if endpoint != (top.get("endpoint") or ""):
             src = next((p for p in s.get("pools") or [] if isinstance(p, dict) and (p.get("endpoint") or "") == endpoint), {})
             observed = parse_time(src.get("observedAt")) or observed
-        # Windows go only to a session that has reported one on its endpoint itself
-        # (key|since|observed|subscription|endpoint|flags|windows).
-        rows = [f for f in (x.split("|") for x in s.get("readings") or [] if isinstance(x, str)) if len(f) == 7]
+        # Windows go only to a session that has reported one on its endpoint itself.
         mine = [f for f in rows if session and f[0] == session_key(session) and f[4] == session_key(endpoint)]
         ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
         kept_ref = s.get("windowsRef") if src is s else src.get("subscriptionRef")
-        other_account = bool(not endpoint and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"])
+        other_account = bool(endpoint == "" and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"])
         if mine and not mine[0][6]:
             src = {}
         windows = []

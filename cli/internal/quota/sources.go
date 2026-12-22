@@ -323,6 +323,7 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 		return nil, st
 	}
 	a := Account{Source: "claude-code", ObservedAt: s.ObservedAt, Harness: &s.Harness}
+	endpoint, resolved := s.Harness.Endpoint, true
 	if session != "" {
 		// The latest writer may be another session, or one without an id; then this session's
 		// own kept reading, while under a day old, gives its model and effort.
@@ -336,6 +337,10 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 				break
 			}
 		}
+		endpoint = a.Harness.Endpoint
+		if !own {
+			endpoint, resolved = s.endpointOf(key, endpoint)
+		}
 		switch {
 		case own:
 			a.Harness.Attribution = "current-thread"
@@ -343,13 +348,14 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 			a.Harness.Attribution = "recent-thread"
 		}
 	}
-	pool, shared := s.windowsFor(SessionKey(session), a.Harness.Endpoint)
-	a.ObservedAt, a.Windows = answeredAt(shared, pool.ObservedAt), shared
+	if resolved {
+		pool, shared := s.windowsFor(SessionKey(session), endpoint)
+		a.ObservedAt, a.Windows = answeredAt(shared, pool.ObservedAt), shared
+	}
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}
 	if id := s.Identity; id != nil && id.Ref != "" && !IdentityOff() {
-
 		a.Subscription = &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
 	}
 	st.Status = "ok"
