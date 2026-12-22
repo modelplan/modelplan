@@ -23,7 +23,7 @@ owner-authored, same-repository PR into `main` whose current head has no stored 
 - **Bounds.** Two failed runs end a key until a new head or set. A run that could not read the PR head counts; only a
   run that read it and found another head does not. At most two captures are queued or running when it
   dispatches.
-- **Shared harness failure.** Capture failures of two PRs with no success between them open one issue and fail that
+- **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
   readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository
   `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed.
 

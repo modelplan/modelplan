@@ -86,7 +86,7 @@ const proof = (pr, head, ids, attempt) =>
   ({ name: `design-capture-done-pr-${pr}-${head}-${setKey(ids)}-attempt-${attempt}`, size_in_bytes: 100, expired: false });
 
 // failedAt: the step that failed. ids: the scenario set the run recorded (null: it stopped before recording one).
-function run({ id, pr, sha: head, status = "completed", conclusion = "success", ids = null, failedAt = null, event = "workflow_dispatch", branch = "main", at = NOW - 60_000 }) {
+function run({ id, pr, sha: head, status = "completed", conclusion = "success", ids = null, failedAt = null, event = "workflow_dispatch", branch = "main", at = NOW - 60_000, done = at }) {
   const artifacts = [];
   if (ids) artifacts.push({ name: `design-capture-set-pr-${pr}-${head}-${setKey(ids)}`, size_in_bytes: 100, expired: false });
   if (ids && conclusion === "success") artifacts.push({ name: `design-captures-pr-${pr}-${head}`, size_in_bytes: 70_000, expired: false });
@@ -96,7 +96,7 @@ function run({ id, pr, sha: head, status = "completed", conclusion = "success", 
   if (failedAt !== "head") steps.push(step("Capture the declared scenarios", failedAt === "capture" ? "failure" : "success"));
   return {
     id, path: WORKFLOW, event, head_branch: branch, head_repository: { full_name: REPO }, status, conclusion, run_attempt: 1,
-    display_title: `design-captures PR #${pr} @ ${head}`, created_at: new Date(at).toISOString(), artifacts,
+    display_title: `design-captures PR #${pr} @ ${head}`, created_at: new Date(at).toISOString(), updated_at: new Date(done).toISOString(), artifacts,
     jobs: [{ name: "design-captures", conclusion, steps }],
   };
 }
@@ -289,6 +289,21 @@ test("a success between failures, or an issue opened by someone else, does not s
   await w.tick();
   assert.equal(w.dispatched.length, 1);
   assert.equal(w.issues.length, 1);
+});
+
+test("harness-fault evidence is ordered by when the latest attempt finished, not by run id", async () => {
+  const at = (s) => NOW + s * 1000;
+  const failed = (id, pr, over) => run({ id, pr, sha: A, conclusion: "failure", failedAt: "capture", ...over });
+  const passed = (over) => run({ id: 1, pr: 6, sha: B, ids: ["settings-general"], ...over });
+  // Run 2 fails, then the older run 1 succeeds (overlap or rerun), then run 3 fails for another PR.
+  const runs = [passed({ at: at(1), done: at(3) }), failed(2, 7, { at: at(2), done: at(2) }), failed(3, 8, { at: at(4), done: at(4) })];
+  const w = world({ prs: [visual({ number: 9, sha: C })], runs });
+  assert.equal((await w.tick()).suspended, false);
+  assert.equal(w.issues.length, 0);
+  // The same when run 1 was created before the last suspension issue closed and finished after it.
+  const closed = { state: "closed", user: BOT, body: "<!-- design-capture-suspended -->", closed_at: new Date(at(0)).toISOString() };
+  const reopened = world({ prs: w.prs, runs: [passed({ at: at(-1), done: at(3) }), ...runs.slice(1)], issues: [closed] });
+  assert.equal((await reopened.tick()).suspended, false);
 });
 
 test("Mac runners are scarce: captures in flight are capped", async () => {

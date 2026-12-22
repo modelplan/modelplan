@@ -123,12 +123,14 @@ async function trustedEvidence(gh, repo, run) {
   return !!pr && trustedDefinition(run, repo, await prFiles(gh, Number(pr)));
 }
 
-// The failed runs that show a shared harness fault (newest first), or null. since: ignore runs created up to then.
+// The failed runs that show a shared harness fault (last finished first), or null. "Between" is by when each run's latest
+// attempt finished (updated_at): captures overlap and old runs are rerun. since: ignore failures of runs created up to then.
 async function sharedFault(gh, repo, recent, since) {
   const prs = new Set(), evidence = [];
-  for (const run of recent) {
-    if (run.status !== "completed" || Date.parse(run.created_at) <= since) continue;
+  const finished = recent.filter((r) => r.status === "completed").sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  for (const run of finished) {
     if (run.conclusion !== "success" && !FAILED.has(run.conclusion)) continue;
+    if (run.conclusion !== "success" && Date.parse(run.created_at) <= since) continue;
     if (!await trustedEvidence(gh, repo, run)) continue;
     const steps = await stepsOf(gh, run);
     if (run.conclusion === "success") {
