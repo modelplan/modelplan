@@ -220,13 +220,13 @@ test("#2507: a candidate with deferred evidence can be reserved again, for full 
 
 // --- one confirmed miss -----------------------------------------------------------------------------------------------
 const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
-const GEOMETRY = "hosted-official-dock / geometry", OWNER_GEOMETRY = "train-fallback (geometry) / geometry";
+const U11 = "hosted-u11-native / native / u11-native (macos-15)", OWNER_U11 = "train-fallback (u11-native) / u11-native (macos-latest)";
 const missed = (j) => ({ ...j, conclusion: "cancelled", runner_name: "", runner_group_name: "", steps: [] });
-// Attempt 1: geometry and one more hosted job never got a Mac; the owner pool ran geometry. Attempt 2 retried the other job.
+// Attempt 1: u11-native and one more hosted job never got a Mac; the owner pool ran u11-native. Attempt 2 retried the other job.
 function twoAttempts(owner = {}) {
   const first = trainRun(A, { conclusion: "failure" }), other = "hosted-desktop / app-smoke";
-  const one = jobsOf(first, "owner").map((j) => ([GEOMETRY, other].includes(j.name) ? missed(j) : j));
-  one.push({ ...one.find((j) => j.name === GEOMETRY), ...NONGUI, id: id++, name: OWNER_GEOMETRY, conclusion: "success", steps: [], ...owner });
+  const one = jobsOf(first, "owner").map((j) => ([U11, other].includes(j.name) ? missed(j) : j));
+  one.push({ ...one.find((j) => j.name === U11), ...NONGUI, id: id++, name: OWNER_U11, conclusion: "success", steps: [], ...owner });
   const second = { ...first, run_attempt: 2 };
   return { first, one, second, two: [{ ...one.find((j) => j.name === other), ...HOSTED, id: id++, conclusion: "success", run_attempt: 2 }], other };
 }
@@ -234,10 +234,10 @@ function twoAttempts(owner = {}) {
 test("#2507: a retry of another leg keeps the owner result of the missed one, pass or fail", () => {
   const state = (owner) => { const t = twoAttempts(owner); const v = judge(t.second, t.two, t.one); return [v.state, v.failed.map((f) => [f.key, f.cls])]; };
   assert.deepEqual(state(), ["pass", []]);
-  assert.deepEqual(state({ conclusion: "failure" }), ["fail", [["official-dock:geometry", "product"]]]);
-  assert.deepEqual(state({ conclusion: "skipped" }), ["fail", [["official-dock:geometry", "missing"]]]);
-  assert.deepEqual(state(HOSTED), ["fail", [["official-dock:geometry", "infrastructure"]]], "only an owner Mac can replace it");
-  assert.deepEqual(state({ head_sha: B }), ["fail", [["official-dock:geometry", "missing"]]]);
+  assert.deepEqual(state({ conclusion: "failure" }), ["fail", [["u11-native:native", "product"]]]);
+  assert.deepEqual(state({ conclusion: "skipped" }), ["fail", [["u11-native:native", "missing"]]]);
+  assert.deepEqual(state(HOSTED), ["fail", [["u11-native:native", "infrastructure"]]], "only an owner Mac can replace it");
+  assert.deepEqual(state({ head_sha: B }), ["fail", [["u11-native:native", "missing"]]]);
 });
 
 test("#2507: the retry reruns only misses that no owner Mac has covered", async () => {
@@ -248,29 +248,29 @@ test("#2507: the retry reruns only misses that no owner Mac has covered", async 
     await retryTrainAcquisition({ gh });
     return posts.map((path) => (path.endsWith("/rerun-failed-jobs") ? "all" : one.find((j) => path === `/actions/jobs/${j.id}/rerun`)?.name)).concat(other).slice(0, 1);
   };
-  assert.deepEqual(await retried(), ["hosted-desktop / app-smoke"], "geometry has its owner result");
+  assert.deepEqual(await retried(), ["hosted-desktop / app-smoke"], "u11-native has its owner result");
   assert.deepEqual(await retried({ conclusion: "skipped" }), ["all"], "no owner run: both misses are retried");
 });
 
 test("#2507: a shared Mac waits for its last hosted attempt without holding back other legs", async () => {
   const { fallbackPlan } = await import("../train/fallback.mjs");
-  for (const [attempt, want] of [[1, ["geometry"]], [2, ["geometry"]]]) {
+  for (const [attempt, want] of [[1, ["u11-native"]], [2, ["u11-native"]]]) {
     const r = trainRun(A, { run_attempt: attempt });
-    const jobs = [GEOMETRY, "hosted-mac-checks"].map((name) => missed({ ...HOSTED, id: id++, name, head_sha: A, run_attempt: attempt, status: "completed" }));
+    const jobs = [U11, "hosted-mac-checks-v2"].map((name) => missed({ ...HOSTED, id: id++, name, head_sha: A, run_attempt: attempt, status: "completed" }));
     assert.deepEqual(fallbackPlan({ run: r, jobs, history: [], notes: new Set(jobs.map((j) => j.id)) }), want);
   }
   const r = trainRun(A, { run_attempt: 3 });
-  const job = missed({ ...HOSTED, id: id++, name: "hosted-mac-checks", head_sha: A, run_attempt: 3, status: "completed" });
-  assert.ok(fallbackPlan({ run: r, jobs: [job], history: [], notes: new Set([job.id]) }).includes("dock-contracts"));
+  const job = missed({ ...HOSTED, id: id++, name: "hosted-mac-checks-v2", head_sha: A, run_attempt: 3, status: "completed" });
+  assert.ok(fallbackPlan({ run: r, jobs: [job], history: [], notes: new Set([job.id]) }).includes("dock-contracts") && fallbackPlan({ run: r, jobs: [job], history: [], notes: new Set([job.id]) }).includes("geometry"));
 });
 
 const NEUTRAL = "hosted-macos-distribution / neutral-build", AGAIN = "hosted-macos-distribution-retry / neutral-build";
 // Both misses of one attempt, recovered inside it. capacity: what readCapacity confirms.
 function sameAttempt({ again = {}, owner = {} } = {}) {
   const r = trainRun(A, { conclusion: "failure" });
-  const jobs = jobsOf(r, "owner").map((j) => ([GEOMETRY, NEUTRAL].includes(j.name) ? missed(j) : j));
+  const jobs = jobsOf(r, "owner").map((j) => ([U11, NEUTRAL].includes(j.name) ? missed(j) : j));
   const first = (name) => jobs.find((j) => j.name === name);
-  jobs.push({ ...first(GEOMETRY), ...NONGUI, id: id++, name: OWNER_GEOMETRY, conclusion: "success", ...owner }, { ...first(NEUTRAL), ...HOSTED, id: id++, name: AGAIN, conclusion: "success", ...again });
+  jobs.push({ ...first(U11), ...NONGUI, id: id++, name: OWNER_U11, conclusion: "success", ...owner }, { ...first(NEUTRAL), ...HOSTED, id: id++, name: AGAIN, conclusion: "success", ...again });
   return { r, jobs };
 }
 
@@ -295,7 +295,7 @@ test("#2507: neutral-build gets one more hosted start after one confirmed miss, 
   assert.deepEqual(retryPlan({ run: r, jobs, notes: new Set([miss.id]) }), [], "once per attempt");
   const verdict = (again) => {
     const t = sameAttempt({ again });
-    const v = trainVerdict({ run: t.r, jobs: t.jobs, sha: A, capacity: { notes: new Set(t.jobs.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["geometry"]) } });
+    const v = trainVerdict({ run: t.r, jobs: t.jobs, sha: A, capacity: { notes: new Set(t.jobs.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["u11-native"]) } });
     return [v.state, v.failed.map((f) => [f.key, f.cls])];
   };
   const key = "macos-distribution:neutral-build";
@@ -307,7 +307,7 @@ test("#2507: neutral-build gets one more hosted start after one confirmed miss, 
   assert.deepEqual(judge(r, real).failed.map((f) => [f.key, f.cls]).filter(([k]) => k === key), [[key, "product"]], "a job that ran and failed is never replaced");
 });
 
-// Attempt 1: geometry and neutral-build missed and their replacements ran; app-smoke missed too. Attempt 2 reran app-smoke.
+// Attempt 1: u11-native and neutral-build missed and their replacements ran; app-smoke missed too. Attempt 2 reran app-smoke.
 function laterAttempt({ smoke }) {
   const { r, jobs } = sameAttempt(), other = "hosted-desktop / app-smoke";
   const one = jobs.map((j) => (j.name === other ? missed(j) : j));
@@ -336,18 +336,18 @@ test("#2507: a replacement record counts in every later attempt, also when the h
     const v = trainVerdict({ run: t.run, jobs: t.two, carried: t.one, sha: A, capacity: { notes: new Set(t.two.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set() } });
     return [v.state, v.failed.map((f) => [f.key, f.cls])]; };
   assert.deepEqual(verdict([]), ["pass", []]);
-  assert.deepEqual(verdict([GEOMETRY]), ["pass", []], "geometry missed again: the owner result of attempt 1 stands");
+  assert.deepEqual(verdict([U11]), ["pass", []], "u11-native missed again: the owner result of attempt 1 stands");
   assert.deepEqual(verdict([NEUTRAL]), ["pass", []], "neutral-build missed again: its second start of attempt 1 stands");
 });
 
 test("#2507: an affected train passes when the replacement of its missed leg passed", () => {
   const step = (name) => ({ name, status: "completed", conclusion: "success" });
-  const families = [...NATIVE_SMOKE, "official-dock:geometry", "macos-distribution:neutral-build"].sort();
+  const families = [...NATIVE_SMOKE, "u11-native:native", "macos-distribution:neutral-build"].sort();
   const state = ({ again, owner, extra = [] } = {}) => {
     const { r, jobs } = sameAttempt({ again, owner });
     const cheap = ["hosted-repo-checks / result", "hosted-ci / result"].map((name) => ({ id: id++, name, run_id: r.id, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", runner_name: "x", labels: ["ubuntu-latest"] }));
     const items = [...jobs.map((j) => (j.name === "plan" ? { ...j, steps: [step("Scope selection: affected"), step("Scope families: " + familyTokens(families))] } : j)), ...cheap, ...extra];
-    return trainVerdict({ run: r, jobs: items, sha: A, capacity: { notes: new Set(items.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["geometry"]) } }).state;
+    return trainVerdict({ run: r, jobs: items, sha: A, capacity: { notes: new Set(items.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["u11-native"]) } }).state;
   };
   assert.equal(state(), "scoped-pass");
   assert.equal(state({ owner: { conclusion: "failure" } }), "scoped-fail", "the replacement failed");
@@ -358,7 +358,7 @@ test("#2507: an affected train passes when the replacement of its missed leg pas
 test("#2507: the red rerun starts one failed leg, never a miss that its replacement covered", async () => {
   const rerun = async (withMiss) => {
     const { r, jobs } = sameAttempt(), failing = jobs.find((j) => j.name === POLICY.legs[0].job);
-    const items = (withMiss ? jobs : jobs.filter((j) => ![AGAIN, OWNER_GEOMETRY].includes(j.name)).map((j) => ([GEOMETRY, NEUTRAL].includes(j.name) ? { ...j, ...HOSTED, conclusion: "success" } : j)))
+    const items = (withMiss ? jobs : jobs.filter((j) => ![AGAIN, OWNER_U11].includes(j.name)).map((j) => ([U11, NEUTRAL].includes(j.name) ? { ...j, ...HOSTED, conclusion: "success" } : j)))
       .map((j) => (j === failing ? { ...j, conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] } : j));
     const gh = github({ trains: [r], jobs: { [r.id]: items } }), all = gh.all;
     gh.all = async (path, ...rest) => (path.startsWith("/issues?") ? [] : all(path, ...rest));

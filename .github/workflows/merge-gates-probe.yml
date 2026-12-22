@@ -5,7 +5,8 @@
 # Only for events no other listed workflow answers: opened, synchronize and reopened always
 # start `ci` and `repo checks`, whose completions re-evaluate the new head (until then the head has no
 # `modelplan-gates` status, which blocks like pending). A title/body/base edit or a return to draft starts
-# no check. The probe also wakes the batch as soon as a PR is made ready or released from hold.
+# no check. The probe also wakes the batch, and the auto-merge lander, as soon as a PR is made ready or released from
+# hold or overlap (LANDING_BLOCKERS in scripts/auto-merge/decide.mjs).
 name: merge-gates probe
 on:
   pull_request:
@@ -19,9 +20,6 @@ on:
   merge_group:
     types: [checks_requested]
 permissions: {}
-concurrency:
-  group: merge-gates-probe-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   probe:
     # A review changes a gate only through a VERDICT or DESIGN line from the trusted account, or a native review from
@@ -37,7 +35,7 @@ jobs:
       || (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
       || (github.event_name != 'issue_comment' && github.event_name != 'pull_request_review_comment' && github.event_name != 'pull_request_review' && github.event.action != 'labeled' && github.event.action != 'unlabeled')
       || ((github.event.action == 'labeled' || github.event.action == 'unlabeled')
-      && contains(fromJSON('["hold","review:codex","review:gpt","reference-none-ok","mac-pin-allowed"]'), github.event.label.name))
+      && contains(fromJSON('["hold","overlap","review:codex","review:gpt","reference-none-ok","mac-pin-allowed"]'), github.event.label.name))
       || (vars.CODEX_AUTO_REVIEW == 'on' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'high-risk')
       || (github.event.review.user.login == 'guanbear'
       && (contains(github.event.review.body, 'VERDICT') || contains(github.event.review.body, 'DESIGN:')
@@ -47,6 +45,10 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository)
       || github.event.review.user.login == 'modelplan-reviewer[bot]'
       || github.event.review.user.login == 'chatgpt-codex-connector[bot]' }}
+    # #2545: on the job, not the workflow, so an event that starts no job cannot cancel a run that carries a landing wake.
+    concurrency:
+      group: merge-gates-probe-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

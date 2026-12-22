@@ -27,7 +27,7 @@ import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem, replacementFor } from "./fallback.mjs";
-import { SHARED_MAC_LEGS, sharedMacJobs } from "./shared-mac.mjs";
+import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_GROUP_NAMES, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
 import { trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { selectedScope } from "./scope-policy.mjs";
 export { stem };
@@ -100,7 +100,16 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   jobs = sharedMacJobs(rawJobs);
   const raw = { now: rawJobs.filter((j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt), all: [...rawJobs, ...carried] };
   carried = sharedMacJobs(carried);
-  let legs = allLegs(policy, [...jobs, ...carried].some((j) => j.shared));
+  const physicalGroups = new Set([...jobs, ...carried].map((j) => j.shared).filter(Boolean));
+  let legs = allLegs(policy, physicalGroups.size > 0);
+  // Historical shared jobs did not include the three checks added in v2.
+  // Full train proof still requires their original standalone jobs.
+  if (policy.sharedMain && !policy.hostedMain && physicalGroups.size &&
+      !physicalGroups.has(SHARED_MAC_CHECKS) && !physicalGroups.has(SHARED_MAC_EVIDENCE)) {
+    const legacyKeys = new Set(SHARED_MAC_GROUP_NAMES.filter((group) => group !== SHARED_MAC_CHECKS && group !== SHARED_MAC_EVIDENCE)
+      .flatMap((group) => sharedMacMembers(group).map(([key]) => key)));
+    legs = legs.filter((leg) => !SHARED_MAC_LEGS[leg.key] || legacyKeys.has(leg.key) || policy.legs.some((owner) => owner.key === leg.key));
+  }
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
   const current = jobs.filter(attempt);
   const legJobs = current.filter((j) => legs.some((l) => l.match(j)));
@@ -108,7 +117,9 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   const started = legJobs.some((j) => !!j.runner_name || isCapacityMiss(j, capacity.notes));
   // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
   const carry = (match, retainFailure = false) => {
-    const earlier = carried.filter((j) => match(j) && Number.isSafeInteger(j.run_attempt) && j.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt)[0];
+    const candidates = carried.filter((j) => match(j) && Number.isSafeInteger(j.run_attempt) && j.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt);
+    const earlier = candidates[0];
+    if (earlier && candidates[1]?.run_attempt === earlier.run_attempt) return null;
     if (!earlier || earlier.head_sha !== sha || earlier.status !== "completed" || earlier.outsideChecks) return null;
     if (earlier.conclusion === "success") return earlier;
     return retainFailure && earlier.run_id === run.id && earlier.runner_name

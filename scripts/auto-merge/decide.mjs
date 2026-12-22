@@ -20,7 +20,7 @@ export const STACK_SWITCH = "AUTO_MERGE_STACKS";
 export const HOLD_LABEL = "hold";
 export const OVERLAP_LABEL = "overlap";
 // Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
-// can clear the last blocker, so it wakes the lander; auto-merge-on-approval.yml's job condition names the same labels.
+// can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
 export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
 // Failed checks and manual removals hold a head until a new head or a dispatch with force.
 // Other removal reasons retain the existing retry limit and delay.

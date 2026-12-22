@@ -2,12 +2,12 @@
 // Read-only replay and comparison of full-train job records. No publication or routing.
 import { readFileSync } from 'node:fs';
 import { allLegs, POLICY, trainVerdict } from './train.mjs';
-import { SHARED_MAC_LEGS, sharedMacJobs } from './shared-mac.mjs';
+import { SHARED_MAC_GROUP_NAMES, sharedMacMembers, sharedMacJobs } from './shared-mac.mjs';
 import { FALLBACK_LEGS, fallbackName } from './fallback.mjs';
 import { planFromGit } from './scope.mjs';
 
 const legs = allLegs(undefined, true);
-const sharedNames = new Set(Object.values(SHARED_MAC_LEGS).map((leg) => leg.job));
+const sharedNames = new Set(SHARED_MAC_GROUP_NAMES);
 const calledFamilies = new Map([
   ['hosted-macos-distribution', 'macos-distribution:neutral-build'],
   ['hosted-macos-distribution-retry', 'macos-distribution:neutral-build'],
@@ -34,7 +34,7 @@ export function skippedMacMilliseconds(plan, jobs) {
   if (plan.scope === 'full') return 0;
   return jobs.reduce((total, job) => {
     if (!job.runner_name || !job.labels?.some((label) => /^macos(?:-|$)/i.test(label)) || !elapsed(job)) return total;
-    const members = Object.entries(SHARED_MAC_LEGS).filter(([, leg]) => leg.job === job.name);
+    const members = sharedMacMembers(job.name);
     if (members.length) {
       if (!members.some(([key]) => plan.families.includes(key))) return total + elapsed(job);
       const skipped = new Set(members.filter(([key]) => !plan.families.includes(key)).map(([, leg]) => leg.step));
