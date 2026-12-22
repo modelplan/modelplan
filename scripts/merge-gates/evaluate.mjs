@@ -100,10 +100,11 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
   const stale = async () => {
     try {
       if (!snapshots?.length) return true;
-      for (const { pr, release: before } of snapshots) {
+      for (const { pr, release: before, reviewEvidence } of snapshots) {
         const current = await batchGh.get(`/pulls/${pr.number}`);
         if (!ready(current) || !sameEvidencePr(pr, current) ||
             before === null || await readRelease(pr.number, { retry: false }) !== before) return true;
+        if (!reviewEvidence || JSON.stringify(await currentReviewEvidence(pr.number, pr.head.sha)) !== JSON.stringify(reviewEvidence)) return true;
       }
       return false;
     } catch (e) {
@@ -122,16 +123,7 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
       previousGate = null;
     }
   }
-  if (result.state === SUCCESS) {
-    const live = await batchGh.get(`/commits/${sha}/status`);
-    if (!Array.isArray(live?.statuses)) throw new Error("gate status evidence unreadable");
-    const currentGate = gateStatus(live.statuses);
-    if (JSON.stringify(currentGate) !== JSON.stringify(previousGate)) {
-      invalidateEvidence?.();
-      log({ sha, skipped: "gate status changed before publication" });
-      return { unchanged: true, state: currentGate?.state ?? PENDING };
-    }
-  }
+  const wasSuccess = result.state === SUCCESS;
   // A green from before the last release is published again, naming the release: the lander waits for that.
   let unchanged = false;
   if (previousGate?.id != null && sameGate({ previousGate, ...result }) && (!release || gateCovers(previousGate, release))) {
@@ -150,9 +142,21 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
     }
   }
   if (result.state === SUCCESS && await stale()) {
-    result = { ...result, state: PENDING, why: "PR eligibility or release changed before publication" };
+    result = { ...result, state: PENDING, why: "PR eligibility, release or review evidence changed before publication" };
     unchanged = false;
     invalidateEvidence?.();
+  }
+  if (wasSuccess) {
+    const live = await batchGh.get(`/commits/${sha}/status`);
+    if (!Array.isArray(live?.statuses)) throw new Error("gate status evidence unreadable");
+    const currentGate = gateStatus(live.statuses);
+    // Stale evidence invalidates a competing green too. Preserve a newer non-success.
+    if (JSON.stringify(currentGate) !== JSON.stringify(previousGate) &&
+        !(result.state === PENDING && currentGate?.state === SUCCESS)) {
+      invalidateEvidence?.();
+      log({ sha, skipped: "gate status changed before publication" });
+      return { unchanged: true, state: currentGate?.state ?? PENDING };
+    }
   }
   const text = description(result.why);
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
@@ -166,7 +170,7 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
       if (result.state === SUCCESS && await stale()) {
         invalidateEvidence?.();
         result.state = PENDING;
-        await gh.post(path, { state: PENDING, context: CONTEXT, description: "PR eligibility or release changed during publication", target_url: runUrl });
+        await gh.post(path, { state: PENDING, context: CONTEXT, description: "PR eligibility, release or review evidence changed during publication", target_url: runUrl });
       }
     }
   }
@@ -474,6 +478,12 @@ async function readReviewEvidence(number) {
   return { comments: comments.items, reviews: reviews.items };
 }
 
+async function currentReviewEvidence(number, head) {
+  const fresh = await readReviewEvidence(number);
+  const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, head, true) : null;
+  return { ...fresh, codex };
+}
+
 async function prResult(number, { strictGui = false, expectedHead, pulls } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
@@ -540,8 +550,7 @@ async function evaluateOnce(number, expectedHead) {
   if (!ready(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
   let verdict = result;
   if (result.state === SUCCESS) {
-    const fresh = await readReviewEvidence(number);
-    const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true) : null;
+    const fresh = await currentReviewEvidence(number, result.head);
     const admission = await readAdmission(now);
     const current = await gh.get(`/pulls/${number}`);
     if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
@@ -553,7 +562,7 @@ async function evaluateOnce(number, expectedHead) {
     if (JSON.stringify(previousGate) !== JSON.stringify(result.previousGate)) {
       return log({ pr: number, skipped: "gate status changed during evaluation" }), null;
     }
-    if (JSON.stringify({ ...fresh, codex }) !== JSON.stringify(evaluated.reviewEvidence)
+    if (JSON.stringify(fresh) !== JSON.stringify(evaluated.reviewEvidence)
       || current.body !== evaluated.pr.body || current.title !== evaluated.pr.title
       || current.base.sha !== evaluated.pr.base.sha || JSON.stringify(current.labels) !== JSON.stringify(evaluated.pr.labels)) {
       verdict = { ...result, state: PENDING, why: "review evidence changed during evaluation" };
@@ -562,7 +571,7 @@ async function evaluateOnce(number, expectedHead) {
       verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
-  return { ...verdict, snapshots: [{ pr: evaluated.pr }] };
+  return { ...verdict, snapshots: [{ pr: evaluated.pr, reviewEvidence: evaluated.reviewEvidence }] };
 }
 
 const EVALUATIONS = 3;
@@ -813,7 +822,7 @@ async function groupResult(groupSha, reads) {
       }
     }
   }
-  return steps ? { ...verdict, release: groupRelease(steps), snapshots: steps.map((s) => ({ pr: s.snapshot, release: s.release })) } : verdict;
+  return steps ? { ...verdict, release: groupRelease(steps), snapshots: steps.map((s) => ({ pr: s.snapshot, release: s.release, reviewEvidence: s.reviewEvidence })) } : verdict;
 }
 async function groupResultOnce(groupSha, reads) {
   refreshMain();
@@ -839,13 +848,13 @@ async function groupResultOnce(groupSha, reads) {
     const pulls = associated.filter((x) => x?.state === "open" && x.head?.sha === p[1]);
     if (pulls.length !== 1) return { state: PENDING, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
-    const { result, pr, release } = await reads.once(prKey(pulls[0].number, p[1]), async () => {
+    const { result, pr, release, reviewEvidence } = await reads.once(prKey(pulls[0].number, p[1]), async () => {
       const release = await readRelease(pulls[0].number);
       return { ...await prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }), release };
     });
     if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
-    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release });
+    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release, reviewEvidence });
     c = p[0];
   }
   if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
@@ -964,7 +973,7 @@ async function fromEvent() {
     wake = [{ recovery }, ...batch];
     await sweepQueue(recovery, preferred, batch);
     wake = [];
-    // The wake dispatches this batch into the event slot, which serializes PR status writes.
+    // The wake dispatches this batch into the publisher slot.
     if (batch.length) console.log(`::notice title=merge-gates PR handoff::${PR_HANDOFF_NOTICE} [${wakeNote(undefined, batch, wakeHops)}]`);
     return;
   }
@@ -993,8 +1002,8 @@ async function fromEvent() {
   if (targetedPr && !SHA.test(wr.head_sha ?? "")) return log({ skipped: "invalid PR wake head" });
   const prHead = targetedPr ? wr.head_sha : undefined;
 
-  // The workflow gives the scheduled queue sweep its own slot and runs PR catch-up
-  // in the same slot as event PR evaluation. Direct invocations retain both paths.
+  // The workflow splits scheduled queue and PR catch-up into jobs that share the publisher slot.
+  // Direct invocations retain both paths.
   if (name === "schedule" && env.GATE_SCHEDULE_MODE === "sweep") return sweepQueue();
   // The schedule also recovers budget-limited PR-head reads without widening them into batch retries.
   const batchWake = prHead ? [] : [{ batch: true }];
