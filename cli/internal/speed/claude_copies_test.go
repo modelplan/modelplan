@@ -112,16 +112,15 @@ func TestClaudeForkCopiesAreSkipped(t *testing.T) {
 	const own = `"input_tokens":20,"output_tokens":4`
 	const marked = `"forkedFrom":{"sessionId":"parent","messageUuid":"u"},`
 	wrapped := `{"type":"progress","sessionId":"fork",` + marked + `"data":{"message":{"type":"assistant","timestamp":"2026-12-22T11:00:00Z","requestId":"req-w","message":{"id":"msg-w","model":"claude-fixture","usage":{` + usage + `}}}}}`
-	noSession := `{"type":"assistant","timestamp":"2026-12-22T11:00:00Z",` + marked + `"requestId":"req-n","message":{"id":"msg-n","model":"claude-fixture","usage":{` + usage + `}}}`
 	in, out, _, n := copyTotals(t, []string{"fork.jsonl",
-		copyLine("fork", "a", marked, usage), wrapped, noSession, copyLine("fork", "b", "", own)})
+		copyLine("fork", "a", marked, usage), wrapped, copyLine("fork", "b", "", own)})
 	if in != 20 || out != 4 || n != 1 {
 		t.Fatalf("input=%d output=%d requests=%d, want only the fork's own", in, out, n)
 	}
 }
 
-// A marker that does not name another session never drops usage. Without a recorded session id the
-// path names it, for a subagent log too.
+// A marker that does not name another session never drops usage, and neither does one on a record
+// that has no session id to compare it with.
 func TestClaudeForkMarkersThatKeepUsage(t *testing.T) {
 	const usage = `"input_tokens":100,"output_tokens":10`
 	for _, marker := range []string{
@@ -134,14 +133,12 @@ func TestClaudeForkMarkersThatKeepUsage(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"s.jsonl", "s/subagents/agent-1.jsonl"} {
-		t.Run(name, func(t *testing.T) {
-			line := `{"type":"assistant","timestamp":"2026-12-22T11:00:00Z","forkedFrom":{"sessionId":"s"},"requestId":"r","message":{"id":"m","model":"claude-fixture","usage":{` + usage + `}}}`
-			if in, _, _, _ := copyTotals(t, []string{name, line}); in != 100 {
-				t.Fatalf("input=%d, want 100", in)
-			}
-		})
-	}
+	t.Run("no session id", func(t *testing.T) {
+		line := `{"type":"assistant","timestamp":"2026-12-22T11:00:00Z","forkedFrom":{"sessionId":"parent"},"requestId":"r","message":{"id":"m","model":"claude-fixture","usage":{` + usage + `}}}`
+		if in, _, _, _ := copyTotals(t, []string{"s.jsonl", line}); in != 100 {
+			t.Fatalf("input=%d, want 100", in)
+		}
+	})
 }
 
 // ccusage c0aab394: without a total, a split that sums past the count range refuses the record.

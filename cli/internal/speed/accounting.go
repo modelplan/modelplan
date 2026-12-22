@@ -508,7 +508,6 @@ type accountingParser struct {
 	latest                       string
 	compacted, emitted           map[string]bool
 	source, file, session, model string
-	pathSession                  string // Claude: the session the transcript's path names; never persisted
 	tier                         string // Codex: the latest thread_settings_applied service tier
 	previous                     map[string]int64
 	records                      []usageRecord
@@ -527,32 +526,14 @@ func newAccountingParser(source, file string) *accountingParser {
 	return &accountingParser{source: source, file: file, model: "unknown", occurrences: map[string]int{}, pending: map[string]usageRecord{}, pendingTotals: map[string]usageBuckets{}, compacted: map[string]bool{}, emitted: map[string]bool{}}
 }
 
-// newTranscriptParser is newAccountingParser for a log on disk.
-func newTranscriptParser(source, path string) *accountingParser {
-	p := newAccountingParser(source, fileKey(path))
-	p.pathSession = claudePathSession(path)
-	return p
-}
-
-// claudePathSession: a subagent transcript belongs to the session folder above "subagents", any
-// other transcript to the session its file is named after (ccusage extract_session_parts).
-func claudePathSession(path string) string {
-	parts := strings.Split(filepath.ToSlash(path), "/")
-	for i := len(parts) - 2; i > 0; i-- {
-		if parts[i] == "subagents" {
-			return parts[i-1]
-		}
-	}
-	return strings.TrimSuffix(parts[len(parts)-1], ".jsonl")
-}
-
 // claudeForkCopy: an Agent SDK forkSession transcript repeats the parent's entries and marks each
-// with the parent's session id (ccusage 0720eaef). A marker of any other shape says nothing.
+// with the parent's session id (ccusage 0720eaef). A marker of any other shape says nothing, and
+// neither does a record without a session id of its own: usage is dropped only on positive evidence.
 func claudeForkCopy(forkedFrom json.RawMessage, session string) bool {
 	var from struct {
 		SessionID string `json:"sessionId"`
 	}
-	return json.Unmarshal(forkedFrom, &from) == nil && from.SessionID != "" && from.SessionID != session
+	return session != "" && json.Unmarshal(forkedFrom, &from) == nil && from.SessionID != "" && from.SessionID != session
 }
 func (p *accountingParser) finish() ([]turn, int64) { return nil, -1 }
 func (p *accountingParser) line(off, end int64, b []byte) {
@@ -640,11 +621,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	}
 	if p.source == "claude-code" {
 		responseID := p.claudeResponses.request(b)
-		// The fork marker and the session it is compared with are the outer line's.
-		owner := e.SessionID
-		if owner == "" {
-			owner = p.pathSession
-		}
+		owner := e.SessionID // the fork marker's line, before a nested progress record replaces it
 		if nested := e.Data.Message; e.Type == "progress" && nested != nil && len(nested.Message.Usage) > 0 {
 			e.Type, e.Timestamp, e.Message = "assistant", nested.Timestamp, nested.Message
 			e.RequestID = nested.RequestID
