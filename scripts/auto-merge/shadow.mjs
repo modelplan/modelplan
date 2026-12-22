@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Admission decision: the lander (async.mjs) submits on it, and the read-only shadow report compares it with the queue.
-import { decide, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { decide, TRIAL_EXCLUDED_PRS, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
@@ -41,6 +41,8 @@ export function repeatedFailure(failures, head) {
 }
 
 export function admission(pr, ctx) {
+  // The ordinary refusal path may withdraw an existing request; trial PRs must retain theirs.
+  if (TRIAL_EXCLUDED_PRS.includes(pr.number)) return { action: "none", why: "GitHub auto-merge trial (#2565)" };
   // Reuse decide.mjs's readiness and trust decision with the scope enabled; async.mjs applies the switch scope.
   const readiness = { ...ctx, sw: parseSwitch('on') };
   const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, readiness);

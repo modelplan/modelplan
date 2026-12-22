@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { setTimeout as delay } from "node:timers/promises";
 import { completeRollup, HEAD_ROLLUP, ONE, DISARM } from "./arm.mjs";
-import { decide, inScope, priority, STACK_SWITCH } from "./decide.mjs";
+import { decide, inScope, priority, STACK_SWITCH, TRIAL_EXCLUDED_PRS } from "./decide.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
@@ -150,6 +150,7 @@ const RECONCILE_MS = 5 * 60 * 1000;
 // An entry that can never be submitted needs no evidence: a queued entry (GitHub owns it) or a draft without an earlier
 // auto-merge request to withdraw.
 function cheapNone(pr) {
+  if (TRIAL_EXCLUDED_PRS.includes(pr.number)) return "GitHub auto-merge trial (#2565)";
   if (pr.isInMergeQueue) return "in the merge queue";
   if (pr.isDraft && !pr.autoMergeRequest) return "draft";
   return null;

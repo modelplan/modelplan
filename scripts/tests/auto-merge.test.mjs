@@ -2021,3 +2021,64 @@ test("upstream workflow commands and tokens cannot enter diagnostics", async () 
   await run(env("on", { PR: "7" }), { gh: odd, out: (l) => out2.push(l), now: NOW });
   assert.ok(out2.every((l) => !l.startsWith("::error::pwn")));
 });
+
+for (const number of [2224, 2289, 2308, 2548, 2513]) {
+  test(`#2565 excludes #${number} from standalone submissions and withdrawals`, async () => {
+    const candidate = over => pr({ number, id: `PR_${number}`, ...over });
+    const removed = [{ reason: "manual", createdAt: new Date(NOW - 60_000).toISOString(), beforeCommit: { oid: H } }];
+    const retry = [{ ...removed[0], reason: "unknown", createdAt: new Date(NOW - RETRY_AFTER_MS - 1000).toISOString() }];
+    for (const [sw, more] of [["on", {}], [`canary:${number}`, {}], ["on", { PR: String(number), GITHUB_EVENT_NAME: "workflow_dispatch" }]]) {
+      for (const over of [{}, { removals: retry }, { ...armed, removals: removed }, { ...armed, labels: ["hold"] },
+        { ...armed, isDraft: true }, { ...armed, contexts: [gate("PENDING")] }, { ...armed, isInMergeQueue: true }]) {
+        const { gh, result } = await lander([candidate(over)], sw, more);
+        assert.deepEqual(writes(gh), [], JSON.stringify({ sw, more, over }));
+        assert.deepEqual(result, { acted: [], failed: 0 });
+      }
+      assert.deepEqual(writes((await lander([candidate(armed)], sw, { ...more, RELEASE_FREEZE: "on" })).gh), []);
+      const higher = pr({ number: 8, id: "PR_8", headRefOid: H2 });
+      const low = candidate({ ...armed, labels: ["priority:P2"] });
+      const { gh } = await lander([low, higher], sw, more);
+      assert.deepEqual(gh.calls.filter(([kind, v]) => kind === "DISARM" && v.id === low.id), []);
+    }
+    assert.deepEqual(writes((await lander([candidate({ removals: removed })], "on",
+      { PR: String(number), FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" })).gh), []);
+  });
+
+  test(`#2565 excludes #${number} from stack submissions and withdrawals`, async () => {
+    const bottom = parent({ number, id: `PR_${number}` });
+    const top = child({ number: 3000, id: "PR_3000" });
+    const trialTop = child({ number, id: `PR_${number}` });
+    for (const [sw, more] of [["on", stacked()], [`canary:${number},3000`, stacked()],
+      ["on", stacked({ PR: "3000", GITHUB_EVENT_NAME: "workflow_dispatch" })]]) {
+      assert.deepEqual(writes((await lander([bottom, top], sw, more)).gh), []);
+    }
+    for (const [sw, more] of [["on", stacked()], [`canary:20,${number}`, stacked()]]) {
+      assert.deepEqual(submissions((await lander([parent(), trialTop], sw, more)).gh), [["/pulls/20/merge-async", P]]);
+      for (const over of [{ ...armed, labels: ["hold"] }, { ...armed, contexts: [gate("PENDING")] },
+        { ...armed, isDraft: true }, { ...armed, labels: ["priority:P2"] },
+        { ...armed, removals: [{ reason: "manual", createdAt: new Date(NOW - 60_000).toISOString() }] }]) {
+        const higher = pr({ number: 8, id: "PR_8", headRefOid: H2 });
+        for (const prs of [[parent({ number, id: bottom.id, ...over }), top, higher],
+          [parent(), child({ number, id: trialTop.id, ...over }), higher]]) {
+          const scope = sw === "on" ? sw : `canary:${prs.map(p => p.number).join(",")}`;
+          const { gh, result, lines } = await lander(prs, scope, more);
+          assert.equal(result.failed, 0, lines.join("\n"));
+          assert.deepEqual(gh.calls.filter(([kind, v]) => kind === "DISARM" && v.id === `PR_${number}`), []);
+          const dispatch = await lander(prs, "on", stacked({ PR: String(number), GITHUB_EVENT_NAME: "workflow_dispatch" }));
+          assert.deepEqual(writes(dispatch.gh), []);
+          assert.equal(dispatch.result.failed, 0);
+        }
+      }
+    }
+    assert.deepEqual(writes((await lander([parent(), trialTop], "on",
+      stacked({ PR: String(number), FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" }))).gh), []);
+  });
+}
+
+test("#2565 ordinary PRs still submit and withdraw beside excluded PRs", async () => {
+  const { gh, result } = await lander([pr(), pr({ number: 8, id: "PR_8", headRefOid: H2, ...armed, labels: ["hold"] }),
+    pr({ number: 2224, id: "PR_2224", labels: ["priority:P0"] })], "on");
+  assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]]);
+  assert.deepEqual(disarms(gh), ["PR_8"]);
+  assert.equal(result.failed, 0);
+});
