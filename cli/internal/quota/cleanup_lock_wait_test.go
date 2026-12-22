@@ -63,7 +63,7 @@ func TestCleanupLocksWaitForShortHolder(t *testing.T) {
 			t.Fatal(err)
 		}
 		marker := filepath.Join(observed, "pace.lock")
-		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		if err := os.WriteFile(marker, []byte("unknown owner"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		old := time.Now().Add(-time.Hour)

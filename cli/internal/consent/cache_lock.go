@@ -11,7 +11,7 @@ import (
 // TryCacheLock takes an advisory lock on a stable inode. Publish a hard link
 // at the old exclusive-create path so older writers still see contention.
 // A marker left by a killed holder can be reused only if it names our inode;
-// a standalone legacy marker carries no proof that its owner has stopped.
+// a standalone legacy marker requires a separate legacy-writer quiescence check.
 func TryCacheLock(marker string) (func(), bool) {
 	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
 		return nil, false
@@ -41,9 +41,22 @@ func TryCacheLock(marker string) (func(), bool) {
 		unlock()
 		return nil, false
 	}
-	if err := os.Link(path, marker); err != nil && !(errors.Is(err, os.ErrExist) && sameInode()) {
-		unlock()
-		return nil, false
+	if err := os.Link(path, marker); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			unlock()
+			return nil, false
+		}
+		if !sameInode() {
+			if !recoverLegacyMarker(marker) {
+				unlock()
+				return nil, false
+			}
+			now = time.Now()
+			if os.Chtimes(path, now, now) != nil || os.Link(path, marker) != nil {
+				unlock()
+				return nil, false
+			}
+		}
 	}
 	return func() {
 		if sameInode() {

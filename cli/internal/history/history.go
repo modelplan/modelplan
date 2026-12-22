@@ -79,7 +79,7 @@ func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
 // Load returns quota history admitted for the current reader scopes.
 func Load(cache string) Ledger {
-	l := load(cache)
+	l, _ := load(cache)
 	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
 		side, _ := loadFeeds(Path(cache))
 		l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
@@ -91,19 +91,39 @@ func Load(cache string) Ledger {
 
 // load reads the entire ledger for a writer. A withdrawal hides history;
 // only a scoped Forget erases it.
-func load(cache string) Ledger {
+func load(cache string) (Ledger, error) {
 	l := Ledger{SchemaVersion: 1}
-	b, err := os.ReadFile(Path(cache))
-	if err != nil || len(b) > 1<<20 {
-		return l
+	path := Path(cache)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return l, nil
+	}
+	if err != nil {
+		return l, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return l, errors.New("unusable cycle ledger")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return l, err
+	}
+	if len(b) > 1<<20 {
+		return l, errors.New("cycle ledger too large")
 	}
 	var on Ledger
-	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
-		l.Cycles = on.Cycles
-	} else if on.SchemaVersion > 1 {
-		l.Newer = true
+	if err := json.Unmarshal(b, &on); err != nil {
+		return l, err
 	}
-	return l
+	if on.SchemaVersion > 1 {
+		l.Newer = true
+		return l, nil
+	}
+	if on.SchemaVersion != 1 {
+		return l, errors.New("unsupported cycle ledger schema")
+	}
+	l.Cycles = on.Cycles
+	return l, nil
 }
 
 // Observe adds the harness windows of a report to the ledger, and to the pace ledger beside it. A
@@ -123,7 +143,10 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	defer unlock()
-	l := load(cache)
+	l, err := load(cache)
+	if err != nil {
+		return err
+	}
 	if l.Newer {
 		return nil // a newer build's ledger: not ours to overwrite
 	}
