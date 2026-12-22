@@ -2239,6 +2239,91 @@
           "opened": "ax^:dock.subscription."
         }
       ]
+    },
+    {
+      "id": "cockpit-widget-raise",
+      "title": "Widget click raises the covered Deck",
+      "expected": "With another application active and its window over part of the detached Deck, a click on the widget's top key makes ModelPlan the frontmost application and the same Deck the front window with the keyboard focus.",
+      "requires": [
+        "widget-found"
+      ],
+      "actions": [
+        {
+          "op": "toggleCockpit",
+          "want": "open"
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "remember",
+          "target": "window:ModelPlan"
+        },
+        {
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "by": [
+            -320,
+            40
+          ]
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "raiseFromWidget"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "moved": "window:ModelPlan"
+        }
+      ],
+      "requirement": "#2097"
+    },
+    {
+      "id": "cockpit-raise-closed",
+      "title": "Raised Deck put back and closed",
+      "expected": "The Deck returns to its menu-bar position and closes, so the restart checks start from a closed Deck.",
+      "requires": [
+        "cockpit-widget-raise"
+      ],
+      "actions": [
+        {
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "toRemembered": true
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "toggleCockpit",
+          "want": "closed"
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "window:ModelPlan"
+        }
+      ]
     }
   ]
 }
