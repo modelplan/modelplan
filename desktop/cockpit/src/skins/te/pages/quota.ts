@@ -308,7 +308,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         ${nameHTML(name, 'span', 'te-reading-name')}
         ${nameHTML(status, 'small')}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
-    if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, now, glanceUsage?.get(row.id));
+    if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, now, glanceUsage?.get(row.id), currentDay ? NaN : countedAt);
     if (selected && row.failed) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">

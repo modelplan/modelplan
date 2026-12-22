@@ -27,7 +27,7 @@ export function paintExpand(c: TE) {
   expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
 }
 
-export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {
+export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined, retainedAt = NaN) {
   // Glance (Codex review #1716): its one reading comes from all plan-wide windows, not the Deck's lossy column slots,
   // so a model-scoped window never stands in for the plan. A full window is never the limiting one; then the first
   // plan-wide window with a reading is shown.
@@ -36,12 +36,14 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number
   const words = teUsageWords[c.appearance.locale];
   const [amount, unit] = usage ? usageNumber(usage.tokens) : ['', ''];
   const estimate = usage?.usd != null ? estCostText(usage.usd) : null;
+  const caption = usage && Number.isFinite(retainedAt) ? words.asOf.replace('{date}',
+    new Date(retainedAt).toLocaleDateString(c.appearance.locale, { month: 'short', day: 'numeric' })) : estimate;
   const volume = usage ? `<b>${amount}</b><small> ${unit}</small>` : `<small>${words.noRecord}</small>`;
   return `<div class="te-glance-row${row.stale ? ' stale' : ''}" role="row"><div role="cell">
     <button type="button" class="te-glance-row-target" data-role="glance-row-open" data-act="glance-open" data-member="${html(row.id)}">
       ${row.workingUntil ? '<i class="te-glance-run-dot" aria-hidden="true"></i>' : ''}${summary}
       ${value(c, shown, row, now, false, true, shown ? shortWindow(c, shown) : '')}
-      <span class="te-glance-usage" data-role="glance-usage"><span>${volume}</span>${estimate ? `<small class="te-glance-cost">${html(estimate)}</small>` : ''}</span>
+      <span class="te-glance-usage" data-role="glance-usage"><span>${volume}</span>${caption ? `<small class="te-glance-cost">${html(caption)}</small>` : ''}</span>
     </button></div></div>`;
 }
 

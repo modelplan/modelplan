@@ -129,6 +129,7 @@ test('#2590 Quota, Usage and Glance agree on covered zero and missing history', 
     assert.match(quota, expected);
     assert.match(usage, range === 'today' ? /data-role="reading-number">0/ : expected);
     assert.match(glance, expected);
+    if (range === 'today') assert.match(glanceRowHTML(c, member, '', now, { tokens: 0, unit: 'total', usd: null }, now), /As of Dec 17/);
     assert.doesNotMatch(usage, /Not reported/);
     assert.doesNotMatch(quota, /Not reported/, 'a ZCode range gap does not establish vendor capability');
   }
