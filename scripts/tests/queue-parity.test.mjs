@@ -15,7 +15,7 @@ import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
 
-import { SHARED_MAC_LEGS, HOSTED_RETRY, stem } from "../train/shared-mac.mjs";
+import { SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -25,7 +25,6 @@ export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
   "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
   "train.yml:select-fallback": TRAIN_WHY,
-  "train.yml:select-hosted-retry": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
@@ -38,7 +37,6 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
-  "train.yml:hosted-macos-distribution-retry": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -391,7 +389,7 @@ test("#2540: the full main train graph requests four hosted Macs with no headles
   const visit = (graph, prefix = "") => {
     for (const [key, job] of graph) {
       const name = prefix + key;
-      if (["fallback", "hosted-macos-distribution-retry"].includes(key)) continue; // only after a confirmed acquisition miss
+      if (key === "fallback") continue; // only after a confirmed acquisition miss
       const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
       if (evalIf(condition, "push") === false) continue;
       if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
@@ -433,12 +431,7 @@ test("#1477: every macOS leg a push skips runs in the train, and comes back to t
       if (leg.trainLinux) {
         for (const event of ["push", "workflow_dispatch"]) assert.equal(legRuns(leg, event, { ref: TRAIN_REF }), false, id);
         assert.ok(train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the train calls its Linux jobs`);
-      } else {
-        // #2507: a second start after a confirmed miss is the only other caller a shared leg may have.
-        const callers = [...jobs(train)].filter(([, j]) => j.text.includes(`    uses: ./${leg.workflow}\n`)).map(([key]) => key);
-        const retry = HOSTED_RETRY[stem(leg.workflow) + ":" + leg.key];
-        assert.deepEqual(callers, retry ? [retry] : [], `${id}: the shared job runs its only check`);
-      }
+      } else assert.ok(!train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the shared job runs its only check`);
       continue;
     }
     assert.ok(legRuns(leg, "push", { ref: TRAIN_REF }), `${id}: the train (event push) runs it`);

@@ -427,48 +427,6 @@ jobs:
           RUNNER_INVENTORY: ${{ needs.fallback-inventory.outputs.inventory }}
         run: node scripts/train/fallback.mjs
 
-  # #2507: neutral-build packages the app, so it has no owner task. With MAC_POOL_INVENTORY on, one confirmed miss of the shared
-  # evidence job that holds it (#2568) starts neutral-build alone once more on a hosted Mac in this attempt, because the retry of a train starts only after the whole attempt ended. Its own
-  # selector: the owner fallback above never waits for this build.
-  select-hosted-retry:
-    needs: [plan, hosted-mac-evidence-v3]
-    if: ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' && needs.hosted-mac-evidence-v3.result != 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    outputs:
-      retries: ${{ steps.select.outputs.retries }}
-      attempt: ${{ steps.select.outputs.attempt }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Read hosted runner acquisition evidence
-        id: select
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
-          SELECT: hosted-retry
-        run: node scripts/train/fallback.mjs
-
-  hosted-macos-distribution-retry:
-    name: hosted-macos-distribution-retry
-    needs: select-hosted-retry
-    if: ${{ always() && needs.select-hosted-retry.result == 'success' && needs.select-hosted-retry.outputs.attempt == github.run_attempt && contains(needs.select-hosted-retry.outputs.retries, '"macos-distribution:neutral-build"') }}
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/macos-distribution.yml
-
   fallback:
     name: train-fallback (${{ matrix.leg }})
     needs: select-fallback

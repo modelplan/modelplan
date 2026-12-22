@@ -61,8 +61,9 @@ export function sharedMacMembers(job) {
 export const SHARED_MAC_LEGS = Object.freeze(Object.fromEntries(
   [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].flatMap(sharedMacMembers)));
 
-// #2507: hosted legs without an owner task that train.yml starts a second time in the same attempt after a confirmed miss.
-// leg key -> the caller job of the second start, "hosted-<workflow>-retry".
+// #2507 started these standalone hosted legs a second time after a confirmed miss. Since #2568 neutral-build is a step of a
+// shared job and has no second start; the names only read the records of trains that ran before.
+// leg key -> the caller job of that second start, "hosted-<workflow>-retry".
 export const HOSTED_RETRY = Object.freeze({ "macos-distribution:neutral-build": "hosted-macos-distribution-retry" });
 const RETRY_CALLERS = Object.values(HOSTED_RETRY);
 export const retriedName = (name) => { const c = RETRY_CALLERS.find((x) => String(name ?? "").startsWith(x + " / ")); return c ? c.slice(0, -6) + name.slice(c.length) : null; };
@@ -80,11 +81,7 @@ function hostedRetries(jobs) {
 // authoritative for its named steps. Ignore the old called jobs it supersedes
 // in that attempt (some callers still run their Linux jobs).
 export function sharedMacJobs(jobs = []) {
-  // The second start replaces a logical leg, which may be a step of a shared job: project the shared jobs first.
-  return hostedRetries(sharedLegs(jobs));
-}
-
-function sharedLegs(jobs) {
+  jobs = hostedRetries(jobs);
   const shared = jobs.filter((j) => Object.hasOwn(groups, j.name));
   if (!shared.length) return jobs;
   const projections = shared.flatMap((j) => {

@@ -307,12 +307,8 @@ test("#2507: with other trains waiting, misses are recovered inside the first at
   assert.deepEqual(gh.writes.filter(([, c]) => c.head_sha === A).map(([, c]) => [c.name, c.conclusion]), [["train-ok", "success"]]);
 });
 
-test("#2507: neutral-build gets one more hosted start after one confirmed miss, and its result counts either way", async () => {
-  const { retryPlan } = await import("../train/fallback.mjs");
-  const { r, jobs } = sameAttempt(), miss = jobs.find((j) => j.name === NEUTRAL), before = jobs.filter((j) => j.name !== AGAIN);
-  assert.deepEqual(retryPlan({ run: r, jobs: before, notes: new Set([miss.id]) }), ["macos-distribution:neutral-build"]);
-  assert.deepEqual(retryPlan({ run: r, jobs: before, notes: new Set() }), [], "not confirmed by GitHub");
-  assert.deepEqual(retryPlan({ run: r, jobs, notes: new Set([miss.id]) }), [], "once per attempt");
+test("#2507: the record of a second neutral-build start from an earlier train still counts either way", () => {
+  const { r, jobs } = sameAttempt();
   const verdict = (again) => {
     const t = sameAttempt({ again });
     const v = trainVerdict({ run: t.r, jobs: t.jobs, sha: A, capacity: { notes: new Set(t.jobs.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["u11-native"]) } });
@@ -327,27 +323,16 @@ test("#2507: neutral-build gets one more hosted start after one confirmed miss, 
   assert.deepEqual(judge(r, real).failed.map((f) => [f.key, f.cls]).filter(([k]) => k === key), [[key, "product"]], "a job that ran and failed is never replaced");
 });
 
-test("#2568: a missed shared evidence job starts neutral-build alone once more, and only that leg takes the result", async () => {
-  const { retryPlan } = await import("../train/fallback.mjs");
-  const r = trainRun(A, { conclusion: "failure" }), name = "hosted-mac-evidence-v3", key = "macos-distribution:neutral-build";
-  const miss = missed({ ...HOSTED, id: id++, name, head_sha: A, run_id: r.id, run_attempt: 1, status: "completed" });
-  const notes = new Set([miss.id]);
-  assert.deepEqual(retryPlan({ run: r, jobs: [miss], notes }), [key]);
-  const again = (over = {}) => ({ ...miss, ...HOSTED, id: id++, name: AGAIN, conclusion: "success", ...over });
-  const legs = (jobs) => sharedMacJobs(jobs).filter((j) => [NEUTRAL, "hosted-desktop / app-smoke"].includes(j.name))
-    .map((j) => [j.name, j.conclusion, !!j.runner_name]).sort();
-  const smoke = ["hosted-desktop / app-smoke", "cancelled", false];
-  for (const conclusion of ["success", "failure"]) {
-    assert.deepEqual(legs([miss, again({ conclusion })]), [smoke, [NEUTRAL, conclusion, true]]);
-    assert.deepEqual(retryPlan({ run: r, jobs: [miss, again({ conclusion })], notes }), [], "once per attempt");
+test("#2568: a missed shared evidence job leaves neutral-build not acquired, and nothing starts it a second time", () => {
+  const r = trainRun(A, { conclusion: "failure" });
+  const miss = missed({ ...HOSTED, id: id++, name: "hosted-mac-evidence-v3", head_sha: A, run_id: r.id, run_attempt: 1, status: "completed" });
+  const failed = trainVerdict({ run: r, jobs: [miss], sha: A, switchOn: true, capacity: { notes: new Set([miss.id]), tasks: new Set() } }).failed;
+  for (const key of ["macos-distribution:neutral-build", "desktop:app-smoke"]) {
+    assert.deepEqual(failed.filter((f) => f.key === key).map((f) => f.cls), ["not-acquired"], key);
   }
-  assert.deepEqual(legs([miss, again({ conclusion: "skipped" })]), [smoke, [NEUTRAL, "cancelled", false]]);
-  // A shared job that started is authoritative for its own step: a second start never replaces it.
-  const started = { ...miss, ...HOSTED, conclusion: "failure", steps: [{ name: "neutral-build", status: "completed", conclusion: "failure" }] };
-  assert.deepEqual(legs([started, again()]).find(([n]) => n === NEUTRAL), [NEUTRAL, "failure", true]);
-  const v = trainVerdict({ run: r, jobs: [miss, again()], sha: A, capacity: { notes, tasks: new Set() } });
-  assert.ok(!v.failed.some((f) => f.key === key), "the second start proves neutral-build");
-  assert.ok(v.failed.some((f) => f.key === "desktop:app-smoke" && f.cls === "not-acquired"), "the rest of the shared job stays owed");
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  assert.deepEqual(Object.values(jobs).filter((j) => j.uses === "./.github/workflows/macos-distribution.yml"), []);
+  assert.ok(!Object.keys(jobs).some((key) => /hosted-retry|-retry$/.test(key)));
 });
 
 // Attempt 1: u11-native and neutral-build missed and their replacements ran; app-smoke missed too. Attempt 2 reran app-smoke.
@@ -359,7 +344,6 @@ function laterAttempt({ smoke }) {
 }
 
 test("#2507: a leg that its replacement completed never runs again in a later attempt", async () => {
-  const { retryPlan } = await import("../train/fallback.mjs");
   for (const smoke of [{ ...HOSTED, conclusion: "failure", steps: [{ name: "Smoke", conclusion: "failure" }] }, {}]) {
     const { run, one, two } = laterAttempt({ smoke }), posts = [];
     const gh = { all: async () => [run], runJobs: async (r) => (r.run_attempt === 1 ? one : two), post: async (path) => { posts.push(path); },
@@ -367,9 +351,6 @@ test("#2507: a leg that its replacement completed never runs again in a later at
     await retryTrainAcquisition({ gh });
     assert.deepEqual(posts, [], "attempt 2 holds no replacement record, attempt 1 does");
   }
-  const { run, one } = laterAttempt({ smoke: {} }), again = { ...missed(one.find((j) => j.name === NEUTRAL)), id: id++, run_attempt: 2 };
-  assert.deepEqual(retryPlan({ run, jobs: [again], notes: new Set([again.id]), history: one }), [], "the selector does not start it a third time");
-  assert.deepEqual(retryPlan({ run, jobs: [again], notes: new Set([again.id]), history: [] }), ["macos-distribution:neutral-build"]);
 });
 
 test("#2507: a replacement record counts in every later attempt, also when the hosted leg was started again", () => {
@@ -484,7 +465,7 @@ test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or
 });
 
 test("#2555: the evidence group missed and its retry passed while the checks group failed in cleanup: one incident", async () => {
-  const CHECKS = "hosted-mac-checks-v2", EVIDENCE = "hosted-mac-evidence-v2", members = (job) => Object.values(SHARED_MAC_LEGS).filter((l) => l.job === job);
+  const CHECKS = "hosted-mac-checks-v2", EVIDENCE = "hosted-mac-evidence-v3", members = (job) => Object.values(SHARED_MAC_LEGS).filter((l) => l.job === job);
   const r = trainRun(A, { conclusion: "failure", run_attempt: 2 });
   const group = (name, over) => ({ ...HOSTED, id: id++, run_id: r.id, name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", steps: members(name).map(({ step }) => ({ name: step, status: "completed", conclusion: "success" })), ...over });
   const checks = group(CHECKS); checks.conclusion = "failure"; checks.steps.push({ name: "Complete job", status: "completed", conclusion: "failure" });
@@ -534,20 +515,6 @@ test("#2507: with the switch off a train recovers from hosted misses exactly as 
     const step = Object.values(ok).flatMap((j) => j.steps ?? []).find((s) => s.run === "node scripts/train/" + script);
     assert.equal(step.env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}", script);
   }
-});
-
-test("#2507: the hosted retry has its own selector, only with the switch on, and never delays the owner fallback", () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
-  const again = jobs["hosted-macos-distribution-retry"], pick = jobs["select-hosted-retry"];
-  assert.deepEqual([again.uses, again.permissions, again.name, again.needs], ["./.github/workflows/macos-distribution.yml",
-    { contents: "read", actions: "read", "pull-requests": "read", issues: "read" }, "hosted-macos-distribution-retry", "select-hosted-retry"]);
-  assert.match(again.if, /needs\.select-hosted-retry\.outputs\.attempt == github\.run_attempt && contains\(needs\.select-hosted-retry\.outputs\.retries, '"macos-distribution:neutral-build"'\)/);
-  assert.match(pick.if, /^\$\{\{ always\(\) && vars\.MAC_POOL_INVENTORY == 'on' && /);
-  assert.deepEqual(pick.needs, ["plan", "hosted-mac-evidence-v3"]);
-  assert.match(pick.if, /needs\.hosted-mac-evidence-v3\.result != 'success' \}\}$/);
-  assert.deepEqual(pick.steps.at(-1).env, { GITHUB_TOKEN: "${{ github.token }}", INVENTORY_SWITCH: "${{ vars.MAC_POOL_INVENTORY }}", SELECT: "hosted-retry" });
-  assert.ok(!jobs["select-fallback"].needs.includes("hosted-macos-distribution"));
-  assert.deepEqual(Object.keys(jobs["select-fallback"].outputs), ["legs", "attempt"]);
 });
 
 test("#2507: the owner pool is read after the miss, on the selector's condition, only with the switch on", () => {
