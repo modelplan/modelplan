@@ -465,7 +465,9 @@ test("evaluate.mjs: rate-limited manual CI completion retries its targeted group
     res.end(JSON.stringify(req.url === "/rate_limit" ? { resources: { core: { remaining: 5000 } } } : []));
   });
   assert.equal(wake.status, 0, wake.out);
-  assert.deepEqual(seen.sort(), ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/"]);
+  // Its own refresh, then the head of the queue (#2652), which is empty.
+  const refs = "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/";
+  assert.deepEqual(seen, ["/rate_limit", refs, refs]);
 });
 
 // 2026-12-16 (#1903): " #" starts a YAML comment in an unquoted one-line value, so GitHub read a cut expression and refused the whole file.
