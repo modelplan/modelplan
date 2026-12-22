@@ -2,6 +2,7 @@
 package consent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,14 +24,18 @@ import (
 func legacyWritersQuiescent() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	ps := exec.CommandContext(ctx, "/bin/ps", "-axo", "pid=,uid=,stat=,comm=")
-	output, err := ps.Output()
+	ps, err := toolcli.Command(ctx, "/bin/ps", "-axo", "pid=,uid=,stat=,comm=")
 	if err != nil {
+		return false
+	}
+	var listed bytes.Buffer
+	ps.Stdout = &listed
+	if toolcli.Run(ps) != nil {
 		return false
 	}
 	processes := map[int]string{}
 	uid := strconv.Itoa(os.Getuid())
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(listed.String()), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 4 {
 			return false
@@ -55,8 +61,13 @@ func legacyWritersQuiescent() bool {
 	for pid := range processes {
 		pids = append(pids, strconv.Itoa(pid))
 	}
-	output, err = exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", strings.Join(pids, ","), "-d", "txt", "-F", "pfnDi").Output()
+	lsof, err := toolcli.Command(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", strings.Join(pids, ","), "-d", "txt", "-F", "pfnDi")
 	if err != nil {
+		return false
+	}
+	var mapped bytes.Buffer
+	lsof.Stdout = &mapped
+	if err := toolcli.Run(lsof); err != nil {
 		// A process can exit between the snapshots. A partial lsof result
 		// is usable only if every remaining live PID is verified below.
 		var exit *exec.ExitError
@@ -66,7 +77,7 @@ func legacyWritersQuiescent() bool {
 	}
 	var pid int
 	var dev, ino string
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(mapped.String(), "\n") {
 		if line == "" {
 			continue
 		}

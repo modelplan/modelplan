@@ -52,7 +52,12 @@ func TestLegacyMarkerNeedsQuiescenceAndKeepsExclusiveCreate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("legacy process-image proof unavailable on Windows")
 	}
-	marker := filepath.Join(t.TempDir(), "pace.lock")
+	dir := t.TempDir()
+	// Recovery refuses a group-writable directory, which t.TempDir is under umask 0002.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "pace.lock")
 	if err := os.WriteFile(marker, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
