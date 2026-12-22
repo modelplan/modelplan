@@ -301,7 +301,8 @@ capacity and never move to the owner pool. The choice is valid only for the atte
 runs its GUI legs hosted.
 
 All of this needs `MAC_POOL_INVENTORY=on`. Otherwise both GUI legs go straight to the owner GUI Mac, as before #2507: no
-selection, no hosted fallback, and `train-ok` and `green` work as they did.
+selection, no hosted fallback, and `train-ok` and `green` work as they did. Recovery from hosted misses, the red rerun and the
+train retry then also keep the rules from before #2507.
 
 | Leg | On a hosted Mac | Deferred owner evidence |
 | --- | --- | --- |
@@ -318,8 +319,10 @@ failure, and a hosted pass does not replace a test that failed on owner hardware
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
 open obligation. Evidence outstanding for two hours, or at once for a release candidate reserved in the last day, opens
 one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. Later commits update that issue, and
-a full train with passing GUI legs on owner hardware closes it. Once the pool is online again and no train is waiting or
-running, the job starts one full train on the newest main commit. A candidate must be reserved again after recovery.
+a full train with passing GUI legs on owner hardware closes it. The three-hour cadence measures a new commit on its own.
+When main does not move, the job repeats the deferred train at the newest commit: only with an idle GUI Mac and no train
+waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
+charge. A candidate must be reserved again after recovery.
 
 `train-ok.yml` (main only; after each train) runs
 `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
@@ -353,7 +356,7 @@ setup, the workload and uploads, that result alone cannot authorize an automatic
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
-When a replacement already ran a hosted miss, the red rerun starts one failed job only, so the covered leg does not run
+When a replacement already ran a hosted miss and `MAC_POOL_INVENTORY` is on, the red rerun starts one failed job only, so the covered leg does not run
 again. That job may be a whole shared Mac that failed outside its named checks. If no failed job can be started on its own,
 the incident opens at once (#2555).
 
@@ -410,8 +413,8 @@ ordinary job and two per shared Mac job. Passed jobs carry into the new attempt.
 and cancellations without the acquisition annotation are ineligible for acquisition retry. Switch: `TRAIN_REQUEUE=off` stops it. A leg that an owner Mac
 already ran for this commit is not requeued: its owner result stays valid while other legs are retried.
 
-D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. After one confirmed miss
-(the hosted acquisition annotation; #2507, two misses before), the train can ask the
+D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. After two confirmed misses
+(the hosted acquisition annotation) on the same commit, the train can ask the
 pinned `trusted-mac.yml` for one run on `modelplan-mac-nongui`. The selector reads the history of that commit, including
 the job attempts of earlier main train runs. The pinned job checks protected main, the push or dispatch event, the
 caller and the current attempt before admission. It applies the D94 runner guard and checks out the train SHA without
@@ -420,13 +423,19 @@ for Claude Code, the Dock host port and geometry, notices, U11, the U14 engine d
 credential contract and the pointer helper. GUI, packaging and helper production stay hosted. The policy tests keep the
 pinned workloads in step with their hosted commands.
 
-The fallback runs only while the live runner inventory shows an idle non-GUI owner Mac, one leg per idle Mac. Otherwise
-the miss stays with the hosted retry, and the selector logs why. A shared job waits for its last hosted attempt, because some of its checks
-have no owner task.
+Without `MAC_POOL_INVENTORY=on` that is the whole rule: no inventory is read, and a missed shared job holds every fallback
+back until its last hosted attempt. With the switch on (#2507):
+
+- One confirmed miss is enough, but the live runner inventory must show an idle non-GUI owner Mac, one leg per idle Mac.
+  Otherwise the miss stays with the hosted retry, and the selector logs why.
+- A shared job still waits for its last hosted attempt, because some of its checks have no owner task. Other legs do not wait for it.
+- The owner result still counts in a later attempt of the same train that leaves the leg out or misses it again, but only
+  while nothing ran that leg afterwards. An earlier hosted pass never covers a later miss.
+- `neutral-build` packages the app and has no owner task, so one confirmed miss starts it once more on a hosted Mac
+  (`select-hosted-retry`, `hosted-macos-distribution-retry`).
 
 Both recoveries run inside the same attempt, because the retry of a train starts only after the whole attempt ended.
-`neutral-build` packages the app and has no owner task, so one confirmed miss starts it once more on a hosted Mac
-(`hosted-macos-distribution-retry`). Non-GUI legs always start hosted.
+Non-GUI legs always start hosted.
 
 If D648 cannot retry because the budget is exhausted or another rerun is outstanding, a capacity-only train publishes a neutral `train-ok` and stays
 unverified. An owner result can substitute for the missed hosted result only in the judged run, from the

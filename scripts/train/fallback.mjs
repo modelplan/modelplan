@@ -51,15 +51,22 @@ const matching = (jobs, leg) => jobs.filter(leg.match);
 export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
 export const isCapacityMiss = (job, notes) => confirmedMiss(job, notes, unstarted);
 
+const sharedMissWaits = (run, current, notes) => run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes));
+
 // One confirmed miss is enough (#2507; D857 waited for two). A leg gets one owner attempt per commit. The named steps of a
 // shared Mac wait for the last hosted attempt: some of them have no owner task, so the job must run hosted anyway.
-export function fallbackPlan({ run, jobs, history, notes }) {
+// twoMisses: MAC_POOL_INVENTORY is not on. Then the D857 rule from before #2507 applies unchanged.
+export function fallbackPlan({ run, jobs, history, notes, twoMisses = false }) {
   const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
   const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
+  // The requeue planner stops once a fallback runs. Keep the third hosted
+  // attempt available when a shared job with hosted-only steps missed.
+  if (twoMisses && sharedMissWaits(run, current, notes)) return [];
   return hosted.filter((leg) => {
     if (!leg.task) return false;
     const mine = matching(current, leg);
     return mine.length === 1 && isCapacityMiss(mine[0], notes)
+      && (!twoMisses || matching(prior, leg).some((job) => job.id !== mine[0].id && isCapacityMiss(job, notes)))
       && !(mine[0].shared && run.run_attempt < MAX_ATTEMPTS)
       && !prior.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped");
   }).map((leg) => leg.task);
@@ -93,15 +100,18 @@ async function historyAt(gh, run) {
   return history;
 }
 
-export async function readCapacity(gh, run, jobs, { selecting = false } = {}) {
+export async function readCapacity(gh, run, jobs, { selecting = false, twoMisses = false } = {}) {
   const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
   const candidates = hosted.filter((leg) => matching(current, leg).some(unstarted));
   const notes = await capacityNotes(gh, current);
+  if (twoMisses && sharedMissWaits(run, current, notes)) return { notes, tasks: new Set() };
   const relevant = candidates.filter((leg) => leg.task && matching(current, leg).some((job) => notes.has(job.id))
     && (selecting || jobs.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped")));
   if (!relevant.length) return { notes, tasks: new Set() };
   const history = await historyAt(gh, run);
-  return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes })) };
+  const priorNotes = twoMisses ? await capacityNotes(gh, sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
+    && relevant.some((leg) => leg.match(job)))) : [];
+  return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]), twoMisses })) };
 }
 
 async function main() {
@@ -115,19 +125,30 @@ async function main() {
   if (!trainFor(run, env.GITHUB_SHA) || run.run_attempt !== attempt) throw new Error("train commit or attempt changed");
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
-  const { tasks, notes } = await readCapacity(gh, run, jobs.items, { selecting: true });
+  const switchOn = env.INVENTORY_SWITCH?.toLowerCase() === "on"; // vars.MAC_POOL_INVENTORY
+  const output = (name, value) => appendFileSync(env.GITHUB_OUTPUT, name + "=" + JSON.stringify(value) + "\nattempt=" + attempt + "\n");
+  if (env.SELECT === "hosted-retry") {
+    if (!switchOn) throw new Error("the second hosted start needs MAC_POOL_INVENTORY=on");
+    const history = attempt > 1 ? await gh.pages("/actions/runs/" + id + "/jobs?filter=all", "jobs", 10000) : { items: [], complete: true };
+    if (!history.complete) throw new Error("incomplete train job history");
+    const retries = retryPlan({ run, jobs: jobs.items, notes: await capacityNotes(gh, jobs.items), history: history.items });
+    console.log(JSON.stringify({ run: id, attempt, retries }));
+    return output("retries", retries);
+  }
+  const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true, twoMisses: !switchOn });
   const wanted = [...tasks];
+  if (!switchOn) { // before #2507: two misses, no inventory
+    console.log(JSON.stringify({ run: id, attempt, fallback: wanted }));
+    return output("legs", wanted);
+  }
   // #2430: an owner Mac takes a leg only while it is idle, one leg per idle Mac. Other misses stay with the hosted retry.
   // Imported here: other readers of this module check out scripts/train and scripts/merge-gates only.
   const { parseInventory, poolUnavailable } = await import("../ci-pool/select.mjs");
   const label = "modelplan-mac-nongui", inventory = parseInventory(env.RUNNER_INVENTORY);
   const unavailable = poolUnavailable({ label, inventory }), idle = unavailable ? 0 : inventory.pools[label].idle;
   const selected = wanted.slice(0, idle), kept = wanted.slice(idle);
-  const history = attempt > 1 ? await gh.pages("/actions/runs/" + id + "/jobs?filter=all", "jobs", 10000) : { items: [], complete: true };
-  if (!history.complete) throw new Error("incomplete train job history");
-  const retries = retryPlan({ run, jobs: jobs.items, notes, history: history.items });
-  console.log(JSON.stringify({ run: id, attempt, fallback: selected, retries, ...(kept.length ? { kept, why: unavailable ?? `${idle} idle non-GUI owner Mac(s)` } : {}) }));
-  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nretries=" + JSON.stringify(retries) + "\nattempt=" + attempt + "\n");
+  console.log(JSON.stringify({ run: id, attempt, fallback: selected, ...(kept.length ? { kept, why: unavailable ?? `${idle} idle non-GUI owner Mac(s)` } : {}) }));
+  output("legs", selected);
 }
 
 if (import.meta.url === "file://" + process.argv[1]) await main();

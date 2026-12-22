@@ -302,7 +302,7 @@ export async function latestRunAt(gh, sha) {
 }
 
 // One pass. Returns the revert plan to hand to the revert job (or null).
-export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
+export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, switchOn = true, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
   // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents and closes.
   if (!incidentOn) { say({ off: "TRAIN_RED_INCIDENT is not on: no rerun, no incident" }); return null; }
   const green = await readGreen(gh);
@@ -339,9 +339,9 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else {
       // Rerunning every failed job would also start hosted misses that a replacement already covered. Then rerun one failed leg
-      // only; the others are not reproduced, so the attribution goes to the fixer.
+      // only; the others are not reproduced, so the attribution goes to the fixer. Not with MAC_POOL_INVENTORY off.
       const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
-      const covered = all.some((j) => replacementFor(all, j));
+      const covered = switchOn && all.some((j) => replacementFor(all, j));
       const train = records.find((e) => e.sha === p.rerunSha).train;
       // A failure outside every named check has the physical job's name as its key, not a leg's (#2555).
       const physical = (key) => all.filter((j) => j.name === key && j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)).at(-1)?.id;
@@ -394,7 +394,7 @@ async function main() {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
   const gh = client({ token: env.GITHUB_TOKEN, repo });
   const out = await runRed({ gh, tools: gitTools(), incidentOn: env.TRAIN_RED_INCIDENT === "on", revertOn: env.TRAIN_RED_INCIDENT === "on" && env.TRAIN_REVERT === "on",
-    dryRun: process.argv.includes("--dry-run"), repo, say: (o) => console.log(JSON.stringify(o)) });
+    dryRun: process.argv.includes("--dry-run"), switchOn: env.INVENTORY_SWITCH?.toLowerCase() === "on", repo, say: (o) => console.log(JSON.stringify(o)) });
   if (out && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "revert=" + JSON.stringify(out) + "\n");
 }
 

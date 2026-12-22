@@ -25,6 +25,7 @@ export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
   "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
   "train.yml:select-fallback": TRAIN_WHY,
+  "train.yml:select-hosted-retry": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,

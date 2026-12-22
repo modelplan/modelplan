@@ -26,7 +26,7 @@ import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
-import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem, replacementFor } from "./fallback.mjs";
+import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_GROUP_NAMES, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
 import { trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 export { stem };
@@ -96,7 +96,8 @@ const OK = new Set(["success", "skipped", "neutral"]);
 // deferred (#2507): the keys of the owner legs that a hosted Mac replaced. A train that passed with any of them is deferred.
 // carried: the jobs of the EARLIER attempts of this run. A partial rerun keeps
 // earlier passes and the failures of untouched legs that actually ran.
-export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { notes: new Set(), tasks: new Set() }, carried = [] }) {
+// switchOn: MAC_POOL_INVENTORY. Off, no owner fallback of an earlier attempt counts, as before #2507.
+export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { notes: new Set(), tasks: new Set() }, carried = [], switchOn = false }) {
   const v = { state: "void", sha, run: run?.id ?? null, attempt: run?.run_attempt ?? null, reasons: [], legs: [], failed: [], deferred: [] };
   if (!run || !matchesRequestedSha(run) || file(run.path) !== policy.workflow || run.head_sha !== sha || run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)) {
     v.reasons.push("not a main train run for " + sha);
@@ -131,6 +132,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     return retainFailure && earlier.run_id === run.id && earlier.runner_name
       && ["failure", "cancelled", "timed_out"].includes(earlier.conclusion) ? earlier : null;
   };
+  // The owner fallback of an earlier attempt, only while it is the newest result of its leg that ran: a later hosted run
+  // of the leg, above all a failed one, is never hidden behind it.
+  const earlierOwner = (leg) => {
+    if (!switchOn || !leg.fallback || current.some((x) => x.name === fallbackName(leg.fallback) && x.conclusion !== "skipped")) return null;
+    const ran = carried.filter((x) => (leg.match(x) || x.name === fallbackName(leg.fallback)) && x.head_sha === sha && x.run_attempt < run.run_attempt
+      && x.conclusion !== "skipped" && x.runner_name).sort((a, b) => b.run_attempt - a.run_attempt);
+    return ran[0]?.name === fallbackName(leg.fallback) && ran[1]?.run_attempt !== ran[0].run_attempt ? ran[0] : null;
+  };
   const plan = current.find((j) => j.name === policy.planJob) ?? carry((j) => j.name === policy.planJob);
   // Historical reduced plans, including a plan carried into an acquisition retry,
   // can never authorize full proof even when all listed jobs succeeded.
@@ -162,11 +171,10 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.legs.push(row);
     if (!mine.length) { const kept = carry(match, true); if (kept) { mine = [kept]; row.attempt = kept.run_attempt; } }
     // A retry of another leg leaves a missed leg and its owner fallback in the attempt that ran them.
-    if (!mine.length && leg.fallback) {
-      const at = (test) => carried.filter((x) => test(x) && x.head_sha === sha && x.run_attempt < run.run_attempt);
-      const missed = at(leg.match).sort((a, b) => b.run_attempt - a.run_attempt)[0];
-      const owner = missed && trainUnstarted(missed) ? at((x) => x.name === fallbackName(leg.fallback) && x.run_attempt === missed.run_attempt && x.conclusion !== "skipped" && x.runner_name) : [];
-      if (owner.length === 1) { mine = owner; row.attempt = owner[0].run_attempt; row.hostedMiss = missed.id; row.job = owner[0].name; }
+    const owner = earlierOwner(leg);
+    if (!mine.length && owner) {
+      const missed = carried.filter((x) => leg.match(x) && x.head_sha === sha && x.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt)[0];
+      if (missed && trainUnstarted(missed)) { mine = [owner]; row.attempt = owner.run_attempt; row.hostedMiss = missed.id; row.job = owner.name; }
     }
     if (mine.length !== 1) {
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
@@ -193,12 +201,10 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
         ? current.filter((job) => job.run_attempt === run.run_attempt && job.name === fallbackName(leg.fallback) && job.conclusion !== "skipped")
         : [];
       // The leg was started again although a replacement had run it in an earlier attempt: that record still counts.
-      const kept = substitutes.length ? null : replacementFor(carried.filter((x) => x.run_attempt < run.run_attempt), j)
-        ?? carried.find((x) => match(x) && x.head_sha === sha && x.run_attempt < run.run_attempt && x.conclusion === "success");
-      if (kept) {
-        row.hostedMiss = j.id; row.attempt = kept.run_attempt; row.job = kept.name;
-        runner = match(kept) ? leg.runner : "owner-nongui";
-        j = kept;
+      if (!substitutes.length && owner) {
+        row.hostedMiss = j.id; row.attempt = owner.run_attempt; row.job = owner.name;
+        runner = "owner-nongui";
+        j = owner;
       } else if (!substitutes.length) {
         v.failed.push({ key: leg.key, cls: "not-acquired", why: "GitHub did not assign a hosted Mac" });
       } else if (substitutes.length !== 1 || substitutes[0].head_sha !== sha) {
@@ -296,9 +302,11 @@ export function gitTools(cwd = process.cwd()) {
 }
 
 // --- evaluation against GitHub -----------------------------------------------------------------------------------------
-export async function judgeTrain(gh, { run, jobs, sha, policy, carried = [] }) {
-  const capacity = run?.status === "completed" && run.head_sha === sha ? await readCapacity(gh, run, jobs) : undefined;
-  return trainVerdict({ run, jobs, sha, policy, capacity, carried });
+// Every verdict (publisher, red path, reservation) comes through here. INVENTORY_SWITCH: vars.MAC_POOL_INVENTORY; a caller
+// without it judges as with the switch off, which only ever accepts less.
+export async function judgeTrain(gh, { run, jobs, sha, policy, carried = [], switchOn = process.env.INVENTORY_SWITCH?.toLowerCase() === "on" }) {
+  const capacity = run?.status === "completed" && run.head_sha === sha ? await readCapacity(gh, run, jobs, { twoMisses: !switchOn }) : undefined;
+  return trainVerdict({ run, jobs, sha, policy, capacity, carried, switchOn });
 }
 
 // The jobs of the attempts before the one judged (empty for attempt 1 and for a run that is not completed).

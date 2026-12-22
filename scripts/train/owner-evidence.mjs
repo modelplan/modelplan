@@ -4,8 +4,9 @@
 //     GUI legs covers;
 //   - one issue (label train-owner-deferred, title TRAIN-OWNER-DEFERRED) once that lasts two hours, or at once for a
 //     reserved release candidate. It is updated in place, never per commit or per train, and closed by the covering train;
-//   - recovery: with a GUI Mac online in the live inventory and no train waiting or running, one full train on the newest main commit,
-//     ahead of the three-hour cadence.
+//   - recovery: with an idle GUI Mac in the live inventory and no train waiting or running, a further full train on the newest
+//     main commit whose own train was deferred: two hours apart, at most MAX_RECOVERIES per commit, never after a failed
+//     train. A commit without a train is left to the three-hour cadence, which never repeats a commit.
 // It never publishes a check, never moves green and authorizes nothing.
 //   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (actions, issues: write), GITHUB_REPOSITORY,
 //   RUNNER_INVENTORY
@@ -18,6 +19,7 @@ export const LABEL = "train-owner-deferred";
 export const HOLD_MS = 2 * 3600_000;
 export const CANDIDATE_MS = 24 * 3600_000;
 export const MAX_JUDGED = 20;
+export const MAX_RECOVERIES = 2;
 const BOT_ID = 41898282; // github-actions[bot]
 const OWNER_KEYS = POLICY.legs.filter((l) => l.hostedFallback).map((l) => l.key);
 const CANDIDATE_RE = /^train-ok candidate ([0-9a-f]{40})$/;
@@ -57,7 +59,7 @@ export function render({ latest, since, candidates }, repo) {
   return [
     "The GUI Mac pool was unavailable, so the main train ran its GUI legs on GitHub-hosted Macs. The checks that need owner hardware are still open. Merging continues; `green` stays where it is and test builds stay withheld for these commits.",
     "",
-    "Route: Mac maintenance. Bring a GUI Mac back online. The next sweep then starts one full train on the newest main commit.",
+    "Route: Mac maintenance. Bring a GUI Mac back online. The next train on main then measures the legs. If main does not move, a sweep repeats the train at its newest commit, at most " + MAX_RECOVERIES + " times and two hours apart; after that a new commit is needed.",
     "",
     "- outstanding since: " + new Date(since).toISOString(),
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
@@ -68,19 +70,22 @@ export function render({ latest, since, candidates }, repo) {
   ].join("\n");
 }
 
-// Whether to start the recovery train now. head: main's newest commit; e: its judged train or null; run: that train run.
-export function recovery({ found, unavailable, trains, head, run, e, now }) {
+// Whether to start the recovery train now. head: main's newest commit; run, e: its newest train run and that run's verdict, or null.
+export function recovery({ found, unavailable, idle, trains, head, run, e, now }) {
   const no = (why) => ({ dispatch: false, why });
   if (!found.length) return no("no deferred owner evidence on main");
   if (unavailable) return no(unavailable);
+  if (!(idle > 0)) return no("every online GUI Mac is busy");
   if (trains.some((r) => r.status !== "completed")) return no("a train is waiting or running");
-  if (run && e && !deferred(e)) {
-    if (e.state === "fail") return no("the train at " + head.slice(0, 12) + " failed: the red path owns it");
-    if (run.event === "workflow_dispatch") return no("a full train already ran at " + head.slice(0, 12));
-  }
-  // The recovery train itself fell back again (the pool went away or stayed busy): try once more only after the hold.
-  if (run?.event === "workflow_dispatch" && now - Date.parse(run.updated_at) < HOLD_MS) return no("the last recovery train at this commit is under two hours old");
-  return { dispatch: true, why: "the GUI pool is back" };
+  const at = head.slice(0, 12);
+  if (!run || !e) return no("no train ran at " + at + " yet: the cadence starts it");
+  // First: a failed train stays the newest one at its commit, also when some of its legs are deferred. A later hosted pass
+  // would otherwise replace it without reproducing the failure.
+  if (e.state === "fail") return no("the train at " + at + " failed: the red path owns it");
+  if (!deferred(e)) return no("a full train already ran at " + at);
+  if (trains.filter((r) => r.head_sha === head).length > MAX_RECOVERIES) return no("the recovery trains at " + at + " are used up: the next commit gets its own train");
+  if (!(now - Date.parse(run.updated_at) >= HOLD_MS)) return no("the last train at " + at + " is under two hours old");
+  return { dispatch: true, why: "a GUI Mac is idle" };
 }
 
 export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.now, dryRun = false, say = () => {} }) {
@@ -126,7 +131,7 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
 
   const head = order[0], run = runs.get(head);
   const e = run?.status === "completed" ? await judge(head, run) : null;
-  const plan = (list) => recovery({ found, unavailable: poolUnavailable({ label: GUI_LABEL, inventory, now: now() }), trains: list, head, run, e, now: now() });
+  const plan = (list) => recovery({ found, unavailable: poolUnavailable({ label: GUI_LABEL, inventory, now: now() }), idle: inventory?.pools?.[GUI_LABEL]?.idle, trains: list, head, run, e, now: now() });
   let next = plan(trains);
   // The last reads before the write: still no other train, and main has not moved.
   if (next.dispatch) next = plan(await listed());
