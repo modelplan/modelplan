@@ -47,7 +47,7 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
   }
   if (dispatch && changed) {
     if ((await gh.get("/git/ref/heads/main"))?.object?.sha !== sha) throw new Error("main changed during cadence selection");
-    await gh.post(WORKFLOW_API + "/dispatches", { ref: "main" }, { retry: false });
+    await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha } }, { retry: false });
   }
   return { sha, changed, missed, dispatched: dispatch && changed };
 }
