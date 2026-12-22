@@ -21,7 +21,7 @@ import { evidenceFile } from "./evidence.mjs";
 import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
-    ... on StatusContext { context state creator { login } }
+    ... on StatusContext { context state creator { login ... on Bot { databaseId } } }
     ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } }`;
 const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
 // The head commit with its first page of checks; completeRollup reads the rest.

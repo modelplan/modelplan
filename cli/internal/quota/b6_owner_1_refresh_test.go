@@ -30,12 +30,7 @@ func TestB6Owner1AdmittedZaiWithoutTypedSourceNamesTheDeferral(t *testing.T) {
 		t.Fatalf("expected the badcase shape before refresh: %+v", before)
 	}
 	lock := filepath.Join(p.Cache, "observed", "native.lock")
-	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	holdCacheLock(t, lock)
 	_ = RefreshReaderDiagnostics(context.Background(), p, now)
 	after := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
 	if before.Cause != "not_read" || after.Cause != "refresh_deferred" || after.NextRetry == "" {

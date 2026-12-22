@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -154,9 +155,12 @@ func TestReview1905StartupBudgetWithOwedScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(observed, "pace.lock")
-	if err := os.WriteFile(marker, nil, 0600); err != nil {
-		t.Fatal(err)
+	unlock, ok := consent.TryCacheLock(marker)
+	if !ok {
+		t.Fatal("could not hold the cache lock")
 	}
+	release := sync.OnceFunc(unlock)
+	defer release()
 	state, err := consent.EnsureStore(consent.Path())
 	if err != nil {
 		t.Fatal(err)
@@ -209,9 +213,7 @@ func TestReview1905StartupBudgetWithOwedScopes(t *testing.T) {
 	if got := owedScopes(t); len(got) != len(scopes) {
 		t.Fatalf("blocked erasures must stay owed, got %v", got)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	deadline := time.Now().Add(10 * time.Second)
 	for ; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if len(owedScopes(t)) == 0 && !backend.cleanupBusy.Load() {

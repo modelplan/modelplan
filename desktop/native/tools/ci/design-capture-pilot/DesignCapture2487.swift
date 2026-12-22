@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared edge-case evidence. Staged by the Design-captures registry into the integration target.
 import AppKit
+import CryptoKit
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
@@ -396,8 +397,7 @@ extension G1SettingsJourneys {
             let key = "document.querySelector('[data-role=te-alert]')"
             try await waitDOM("\(key)?.dataset.unread === '1' && \(key)?.getAttribute('aria-pressed') === 'false'")
             images.append(try await image(first))
-            let statusWindow = try XCTUnwrap(app.statusButtonForTesting?.window)
-            images.append(try await capture.capture(statusWindow, scenario: "menu-unread-\(suffix)", locale: locale, scale: 1, activate: false))
+            images.append(try edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
             try await press("key-alert")
             try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
             try await press("key-alert")
@@ -412,9 +412,44 @@ extension G1SettingsJourneys {
             app.renderMenu()
             XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
             images.append(try await image("alerts-acknowledged"))
-            images.append(try await capture.capture(statusWindow, scenario: "menu-acknowledged-\(suffix)", locale: locale, scale: 1, activate: false))
+            images.append(try edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
+    }
+}
+
+extension G1SettingsJourneys {
+    /// The menu-bar item's own image at 1x, tinted as the menu bar tints a template. A hosted runner does not place the
+    /// status item's window on screen (it stays below the display), so there is no window to capture.
+    private func edgeMenuBar(_ capture: HostedDesignCapture, _ app: EngineDockMenuApplication, scenario: String,
+                             locale: String, dark: Bool) throws -> [String: Any] {
+        let image = try XCTUnwrap(app.statusButtonForTesting?.image)
+        let size = CGSize(width: ceil(image.size.width) + 16, height: ceil(NSStatusBar.system.thickness))
+        let mark = NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            (dark ? NSColor.white : NSColor.black).set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width),
+            pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
+        CGRect(origin: .zero, size: size).fill()
+        mark.draw(in: CGRect(x: 8, y: (size.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+        NSGraphicsContext.restoreGraphicsState()
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let name = "\(scenario).png"
+        try FileManager.default.createDirectory(at: capture.output, withIntermediateDirectories: true)
+        try png.write(to: capture.output.appendingPathComponent(name), options: .atomic)
+        let pixels = ["width": Int(size.width), "height": Int(size.height)]
+        return [
+            "scenarioID": scenario, "headSHA": capture.headSHA, "runAttempt": capture.attempt, "locale": locale,
+            "displayScale": 1.0, "windowSizePoints": pixels, "imageSizePixels": pixels,
+            "sha256": [name: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
+        ]
     }
 }
 

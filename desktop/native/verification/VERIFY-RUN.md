@@ -32,7 +32,8 @@ makes that ID `NOT-RUN reason=...` and the run goes on with the next ID.
 ```
 
 - `artifacts` maps a flavour (`release`, `test`, `verify`) to the GitHub artifact name and its GitHub
-  `digest`. Optional per entry: `job` (producing job, default `app-smoke` for `desktop.yml`),
+  `digest`. Optional per entry: `job` (producing job, default `app-smoke` for `desktop.yml` or
+  `hosted-mac-evidence-v2` for `train.yml`),
   `bundleIdentifier`, `exactArm64: true` (after #498).
 - Download each artifact unmodified to `ARTIFACTS/<name>.zip`:
   `gh api repos/modelplan/modelplan/actions/artifacts/<artifact id>/zip > ARTIFACTS/<name>.zip`.
@@ -53,7 +54,7 @@ FAIL stops the run before booking (every ID becomes `NOT-RUN reason=preflight-PF
 | Check | What it refuses |
 |---|---|
 | PF-01 | Any name but `native-app-(unverified\|test\|verify)-<sha>` for this flavour and SHA: the legacy Tauri `Model-Plan-Community-macOS-arm64-unsigned`, any `.dmg`, any other name |
-| PF-02 | A run outside `modelplan/modelplan`, a workflow other than `desktop.yml`, `v1-test-build.yml` or `verify-batch.yml`, a run `head_sha` other than the expected SHA, a producing job that did not succeed, an expired artifact, an archive holding anything but `BUILD.txt` and the inner zip |
+| PF-02 | A run outside `modelplan/modelplan`, a workflow other than `desktop.yml`, `v1-test-build.yml`, `verify-batch.yml` or `train.yml`, a run `head_sha` other than the expected SHA, a producing job that did not succeed (for `train.yml`, require an unverified artifact from the current attempt and exactly one successful `app-smoke` step in exactly one `hosted-mac-evidence-v2` job), an expired artifact, an archive holding anything but `BUILD.txt` and the inner zip |
 | PF-03 | sha256 of the archive differing from the manifest or GitHub digest; inner zip differing from `BUILD.txt` |
 | PF-04 | `BUILD.txt` `sourceSHA` (or `flavour`) differing from the expected head; the bundle's own `Info.plist` `ModelPlanPublicSource` (the built checkout's `git rev-parse HEAD`) missing or differing from that label, e.g. a pull_request merge-commit build labelled with the PR head; a PR head that moved or is not an ancestor of the integration SHA |
 | PF-05 | Not exactly one top-level `.app`; a symlink leaving it |
