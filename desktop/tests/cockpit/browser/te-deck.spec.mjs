@@ -2098,6 +2098,41 @@ test.describe('P2-58 Deck forecasts', () => {
     }
   });
 
+  test('D759 #2629: a preview on a forecast reads it down to the quarter hour; an exact reset keeps its minutes', async ({ page }) => {
+    const data = runOutReadings();
+    data.details.forecasts[0].runsOutAt = '2026-11-04T14:52:00Z';
+    data.projection.rows[0].accounts[0].windows[0].resetsAt = '2026-11-04T17:07:00Z';
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true },
+      shell: { ...shell, range: 'today' } });
+    expect(await receive('display', { data })).toBe(true);
+    const plate = page.locator('.te-tape-preview .te-tape-plate'), ruler = page.locator('.te-tape-ruler-plate');
+    const conclusion = page.locator('.te-lower h2'), voice = page.locator('[data-role=te-tape-voice]');
+    const step = async name => page.locator(`[data-act=tape-${name}]`).click();
+    for (let count = 0; count < 8 && !(await conclusion.textContent()).includes('Preview'); count++) await step('next');
+    for (let count = 0; count < 8 && !(await conclusion.textContent()).includes('runs out'); count++) await step('next');
+    await expect(conclusion).toContainText('runs out');
+    await expect.soft(plate).toHaveText('14:45');
+    await expect.soft(ruler).toHaveText('14:45');
+    await expect.soft(conclusion).toHaveAttribute('title', /^Preview 14:45 /);
+    await expect.soft(voice).toContainText('14:45');
+
+    await step('next');
+    await expect(plate).toHaveText('17:07');
+    await expect(voice).toContainText('17:07');
+
+    // A held drag that snaps to the forecast reads the same.
+    await page.keyboard.press('Escape');
+    await expect(plate).toHaveCount(0);
+    const band = await page.locator('.te-tape-overlay').boundingBox();
+    await page.mouse.move(band.x + band.width * (172 / 1440), band.y + 12);
+    await page.mouse.down();
+    await expect(conclusion).toContainText('runs out');
+    await expect.soft(plate).toHaveText('14:45');
+    await page.mouse.up();
+    await expect.soft(plate).toHaveText('14:45');
+    await expect.soft(voice).toContainText('14:45');
+  });
+
   for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
     for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
       test(`D895 x51: weekly run-out and empty usage fit (${finish}, ${language})`, async ({ page }) => {

@@ -142,7 +142,7 @@ export function pickRange(c: TE, range: CockpitRange) {
 function speak(c: TE) {
   const voice = c.get('te-tape-voice');
   if (!c.tapeOffset) { voice.textContent = ''; return; }
-  const at = new Date((c.model?.now ?? Date.now()) + c.tapeOffset), { locale } = c.appearance;
+  const at = new Date((c.model?.now ?? Date.now()) + quotedOffset(c)), { locale } = c.appearance;
   voice.textContent = teTapeSpoken(locale, teRangeNames[locale][c.range], at.toLocaleString(locale,
     { weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: false }));
 }
@@ -319,7 +319,14 @@ const roundOffset = (offset: number, range: CockpitRange) => {
 
 export function plateOffset(c: TE) {
   const held = c.tapeDrag;
-  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : c.tapeOffset;
+  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : quotedOffset(c);
+}
+
+/** D759: the preview stays on the forecast's own instant, but reads it rounded down to the quarter hour. */
+function quotedOffset(c: TE) {
+  if (eventNeighbours(c).current?.kind !== 'forecast') return c.tapeOffset;
+  const now = c.model?.now ?? Date.now(), quarter = HOUR / 4;
+  return Math.floor((now + c.tapeOffset) / quarter) * quarter - now;
 }
 
 export function insideTape(c: TE, event: Event) {
