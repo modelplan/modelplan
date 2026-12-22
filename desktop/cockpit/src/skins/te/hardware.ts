@@ -116,9 +116,12 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       else if (owner && !next && !focus && beforeOverlay) requestFocus(beforeOverlay);
       owner = next;
     }
-    const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
+    const model = dialModel(c);
+    const currentTier = dial.disabled ? undefined : tierOf(model?.current);
     const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
-    const recommendedTier = tierOf(dialModel(c)?.model.recommended);
+    const recommendedTier = tierOf(model?.model.recommended);
+    const fallbackTier = !dial.disabled && !currentTier && !recommendedTier && model?.ladder?.baseline?.basis === 'fallback' ?
+      tierOf(model.base) : undefined;
     const tour = c.tour.frame();
     const words = teHardwareWords[c.appearance.locale];
     const tourParts = tour ? [...parts].filter(([, button]) => c.tour.allows(button)).map(([id]) => id) : [];
@@ -132,6 +135,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...(inputLock ? { inputLock } : {}),
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
+      ...(fallbackTier ? { fallbackTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
