@@ -574,19 +574,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			return 0
 		}
-		l := history.Load(st.Dir)
 		now := time.Now()
 		observeCodexSpeed(st, now)
 		observeAgents(st, now)
-		measured := speed.Summarize(speed.Load(st.Dir), now)
+		var d *digest.Digest
+		if !c.json {
+			d, _, _ = publication.Load(st)
+		}
+		view := readHistoryView(st, d, now)
 		if c.json {
-			return printJSON(stdout, map[string]any{"schemaVersion": 1, "recording": !history.Off(), "file": history.Path(st.Dir), "cycles": nonNilCycles(l.Cycles),
-				"measured": measured, "measuredFile": speed.Path(st.Dir),
+			return printJSON(stdout, map[string]any{"schemaVersion": 1, "recording": !history.Off(), "file": history.Path(st.Dir), "cycles": nonNilCycles(view.ledger.Cycles),
+				"measured": view.measured, "measuredFile": speed.Path(st.Dir),
 				"note": "Recorded on this machine only, never uploaded: per usage window, the use at its last reading and the points each harness configuration spent (points before the first reading are not attributed); per configuration, the measured output rate, time to first token and turn time and tokens, from the harness logs' timestamps and token counts only."})
 		}
-		d, _, _ := publication.Load(st)
-		style.History(stdout, l, d, history.Path(st.Dir), now)
-		if v := history.NotifyEffortSuggestion(st.Dir, d, now); v != nil {
+		style.History(stdout, view.ledger, d, history.Path(st.Dir), now)
+		if v := view.suggestion; v != nil {
 			if c.lang == "en" {
 				fmt.Fprintln(stdout, "\nDefault effort suggestion (local only)")
 			} else {
@@ -595,7 +597,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, style.EffortSuggestionLine(v))
 		}
 		fmt.Fprintln(stdout)
-		style.Measured(stdout, measured, d, true)
+		style.Measured(stdout, view.measured, d, true)
 		return 0
 
 	case "desktop":
@@ -1631,6 +1633,45 @@ func observeAgents(st *store.Store, now time.Time) []appserver.ObserveResult {
 func projectLabels() bool {
 	home, _ := os.UserHomeDir()
 	return speed.ProjectLabels(speed.ProjectLabelsFile(home))
+}
+
+// historyView is everything `history` prints from the local ledgers.
+type historyView struct {
+	ledger     history.Ledger
+	suggestion *history.EffortSuggestion
+	measured   []speed.Stat
+}
+
+// historyBuiltHook runs after a view is read and before its consent is checked again (tests only:
+// a Forget another process commits in that gap must not be printed over).
+var historyBuiltHook func()
+
+// readHistoryView reads the ledgers under one admission and checks the consent again as its last
+// step, so the caller prints the result and does nothing else in between. A consent change during
+// the read discards it and reads once more. After a second change, or when the consent store
+// cannot be read, the view keeps only cycles that need no reader scope. d is nil for JSON, which
+// carries no suggestion and must not claim its weekly notice.
+func readHistoryView(st *store.Store, d *digest.Digest, now time.Time) historyView {
+	read := func(admission consent.Admission) historyView {
+		ledger, _, _ := speed.LegacyAdmitted(speed.Load(st.Dir), speed.PerfLedger{}, speed.LongLedger{}, admission)
+		return historyView{ledger: history.LoadAdmitted(st.Dir, admission), measured: speed.Summarize(ledger, now)}
+	}
+	claimed := false
+	return consent.BuildStable(func(admission consent.Admission) historyView {
+		v := read(admission)
+		if claimed { // by the discarded first read: the notice is still owed to this output
+			v.suggestion = history.ReadEffortSuggestion(st.Dir, d, now).Suggestion
+		} else {
+			v.suggestion = history.NotifyEffortSuggestion(st.Dir, d, now)
+			claimed = v.suggestion != nil
+		}
+		if historyBuiltHook != nil {
+			historyBuiltHook()
+		}
+		return v
+	}, func(admission consent.Admission) historyView {
+		return read(consent.NewAdmission(admission.State(), consent.Off))
+	})
 }
 
 func nonNilCycles(cs []history.Cycle) []history.Cycle {

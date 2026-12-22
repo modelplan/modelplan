@@ -1,0 +1,1 @@
+`modelplan history` checks reader consent again right before it prints. If Claude history is revoked or forgotten while the command runs, that output, JSON or text, no longer shows Claude usage windows, measured speed or a suggestion based on them. Measured speed of any tool whose local history is not allowed is also left out.
