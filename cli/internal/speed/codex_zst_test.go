@@ -2,12 +2,15 @@
 package speed
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // zstOf replaces a rollout with its .jsonl.zst twin (Codex compresses cold rollouts), keeping
@@ -118,5 +121,197 @@ func TestImportForkOfCompressedParentCountsReplayOnce(t *testing.T) {
 	f.run(30, both())
 	if n := codexResponses(f.cache); n != 3 {
 		t.Fatalf("codex responses %d, want 3 (2 parent + 1 new in the fork)", n)
+	}
+}
+
+// importedCodex is how many Codex requests the import ledger holds.
+func importedCodex(f *fixture) int {
+	f.t.Helper()
+	l, _ := LoadImported(f.cache)
+	n, _ := total(l, "codex")
+	return n
+}
+
+// cutZst shortens a compressed rollout, as an interrupted write leaves it.
+func cutZst(t *testing.T, p string) {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b[:len(b)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A damaged compressed log is not a finished one: it counts nothing and stays owed, and once it
+// reads again it is counted once.
+func TestImportRetriesACutZstdRollout(t *testing.T) {
+	f := newFixture(t)
+	p := f.codexLog("rollout-cut.jsonl", -3, -2)
+	plain, _ := os.ReadFile(p)
+	z := zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+	os.Remove(p)
+	cutZst(t, z)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	if n := importedCodex(f); n != 0 || len(l.Coverage["codex"].Retry) != 1 {
+		t.Fatalf("cut log: %d requests, retry %+v", n, l.Coverage["codex"].Retry)
+	}
+	// Codex restores the plain copy under the other name: it is the same owed log.
+	os.Remove(z)
+	os.WriteFile(p, plain, 0o600)
+	for range 2 {
+		f.run(30, both())
+		l, _ = LoadImported(f.cache)
+		if n := importedCodex(f); n != 2 || len(l.Coverage["codex"].Retry) != 0 {
+			t.Fatalf("restored log: %d requests, retry %+v", n, l.Coverage["codex"].Retry)
+		}
+	}
+}
+
+// A log that could not be read and was compressed before the next import is still owed, not gone.
+func TestImportRetriesALogCompressedSinceItFailed(t *testing.T) {
+	f := newFixture(t)
+	p := f.codexLog("rollout-owed.jsonl", -3, -2)
+	open := importOpen
+	t.Cleanup(func() { importOpen = open })
+	importOpen = func(string) (*os.File, error) { return nil, os.ErrPermission }
+	f.run(30, both())
+	importOpen = open
+	if n := importedCodex(f); n != 0 {
+		t.Fatalf("unreadable log counted %d", n)
+	}
+	zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+	os.Remove(p)
+	f.run(30, both())
+	if n := importedCodex(f); n != 2 {
+		t.Fatalf("owed log compressed since: %d requests, want 2", n)
+	}
+}
+
+// Codex can compress a log after the import listed it and before the import opens it.
+func TestImportReadsALogCompressedDuringTheRun(t *testing.T) {
+	f := newFixture(t)
+	f.codexLog("rollout-a.jsonl", -3)
+	p := f.codexLog("rollout-b.jsonl", -2)
+	moved := false
+	_, err := Import(context.Background(), f.cache, ImportOptions{Days: 30, Now: f.now, Admission: both(),
+		Codex: &ImportRoot{Dir: f.home, Background: func(string) bool {
+			if !moved {
+				moved = true
+				zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+				os.Remove(p)
+			}
+			return false
+		}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := importedCodex(f); n != 2 || !moved {
+		t.Fatalf("requests %d (moved %v), want 2", n, moved)
+	}
+}
+
+// The same for an owed log: compressed between its lookup and its retry, it is read, not dropped.
+func TestImportRetriesALogCompressedDuringTheRun(t *testing.T) {
+	f := newFixture(t)
+	p := f.codexLog("rollout-owed.jsonl", -3, -2)
+	open := importOpen
+	t.Cleanup(func() { importOpen = open })
+	importOpen = func(string) (*os.File, error) { return nil, os.ErrPermission }
+	f.run(30, both())
+	importOpen = open
+	moved := false
+	_, err := Import(context.Background(), f.cache, ImportOptions{Days: 30, Now: f.now, Admission: both(), Codex: &ImportRoot{Dir: f.home},
+		Progress: func(int, int) { // first called after the logs are listed, before any is read
+			if !moved {
+				moved = true
+				zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+				os.Remove(p)
+			}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := importedCodex(f); n != 2 || !moved {
+		t.Fatalf("requests %d (moved %v), want 2", n, moved)
+	}
+}
+
+// The plain twin wins only while the import would read it itself: one too old for the span does
+// not hide its compressed copy.
+func TestImportStalePlainTwinDoesNotHideZstd(t *testing.T) {
+	f := newFixture(t)
+	p := f.codexLog("rollout-twin.jsonl", -2)
+	zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+	f.run(30, both())
+	if n := importedCodex(f); n != 1 {
+		t.Fatalf("both copies current: %d requests, want 1", n)
+	}
+	old := f.now.AddDate(0, 0, -60)
+	os.Chtimes(p, old, old)
+	os.RemoveAll(f.cache)
+	f.run(30, both())
+	if n := importedCodex(f); n != 1 {
+		t.Fatalf("stale plain copy: %d requests, want 1", n)
+	}
+}
+
+// Only Codex compresses its logs this way: a .jsonl.zst in another tool's folder is not history.
+func TestImportIgnoresZstdOutsideCodex(t *testing.T) {
+	f := newFixture(t)
+	f.claudeLog("a.jsonl", -3)
+	p := f.claudeLog("b.jsonl", -2, -1) // its second request id is in no other log
+	zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+	os.Remove(p)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	if n, _ := total(l, "claude-code"); n != 1 || len(l.Coverage["claude-code"].Retry) != 0 {
+		t.Fatalf("claude requests %d, coverage %+v", n, l.Coverage["claude-code"])
+	}
+}
+
+// The doctor's count reads compressed rollouts, and reports a damaged one as a failure.
+func TestCheckUsageReadsZstdRollouts(t *testing.T) {
+	f := newFixture(t)
+	p := f.metaLog(filepath.Join(f.home, "sessions", "2026", "10"), "rollout-doctor.jsonl", -2)
+	z := zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+	os.Remove(p)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("CODEX_HOME", f.home)
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[toolid.LocalHistoryScope(toolid.Codex)] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func() (int, string) {
+		n, _, state := CheckUsage(context.Background(), toolid.Codex, home, f.home, f.now, consent.Capture())
+		return n, state
+	}
+	if n, state := check(); n != 1 || state != "" {
+		t.Fatalf("compressed: %d sessions, state %q", n, state)
+	}
+	// A log compressed after the listing is read under its new name.
+	late := f.codexLog("rollout-late.jsonl", -1)
+	open := importOpen
+	t.Cleanup(func() { importOpen = open })
+	importOpen = func(path string) (*os.File, error) {
+		if _, err := os.Lstat(late); err == nil {
+			zstOf(t, f, late, strings.TrimSuffix(late, ".jsonl"))
+			os.Remove(late)
+		}
+		return open(path)
+	}
+	if n, state := check(); n != 2 || state != "" {
+		t.Fatalf("compressed during the check: %d sessions, state %q", n, state)
+	}
+	importOpen = open
+	cutZst(t, z)
+	if n, state := check(); n != 0 || state != "FAIL" {
+		t.Fatalf("damaged: %d sessions, state %q", n, state)
 	}
 }

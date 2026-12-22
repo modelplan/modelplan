@@ -576,6 +576,12 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			byKey := map[string]string{}
 			found, complete := j.walk(ctx, time.Time{})
 			for _, f := range found {
+				// Codex may have compressed (or restored) the log since it failed: it is still owed.
+				if other := otherRolloutEncoding(f); other != "" && j.source == toolid.Codex {
+					byKey[RetryKey(other)] = f
+				}
+			}
+			for _, f := range found { // a log still under its own name wins
 				byKey[RetryKey(f)] = f
 			}
 			// An unfound log counts as deleted only after a complete scan. While a folder cannot be
@@ -767,7 +773,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			prog.done++ // gone for good: nothing left to retry
 			continue
 		}
-		if j.source == "codex" {
+		if j.source == toolid.Codex {
 			r.Path = existingRolloutEncoding(r.Path)
 		}
 		if _, err := os.Lstat(r.Path); errors.Is(err, os.ErrNotExist) {
@@ -811,7 +817,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			case <-time.After(j.pause):
 			}
 		}
-		if j.source == "codex" {
+		if j.source == toolid.Codex {
 			p = existingRolloutEncoding(p)
 		}
 		if j.root.Background != nil && j.source == "codex" && j.root.Background(p) {
@@ -1010,7 +1016,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 		if !strings.HasSuffix(path, ".jsonl") {
 			// ccusage codex reader.rs: Codex compresses cold rollouts to .jsonl.zst. The plain copy
 			// wins while both exist (resuming restores it before the .zst is removed).
-			if j.source != "codex" || !isZstRollout(path) {
+			if j.source != toolid.Codex || !isZstRollout(path) {
 				return nil
 			}
 			if twin, e := os.Lstat(strings.TrimSuffix(path, ".zst")); e == nil && twin.Mode().IsRegular() && !twin.ModTime().Before(since) {
@@ -1553,7 +1559,7 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			if err := admitted(); err != nil {
 				return 0, nil, "SKIP"
 			}
-			if source == "codex" {
+			if source == toolid.Codex {
 				path = existingRolloutEncoding(path)
 			}
 			p := newAccountingParser(source, fileKey(path))
