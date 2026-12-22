@@ -310,7 +310,8 @@ func RefreshOpenCodeV2(ctx context.Context, path, cache string, a HistoryAccess,
 	batch.Entries = cloneOpenCodeEntries(s.Entries, now)
 	batch.Working = cloneOpenCodeEntries(s.Working, now)
 	deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
-	err = openCodeRead(deadline, path, a, &batch, now, publication.CachedModelIDs(cache, openCodeTool))
+	published := publication.CachedModelIDs(cache, openCodeTool)
+	err = openCodeRead(deadline, path, a, &batch, now, published)
 	cancel()
 	if err == nil {
 		s = batch
@@ -326,6 +327,11 @@ func RefreshOpenCodeV2(ctx context.Context, path, cache string, a HistoryAccess,
 		}
 		if s.Reason == "timeout" {
 			s.Availability = "stale"
+		}
+		// The view cannot be re-read now; it must not keep a name today's rules reject.
+		// A dropped name makes the next readable source start over.
+		if openCodeDropRejected(s.Entries, published) {
+			s.ModelValidationRevision = ""
 		}
 	}
 	if ctx.Err() != nil || historyAdmission(openCodeTool, a) != "" {
@@ -376,6 +382,23 @@ func cloneOpenCodeEntries(in map[string]openCodeEntry, now time.Time) map[string
 }
 
 var openCodeModel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$`)
+
+// openCodeAccepted: a published ID, or the local identifier grammar.
+func openCodeAccepted(model string, published map[string]bool) bool {
+	return published[model] || openCodeModel.MatchString(model)
+}
+
+// openCodeDropRejected unnames stored usage whose model is no longer accepted, as a read would.
+func openCodeDropRejected(entries map[string]openCodeEntry, published map[string]bool) (dropped bool) {
+	for key, e := range entries {
+		if e.Model != "" && !openCodeAccepted(e.Model, published) {
+			e.Model = ""
+			entries[key] = e
+			dropped = true
+		}
+	}
+	return dropped
+}
 
 // SQL constructs a small header projection. Neither the complete data JSON nor
 // content, parts, native/provider payloads, titles, paths or auth are selected.
@@ -582,7 +605,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 					return errors.New("schema_changed")
 				}
 				model := r.Model
-				if !published[model] && !openCodeModel.MatchString(model) {
+				if !openCodeAccepted(model, published) {
 					model = ""
 				}
 				s.Working[key] = openCodeEntry{Order: row, SessionRef: historyHash(a.Key, "opencode-v2/session/"+a.ProfileRef, session.String), At: at, Model: model, Linked: r.Linked == 1, HistoryCounts: counts}

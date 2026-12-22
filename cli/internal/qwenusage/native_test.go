@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,4 +324,177 @@ func TestQwenNativePublicationReplay(t *testing.T) {
 	if r := RefreshNative(ctx, root, cache, a, now.Add(2*time.Hour)); r.BytesRead != 0 || len(r.Rows) != 2 {
 		t.Fatal(r)
 	}
+}
+
+const qwenPublishedOnly = "auto:google:0bb591b009df2469"
+
+func uninstallModelPublication(t *testing.T, cache string) {
+	t.Helper()
+	if err := os.Remove((&store.Store{Dir: cache}).StatePath()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// qwenPadding is more than one 4 MiB pass of records past retention: read, never stored.
+func qwenPadding() string {
+	old := qwenSummary("padding", "qwen-model", 1, now.AddDate(0, 0, -40))
+	return strings.Repeat(strings.Replace(old, "private-message-canary", strings.Repeat("x", 120<<10), 1), 40)
+}
+
+// qwenPass is one refresh, far enough apart to pass every attempt floor and backoff.
+func qwenPass(root, cache string, a NativeAccess, pass int) NativeReport {
+	return RefreshNative(context.Background(), root, cache, a, now.Add(time.Duration(pass)*2*time.Hour))
+}
+
+func qwenTotals(r NativeReport) map[string]int64 {
+	out := map[string]int64{}
+	for _, row := range r.Rows {
+		out[row.Model] += *row.TotalTokens
+	}
+	return out
+}
+
+func wantQwen(t *testing.T, step string, r NativeReport, availability string, totals map[string]int64) {
+	t.Helper()
+	if got := qwenTotals(r); r.Availability != availability || !maps.Equal(got, totals) {
+		t.Fatalf("%s: availability %q totals %v, want %q %v", step, r.Availability, got, availability, totals)
+	}
+}
+
+func TestQwenNativeReplayDropsNowRejectedModel(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "usage_record.jsonl")
+	installModelPublication(t, cache)
+	current := qwenSummary("one", "qwen-model", 10, now) + qwenSummary("two", qwenPublishedOnly, 15, now)
+	put(t, path, []byte(current+qwenSummary("rotated", "qwen-model", 7, now)))
+	wantQwen(t, "published", qwenPass(root, cache, a, 0), "ok", map[string]int64{"qwen-model": 17, qwenPublishedOnly: 15})
+	// "rotated" leaves the file; its record is still valid, so it stays counted.
+	put(t, path, []byte(current))
+	uninstallModelPublication(t, cache)
+	wantQwen(t, "withdrawn", qwenPass(root, cache, a, 1), "partial", map[string]int64{"qwen-model": 17})
+	wantQwen(t, "unchanged", qwenPass(root, cache, a, 2), "partial", map[string]int64{"qwen-model": 17})
+	installModelPublication(t, cache)
+	wantQwen(t, "published again", qwenPass(root, cache, a, 3), "ok", map[string]int64{"qwen-model": 17, qwenPublishedOnly: 15})
+}
+
+func TestQwenNativeReplayKeepsLastViewUntilLastBatch(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(root, "usage_record.jsonl"), []byte(qwenSummary("s", "qwen-model", 10, now)+qwenPadding()+qwenSummary("s", "qwen-model", 20, now)))
+	qwenPass(root, cache, a, 0)
+	wantQwen(t, "first read", qwenPass(root, cache, a, 1), "ok", map[string]int64{"qwen-model": 20})
+	installModelPublication(t, cache)
+	wantQwen(t, "first replay batch", qwenPass(root, cache, a, 2), "partial", map[string]int64{"qwen-model": 20})
+	wantQwen(t, "last replay batch", qwenPass(root, cache, a, 3), "ok", map[string]int64{"qwen-model": 20})
+}
+
+func TestQwenNativeReplayRejectionInEarlierBatch(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(root, "usage_record.jsonl"), []byte(qwenSummary("one", qwenPublishedOnly, 15, now)+qwenPadding()+qwenSummary("two", "qwen-model", 10, now)))
+	installModelPublication(t, cache)
+	both := map[string]int64{"qwen-model": 10, qwenPublishedOnly: 15}
+	qwenPass(root, cache, a, 0)
+	wantQwen(t, "published", qwenPass(root, cache, a, 1), "ok", both)
+	uninstallModelPublication(t, cache)
+	wantQwen(t, "first replay batch", qwenPass(root, cache, a, 2), "partial", both)
+	wantQwen(t, "last replay batch", qwenPass(root, cache, a, 3), "partial", map[string]int64{"qwen-model": 10})
+}
+
+func TestQwenNativeRejectionSurvivesBatchesAndAppends(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "usage_record.jsonl")
+	put(t, path, []byte(qwenSummary("one", qwenPublishedOnly, 15, now)+qwenPadding()+qwenSummary("two", "qwen-model", 10, now)))
+	qwenPass(root, cache, a, 0)
+	wantQwen(t, "last batch", qwenPass(root, cache, a, 1), "partial", map[string]int64{"qwen-model": 10})
+	wantQwen(t, "unchanged", qwenPass(root, cache, a, 2), "partial", map[string]int64{"qwen-model": 10})
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(qwenSummary("three", "qwen-model", 5, now))
+	f.Close()
+	r := qwenPass(root, cache, a, 3)
+	wantQwen(t, "append", r, "partial", map[string]int64{"qwen-model": 15})
+	// An old rejection is not a failure of this read: no backoff.
+	if want := now.Add(6*time.Hour + 5*time.Minute); !r.NextAttemptAt.Equal(want) {
+		t.Fatal("clean append backed off", r.NextAttemptAt, want)
+	}
+	installModelPublication(t, cache)
+	qwenPass(root, cache, a, 4)
+	wantQwen(t, "published", qwenPass(root, cache, a, 5), "ok", map[string]int64{"qwen-model": 15, qwenPublishedOnly: 15})
+}
+
+func TestQwenNativeRejectedModelDroppedWithoutSource(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "usage_record.jsonl")
+	body := []byte(qwenSummary("one", "qwen-model", 10, now) + qwenSummary("two", qwenPublishedOnly, 15, now))
+	put(t, path, body)
+	installModelPublication(t, cache)
+	qwenPass(root, cache, a, 0)
+	uninstallModelPublication(t, cache)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	wantQwen(t, "source gone", qwenPass(root, cache, a, 1), "not_detected", map[string]int64{"qwen-model": 10})
+	put(t, path, body)
+	installModelPublication(t, cache)
+	wantQwen(t, "source back", qwenPass(root, cache, a, 2), "ok", map[string]int64{"qwen-model": 10, qwenPublishedOnly: 15})
+}
+
+// A record longer than a whole pass can never be read past: the replay ends there.
+func TestQwenNativeReplayEndsAtOversizedRecord(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(root, "usage_record.jsonl"), []byte(qwenSummary("one", "qwen-model", 10, now)+qwenSummary("two", qwenPublishedOnly, 15, now)+strings.Repeat("x", 5<<20)+"\n"))
+	qwenPass(root, cache, a, 0)
+	installModelPublication(t, cache)
+	both := map[string]int64{"qwen-model": 10, qwenPublishedOnly: 15}
+	qwenPass(root, cache, a, 1)
+	wantQwen(t, "replayed", qwenPass(root, cache, a, 2), "not_supported_yet", both)
+	if r := qwenPass(root, cache, a, 3); r.BytesRead != 0 {
+		t.Fatal("blocked record reread", r.BytesRead)
+	}
+}
+
+// Both views of a full history are stored during a replay, and the swap keeps the session cap.
+func TestQwenNativeReplayOfFullHistory(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "usage_record.jsonl")
+	model := "qwen-model-" + strings.Repeat("x", 80)
+	var b strings.Builder
+	for i := 0; i < 20000; i++ {
+		b.WriteString(qwenSummary(fmt.Sprintf("session-%05d", i), model, 1, now))
+	}
+	put(t, path, []byte(b.String()))
+	full := map[string]int64{model: 20000}
+	qwenPass(root, cache, a, 0)
+	wantQwen(t, "first read", qwenPass(root, cache, a, 1), "ok", full)
+	installModelPublication(t, cache)
+	wantQwen(t, "first replay batch", qwenPass(root, cache, a, 2), "partial", full)
+	wantQwen(t, "last replay batch", qwenPass(root, cache, a, 3), "ok", full)
+	// Rotation leaves one new session; with the retained ones it would pass the cap.
+	put(t, path, []byte(qwenSummary("new-session", model, 1, now)))
+	uninstallModelPublication(t, cache)
+	wantQwen(t, "cap", qwenPass(root, cache, a, 4), "not_supported_yet", full)
+}
+
+func TestQwenNativeSourceLostMidReplay(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "usage_record.jsonl")
+	put(t, path, []byte(qwenSummary("one", qwenPublishedOnly, 15, now)+qwenPadding()+qwenSummary("two", "qwen-model", 10, now)))
+	installModelPublication(t, cache)
+	qwenPass(root, cache, a, 0)
+	qwenPass(root, cache, a, 1)
+	uninstallModelPublication(t, cache)
+	qwenPass(root, cache, a, 2)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	wantQwen(t, "source gone", qwenPass(root, cache, a, 3), "not_detected", map[string]int64{"qwen-model": 10})
 }
