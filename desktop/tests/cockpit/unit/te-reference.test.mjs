@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { TABLE_FILE } from '../../../shared/te/params/generate.mjs';
 import { REFERENCE_FILE, assertApproved, readReference, recordTable, recordedHashProblems, resolvePrototype, valuesDigest } from '../fidelity/reference.mjs';
 import { classify, differences, fidelityVerdict, loadPlanned, validatePlanned } from '../fidelity/classify.mjs';
+import { locate } from '../fidelity/harness.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const table = () => JSON.parse(readFileSync(TABLE_FILE, 'utf8'));
@@ -112,6 +113,13 @@ test('#2640: no path or version of an older prototype is left in tests, tools or
   const r = spawnSync('git', ['-C', root, 'grep', '-n', '-E', 'd[0-9]{2}-final(-v[1-4])?\\.html|d[0-9]{2}-final-v[1-4]|te-final-[0-9]{4}|d14-proto|exchange/te-',
     '--', 'desktop', 'scripts', ':!desktop/official-visuals', ':!desktop/tests/cockpit/unit/te-reference.test.mjs'], { encoding: 'utf8' });
   assert.equal(r.status, 1, r.stdout + r.stderr);
+});
+
+test('#2640: a part outside the viewport fails the comparison instead of passing for a part that does not react', async () => {
+  const side = box => ({ kind: 'proto', root: '#r', page: { viewportSize: () => ({ width: 1000, height: 900 }), evaluate: async () => ({ found: true, abs: box, root: box }) } });
+  await assert.rejects(locate(side({ x: 980, y: 100, w: 76, h: 40 }), 'key-sub-2'), /key-sub-2 is outside the viewport/);
+  await assert.rejects(locate(side({ x: 100, y: 920, w: 76, h: 40 }), 'key-sub-2'), /outside the viewport/);
+  assert.equal((await locate(side({ x: 900, y: 100, w: 76, h: 40 }), 'key-sub-2')).found, true);
 });
 
 const reportOf = extra => ({ meta: { snapshot: 'abcabcabcabc', tokensMatchSnapshot: true }, errors: [], missing: [], gaps: [],

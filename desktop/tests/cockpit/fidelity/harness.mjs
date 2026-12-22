@@ -78,7 +78,8 @@ const clockPause = async page => {
 
 /** The prototype page, reset to one fixture. One page per run: its load is heavy but state resets are cheap, so callers may reuse it via reset(). */
 export async function protoSide(env, { theme = 'silver', lang = 'en' } = {}) {
-  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: { width: 1000, height: 900 } });
+  // the reference page floats the Deck with its right edge past x = 1500: a narrower viewport cuts it off and the pointer never reaches it
+  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: { width: 1600, height: 900 } });
   await clockUp(page);
   await page.goto(pathToFileURL(SNAPSHOT).href);
   await page.waitForFunction(() => document.body.hasAttribute('data-marks'), null, { timeout: 20000 });
@@ -150,10 +151,16 @@ export async function locate(side, id) {
     const root = await side.page.evaluate(find, { root: side.root, spec: { sel: ':scope' } });
     const r = root?.root ?? (await side.page.evaluate(find, { root: side.root, spec: {} })).root;
     const [x, y, w, h] = spec.region;
-    return { found: true, abs: { x: r.x + x, y: r.y + y, w, h }, root: r };
+    return inView(side, id, { found: true, abs: { x: r.x + x, y: r.y + y, w, h }, root: r });
   }
   const f = await side.page.evaluate(find, { root: side.root, spec });
   if (!f?.found) throw new Error(side.kind + ': part ' + id + ' not found');
+  return inView(side, id, f);
+}
+/** A part the pointer cannot reach would make every operation a silent no-op and report it as a difference in behaviour. */
+function inView(side, id, f) {
+  const view = side.page.viewportSize(), c = centre(f);
+  if (c.x < 0 || c.y < 0 || c.x >= view.width || c.y >= view.height) throw new Error(side.kind + ': part ' + id + ' is outside the viewport');
   return f;
 }
 const centre = f => ({ x: f.abs.x + f.abs.w / 2, y: f.abs.y + f.abs.h / 2 });

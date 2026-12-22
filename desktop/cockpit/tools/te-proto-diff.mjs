@@ -94,7 +94,8 @@ const PIXELS = async ({ a, b, thr }) => {
 let protoPage = null;
 async function protoSide(browser, state, theme) {
   if (!protoPage) {
-    protoPage = await browser.newPage({ deviceScaleFactor: DSF, viewport: { width: 1000, height: 900 } });
+    // the reference page floats the Deck with its right edge past x = 1500: a narrower viewport cuts it off and the pointer never reaches it
+    protoPage = await browser.newPage({ deviceScaleFactor: DSF, viewport: { width: 1600, height: 900 } });
     await protoPage.goto(pathToFileURL(PROTO).href);
     await protoPage.waitForFunction(() => document.body.hasAttribute('data-marks'), null, { timeout: 15000 });
     await protoPage.waitForTimeout(300);
