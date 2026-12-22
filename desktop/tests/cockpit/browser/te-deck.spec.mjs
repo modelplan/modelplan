@@ -42,7 +42,7 @@ function readings() {
 }
 
 async function open(page, theme = 'day', load = {}, form = 'deck') {
-  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
@@ -266,23 +266,6 @@ test.describe('AUD-02 after a change of time zone', () => {
     data.calculatedOn = '2026-11-05';
     expect(await receive('display', { data })).toBe(true);
     await expect(reading).toContainText('300 M tokens');
-  });
-
-  test('AUD-02: the Glance fallback totals from dated buckets only on the day the engine counted', async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } }, 'glance');
-    const data = quotaHomeDesignFixture();
-    for (const scope of data.history.subscriptions) delete scope.usage;
-    data.history.daily = [{ at: '2026-11-04', source: 'codex', origin: 'live', observedOutputTokens: 600_000 }];
-    const reading = page.locator('[data-role=glance-usage]').first();
-    // 21:00 on the 4th in Tokyo. A reply counted on the 5th (a zone ahead), the 3rd (a zone behind) or that names no day
-    // carries buckets dated in another zone, so none of them is today's.
-    for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
-      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
-      await expect(reading).not.toContainText('600');
-    }
-    data.calculatedOn = '2026-11-04';
-    expect(await receive('display', { data })).toBe(true);
-    await expect(reading).toContainText('600');
   });
 
   test('D794: a drawn reply keeps its day when the clock moves to the day before', async ({ page }) => {
@@ -1980,7 +1963,7 @@ for (const [theme, finish, ink] of [
 test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions and leave pending tools to Subscriptions', async ({ page }) => {
   test.setTimeout(120_000);
   for (const form of ['deck', 'glance']) {
-    await page.setViewportSize(form === 'deck' ? { width: 580, height: 528 } : { width: 352, height: 396 });
+    await page.setViewportSize(form === 'deck' ? { width: 580, height: 528 } : { width: 368, height: 424 });
     await page.clock.setFixedTime(now);
     await page.goto('/?skin=te&form=' + form + '&pageId=' + pageId);
     const send = commands();
@@ -1998,7 +1981,7 @@ test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions 
     expect(await receive('detected', { tools: [{ id: 'cursor', name: 'Cursor', detected: true }] })).toBe(true);
     const screen = page.locator('[data-role=te-screen]');
     const subscriptionKey = name => form === 'glance'
-      ? screen.locator('[data-role=glance-row-open]').filter({ hasText: name })
+      ? screen.locator('[data-role=glance-row-open]').filter({ hasText: name }).first() // one subscription has a row per window
       : page.getByRole('button', { name: new RegExp(' · ' + name + '$') });
     await expect(subscriptionKey('Codex')).toBeVisible();
     await expect(screen.getByText('Cursor', { exact: true })).toHaveCount(0);

@@ -120,7 +120,7 @@ test('Glance order: a run-out before its reset, then what comes back, then a pub
     schedule: { from: at(2 * HOUR), through: at(2 * HOUR), precision: 'deadline' }, source: { kind: 'publication' } }] };
   const expected = {
     en: [/^codex weekly runs out ~.+\(at current pace\)$/, /^zai back /, /^claude announced reset .+\(unconfirmed\)$/, /^No known changes in the next 7 days$/],
-    'zh-CN': [/^codex 每周额约 .+ 用完（按当前速度）$/, /^zai .+ 恢复$/, /^claude 官宣 .+ 重置（待确认）$/, /^7天内没有已知变化$/],
+    'zh-CN': [/^codex 周额约 .+ 用完 （按当前速度）$/, /^zai .+ 恢复$/, /^claude 官宣 .+ 重置（待确认）$/, /^7天内没有已知变化$/],
   };
   for (const [locale, [first, second, third, last]] of Object.entries(expected)) {
     // Each later one is nearer in time than the one before it, so only the order can put it behind.

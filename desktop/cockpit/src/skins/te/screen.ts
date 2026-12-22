@@ -3,11 +3,10 @@ import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
-import { tePayAsYouGo } from '../../strings/te/quota.js';
+import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
-import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
-import { fitGlanceConclusion, paintExpand } from './glance.js';
+import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -35,12 +34,14 @@ export function refresh(c: TE, deliveredAt: number) {
   followMonth(c);
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
-  const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
+  const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
+  const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
+    teGlanceWords[c.appearance.locale].all(c.rows.length) : !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
+  const maxPage = glanceList ? 0 : Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
   c.page = Math.min(maxPage, c.page);
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
-  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  const visible = glanceList ? glanceVisible(c.rows) : c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
@@ -98,10 +99,9 @@ export function refresh(c: TE, deliveredAt: number) {
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
-  const range = teRangeNames[locale][c.range];
-  const pageMarker = c.glance ? (bank ?
-    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
-    `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
+  // Only the list of tools waiting for consent still turns pages in the Glance.
+  const pageMarker = c.glance && bank ?
+    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
@@ -147,6 +147,7 @@ export function refresh(c: TE, deliveredAt: number) {
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
     }
   }
+  if (repaintTop && c.glance) fitGlance(c);
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
@@ -191,7 +192,7 @@ export function refresh(c: TE, deliveredAt: number) {
 }
 
 export function fitQuotaConclusion(c: TE) {
-  if (c.glance) { fitGlanceConclusion(c.lower); return; }
+  if (c.glance) { fitGlance(c); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');

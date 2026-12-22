@@ -143,26 +143,6 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
   return { bars, chartSources, totals, trends, trendSize, recordTrend };
 }
 
-export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
-    instant: number, locale: Locale, currentDay: boolean): ReadonlyMap<string, QuotaUsage> {
-  const { values } = quotaUsageView(data, rows, currentDay, range);
-  const bindings = usageSourceBindings(data, rows);
-  const { history, cost } = bindings;
-  // Without a counted day the fallback buckets are not known to belong to the day shown.
-  if (!currentDay) return values;
-  // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for
-  // those replies. A newer engine's explicit missing state is authoritative, even if it also sends buckets.
-  const reported = new Set(history?.subscriptions.filter(binding => binding.usage).map(binding => binding.subscriptionRef));
-  if (!history?.subscriptions.some(binding => !reported.has(binding.subscriptionRef))) return values;
-  const now = new Date(instant);
-  const { totals } = collectUsage(bindings, range, instant, now, usageSlots(now, range, locale, false), currentDay);
-  for (const [id, count] of totals) {
-    if (reported.has(id)) continue;
-    values.set(id, { tokens: count.tokens, unit: cost ? 'total' : 'output', usd: count.priced > 0 ? count.usd : null });
-  }
-  return values;
-}
-
 const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
 
 export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, keys: ModelKey[], instant: number,
