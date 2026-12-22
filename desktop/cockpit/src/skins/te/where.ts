@@ -222,13 +222,16 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   }
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   const listedSubtotal = partial && projects.length > 0;
-  const summaryCount = pagedAll && otherSessions ? words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
-  // A zero is a record too: none is claimed when the history could not be read or its day is unknown.
-  const uncounted = !usage && (!!historyNotice || range !== 'today' && !counted);
+  // The dated heading stays on one line: the count says "listed" itself instead of the longer words after it.
+  const showsDate = retained && !!usage;
+  const summaryCount = pagedAll && otherSessions || showsDate && listedSubtotal ?
+    words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
+  // A zero is a record too: none is claimed beside a history notice, or when the day of the records is unknown.
+  const uncounted = !!historyNotice && !listedRows.length && !projects.length || !usage && range !== 'today' && !counted;
   const summary = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
     (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : ''));
-  const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
-  const retainedLabel = retained && usage ? ` · <span data-role="te-where-retained">${html(teUsageWords[appearance.locale].asOf.replace('{date}',
+  const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
+  const retainedLabel = showsDate ? ` · <span data-role="te-where-retained">${html(teUsageWords[appearance.locale].asOf.replace('{date}',
     new Date(deliveredAt).toLocaleDateString(appearance.locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
   const listed = listedRows.length;
