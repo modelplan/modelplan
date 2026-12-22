@@ -28,6 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "./shared-mac.mjs";
+import { trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { selectedScope } from "./scope-policy.mjs";
 export { stem };
 
@@ -158,12 +159,19 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     const row = { key: leg.key, job: leg.job, runner: null, conclusion: null, attempt: run.run_attempt, id: null };
     v.legs.push(row);
     if (!mine.length) { const kept = carry(match, true); if (kept) { mine = [kept]; row.attempt = kept.run_attempt; } }
+    // A retry of another leg leaves a missed leg and its owner fallback in the attempt that ran them.
+    if (!mine.length && leg.fallback) {
+      const at = (test) => carried.filter((x) => test(x) && x.head_sha === sha && x.run_attempt < run.run_attempt);
+      const missed = at(leg.match).sort((a, b) => b.run_attempt - a.run_attempt)[0];
+      const owner = missed && trainUnstarted(missed) ? at((x) => x.name === fallbackName(leg.fallback) && x.run_attempt === missed.run_attempt && x.conclusion !== "skipped" && x.runner_name) : [];
+      if (owner.length === 1) { mine = owner; row.attempt = owner[0].run_attempt; row.hostedMiss = missed.id; row.job = owner[0].name; }
+    }
     if (mine.length !== 1) {
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
     }
     let j = mine[0];
-    let runner = legRunner(leg, j);
+    let runner = row.hostedMiss ? "owner-nongui" : legRunner(leg, j);
     if (isHostedFallback(leg, j)) {
       row.deferred = true;
       v.deferred.push(leg.key);

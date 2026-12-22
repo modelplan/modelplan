@@ -37,21 +37,22 @@ const hosted = [
     .map(({ job }) => ({ match: (j) => j.shared && j.name === job })),
 ];
 
+// The fallback task of a hosted train job, by its jobs-API name; undefined when that job has none.
+export const fallbackTask = (name) => hosted.find((leg) => leg.match({ name }))?.task;
 const matching = (jobs, leg) => jobs.filter(leg.match);
 export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
 export const isCapacityMiss = (job, notes) => confirmedMiss(job, notes, unstarted);
 
+// One confirmed miss is enough (#2507; D857 waited for two). A leg gets one owner attempt per commit. The named steps of a
+// shared Mac wait for the last hosted attempt: some of them have no owner task, so the job must run hosted anyway.
 export function fallbackPlan({ run, jobs, history, notes }) {
   const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
   const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
-  // The requeue planner stops once a fallback runs. Keep the third hosted
-  // attempt available when a shared job with hosted-only steps missed.
-  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return [];
   return hosted.filter((leg) => {
     if (!leg.task) return false;
     const mine = matching(current, leg);
     return mine.length === 1 && isCapacityMiss(mine[0], notes)
-      && matching(prior, leg).some((job) => job.id !== mine[0].id && isCapacityMiss(job, notes))
+      && !(mine[0].shared && run.run_attempt < MAX_ATTEMPTS)
       && !prior.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped");
   }).map((leg) => leg.task);
 }
@@ -79,14 +80,11 @@ export async function readCapacity(gh, run, jobs, { selecting = false } = {}) {
   const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
   const candidates = hosted.filter((leg) => matching(current, leg).some(unstarted));
   const notes = await capacityNotes(gh, current);
-  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return { notes, tasks: new Set() };
   const relevant = candidates.filter((leg) => leg.task && matching(current, leg).some((job) => notes.has(job.id))
     && (selecting || jobs.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped")));
   if (!relevant.length) return { notes, tasks: new Set() };
   const history = await historyAt(gh, run);
-  const priorNotes = await capacityNotes(gh, sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
-    && relevant.some((leg) => leg.match(job))));
-  return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]) })) };
+  return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes })) };
 }
 
 async function main() {
@@ -106,8 +104,13 @@ async function main() {
   // A never-acquired shared runner projects onto every shared step, even intentionally skipped ones.
   const families = selection?.families ?? affectedFamilies(env.TRAIN_EXECUTION_FAMILIES) ?? [];
   const allowed = scope === "affected" ? families.map((key) => FALLBACK_LEGS[key]) : [];
-  const selected = !scope || scope === "full" ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
-  console.log(JSON.stringify({ run: id, attempt, fallback: selected }));
+  const wanted = !scope || scope === "full" ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
+  // #2430: never queue on a pool that is not known to be online. The miss then stays with the hosted retry.
+  // Imported here: other readers of this module check out scripts/train and scripts/merge-gates only.
+  const { parseInventory, poolUnavailable } = await import("../ci-pool/select.mjs");
+  const unavailable = poolUnavailable({ label: "modelplan-mac-nongui", inventory: parseInventory(env.RUNNER_INVENTORY) });
+  const selected = unavailable ? [] : wanted;
+  console.log(JSON.stringify({ run: id, attempt, fallback: selected, ...(unavailable && wanted.length ? { kept: wanted, why: unavailable } : {}) }));
   appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nattempt=" + attempt + "\n");
 }
 

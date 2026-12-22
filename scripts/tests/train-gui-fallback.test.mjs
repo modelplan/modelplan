@@ -6,6 +6,7 @@ import test from "node:test";
 import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
 import { decide } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence } from "../train/owner-evidence.mjs";
+import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome } from "../train/outcomes.mjs";
 import { reservationPlan } from "../train/requeue.mjs";
 import { deferredEvidence, describe, gitTools, hostedLegs, POLICY, publish, runnerOk, statusFor, trainVerdict } from "../train/train.mjs";
@@ -185,6 +186,60 @@ test("#2507: a candidate with deferred evidence can be reserved again, for full 
   const r = trainRun(A);
   assert.equal(reservationPlan({ runs: [r], sha: A, verdict: judge(r, jobsOf(r, "hosted")) }).run, r.id);
   assert.equal(reservationPlan({ runs: [r], sha: A, verdict: judge(r, jobsOf(r, "owner")) }).run, null);
+});
+
+// --- one confirmed miss -----------------------------------------------------------------------------------------------
+const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const GEOMETRY = "hosted-official-dock / geometry", OWNER_GEOMETRY = "train-fallback (geometry) / geometry";
+const missed = (j) => ({ ...j, conclusion: "cancelled", runner_name: "", runner_group_name: "", steps: [] });
+// Attempt 1: geometry and one more hosted job never got a Mac; the owner pool ran geometry. Attempt 2 retried the other job.
+function twoAttempts(owner = {}) {
+  const first = trainRun(A, { conclusion: "failure" }), other = "hosted-desktop / app-smoke";
+  const one = jobsOf(first, "owner").map((j) => ([GEOMETRY, other].includes(j.name) ? missed(j) : j));
+  one.push({ ...one.find((j) => j.name === GEOMETRY), ...NONGUI, id: id++, name: OWNER_GEOMETRY, conclusion: "success", steps: [], ...owner });
+  const second = { ...first, run_attempt: 2 };
+  return { first, one, second, two: [{ ...one.find((j) => j.name === other), ...HOSTED, id: id++, conclusion: "success", run_attempt: 2 }], other };
+}
+
+test("#2507: a retry of another leg keeps the owner result of the missed one, pass or fail", () => {
+  const state = (owner) => { const t = twoAttempts(owner); const v = judge(t.second, t.two, t.one); return [v.state, v.failed.map((f) => [f.key, f.cls])]; };
+  assert.deepEqual(state(), ["pass", []]);
+  assert.deepEqual(state({ conclusion: "failure" }), ["fail", [["official-dock:geometry", "product"]]]);
+  assert.deepEqual(state({ conclusion: "skipped" }), ["fail", [["official-dock:geometry", "missing"]]]);
+  assert.deepEqual(state(HOSTED), ["fail", [["official-dock:geometry", "infrastructure"]]], "only an owner Mac can replace it");
+  assert.deepEqual(state({ head_sha: B }), ["fail", [["official-dock:geometry", "missing"]]]);
+});
+
+test("#2507: the retry reruns only misses that no owner Mac has covered", async () => {
+  const retried = async (owner) => {
+    const { first, one, other } = twoAttempts(owner), posts = [];
+    const gh = { runJobs: async () => one, all: async () => [first], post: async (path) => { posts.push(path); },
+      get: async (path) => (path === "/git/ref/heads/main" ? { object: { sha: A } } : [{ message: NOT_ACQUIRED }]) };
+    await retryTrainAcquisition({ gh });
+    return posts.map((path) => (path.endsWith("/rerun-failed-jobs") ? "all" : one.find((j) => path === `/actions/jobs/${j.id}/rerun`)?.name)).concat(other).slice(0, 1);
+  };
+  assert.deepEqual(await retried(), ["hosted-desktop / app-smoke"], "geometry has its owner result");
+  assert.deepEqual(await retried({ conclusion: "skipped" }), ["all"], "no owner run: both misses are retried");
+});
+
+test("#2507: a shared Mac waits for its last hosted attempt without holding back other legs", async () => {
+  const { fallbackPlan } = await import("../train/fallback.mjs");
+  for (const [attempt, want] of [[1, ["geometry"]], [2, ["geometry"]]]) {
+    const r = trainRun(A, { run_attempt: attempt });
+    const jobs = [GEOMETRY, "hosted-mac-checks"].map((name) => missed({ ...HOSTED, id: id++, name, head_sha: A, run_attempt: attempt, status: "completed" }));
+    assert.deepEqual(fallbackPlan({ run: r, jobs, history: [], notes: new Set(jobs.map((j) => j.id)) }), want);
+  }
+  const r = trainRun(A, { run_attempt: 3 });
+  const job = missed({ ...HOSTED, id: id++, name: "hosted-mac-checks", head_sha: A, run_attempt: 3, status: "completed" });
+  assert.ok(fallbackPlan({ run: r, jobs: [job], history: [], notes: new Set([job.id]) }).includes("dock-contracts"));
+});
+
+test("#2507: the owner pool is read after the miss, on the same condition as the selector", () => {
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  assert.equal(jobs["fallback-inventory"].uses, "./.github/workflows/runner-inventory.yml");
+  assert.equal(jobs["fallback-inventory"].if, jobs["select-fallback"].if);
+  assert.deepEqual(jobs["select-fallback"].needs.filter((n) => n !== "fallback-inventory"), jobs["fallback-inventory"].needs);
+  assert.equal(jobs["select-fallback"].steps.at(-1).env.RUNNER_INVENTORY, "${{ needs.fallback-inventory.outputs.inventory }}");
 });
 
 // --- obligation and recovery -------------------------------------------------------------------------------------------

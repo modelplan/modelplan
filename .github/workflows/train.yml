@@ -10,8 +10,8 @@
 # One train at a time (concurrency main-train for main's protected ref only). Retain pending runs up to
 # GitHub's maximum queue size so a newer push does not replace an earlier pending train (#2199).
 # Every called workflow's own group is keyed by run_id outside pull requests, so a newer train never cancels a running
-# train's legs. D648 requeues hosted legs GitHub never started when there is space. After two recorded misses on a
-# commit, D857 allows one attempt of the same non-GUI workload on the owner pool.
+# train's legs. D648 requeues hosted legs GitHub never started when there is space. After one confirmed miss, one
+# attempt of the same non-GUI workload runs on the owner pool if that pool is online (D857, #2507).
 #
 # This workflow decides nothing. train-ok.yml reads the jobs of each finished run (scripts/train/train.mjs, policy.json:
 # exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
@@ -437,8 +437,17 @@ jobs:
           U14_CASE: coexistence
           U14_SCENARIOS: all
 
-  select-fallback:
+  # The live runner list, read after a hosted miss: a fallback never queues on an owner pool that is not online (#2430).
+  fallback-inventory:
     needs: [plan, hosted-mac-checks, hosted-mac-evidence, hosted-official-dock, hosted-u11-native]
+    if: >-
+      ${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' &&
+      (needs.hosted-mac-checks.result != 'success' || needs.hosted-mac-evidence.result != 'success' ||
+      needs.hosted-official-dock.result != 'success' || needs.hosted-u11-native.result != 'success') }}
+    uses: ./.github/workflows/runner-inventory.yml
+
+  select-fallback:
+    needs: [plan, fallback-inventory, hosted-mac-checks, hosted-mac-evidence, hosted-official-dock, hosted-u11-native]
     # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
     # hosted-desktop / app-smoke is outside this fallback and stays on hosted runners.
     if: >-
@@ -466,6 +475,7 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          RUNNER_INVENTORY: ${{ needs.fallback-inventory.outputs.inventory }}
           TRAIN_EXECUTION_SCOPE: ${{ needs.plan.outputs.scope }}
           TRAIN_EXECUTION_FAMILIES: ${{ needs.plan.outputs.families }}
         run: node scripts/train/fallback.mjs

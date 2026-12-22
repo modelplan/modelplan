@@ -368,11 +368,11 @@ not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08
 train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
 newest train run on the same commit when those are its only failures, no train is waiting or running, and the run is below
 attempt 3. Those jobs used no minutes; the passed jobs carry into the new attempt. A product failure, a job that ran,
-or a cancel without that annotation is never requeued. Automatic requeue also stops once the current attempt uses
-an owner fallback, since rerunning all failed jobs would reopen the original hosted miss. Switch: `TRAIN_REQUEUE=off` stops it.
+or a cancel without that annotation is never requeued. A leg that an owner Mac already
+ran for this commit is not requeued: its owner result stays valid while other legs are retried. Switch: `TRAIN_REQUEUE=off` stops it.
 
-D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. When the current leg and
-an earlier job for that leg at the exact commit both have the hosted acquisition annotation, the train can ask the
+D857 keeps a hosted first attempt for every hosted macOS leg, including U11 on `macos-15`. After one confirmed miss
+(the hosted acquisition annotation; #2507, two misses before), the train can ask the
 pinned `trusted-mac.yml` for one run on `modelplan-mac-nongui`. The selector reads the history of that commit, including
 the job attempts of earlier main train runs. The pinned job checks protected main, the push or dispatch event, the
 caller and the current attempt before admission. It applies the D94 runner guard and checks out the train SHA without
@@ -381,10 +381,13 @@ for Claude Code, the Dock host port and geometry, notices, U11, the U14 engine d
 credential contract and the pointer helper. GUI, packaging and helper production stay hosted. The policy tests keep the
 pinned workloads in step with their hosted commands.
 
+The fallback runs only while the live runner inventory shows a non-GUI owner Mac online. Otherwise the miss stays with
+the hosted retry, and the selector logs why. A shared job waits for its last hosted attempt, because some of its checks
+have no owner task.
+
 If D648 defers the retry while a newer train waits, a capacity-only train publishes a neutral `train-ok` and stays
-unverified. An owner result can substitute for the missed hosted result only in the judged run and attempt, with
-proof of both misses and the owner runner. If a shared job does not acquire a runner, the selector leaves the
-third hosted attempt available before starting any owner substitutions. Every other required leg still has to pass before the train advances
+unverified. An owner result can substitute for the missed hosted result only in the judged run, from the
+attempt that recorded the miss, with proof of the miss and the owner runner. Every other required leg still has to pass before the train advances
 `green` or authorizes a build. Actual job failures still hold the train as failures.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
