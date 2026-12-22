@@ -22,6 +22,9 @@ updates and sidechain copies. An occurrence ordinal preserves distinct identical
 Codex records in one file. Live snapshots replace a changed file's prior live contribution. Imports replace
 only their requested per-file intervals, preserving earlier valid intervals and
 independently owned live records. Records seen by both paths are counted once.
+Fork replay is matched on ordinary usage in the fork's startup only, against the
+parent's prefix or the end of its pre-fork usage. Compaction responses neither match nor end the
+replay and are identified by response ID. Equal counters later in the fork are its own usage.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or

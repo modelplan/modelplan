@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -861,25 +862,67 @@ func (p *accountingTee) line(start, end int64, b []byte) {
 }
 func (p *accountingTee) finish() ([]turn, int64) { p.usage.finish(); return p.parser.finish() }
 
-// Forks replay a parent prefix. If the parent is unavailable, ccusage recognizes
+// Forks replay the parent's usage: from its first record, or from a later one when the
+// parent's earlier history was compacted away. If no parent usage matches, ccusage recognizes
 // the leading usage burst rewritten to the fork instant (at most 1 s between events).
 func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 	if f.Source != "codex" || f.Parent == "" || f.Parent == f.Session {
 		return f.Records
 	}
-	var parent []usageRecord
-	for _, candidate := range l.Files {
-		if candidate.Session == f.Parent {
-			parent = candidate.Records
+	// Only the fork's startup can be replay: records dated up to the fork instant, or in the
+	// burst that follows it. Equal counters later in the session are an independent response.
+	// Compaction responses neither match nor end the replay; their response ID identifies them.
+	var leading []usageBuckets
+	var last time.Time
+	for _, r := range f.Records {
+		if r.Response {
+			continue
+		}
+		if !f.Started.IsZero() && r.At.Sub(f.Started) > time.Second && (len(leading) == 0 || r.At.Sub(last) > time.Second) {
 			break
 		}
+		leading, last = append(leading, r.usageBuckets), r.At
 	}
-	n := 0
-	for n < len(f.Records) && n < len(parent) && !f.Records[n].Response && f.Records[n].usageBuckets == parent[n].usageBuckets {
-		n++
+	replayed, responses := 0, map[string]bool{}
+	for _, candidate := range l.Files {
+		if candidate.Source != f.Source || candidate.Session != f.Parent {
+			continue
+		}
+		var all, before []usageBuckets // the parent's ordinary usage; its part before the fork
+		for _, r := range candidate.Records {
+			if r.Response {
+				responses[r.Key] = true
+				continue
+			}
+			all = append(all, r.usageBuckets)
+			if !f.Started.IsZero() && !r.At.After(f.Started) {
+				before = append(before, r.usageBuckets)
+			}
+		}
+		n := 0
+		for n < len(leading) && n < len(all) && leading[n] == all[n] {
+			n++
+		}
+		for tail := min(len(leading), len(before)); tail > n; tail-- {
+			if slices.Equal(leading[:tail], before[len(before)-tail:]) {
+				n = tail
+			}
+		}
+		replayed = max(replayed, n)
 	}
-	if n > 0 {
-		return f.Records[n:]
+	if replayed > 0 {
+		own := make([]usageRecord, 0, len(f.Records)-replayed)
+		for _, r := range f.Records {
+			if r.Response && responses[r.Key] {
+				continue // the parent's compaction response
+			}
+			if !r.Response && replayed > 0 {
+				replayed--
+				continue
+			}
+			own = append(own, r)
+		}
+		return own
 	}
 	if len(f.Records) < 2 || f.Records[0].Response || f.Records[1].Response {
 		return f.Records
@@ -889,7 +932,7 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 	if !dense || !f.Started.IsZero() && absDuration(first.Sub(f.Started)) > time.Second {
 		return f.Records
 	}
-	n = 1
+	n := 1
 	for n < len(f.Records) && !f.Records[n].Response && !f.Records[n].At.Before(f.Records[n-1].At) && f.Records[n].At.Sub(f.Records[n-1].At) <= time.Second {
 		n++
 	}
