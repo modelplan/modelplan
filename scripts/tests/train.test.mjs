@@ -63,6 +63,11 @@ test("#2540: legacy shared groups and standalone jobs still prove a complete old
     status: "completed", conclusion: "success", steps: sharedMacMembers(name).map(([, { step }]) => ({ name: step, status: "completed", conclusion: "success" })) });
   assert.equal(records.filter((job) => job.name === "hosted-mac-checks")[0].steps.length, 10);
   assert.equal(trainVerdict({ run: r, jobs: records, sha: A }).state, "pass");
+  // The checks that v2 added were separate jobs then, and the older train still needs each of them.
+  for (const key of ["desktop:cockpit-spi-tests", "official-dock:geometry", "desktop:app-smoke"]) {
+    const missing = trainVerdict({ run: r, jobs: records.filter((job) => job.name !== SHARED_MAC_LEGS[key].original), sha: A });
+    assert.deepEqual([missing.state, missing.failed.map((f) => [f.key, f.cls])], ["fail", [[key, "missing"]]]);
+  }
 });
 
 test("#1952: the train requires every check in the pre-consolidation inventory", () => {
@@ -196,7 +201,7 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
   });
   const artifacts = (steps) => steps.filter((s) => s.uses?.startsWith("actions/upload-artifact@")).map((s) => ({
     ...s, if: s.if?.replace("${{ always() && !inputs.owner_test }}", "always()"), with: {
-      ...s.with,
+      ...s.with, overwrite: undefined,
       path: s.with.path.replace(/\$\{\{ runner.temp \}\}\/(?:app-smoke|geometry)\//g, "${{ runner.temp }}/"),
       name: s.with.name.replace("${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}", "${{ github.sha }}").replace("${{ inputs.os }}", "macos-15")
         .replace("engine-drive-L1-macos-latest-", "engine-drive-L1-macos-15-")
@@ -213,6 +218,30 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     assert.deepEqual(scripts(withoutReporting(action, step)), scripts(original.steps), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
   }
+});
+
+test("#2540: the three added checks keep their environment and files to themselves and can upload again on a rerun", () => {
+  const read = (path) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8")).doc;
+  const train = read(".github/workflows/train.yml");
+  const uploads = [];
+  for (const key of ["desktop:cockpit-spi-tests", "official-dock:geometry", "desktop:app-smoke"]) {
+    const { job, step } = SHARED_MAC_LEGS[key];
+    const { steps } = read(".github/actions/train-mac/" + step + "/action.yml").runs;
+    const text = JSON.stringify(steps);
+    assert.equal(train.jobs[job].steps.find((s) => s.name === step).env.TMPDIR, "${{ runner.temp }}/" + step + "/tmp");
+    assert.doesNotMatch(text, /GITHUB_ENV|GITHUB_PATH/, step + " leaves no environment for the next check");
+    // Everything in the runner's temp directory is below the check's own folder.
+    for (const [, path] of text.matchAll(/(?:\$RUNNER_TEMP|\$\{\{ runner\.temp \}\})\/([a-z0-9-]+)/g)) assert.equal(path, step);
+    uploads.push(...steps.filter((s) => s.uses?.startsWith("actions/upload-artifact@")).map((s) => s.with));
+    if (step !== "app-smoke") continue;
+    // The original job exported the pinned Xcode to every later step.
+    const pinned = steps.slice(steps.findIndex((s) => s.id === "xcode") + 1).filter((s) => s.run);
+    assert.equal(pinned.length, 7);
+    for (const s of pinned) assert.equal(s.env?.DEVELOPER_DIR, "${{ steps.xcode.outputs.DEVELOPER_DIR }}", s.name);
+  }
+  const attempt = "${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}";
+  assert.deepEqual(uploads.map((w) => [w.name, w.overwrite]), [["s1-regression-actuals" + attempt, undefined],
+    ["native-app-unverified-${{ github.sha }}", true], ["packaged-app-smoke-report" + attempt, undefined]]);
 });
 
 test("#1952: a shared acquisition miss keeps the hosted retry and reads physical evidence once", async () => {
@@ -243,22 +272,24 @@ test("#1952: a shared acquisition miss keeps the hosted retry and reads physical
 
 test("#1952: a shared Mac job requires exact hosted step evidence and can carry a successful retry", () => {
   const r = run(A, { run_attempt: 2 });
-  const items = sharedJobs(r);
-  const mac = items.find((j) => j.name === SHARED_MAC_CHECKS);
-  const current = items.filter((j) => j !== mac);
-  const carried = [{ ...mac, run_attempt: 1 }];
-  assert.equal(trainVerdict({ run: r, jobs: current, carried, sha: A }).state, "pass");
-  for (const invalid of [
-    { ...mac, ...OWNER_NONGUI },
-    { ...mac, head_sha: B },
-    { ...mac, head_sha: undefined },
-    { ...mac, runner_name: "" },
-    { ...mac, conclusion: "failure" },
-    { ...mac, steps: [...mac.steps, mac.steps[0]] },
-    { ...mac, run_attempt: 1 },
-  ]) assert.equal(trainVerdict({ run: r, jobs: [...current, invalid], sha: A }).state, "fail");
-  assert.equal(trainVerdict({ run: r, jobs: [...items, { ...mac, id: nextId++ }], sha: A }).state, "fail");
-  assert.equal(trainVerdict({ run: r, jobs: current, carried: [...carried, { ...carried[0], id: nextId++ }], sha: A }).state, "fail");
+  for (const group of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) {
+    const items = sharedJobs(r);
+    const mac = items.find((j) => j.name === group);
+    const current = items.filter((j) => j !== mac);
+    const carried = [{ ...mac, run_attempt: 1 }];
+    assert.equal(trainVerdict({ run: r, jobs: current, carried, sha: A }).state, "pass");
+    for (const invalid of [
+      { ...mac, ...OWNER_NONGUI },
+      { ...mac, head_sha: B },
+      { ...mac, head_sha: undefined },
+      { ...mac, runner_name: "" },
+      { ...mac, conclusion: "failure" },
+      { ...mac, steps: [...mac.steps, mac.steps[0]] },
+      { ...mac, run_attempt: 1 },
+    ]) assert.equal(trainVerdict({ run: r, jobs: [...current, invalid], sha: A }).state, "fail");
+    assert.equal(trainVerdict({ run: r, jobs: [...items, { ...mac, id: nextId++ }], sha: A }).state, "fail");
+    assert.equal(trainVerdict({ run: r, jobs: current, carried: [...carried, { ...carried[0], id: nextId++ }], sha: A }).state, "fail");
+  }
 });
 
 test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () => {

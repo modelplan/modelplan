@@ -11,9 +11,6 @@ runs:
       run: |
         rm -rf "$RUNNER_TEMP/app-smoke"
         mkdir -p "$TMPDIR"
-    - uses: actions/setup-node@v4
-      with:
-        node-version: "24"
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
@@ -42,6 +39,8 @@ runs:
         subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
         PY
     - name: Check smoke assertions and release identity negative controls
+      env:
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
       run: python3 -m unittest discover -s desktop/native/tools/app-smoke -p 'test_*.py' -v
     - name: Cache the approved credential helper archive
@@ -73,9 +72,13 @@ runs:
       shell: bash
       run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/app-smoke/smoke-cli-archives" "$RUNNER_TEMP/app-smoke/smoke-neutral-build" "$PACKAGE_MODE"
     - name: Require the bundled helper to be the plugin pin it was packaged from
+      env:
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
       run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app" --pin codex/cli-pin.json
     - name: Assert packaged production wiring (known baseline failures remain red)
+      env:
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
       run: python3 desktop/native/tools/app-smoke/check-app-smoke.py "$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app" "$RUNNER_TEMP/app-smoke/app-smoke-report" --expect-unverified
     # Interim until the v1 candidate workflow lands: the on-device lanes need the native app this job
@@ -85,6 +88,7 @@ runs:
       env:
         # The artifact and receipt are bound to this exact main train commit.
         SOURCE_SHA: ${{ github.sha }}
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
       run: |
         app="$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app"
@@ -106,14 +110,16 @@ runs:
       # reader of this public repository; signed owner test builds come from macos-release.yml (private draft release).
       if: always()
       with:
+        # On-device verification accepts only this exact name, so a rerun of the shared job replaces it.
         name: native-app-unverified-${{ github.sha }}
+        overwrite: true
         path: ${{ runner.temp }}/app-smoke/native-app/
         if-no-files-found: warn
         retention-days: 3
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: packaged-app-smoke-report
+        name: packaged-app-smoke-report${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
         path: ${{ runner.temp }}/app-smoke/app-smoke-report/
         if-no-files-found: warn
         retention-days: 3

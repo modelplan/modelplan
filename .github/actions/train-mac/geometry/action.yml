@@ -26,7 +26,7 @@ runs:
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: s1-regression-actuals
+        name: s1-regression-actuals${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
         path: ${{ runner.temp }}/geometry/s1-actuals/
         if-no-files-found: warn
         retention-days: 7
