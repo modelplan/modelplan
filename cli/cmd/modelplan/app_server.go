@@ -205,6 +205,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		}})
 		handlers["refresh/request"] = scheduler.Handler()
 		handlers["system/signal"] = scheduler.SignalHandler()
+		handlers["reads/exclude"] = scheduler.ExclusionsHandler()
 		shared.RefreshDeadline = scheduler.PendingDeadline
 		shared.WithholdFailures = scheduler.WithholdFirstFailures
 		shared.CredentialSink = broker
@@ -257,6 +258,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	}}
 	if scheduler != nil {
 		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
+		serverConfig.Exclude = scheduler.Exclude
 	}
 	server = appserver.New(serverConfig)
 	broker.Request = server.ReadCredential

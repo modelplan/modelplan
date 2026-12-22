@@ -53,6 +53,8 @@ type Config struct {
 	RefreshDecisions func() []wire.RefreshDecision
 	// SystemSignal receives what the app saw before this session, ahead of SessionStarted.
 	SystemSignal func(wire.SystemSignal)
+	// Exclude receives the do-not-read list of the handshake, ahead of SessionStarted.
+	Exclude func(wire.ReadExclusions)
 	// HoldUpdates: ordinary row updates wait, after a wake. The backend signals a change when the
 	// wait ends, and the subscriber then gets one update. Nil never holds.
 	HoldUpdates    func() bool
@@ -90,6 +92,7 @@ type Server struct {
 	active                                          map[string]activeRequest
 	normal, queries, controls                       int
 	systemSignalDone                                chan struct{} // completion of the last admitted system signal
+	exclusionsDone                                  chan struct{} // completion of the last admitted do-not-read list
 	out                                             *outbound
 	ctx                                             context.Context
 	stop                                            context.CancelFunc
@@ -597,6 +600,15 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 		signalDone = make(chan struct{})
 		s.systemSignalDone = signalDone
 	}
+	// A list replaces the one before it, and a refresh sent after it must not run ahead of it.
+	var previousExclusions, exclusionsDone chan struct{}
+	if r.Method == "reads/exclude" || r.Method == "refresh/request" {
+		previousExclusions = s.exclusionsDone
+	}
+	if r.Method == "reads/exclude" {
+		exclusionsDone = make(chan struct{})
+		s.exclusionsDone = exclusionsDone
+	}
 	session := s.session
 	s.mu.Unlock()
 	go func() {
@@ -604,8 +616,14 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 		if signalDone != nil {
 			defer close(signalDone)
 		}
+		if exclusionsDone != nil {
+			defer close(exclusionsDone)
+		}
 		if previousSignal != nil {
 			<-previousSignal
+		}
+		if previousExclusions != nil {
+			<-previousExclusions
 		}
 		reply, err := run(ctx)
 		s.mu.Lock()
@@ -694,7 +712,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 
 func (s *Server) initialize(r wire.Request) {
 	p, err := params[wire.InitializeParams](r.Params)
-	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil || !validSignals(p.Signals) {
+	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil || !validSignals(p.Signals) || p.DoNotRead != nil && !validExclusions(*p.DoNotRead) {
 		s.sendError(r.ID, wire.CodeInvalidParams)
 		return
 	}
@@ -754,6 +772,9 @@ func (s *Server) initialize(r wire.Request) {
 			for _, signal := range p.Signals {
 				s.config.SystemSignal(signal)
 			}
+		}
+		if s.config.Exclude != nil && p.DoNotRead != nil {
+			s.config.Exclude(*p.DoNotRead)
 		}
 		caps := s.capabilities()
 		s.out.controlMessage(success(p.SessionID, r.ID, v.Stamp, nil, wire.InitializeResult{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, Capabilities: caps}))

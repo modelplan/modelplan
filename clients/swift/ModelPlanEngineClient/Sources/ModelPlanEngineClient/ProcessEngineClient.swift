@@ -117,6 +117,8 @@ public actor ProcessEngineClient: EngineClient {
     /// SystemSignals.swift: what the app reported, and what the running engine was told of it.
     var wokeAt: ContinuousClock.Instant?, networkChangedAt: ContinuousClock.Instant?, networkLost = false
     var announcedWake: ContinuousClock.Instant?, announcedLoss = false
+    /// ReadExclusions.swift: the app's do-not-read list, and the one the running engine was told.
+    var exclusions: (members: [String], revision: UInt64)?, announcedExclusions: [String] = []
 
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
                 credentialAgent: (any CredentialAgent)? = nil,
@@ -257,7 +259,7 @@ public actor ProcessEngineClient: EngineClient {
             LaunchTimingLog.shared.mark("engine-spawn")
             let params = try WireInitializeParams(sessionId: sessionID, protocolVersion: WireProtocol.version,
                 appVersion: configuration.applicationVersion,
-                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil), signals: launchSignals())
+                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil), signals: launchSignals(), doNotRead: launchExclusions())
             _ = try enqueue("initialize", params: wireJSON(params), purpose: .initialize, timeout: runtime.requestTimeout)
         } catch {
             failStarts(error as? EngineClientError ?? .invalidConfiguration)

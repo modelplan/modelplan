@@ -1,6 +1,6 @@
 # The engine owns each tool's displayed row
 
-Status: accepted by the owner on 2026-10-29. The design (`schema/app-cli/rows-design.md` v4) was reviewed in four rounds.
+Status: accepted by the owner on 2026-10-29. The design (`schema/app-cli/rows-design.md` v4) was reviewed in four rounds. Amended on 2026-12-22 for #2672: the do-not-read list.
 
 ## Context
 
@@ -10,6 +10,13 @@ The app rebuilt "one row per tool" from `accounts`, `sources`, `connections`, `s
 
 - The engine computes one `Row` per tool: membership, a total classifier, closed reason codes, next-step actions, per-account value state, clock fields and privacy-safe ids.
 - The app renders rows. It applies only presentation preferences and the clock rules the row carries. Go never reads app preferences.
+- One exception to "Go never reads app preferences", for privacy (#2672): the app tells the engine which subscriptions are hidden, so that the engine does not read them.
+  - The app sends a do-not-read list of member ids with the handshake, before the first automatic read, and again on each change. Go opens no settings file, and it never stores the list: it ends with the session.
+  - Only the read scheduler uses the list. It never filters, reorders or changes a row.
+  - An engine that never received a list reads everything.
+  - The list holds back scheduled reads and every refresh that names no subscription. An explicit action of the user on one subscription may still read it. Local usage logs are not affected, and consent stays as it is.
+  - A tool with one login is not read at all while its known account is hidden. Whose login it is can only be learned by reading, so a newly signed-in account appears after the hidden subscription is shown again. A tool with separate profiles skips only the hidden ones.
+  - The engine recognises a hidden account by the accounts in its rows. When a tool's rows name no account, the engine reads to learn whose login it is, and withholds the next read if that account is hidden. This happens on a first read, after a sign-in change the engine can see locally, after consent is granted again, and when a failed reading has aged out.
 - A tool that is missing or retired is classified before `no_reader`.
 - Consent is per read scope, not per tool. Consent facts carry their generation, and the app never joins facts and rows from different generations.
 - Each account carries a safe `route` code that names its source.

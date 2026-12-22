@@ -109,6 +109,13 @@ func (s *RefreshScheduler) admit(job *refreshJob) bool {
 		job.automatic = false
 	}
 	now := s.now()
+	if job.member == nil && job.exclusions != s.excludedRevision {
+		// The do-not-read list changed after the job was checked against it: check again.
+		job.at = now
+		s.pending[job.key], s.scheduled[job.key] = now.Add(5*time.Minute), *job
+		s.signal()
+		return false
+	}
 	until := s.automaticHold(job.scope, now)
 	if !job.automatic || !until.After(now) {
 		return true

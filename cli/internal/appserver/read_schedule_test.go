@@ -51,6 +51,8 @@ type scheduleRig struct {
 	result func(time.Duration) error
 	// networkChanged is the scheduler's hook for a wake or a network report.
 	networkChanged func()
+	// hidden is the do-not-read list of the next engine's handshake.
+	hidden []string
 }
 
 func newScheduleRig(t *testing.T) *scheduleRig {
@@ -128,6 +130,9 @@ func (r *scheduleRig) boot(signals ...wire.SystemSignal) {
 	})
 	for _, signal := range signals {
 		r.s.Signal(signal)
+	}
+	if r.hidden != nil {
+		r.s.Exclude(wire.ReadExclusions{Members: r.hidden})
 	}
 	r.s.StartAutomatic()
 	signalAutomatic(r.s)
