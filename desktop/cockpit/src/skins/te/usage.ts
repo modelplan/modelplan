@@ -6,11 +6,12 @@ import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { teWhereWords } from '../../strings/te/where.js';
+import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+import { providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings, vendorDoesNotReportUsage } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -144,20 +145,20 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
 }
 
 export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
-    instant: number, locale: Locale, currentDay: boolean): ReadonlyMap<string, QuotaUsage> {
-  const { values } = quotaUsageView(data, rows, currentDay, range);
+    instant: number, locale: Locale, currentDay: boolean, countedAt = NaN): ReadonlyMap<string, QuotaUsage> {
+  const { values } = quotaUsageView(data, rows, currentDay, range, Number.isFinite(countedAt));
   const bindings = usageSourceBindings(data, rows);
   const { history, cost } = bindings;
   // Without a counted day the fallback buckets are not known to belong to the day shown.
-  if (!currentDay) return values;
+  if (!currentDay && (range === 'today' || !Number.isFinite(countedAt))) return values;
   // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for
   // those replies. A newer engine's explicit missing state is authoritative, even if it also sends buckets.
   const reported = new Set(history?.subscriptions.filter(binding => binding.usage).map(binding => binding.subscriptionRef));
   if (!history?.subscriptions.some(binding => !reported.has(binding.subscriptionRef))) return values;
-  const now = new Date(instant);
-  const { totals } = collectUsage(bindings, range, instant, now, usageSlots(now, range, locale, false), currentDay);
+  const now = new Date(currentDay ? instant : countedAt);
+  const { totals } = collectUsage(bindings, range, instant, now, usageSlots(now, range, locale, !currentDay), currentDay);
   for (const [id, count] of totals) {
-    if (reported.has(id)) continue;
+    if (reported.has(id) || !count.tokens) continue;
     values.set(id, { tokens: count.tokens, unit: cost ? 'total' : 'output', usd: count.priced > 0 ? count.usd : null });
   }
   return values;
@@ -257,15 +258,16 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         data-current="${!retained && index === current}" data-last="${index === trendSize - 1}"/>`;
     }).join('')}</svg>`;
   };
-  const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string) => {
+  const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string, unit = usageUnit) => {
     const price = value && usagePrice(value);
     const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}"
-      ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${bindingRows && modelID ? 'total' : usageUnit}:${suffix}"` : ''}>
+      ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${bindingRows && modelID ? 'total' : unit}:${suffix}"` : ''}>
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : shareBar(share)}</span>
       <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
-      `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
+      `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>${!row.consent && !modelID && vendorDoesNotReportUsage(row) ?
+        `<small class="te-usage-caption">${teHomeQuotaWords[locale].noUsageSource}</small>` : ''}`;
     const effort = modelID && efforts.get(modelID);
     const marker = modelID && unlisted.has(modelID) ? teWhereWords[locale].unlistedModel : '';
     const title = marker ? unlistedNameHTML(name, marker, 'b') :
@@ -278,10 +280,14 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <div role="cell">${trendHTML(modelID ?? key)}</div>
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
+  const subscriptionValues = subscriptionUsageTotals(data, rows, range, instant, locale, currentDay, deliveredAt);
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
     line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
-    visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
+    visible.map(row => {
+      const value = subscriptionValues.get(row.id);
+      return line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, value && { tokens: value.tokens, priced: value.usd === null ? 0 : 1, usd: value.usd ?? 0 }, null, undefined, value?.unit);
+    });
 
   if (bindingRows && unboundBySource.size) {
     const copy = teWhereWords[locale];

@@ -111,3 +111,24 @@ test('#2095 Quota describes measured zero usage as local in both languages', () 
     assert.ok(column(row).includes(label));
   }
 });
+
+test('#2590 Quota, Usage and Glance agree on covered zero and missing history', async () => {
+  const { subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const { glanceRowHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
+  const member = { ...row, windows: [], display: {}, account: { ...row.account, plan: {} } };
+  const data = fixture();
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  const missing = { ...zero, state: 'not-reported' };
+  data.history.subscriptions[0].usage = { today: zero, recent7d: missing, recent30d: missing };
+  const blank = () => '';
+  for (const [range, expected] of [['today', /<b[^>]*>0/], ['7d', /No record/], ['30d', /No record/]]) {
+    const c = { appearance: { locale: 'en' }, range, model: { data }, rows: [member] };
+    const quota = renderHomeUsage(c, true, now).column(member);
+    const usage = usageHTML(data, [member], [member], undefined, [], now, now, range, 'en', blank, blank, blank).top;
+    const glance = glanceRowHTML(c, member, '', now, subscriptionUsageTotals(data, [member], range, now, 'en', true).get(member.id));
+    assert.match(quota, expected);
+    assert.match(usage, range === 'today' ? /data-role="reading-number">0/ : expected);
+    assert.match(glance, expected);
+    assert.doesNotMatch(quota, /Not reported/, 'a ZCode range gap does not establish vendor capability');
+  }
+});

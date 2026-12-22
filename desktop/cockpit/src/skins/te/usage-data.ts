@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
@@ -63,6 +64,12 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
     if (currentDay && usage.today.state === 'measured' && usage.today.estimatedUsd != null) todaySpend.set(row.id, usage.today.estimatedUsd);
   }
   return { values, todaySpend };
+}
+
+/** Only a known provider without a history source gets the vendor caption. */
+export function vendorDoesNotReportUsage(row: QuotaRow) {
+  const provider = providerCatalogue.providers.find(provider => provider.id === row.row.id);
+  return !!provider && provider.historySources.length === 0 && provider.countSources.length === 0;
 }
 
 /** The reader's local-history status is independent of quota consent. */

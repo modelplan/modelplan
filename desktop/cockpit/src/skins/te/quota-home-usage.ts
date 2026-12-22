@@ -10,9 +10,10 @@ import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
-import { quotaUsageView, usageNumber } from './usage-data.js';
+import { subscriptionUsageTotals } from './usage.js';
+import { quotaUsageView, usageNumber, vendorDoesNotReportUsage } from './usage-data.js';
 
-export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
+export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number, now = countedAt) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
   const committedRange = c.tapeHome ?? c.range;
@@ -22,7 +23,8 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const newDay = !currentDay && committedRange === 'today';
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
   const stamped = !currentDay && committedRange !== 'today' && Number.isFinite(countedAt);
-  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange, stamped);
+  const { todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange, stamped);
+  const values = subscriptionUsageTotals(c.model?.data, c.rows, committedRange, now, locale, currentDay, countedAt);
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
@@ -39,7 +41,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
     if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
-      '</small><small class="te-home-line-two">' + words.noUsageSource + '</small>';
+      '</small>' + (vendorDoesNotReportUsage(row) ? '<small class="te-home-line-two">' + words.noUsageSource + '</small>' : '');
     const [amount, suffix] = usageNumber(usage.tokens);
     const output = usage.unit === 'output';
     const unit = output ? usageWords.outputShort : usageWords.tokens;

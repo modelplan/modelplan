@@ -291,8 +291,8 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
 }
 
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number, currentDay: boolean, countedAt = NaN) {
-  const glanceUsage = c.glance ? subscriptionUsageTotals(c.model?.data, c.rows, c.range, now, c.appearance.locale, currentDay) : undefined;
-  const usage = !c.glance ? renderHomeUsage(c, currentDay, countedAt) : undefined;
+  const glanceUsage = c.glance ? subscriptionUsageTotals(c.model?.data, c.rows, c.range, now, c.appearance.locale, currentDay, countedAt) : undefined;
+  const usage = !c.glance ? renderHomeUsage(c, currentDay, countedAt, now) : undefined;
   // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
   // OpenCode and ZCode), so a PAYG row shows its verified wallet and never a Today / 7 days spend it cannot attribute.
   const paygValue = (amount: string | null, label: string) => {
