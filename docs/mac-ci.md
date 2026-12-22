@@ -353,6 +353,10 @@ setup, the workload and uploads, that result alone cannot authorize an automatic
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
+When a replacement already ran a hosted miss, the red rerun starts one failed job only, so the covered leg does not run
+again. That job may be a whole shared Mac that failed outside its named checks. If no failed job can be started on its own,
+the incident opens at once (#2555).
+
 ### Hosted macOS capacity while trains wait
 
 Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.

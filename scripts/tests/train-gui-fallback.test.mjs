@@ -11,6 +11,7 @@ import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence } f
 import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { runRed } from "../train/red.mjs";
+import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { reservationPlan } from "../train/requeue.mjs";
 import { buildCheck, deferredEvidence, describe, gitTools, hostedLegs, POLICY, publish, runnerOk, statusFor, trainVerdict, verify } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
@@ -385,6 +386,55 @@ test("#2507: the red rerun starts one failed leg, never a miss that its replacem
   assert.deepEqual(covered, [`/actions/jobs/${job}/rerun`]);
   const [plain, , run] = await rerun(false);
   assert.deepEqual(plain, [`/actions/runs/${run}/rerun-failed-jobs`], "without a covered miss: as before");
+});
+
+test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or one incident, never silence", async () => {
+  const CHECKS = "hosted-mac-checks-v2";
+  // neutral-build missed and its replacement passed. Every named check of the shared Mac passed, then the job failed in cleanup.
+  const world = (over = {}) => {
+    const { r, jobs } = sameAttempt(), members = Object.values(SHARED_MAC_LEGS).filter((l) => l.job === CHECKS);
+    const shared = { ...HOSTED, id: id++, run_id: r.id, name: CHECKS, head_sha: A, run_attempt: 1, status: "completed", conclusion: "failure",
+      steps: [...members.map(({ step }) => ({ name: step, status: "completed", conclusion: "success" })), { name: "Complete job", status: "completed", conclusion: "failure" }], ...over };
+    const items = [...jobs.filter((j) => !members.some((l) => l.original === j.name)), shared];
+    return { r, items, shared };
+  };
+  const pass = async ({ r, items }, issues = []) => {
+    const gh = github({ trains: [r], jobs: { [r.id]: items }, issues }), { all, get } = gh;
+    gh.all = async (path, ...rest) => (path.startsWith("/issues?") ? issues : all(path, ...rest));
+    gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : /\/pulls$/.test(path) ? [] : get(path));
+    gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : items, complete: true });
+    await runRed({ gh, tools: line(A, G), incidentOn: true, revertOn: false, readRange: () => [{ sha: A, files: ["a"] }] });
+    return gh.writes;
+  };
+  const cleanup = world();
+  assert.deepEqual((await pass(cleanup)).map(([path]) => path), [`/actions/jobs/${cleanup.shared.id}/rerun`], "the shared job runs again, the covered legs do not");
+
+  // The failed job cannot be named: its record says nothing of a runner. The first pass opens the incident, the next one keeps it.
+  const unknown = world();
+  const hidden = { ...unknown, items: unknown.items.map((j) => (j === unknown.shared ? { ...j, conclusion: "action_required" } : j)) };
+  const writes = await pass(hidden);
+  assert.deepEqual(writes.map(([path]) => path), ["/labels", "/issues"]);
+  assert.match(writes[1][1].title, /^Main train red at a{12}: hosted-mac-checks-v2/);
+  const again = await pass(hidden, [{ number: 5, body: writes[1][1].body, user: { id: 41898282 } }]);
+  assert.deepEqual(again, [], "one incident: a later pass neither repeats nor closes it");
+});
+
+test("#2555: the evidence group missed and its retry passed while the checks group failed in cleanup: one incident", async () => {
+  const CHECKS = "hosted-mac-checks-v2", EVIDENCE = "hosted-mac-evidence-v2", members = (job) => Object.values(SHARED_MAC_LEGS).filter((l) => l.job === job);
+  const r = trainRun(A, { conclusion: "failure", run_attempt: 2 });
+  const group = (name, over) => ({ ...HOSTED, id: id++, run_id: r.id, name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", steps: members(name).map(({ step }) => ({ name: step, status: "completed", conclusion: "success" })), ...over });
+  const checks = group(CHECKS); checks.conclusion = "failure"; checks.steps.push({ name: "Complete job", status: "completed", conclusion: "failure" });
+  const rest = jobsOf({ ...r, run_attempt: 1 }, "owner").filter((j) => ![CHECKS, EVIDENCE].flatMap(members).some((l) => l.original === j.name));
+  const attempts = { 1: [...rest, checks, missed(group(EVIDENCE))], 2: [group(EVIDENCE, { run_attempt: 2 })] };
+  const gh = github({ trains: [r], jobs: {} }), { all, get } = gh; let issues = [];
+  gh.all = async (path, ...args) => { const n = /\/attempts\/(\d)\/jobs/.exec(path)?.[1]; return n ? attempts[n] : path.startsWith("/issues?") ? issues : all(path, ...args); };
+  gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : /\/pulls$/.test(path) ? [] : get(path));
+  gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : Object.values(attempts).flat(), complete: true });
+  const pass = async () => { gh.writes.length = 0; await runRed({ gh, tools: line(A, G), incidentOn: true, revertOn: false, readRange: () => [{ sha: A, files: ["a"] }] }); return gh.writes.map(([path]) => path); };
+  const first = await pass(), body = gh.writes.find(([path]) => path === "/issues")?.[1].body;
+  assert.ok(first.includes("/issues") || first.some((path) => /rerun/.test(path)), "never silent: " + JSON.stringify(first));
+  assert.equal(first.filter((path) => path === "/issues" || /rerun/.test(path)).length, 1, "exactly one of the two");
+  if (body) { issues = [{ number: 5, body, user: { id: 41898282 } }]; assert.deepEqual(await pass(), [], "and not again on the next pass"); }
 });
 
 test("#2507: the hosted retry calls the same workflow, only for a leg the selector named", () => {
