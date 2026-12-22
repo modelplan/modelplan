@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // UsageRepairReport contains only counters. A proven row can already be correct.
@@ -431,7 +432,7 @@ func sameCount(a, b *int64) bool {
 // matches reports whether a saved sum describes the same version of its requests as the
 // database does now. A nil k is a sum saved without token buckets: only its output can agree.
 func (u repairUsage) matches(source string, out int64, k *TokenKinds) bool {
-	if out != u.output && (source != "opencode" || out != u.oldOutput) {
+	if out != u.output && (source != toolid.OpenCodeSource || out != u.oldOutput) {
 		return false
 	}
 	if k == nil {
