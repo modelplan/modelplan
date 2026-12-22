@@ -178,17 +178,6 @@ jobs:
       issues: write
     uses: ./.github/workflows/desktop.yml
 
-  hosted-macos-distribution:
-    name: hosted-macos-distribution
-    needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',macos-distribution:neutral-build,')) }}
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/macos-distribution.yml
-
   hosted-repo-checks:
     name: hosted-repo-checks
     needs: plan
@@ -312,11 +301,11 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/notices-macos
 
-  hosted-mac-evidence-v2:
+  hosted-mac-evidence-v3:
     needs: [plan, hosted-u10-candidate]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || needs.plan.outputs.mac_evidence == 'true') }}
     runs-on: macos-latest
-    timeout-minutes: 115
+    timeout-minutes: 140
     permissions:
       contents: read
       actions: read
@@ -333,6 +322,13 @@ jobs:
         uses: ./.github/actions/train-mac/app-smoke
         env:
           TMPDIR: ${{ runner.temp }}/app-smoke/tmp
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+      - name: neutral-build
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',macos-distribution:neutral-build,')) }}
+        timeout-minutes: 25
+        uses: ./.github/actions/train-mac/neutral-build
+        env:
+          TMPDIR: ${{ runner.temp }}/neutral-build/tmp
           MACOSX_DEPLOYMENT_TARGET: '14.0'
       - name: u10-candidate
         if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.hosted-u10-candidate.result == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u10-candidate:candidate,')) }}
@@ -351,12 +347,12 @@ jobs:
           U14_SCENARIOS: all
 
   select-fallback:
-    needs: [plan, hosted-mac-checks-v2, hosted-mac-evidence-v2, hosted-u11-native]
+    needs: [plan, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
     # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
     # App smoke stays on hosted runners; only eligible named checks have owner fallbacks.
     if: >-
       ${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' &&
-      (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v2.result != 'success' ||
+      (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v3.result != 'success' ||
       needs.hosted-u11-native.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

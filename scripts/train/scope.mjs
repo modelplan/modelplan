@@ -17,7 +17,7 @@ export const TRAIN_GITHUB_PATHS = new Set([
     'u4-swift-wire'].map((name) => '.github/workflows/' + name + '.yml'),
   ...['claude-code-macos', 'dock-contracts', 'engine-drive', 'fake-contract', 'notices-macos', 'pointer-helper',
     'reset-checkout', 'sequences', 'swift-decoder', 'transport', 'u10-candidate', 'u14-macos-skeleton',
-    'universal-helper', 'cockpit-spi-tests', 'geometry', 'app-smoke'].map((name) => '.github/actions/train-mac/' + name + '/action.yml'),
+    'universal-helper', 'cockpit-spi-tests', 'geometry', 'app-smoke', 'neutral-build'].map((name) => '.github/actions/train-mac/' + name + '/action.yml'),
 ]);
 const FULL = TRAIN_FAMILIES;
 const SENSITIVE = /(?:^|\/)(?:build[^/]*|release[^/]*|[^/]*(?:dependency|dependencies|credential|engine|wire)[^/]*|package(?:\.json|\.swift|\.resolved)|go\.(?:mod|sum))(?:\/|$)/i;

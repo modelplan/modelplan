@@ -31,10 +31,9 @@ export const ALLOW = Object.freeze({
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
-  "train.yml:hosted-mac-evidence-v2": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
-  "train.yml:hosted-macos-distribution": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -380,7 +379,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540: the full main train graph requests five hosted Macs with no headless owner slot", () => {
+test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const starts = [];
   const visit = (graph, prefix = "") => {
@@ -399,8 +398,7 @@ test("#2540: the full main train graph requests five hosted Macs with no headles
     }
   };
   visit(train);
-  assert.deepEqual(starts.sort(), ["hosted-mac-checks-v2", "hosted-mac-evidence-v2", "hosted-macos-distribution / neutral-build",
-    "hosted-u11-native / native", "native-headless"].sort());
+  assert.deepEqual(starts.sort(), ["hosted-mac-checks-v2", "hosted-mac-evidence-v3", "hosted-u11-native / native", "native-headless"].sort());
 });
 
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
