@@ -276,6 +276,20 @@ test("#2638: replaced comment batch and group runs cannot start a wake retry", a
   }
 });
 
+test("#2696: a run whose gates job was filtered is no failure or interrupted run to the wake workflow", async () => {
+  // GitHub concludes it success: the decision succeeded and gates was skipped.
+  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
+  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
+  for (const display_title of [`merge-gates PR head ${SHA}`, "merge-gates batch"]) {
+    const event = { ...WR, event: "workflow_run", conclusion: "success", display_title, run_attempt: 1 };
+    assert.equal(condition({ repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: event } },
+      (value, prefix) => value.startsWith(prefix), (value, suffix) => value.endsWith(suffix)), false);
+    const gh = fakeGh([]);
+    assert.deepEqual(await main(env, { event, gh, wait: async () => assert.fail("nothing to retry") }), []);
+    assert.deepEqual([gh.urls, gh.posts], [[], []]);
+  }
+});
+
 test("#2598: lifecycle rerun accepts GitHub's empty 201 response", async () => {
   const event = { ...WR, event: "workflow_run", conclusion: "cancelled", display_title: `merge-gates PR head ${SHA} lifecycle`, run_attempt: 1 };
   const requests = [];
