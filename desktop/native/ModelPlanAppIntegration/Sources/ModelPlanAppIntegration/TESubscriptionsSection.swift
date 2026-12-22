@@ -45,7 +45,7 @@ import ModelPlanTEShell
         page.update(row: "manage", enabled: true, note: t("\(subscriptions.count) 个 · \(hidden) 个隐藏", "\(subscriptions.count) subscriptions · \(hidden) hidden"))
         let names = detected.map { SettingsScopeConsentView.toolName($0.tool).value(preferences.language) }.joined(separator: t("、", ", "))
         page.update(row: "detected", enabled: true, note: names.isEmpty ? t("还没有检测结果", "No tools reported yet") : names)
-        page.update(row: "history", enabled: detected.contains { $0.tool == "antigravity" })
+        page.update(row: "history", enabled: detected.contains { $0.tool == SettingsConnectionTool.antigravity.rawValue })
     }
 
     private func build(_ t: TESettingsText) {
@@ -70,5 +70,5 @@ import ModelPlanTEShell
     }
 
     @objc private func openManager() { manage(nil) }
-    @objc private func openHistory() { manage("antigravity") }
+    @objc private func openHistory() { manage(SettingsConnectionTool.antigravity.rawValue) }
 }

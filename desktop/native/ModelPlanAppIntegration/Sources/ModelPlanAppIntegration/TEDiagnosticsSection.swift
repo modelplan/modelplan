@@ -35,14 +35,14 @@ import ModelPlanWire
         case "login_expired": return t("登录过期", "Login expired")
         case "not_signed_in": return t("未登录", "Signed out")
         case "not_found": return t("未找到命令", "Not found")
-        case "runtime_missing": return tool == "antigravity" ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
+        case "runtime_missing": return tool == SettingsConnectionTool.antigravity.rawValue ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
         case "timeout": return t("读取超时", "Timed out")
         case "rpc_error": return t("服务出错", "Service error")
         case "closed": return t("服务已退出", "Service closed")
         case "http_5xx": return t("服务不可用", "Service down")
         case "http_429": return t("请求过频", "Rate limited")
         case "schema_changed", "unknown_store_format": return t("格式变化", "New format")
-        case "unsupported_login" where tool == "antigravity": return t("服务未核验", "Unverified")
+        case "unsupported_login" where tool == SettingsConnectionTool.antigravity.rawValue: return t("服务未核验", "Unverified")
         case "unsupported_login": return t("登录不支持", "Login type")
         case "unsupported_client": return t("客户端不受支持", "Unsupported")
         case "option_rejected": return t("选项不支持", "Bad option")
@@ -87,12 +87,19 @@ import ModelPlanWire
         }
     }
 
+    /// Short names for the table column, from the tool list and the provider descriptor.
     private static func readerName(_ tool: String) -> SettingsText {
-        switch tool {
-        case "kimi": return .init("Kimi", "Kimi")
-        case "deepseek": return .init("DeepSeek", "DeepSeek")
-        case "zai": return .init("ZCode", "ZCode")
-        default: return SettingsScopeConsentView.toolName(tool)
+        func short(_ name: String) -> String {
+            (name.components(separatedBy: " / ").first ?? name).replacingOccurrences(of: " API", with: "")
+        }
+        switch SettingsConnectionTool(rawValue: tool) {
+        case .kimi?: return .init(SettingsConnectionTool.kimi.title, SettingsConnectionTool.kimi.title)
+        case .zai?, nil: // the descriptor's product name; DeepSeek is a key-only reader outside the tool list
+            guard let provider = GeneratedProviders.catalogue.providers.first(where: { $0.id == tool }) else {
+                return SettingsScopeConsentView.toolName(tool)
+            }
+            return .init(short(provider.en), short(provider.zh))
+        case .some: return SettingsScopeConsentView.toolName(tool)
         }
     }
 
@@ -106,8 +113,9 @@ import ModelPlanWire
             time.dateFormat = Calendar.current.isDateInToday(at) ? "HH:mm" : "M/d"
             return [t("刷新", "Refresh"), result.value(language), time.string(from: at)]
         }
-        let scopes = SettingsConnectionTool.allCases.map { readerName($0.rawValue).english }
-            + ["DeepSeek", "All subscriptions", "全部订阅"]
+        let keyOnly = GeneratedProviders.catalogue.providers.filter { SettingsConnectionTool(rawValue: $0.id) == nil }
+        let scopes = (SettingsConnectionTool.allCases.map(\.rawValue) + keyOnly.map(\.id)).map { readerName($0).english }
+            + ["All subscriptions", "全部订阅"]
         guard scopes.contains(attempt.scope),
               attempt.relativeTime.range(of: #"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z"#,
                                          options: .regularExpression) != nil else { return nil }
@@ -150,7 +158,8 @@ import ModelPlanWire
         let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
         let readerRows = zip(readers, values).map { sub, fields -> TEWindowTable.Row in
             let hidden = hiddenIDs.contains(sub.id)
-            let vendor = sub.vendor == "anthropic" ? "claude" : sub.vendor
+            let claude = GeneratedProviders.catalogue.providers.first { $0.id == SettingsConnectionTool.claude.rawValue }
+            let vendor = claude.flatMap { $0.defaultMakers.contains(sub.vendor) ? $0.brandKey : nil } ?? sub.vendor
             let mark = StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: zai)
                 ?? StaticDockPreviewHost.teVendorMark(sub.tool, zaiMarkEnabled: zai)
             return .init(name: fields[0], method: fields[1], status: fields[2], time: fields[3],

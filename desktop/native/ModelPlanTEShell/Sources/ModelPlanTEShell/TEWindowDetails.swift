@@ -177,16 +177,18 @@ private typealias P = WindowDesign.Page
     box.divided(atDistance: WindowDesign.Key.seam, from: .maxYEdge).slice.fill()
   }
   // The shared artwork is tightly cropped. Preserve each mark's original whitespace in the 16 pt cell.
+  /// Mirrors the names in the generated `BrandInk` table, plus the maker keys that share a mark.
+  private enum InkKey: String { case openai, claude, zai, glm, zhipu, antigravity, deepseek, kimi }
   private static func inkSize(_ vendor: String) -> CGFloat {
     typealias Ink = D.BrandInk
-    switch vendor {
-    case "openai": return Ink.openai
-    case "claude": return Ink.claude
-    case "zai", "glm", "zhipu": return Ink.zai
-    case "antigravity": return Ink.antigravity
-    case "deepseek": return Ink.deepseek
-    case "kimi": return Ink.kimi
-    default: return D.brandSize
+    switch InkKey(rawValue: vendor) {
+    case .openai?: return Ink.openai
+    case .claude?: return Ink.claude
+    case .zai?, .glm?, .zhipu?: return Ink.zai
+    case .antigravity?: return Ink.antigravity
+    case .deepseek?: return Ink.deepseek
+    case .kimi?: return Ink.kimi
+    case nil: return D.brandSize
     }
   }
   private func draw(_ row: Row, in box: NSRect) {
