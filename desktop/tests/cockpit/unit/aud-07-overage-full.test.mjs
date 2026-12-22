@@ -5,8 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {windowIsFull,deckWindow} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
 import {plans} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import {sample} from '../fixture.mjs';
 
 globalThis.document??={documentElement:{}};

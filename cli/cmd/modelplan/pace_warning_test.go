@@ -12,11 +12,44 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/contracttest"
+	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/render"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
+
+func TestWeeklyPaceClaimHonorsEarlierWarningKinds(t *testing.T) {
+	t.Setenv("MODELPLAN_HISTORY", "")
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(100 * time.Hour)
+	for _, first := range []string{advise.WindowPace, advise.WindowNear} {
+		t.Run(first, func(t *testing.T) {
+			cache := t.TempDir()
+			key := first + "|claude-code||weekly||" + reset.Format(time.RFC3339)
+			if !history.ClaimPaceWarning(cache, key, reset, now) {
+				t.Fatal("could not seed the first warning")
+			}
+			other := advise.WindowNear
+			if first == advise.WindowNear {
+				other = advise.WindowPace
+			}
+			event := advise.Event{Type: other, Window: "weekly", Key: other + "|claude-code||weekly||" + reset.Format(time.RFC3339), At: &reset}
+			if got := claimPaceWarnings(cache, []advise.Event{event}, now); len(got) != 0 {
+				t.Fatalf("another warning in the same cycle: %+v", got)
+			}
+			later := now.Add(7 * 24 * time.Hour)
+			newReset := reset.Add(7 * 24 * time.Hour)
+			event.At = &newReset
+			event.Key = other + "|claude-code||weekly||" + newReset.Format(time.RFC3339)
+			if got := claimPaceWarnings(cache, []advise.Event{event, event}, later); len(got) != 1 {
+				t.Fatalf("expected one notice in the new cycle: %+v", got)
+			}
+		})
+	}
+}
 
 func paceWarningFixture(t *testing.T, at time.Time, source string, bothWindows bool) (*store.Store, quota.Report) {
 	t.Helper()
@@ -245,15 +278,15 @@ func TestPaceWarningConcurrentHookStatuslineClaim(t *testing.T) {
 	style := render.Style{T: render.EN}
 	d := mustEffortDigest(t)
 	lock := filepath.Join(st.Dir, "observed", "pace-warning.lock")
-	if err := os.WriteFile(lock, nil, 0600); err != nil {
-		t.Fatal(err)
+	unlock, ok := consent.TryCacheLock(lock)
+	if !ok {
+		t.Fatal("could not hold the cache lock")
 	}
-	t.Cleanup(func() { _ = os.Remove(lock) })
+	release := sync.OnceFunc(unlock)
+	t.Cleanup(release)
 	for _, busy := range []bool{true, false} {
 		if !busy {
-			if err := os.Remove(lock); err != nil {
-				t.Fatal(err)
-			}
+			release()
 		}
 		var hook bytes.Buffer
 		var hint string

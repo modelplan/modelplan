@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: MIT
-// WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is armed for GitHub's native auto-merge as the
-// author account, so the merge queue takes it without the coordinator. Pure decisions only; arm.mjs does the reads and
-// the GraphQL mutations.
+// WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is submitted to GitHub's merge queue as the
+// author account, so the queue takes it without the coordinator. Pure decisions only; async.mjs does the reads, the
+// asynchronous merge requests and the withdrawal of earlier auto-merge requests.
 //
 // This file never re-decides eligibility (spec 8.5). "Approved and green" is what GitHub already reports at the PR head:
 // every context the main ruleset requires (today the modelplan-gates status, which carries the exact-head VERDICT rule)
 // passes at the current head, and the review decision is not REVIEW_REQUIRED or CHANGES_REQUESTED (native approvals,
 // once the ruleset asks for them). The queue then tests the combined commit; nothing here can make main red.
 //
-// Invariant: a PR is armed only while its CURRENT head is approved and green, it is a trusted same-repository PR into
-// main (the merge_group actor becomes the arming account, and trusted-mac.yml admits owner-Mac jobs for that actor
-// only), and it is not held. When the head moves (a push) or the PR is held, an arm is withdrawn.
+// Invariant: a PR is submitted only while its CURRENT head is approved and green, it is a trusted same-repository PR
+// into main (the merge_group actor becomes the submitting account, and trusted-mac.yml admits owner-Mac jobs for that
+// actor only), and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is
+// withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
+// #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
+export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
+// Native stacks have their own switch with the same grammar; off (or unset) leaves every stacked PR alone.
+export const STACK_SWITCH = "AUTO_MERGE_STACKS";
 export const HOLD_LABEL = "hold";
-// A head the queue removed for failing checks is re-armed once, after this wait (one retry, like a rerun of a failed
-// job); a second removal at the same head, or a manual removal, holds it until a new head or a dispatch with force.
+export const OVERLAP_LABEL = "overlap";
+// Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
+// can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
+export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
+// Failed checks and manual removals hold a head until a new head or a dispatch with force.
+// Other removal reasons retain the existing retry limit and delay.
 export const RETRY_AFTER_MS = 20 * 60 * 1000;
 export const MAX_QUEUE_FAILURES = 1;
 const SHA = /^[0-9a-f]{40}$/;
@@ -34,13 +43,14 @@ export function inScope(sw, number) {
   return sw.mode === "on" || (sw.mode === "canary" && sw.prs.has(Number(number)));
 }
 
+const prLabels = pr => (pr.labels?.nodes ?? []).map(l => l?.name);
 // GET /repos/{repo}/rules/branches/main -> the contexts the active rulesets require. Empty means unknown: never arm.
 export function requiredContexts(rules) {
   return [...new Set(requiredChecks(rules).map((c) => c.context))].sort();
 }
 
 // The same rules as {context, integrationId} (integrationId null = any source). A requirement bound to an integration
-// is met only by a check run of that app: a commit status or another app's run of the same name does not count.
+// is met only by a report of that app: its check run or, for the gate App, its commit status (statusMeets).
 export function requiredChecks(rules) {
   const out = new Map();
   for (const r of Array.isArray(rules) ? rules : []) {
@@ -54,8 +64,18 @@ export function requiredChecks(rules) {
   return [...out.values()].sort((a, b) => a.context.localeCompare(b.context) || String(a.integrationId).localeCompare(String(b.integrationId)));
 }
 
+// GitHub also lets an app meet its bound requirement with a commit status. The rollup names a status's creator, the app's
+// bot user, not the app, so only a known pair can be matched: the gate App, which publishes modelplan-gates as a status.
+export const GATE_APP = Object.freeze({ integrationId: 6060975, botId: 364911924 });
+// Whether a rollup node is a commit status that counts for the requirement. A bound requirement takes the gate App's own
+// status only; any other or unreadable creator, and any other app, does not count.
+export function statusMeets(node, { context, integrationId }) {
+  if (node?.__typename !== "StatusContext" || node.context !== context) return false;
+  return integrationId === null || (integrationId === GATE_APP.integrationId && node.creator?.databaseId === GATE_APP.botId);
+}
+
 const CHECK_OK = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
-// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state} and CheckRun {name,
+// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state, creator} and CheckRun {name,
 // status, conclusion, startedAt}). Every required context must be present and passing; the newest check run of a name
 // decides, like GitHub. Returns null when green, else the first reason.
 // required: names, or {context, integrationId} from requiredChecks.
@@ -64,7 +84,7 @@ export function requiredNotGreen(contexts, required) {
   for (const req of required) {
     const name = typeof req === "string" ? req : req.context;
     const appId = typeof req === "string" ? null : req.integrationId ?? null;
-    const statuses = appId === null ? (contexts ?? []).filter((c) => c?.__typename === "StatusContext" && c.context === name) : [];
+    const statuses = (contexts ?? []).filter((c) => statusMeets(c, { context: name, integrationId: appId }));
     const runs = (contexts ?? []).filter((c) => c?.__typename === "CheckRun" && c.name === name && (appId === null || Number(c.checkSuite?.app?.databaseId) === appId))
       .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
     if (!statuses.length && !runs.length) return `${name} has not reported at the head`;
@@ -87,14 +107,27 @@ export function queueHold(removals, headCommittedAt, now, force = false, head = 
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   if (!mine.length) return null;
   if (mine.some((r) => r.reason === "manual")) return "removed from the merge queue by hand at this head (new head or dispatch with force)";
+  if (mine.some(r => r.reason === "failed_checks")) return "merge queue checks failed at this head (new head or dispatch with force)";
   if (mine.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${mine.length} times at this head (new head or dispatch with force)`;
   const wait = Date.parse(mine.at(-1).createdAt) + RETRY_AFTER_MS - now;
   if (wait > 0) return `removed from the merge queue (${safe(mine.at(-1).reason)}); one retry in ${Math.ceil(wait / 60000)} min`;
   return null;
 }
 
-// pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
-export function decide(pr, { sw, required, now = Date.now(), force = false, repo }) {
+// Queue-unblock and pipeline precede P0/P1; P2/P3 may fill otherwise free places.
+export function priority(pr) {
+  const labels = (pr.labels?.nodes ?? []).map(l => l?.name);
+  if (labels.includes("queue-unblock")) return -2;
+  if (labels.includes("pipeline") || labels.includes("fix-main")) return -1;
+  return Math.min(4, ...labels.map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
+}
+
+export function releaseFrozen(raw) {
+  return !['', 'off', 'false'].includes(String(raw ?? ''));
+}
+
+// pr: one GraphQL pullRequest node (see arm.mjs fields). Returns {action: "arm" | "disarm" | "none", why}.
+export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);
   if (pr.state !== "OPEN") return none(`PR is ${String(pr.state).toLowerCase()}`);
@@ -107,7 +140,8 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
     && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo;
   if (pr.baseRefName !== "main") return none(`base is ${pr.baseRefName}`);
   if (!trusted) return none("not a trusted same-repository PR");
-  const labels = (pr.labels?.nodes ?? []).map((l) => l?.name);
+  if (releaseFreeze !== false) return armed ? { action: "disarm", why: "armed but freeze" } : none("freeze");
+  const labels = prLabels(pr);
   const commit = pr.commits?.nodes?.[0]?.commit;
   // Reasons that withdraw an existing arm: the PR is held, a draft, or its current head is not approved and green
   // (after a push the new head has no passing gate yet, so this is "disarm on push").
@@ -116,11 +150,19 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   else if (labels.includes(HOLD_LABEL)) notReady = `label ${HOLD_LABEL}`;
   else if (!SHA.test(head) || commit?.oid !== head) notReady = "head unreadable";
   else if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.reviewDecision === "REVIEW_REQUIRED") notReady = `review decision ${pr.reviewDecision.toLowerCase()}`;
+  else if (pr.statusRollupIncomplete) return none("incomplete status rollup evidence");
   else notReady = requiredNotGreen(commit?.statusCheckRollup?.contexts?.nodes, required);
+  const rank = priority(pr);
+  if (!notReady && rank > 3) notReady = "priority-unset";
+  if (!notReady && rank >= 2 && rank <= 3) {
+    if (pr.mergeStateStatus !== "CLEAN") notReady = "not clean";
+    else if (higherWaiting !== false) notReady = "waits-for-higher-priority";
+  }
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
+  if (pr.queueRemovalIncomplete && !force) return none("incomplete queue removal evidence");
+  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
+  if (held) return armed ? { action: "disarm", why: held } : none(held);
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
-  const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
-  if (held) return none(held);
   return { action: "arm", why: `approved and green at ${head.slice(0, 12)}` };
 }

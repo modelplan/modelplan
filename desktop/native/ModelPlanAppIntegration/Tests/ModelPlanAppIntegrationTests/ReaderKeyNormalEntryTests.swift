@@ -22,6 +22,7 @@ private actor KeyEngine: EngineClient {
     let context = EngineDeliveryContext(sessionID: "synthetic-key", floor: .init(storeEpoch: "synthetic-key", generation: 1), revision: 1)
     private(set) var keyCalls: [KeyCall] = []
     private(set) var grants: [[String]] = []
+    private var denials: [[String]] = []
     private var saved = false
     private var savedKey = ""
     /// The GLM key the engine's latest reading detected (nil: none). Only compared, as the real engine does.
@@ -46,6 +47,7 @@ private actor KeyEngine: EngineClient {
     func retry() async throws -> EngineDeliveryContext { try await start() }
     func recordedKeyCalls() -> [KeyCall] { keyCalls }
     func recordedGrants() -> [[String]] { grants }
+    func recordedDenials() -> [[String]] { denials }
     /// A reading that detected `key`: the engine publishes new rows (an accepted refresh).
     func reading(detected key: String?) async throws {
         detectedKey = key
@@ -55,6 +57,7 @@ private actor KeyEngine: EngineClient {
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("facts")) }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
         grants.append(request.allow)
+        denials.append(request.deny)
         if saved && request.allow.contains(zaiScope) {
             await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rowsWithZai), delivery: context), invalidRowCount: 0))
         }
@@ -125,7 +128,7 @@ private actor KeyEngine: EngineClient {
         return try XCTUnwrap(tools.first { ($0["id"] as? String) == "zai" })
     }
 
-    func testTEBlockedToolKeepsPerScopeRevocationForEveryAdmittedRoute() async throws {
+    func testTEBlockedToolRevokesEveryAdmittedRoute() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-revoke-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root)
@@ -149,14 +152,51 @@ private actor KeyEngine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(first["actions"] as? [String]).contains("revoke"), "blocked status must not hide revocation for two allowed routes")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         manager.perform(tool: "zai", action: "revoke", window: window)
-        guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a per-scope revocation confirmation") }
-        XCTAssertEqual(firstRevoke.intent.denyIDs, ["zai.local_history"])
+        guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a whole-tool revocation confirmation") }
+        XCTAssertEqual(firstRevoke.intent.denyIDs, [zaiScope, "zai.local_history"])
 
         entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .denied))
         manager.factsChanged()
         manager.perform(tool: "zai", action: "revoke", window: window)
         guard case .confirmation(let secondRevoke) = entry.controller.phase else { return XCTFail("the remaining route stays withdrawable") }
         XCTAssertEqual(secondRevoke.intent.denyIDs, [zaiScope])
+    }
+
+    func testTEUninstalledToolRevokesBothSavedGrants() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-revoke-absent-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let facts = try WireConsentFacts(consentTextVersion: 17, scopes: [
+            .init(scope: "zai.local_history", tool: "zai", route: .localLog, detected: false, retired: false,
+                  state: .allowed, defaultCheck: false, cleanupPending: false),
+            .init(scope: zaiScope, tool: "zai", route: .apiKeyApi, detected: false, retired: true,
+                  state: .allowed, defaultCheck: false, cleanupPending: false),
+        ])
+        let (manager, entry, client) = try teSubscriptions(facts: facts, root: root)
+        XCTAssertTrue(entry.controller.firstRunTools.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("revoke"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let revoke) = entry.controller.phase else { return XCTFail("expected revocation") }
+        XCTAssertEqual(revoke.intent.denyIDs, [zaiScope, "zai.local_history"])
+        XCTAssertTrue(revoke.intent.allowIDs.isEmpty)
+        XCTAssertTrue(revoke.intent.forgetIDs.isEmpty)
+        let attempt = await entry.controller.confirm(revoke.id)
+        XCTAssertEqual(attempt, .sent)
+        let denials = await client.recordedDenials()
+        XCTAssertEqual(denials, [[zaiScope, "zai.local_history"]])
+        // Model the accepted engine facts after applying exactly the dispatched deny set.
+        let denied = Set(denials.flatMap { $0 })
+        let updated = try facts.scopes.map { scope in
+            try WireConsentScope(scope: scope.scope, tool: scope.tool, route: scope.route, detected: scope.detected,
+                                 retired: scope.retired, state: denied.contains(scope.scope) ? .denied : scope.state,
+                                 defaultCheck: scope.defaultCheck, cleanupPending: scope.cleanupPending)
+        }
+        entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: updated))
+        XCTAssertFalse(updated.contains { entry.controller.isReading($0.scope) })
+        let actions = try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String])
+        XCTAssertFalse(actions.contains("revoke"))
+        XCTAssertTrue(actions.contains("paths"))
+        XCTAssertNotNil(entry.controller.requestForget(zaiScope), "retired permission stays forgettable")
     }
 
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {

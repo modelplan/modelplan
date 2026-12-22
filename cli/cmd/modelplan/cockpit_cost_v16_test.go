@@ -61,7 +61,7 @@ func TestClientV16PublicationPricesTheCockpitHistory(t *testing.T) {
 	epoch := &speed.GrantEpoch{StoreEpoch: state.StoreEpoch}
 	cache := t.TempDir()
 	// Day totals in vendor model IDs, as the readers record them.
-	writeHistoryLedger(t, cache, speed.PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -30), Rows: []speed.PerfRow{
+	ledger := speed.PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -30), Rows: []speed.PerfRow{
 		// sol-6.1 (2/10/0.1/2.5, long-context price): 2 + 0.2 + 1 = $3.20, approximate.
 		{GrantEpoch: epoch, Day: day(0), Source: "codex", Model: "gpt-6.1-sol",
 			TokenKinds:       speed.TokenKinds{InputTokens: i(1_000_000), CacheReadTokens: i(2_000_000), CacheWriteTokens: i(0)},
@@ -78,8 +78,10 @@ func TestClientV16PublicationPricesTheCockpitHistory(t *testing.T) {
 		{GrantEpoch: epoch, Day: day(2), Source: "claude-code", Model: "claude-opus-5-5",
 			TokenKinds:       speed.TokenKinds{InputTokens: i(10_000), CacheReadTokens: i(1_000_000), CacheWriteTokens: i(100_000)},
 			ObservedRequests: 12, ObservedOutputTokens: 50_000, EligibleRequests: 12, EligibleOutputTokens: 50_000, GenMs: 200_000},
-	}})
+	}}
 	refA, refB := "0123456789abcdef", "fedcba9876543210"
+	ledger.Sessions = boundFixtureSessions(ledger.Rows, map[string]string{"codex": refA, "claude-code": refB})
+	writeHistoryLedger(t, cache, ledger)
 	view := appserver.View{PublicModels: pub.Models, PublicSpeedTiers: pub.Speed, QuotaReport: quota.Report{Accounts: []quota.Account{
 		{Source: "codex", Subscription: &quota.Binding{Ref: refA, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},
 		{Source: "claude-code", Subscription: &quota.Binding{Ref: refB, Status: "verified", ObservedAt: now.Add(-30 * time.Minute)}},

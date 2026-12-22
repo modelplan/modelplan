@@ -3,6 +3,7 @@ name: macOS updater compile
 # path compiling and its pure tests green on pull requests that touch it. GitHub-hosted (public repo), no secrets.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "desktop/native/ModelPlanAppIntegration/Package.swift"
       - "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/AppUpdate.swift"

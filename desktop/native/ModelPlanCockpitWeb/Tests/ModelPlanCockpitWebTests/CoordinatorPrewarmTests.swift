@@ -65,6 +65,7 @@ private actor CountingClient: EngineClient {
   private(set) var displays = 0, displayedWhileHidden = 0
   private var visible = false
   private(set) var displayedNames: [String] = []
+  private var tracedDisplay: (raw: String, trace: DeliveryTrace.DisplayReceipt)?
   private var sequence = 0
   init(_ context: CockpitEngineContext, reportsRenders: Bool = false) {
     state = CockpitBridgeState(context: context); reportsDataRendered = reportsRenders
@@ -102,6 +103,25 @@ private actor CountingClient: EngineClient {
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
     guard ticket == queryTicket else { return }
     if !visible { displayedWhileHidden += 1 } else { displays += 1; displayedNames.append(data.projection.rows.first?.name.en ?? "") }
+  }
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
+    display(data, ticket: ticket)
+    guard let trace, let raw = try? state.display(data, ticket: ticket) else { return }
+    tracedDisplay = (raw, trace)
+    trace.installed()
+  }
+  func acknowledgeTracedDisplay() throws {
+    let display = try XCTUnwrap(tracedDisplay)
+    tracedDisplay = nil
+    var receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(display.raw.utf8)) as? [String: Any])
+    receipt.removeValue(forKey: "data")
+    receipt["type"] = "rendered"
+    sequence += 1
+    receipt["sequence"] = String(sequence)
+    let raw = String(decoding: try JSONSerialization.data(withJSONObject: receipt), as: UTF8.self)
+    guard case .rendered = try state.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
+    else { return XCTFail("expected the verified WebKit receipt") }
+    display.trace.rendered()
   }
   func clearPrivateViews(adopting: CockpitEngineContext?) async {
     let raw = try! state.clear(adopting: adopting)
@@ -207,6 +227,43 @@ final class CoordinatorPrewarmTests: XCTestCase {
     pages[0].onRenderVerified?()
     XCTAssertEqual(verified, 1, "A page that is no longer presented reports nothing")
     await coordinator.shutdown(); await client.complete()
+  }
+  @MainActor func testDeliveryTraceCorrelatesRowsAndRenderedReceipt() async throws {
+    var events: [DeliveryTraceEvent] = []
+    let trace = DeliveryTrace(log: nil, sink: { events.append($0) })
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    coordinator.deliveryTrace = trace
+    let client = CountingClient()
+    coordinator.bind(client: client)
+    let context = delivery()
+    let cockpitReply = try reply(context)
+    guard case .response(_, .cockpit(let reading)) = cockpitReply else { return XCTFail("expected cockpit fixture") }
+    func rows(_ sequence: UInt64) throws -> EngineClientEvent {
+      let data = try WireRowsSnapshot(sequence: sequence, projection: reading.envelope.data.projection)
+      let envelope = try WireEnvelope(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+        consentGeneration: context.floor.generation, data: data)
+      return .rowsChanged(.init(envelope: envelope, delivery: context), invalidRowCount: 0)
+    }
+    trace.intent(.running)
+    trace.observe(.connection(.ready(context)))
+    trace.observe(try rows(17))
+    await coordinator.consume(.context(context))
+    coordinator.open()
+    let page = try XCTUnwrap(pages.last)
+    await settle { await client.requests >= 1 }
+    // Rows admitted while the query is outstanding must not retag the display.
+    trace.observe(try rows(18))
+    await coordinator.consume(cockpitReply)
+    XCTAssertFalse(events.contains { $0.stage == .pageRendered })
+    try page.acknowledgeTracedDisplay()
+    await client.complete(); await coordinator.shutdown()
+
+    let stages = events.filter { [.queryStarted, .queryAccepted, .projectionInstalled, .pageRendered].contains($0.stage) }
+    XCTAssertEqual(stages.map(\.stage), [.queryStarted, .queryAccepted, .projectionInstalled, .pageRendered])
+    XCTAssertEqual(stages.map(\.rowsSequence), [17, 17, 17, 17])
+    XCTAssertTrue(stages.allSatisfy { $0.sessionOrdinal == 1 && $0.intentRevision == 1 && $0.deliveryRevision == context.revision && $0.surface == .deck })
+    XCTAssertEqual(events.map(\.elapsedMilliseconds), events.map(\.elapsedMilliseconds).sorted())
   }
   private func delivery(generation: UInt64 = 3) -> EngineDeliveryContext {
     EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),

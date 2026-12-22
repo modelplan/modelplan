@@ -9,4 +9,6 @@ runs:
       uses: ./.github/actions/train-mac/reset-checkout
     - name: Host port lifecycle, identity and factory regressions (no GUI)
       shell: bash
-      run: swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/dock-host-port --filter '(DockInteractionHostPortTests|ProductionDockFactoryTests)' --jobs 2
+      run: |
+        set -o pipefail
+        swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/dock-host-port --filter '(DockInteractionHostPortTests|ProductionDockFactoryTests)' --jobs 2 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" dock-contracts

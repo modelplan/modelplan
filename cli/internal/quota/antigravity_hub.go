@@ -27,10 +27,14 @@ var antigravityBeforeOpen func(path string)
 var antigravityHubToken = regexp.MustCompile(`^[a-fA-F0-9-]{32,}$`)
 var antigravityHubName = regexp.MustCompile(`^hub_([0-9]{1,5})\.json$`)
 
+func antigravityDaemonDir(home string) string {
+	return filepath.Join(home, ".gemini", "antigravity", "daemon")
+}
+
 // readAntigravityHubDescriptor returns the descriptor of pid. Files must be regular, owned by this
 // user, at most 4 KB and consistent (pid, port equal to the file name, token shape); the newest wins.
 func readAntigravityHubDescriptor(pid int) (port int, token string, ok bool) {
-	dir := filepath.Join(antigravityHome(), ".gemini", "antigravity", "daemon")
+	dir := antigravityDaemonDir(antigravityHome())
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0, "", false

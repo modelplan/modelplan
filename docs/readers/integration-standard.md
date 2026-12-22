@@ -172,7 +172,7 @@ b9-owner-105 showed that pinning a reference's transport and parser is not enoug
 
 Each route in `cli/internal/quota/routes.registry.json` names an authority at a full commit, its function, the local samples, and the allowed differences. The test package, name and optional subtest tell the runner which replay must actually pass. An inline sample points to the Go test that constructs it.
 
-`node scripts/merge-gates/route-contracts.mjs --base origin/main` runs the same selection as local preflight and the required hosted CLI check. Shared reader, scheduling and projection paths select all applicable route contracts. The hosted check uses the queue's comparison base when it tests a combined tree. A reference citation alone supplies no replay result.
+`node scripts/merge-gates/route-contracts.mjs --base origin/main` runs the same selection as the required hosted CLI check; local preflight runs only up to three routes whose own files changed ([preflight](../agents/preflight-pr-format.md)). Shared reader, scheduling and projection paths select all applicable route contracts. The hosted check uses the queue's comparison base when it tests a combined tree. A reference citation alone supplies no replay result.
 
 ## 4. Decision procedure
 

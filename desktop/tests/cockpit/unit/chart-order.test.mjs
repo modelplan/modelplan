@@ -7,9 +7,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assertChartOrder,assertAscending,orderOf,overviewBuckets} from '../chart-order.mjs';
 import {overviewBars} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
-import {md} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {md} from '../../../cockpit/shared/runtime/mfd-pages/fmt.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 const modes=[['usd','a'],['tokens',null]];
 globalThis.document??={documentElement:{}};

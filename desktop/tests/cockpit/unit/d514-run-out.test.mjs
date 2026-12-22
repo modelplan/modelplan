@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // D514 (owner 2026-11-30): the run-out estimate is said once per surface, one form per role, one colour.
-// The words live in cockpit/study/rocket-r1/strings/run-out-words.js (native: ModelPlanDock RunOutWording.swift); both are held to
+// The words live in cockpit/shared/runtime/strings/run-out-words.js (native: ModelPlanDock RunOutWording.swift); both are held to
 // tests/shared/run-out-wording.json. Synthetic data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,10 +8,10 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
-import {alertSentence} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
-import {RUN_OUT_TONE,RUN_OUT_TEXT_COLOUR,RUN_OUT,runOutRelative,runOutClock} from '../../../cockpit/study/rocket-r1/strings/run-out-words.js';
+import {setLanguage,tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
+import {alertSentence} from '../../../cockpit/shared/runtime/alert-sentence.js';
+import {RUN_OUT_TONE,RUN_OUT_TEXT_COLOUR,RUN_OUT,runOutRelative,runOutClock} from '../../../cockpit/shared/runtime/strings/run-out-words.js';
 
 globalThis.document??={documentElement:{}};
 const fixture=JSON.parse(readFileSync(new URL('../../shared/run-out-wording.json',import.meta.url),'utf8'));

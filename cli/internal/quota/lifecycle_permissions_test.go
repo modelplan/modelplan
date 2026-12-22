@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 type lcReply struct {
@@ -340,8 +341,8 @@ func TestD506_LifecycleCodexBarPermissions(t *testing.T) {
 
 	dir := t.TempDir()
 	bin, log := filepath.Join(dir, "helper"), filepath.Join(dir, "calls")
-	t.Setenv("MODELPLAN_TEST_LIFECYCLE_CALLS", log)
-	script := "#!/bin/sh\n" + fakeConfigMetadata(t) + `
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_CALLS", log)
+	script := "#!/bin/sh\n[ ! -f \"$HOME/.modelplan-test-tool-env\" ] || . \"$HOME/.modelplan-test-tool-env\"\n" + fakeConfigMetadata(t) + `
 printf '%s\n' "$2" >> "$MODELPLAN_TEST_LIFECYCLE_CALLS"
 case "$MODELPLAN_TEST_LIFECYCLE_FAILURE" in
 timeout)
@@ -425,7 +426,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	}
 	assertNoReading(cbNow, false)
 	permit(true)
-	t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", "")
 	refresh(cbNow, true)
 	if !slices.Equal(calls(), providers) {
 		t.Fatalf("first read did not call each provider separately: %v", calls())
@@ -433,7 +434,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	read(t, cbNow.Add(time.Second), cbNow, false)
 
 	failedAt := cbNow.Add(time.Minute)
-	t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "timeout")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", "timeout")
 	refresh(failedAt, true)
 	r := ReadPermitted(p, failedAt)
 	for _, provider := range providers {
@@ -448,7 +449,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	})
 
 	recoveredAt := cbNow.Add(60 * time.Minute)
-	t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", "")
 	refresh(recoveredAt, true)
 	wantCalls := append(append(slices.Clone(providers), providers...), providers...)
 	if !slices.Equal(calls(), wantCalls) {
@@ -459,7 +460,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	for i, failure := range []string{"missing-helper", "helper-error", "helper-error-after-output", "bad-answer", "bad-windows"} {
 		t.Run(failure, func(t *testing.T) {
 			at := recoveredAt.Add(time.Duration(i+1) * time.Minute)
-			t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", failure)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", failure)
 			helper := bin
 			if failure == "missing-helper" {
 				helper = ""
@@ -472,7 +473,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	}
 	t.Run("confirmed_sign_out", func(t *testing.T) {
 		at := recoveredAt.Add(6 * time.Minute)
-		t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "sign-out")
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", "sign-out")
 		refresh(at, true)
 		r := ReadPermitted(p, at)
 		if slices.ContainsFunc(r.Accounts, func(a Account) bool { return a.Source == "codexbar:kiro" }) ||
@@ -484,7 +485,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	})
 	t.Run("other_account_without_usable_windows", func(t *testing.T) {
 		at := recoveredAt.Add(7 * time.Minute)
-		t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "other-account")
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", "other-account")
 		refresh(at, true)
 		assertNoReading(at, true)
 	})

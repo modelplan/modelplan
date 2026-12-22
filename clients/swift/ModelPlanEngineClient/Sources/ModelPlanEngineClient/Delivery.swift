@@ -110,6 +110,10 @@ extension ProcessEngineClient {
             case .response(_, .rows(let reply, _)): delivered = reply.envelope.data.sequence
             default: delivered = nil
             }
+            switch item.event {
+            case .consentChanged, .response(_, .consent): deliveredConsentRevision = revision
+            default: break
+            }
             if let delivered {
                 deliveredSequence = delivered; deliveredRowRevision = revision
                 for (key, waiting) in pending {
@@ -118,6 +122,9 @@ extension ProcessEngineClient {
             }
         }
         if let key = item.requestKey { finishRequest(key, error: item.completionError) }
+        if deliveredRowRevision == revision && deliveredConsentRevision == revision {
+            rowsBootstrapRetry?.cancel(); rowsBootstrapRetry = nil; rowsBootstrapBusyCount = 0
+        }
         if item.ready, let current = context, item.revision == revision, !gateClosed {
             let waiters = starts; starts.removeAll()
             for waiter in waiters.values { waiter.resume(returning: current) }
@@ -161,6 +168,7 @@ extension ProcessEngineClient {
         revision += 1; gateClosed = true; clearWaiting = revision
         if let next { floor = next }
         facts = nil
+        rowsBootstrapRetry?.cancel(); rowsBootstrapRetry = nil; rowsBootstrapBusyCount = 0
         for (key, waiting) in pending where waiting.waitsForSequence != nil { finishRequest(key, error: .staleValue) }
         retireCredentials(reason: reason)
         let obsolete = deliveries
@@ -237,43 +245,40 @@ extension ProcessEngineClient {
         catch { scheduleEpochProbeRetry() }
     }
     func bootstrap() {
-        guard handshaken, !gateClosed, child != nil else { return }
-        // Internal subscriptions have no Task-returned private values either.
-        if !pending.values.contains(where: { $0.method == "consent/get" }) {
-            _ = try? enqueue("consent/get", params: .object([:]), purpose: .bootstrap, timeout: runtime.requestTimeout)
-        }
-        if sequence == nil && !pending.values.contains(where: { $0.method == "rows/subscribe" }) {
-            _ = try? enqueue("rows/subscribe", params: .object([:]), purpose: .bootstrap, timeout: runtime.requestTimeout)
+        guard handshaken, !gateClosed, !stopped, !stopping, let id = child?.id else { return }
+        // Acknowledged facts belong to one delivery revision. The session watermark survives a clear.
+        for (method, accepted) in [("consent/get", deliveredConsentRevision), ("rows/subscribe", deliveredRowRevision)] {
+            guard accepted != revision, !pending.values.contains(where: { $0.method == method }) else { continue }
+            if method == "rows/subscribe", hasRowsForRevision { continue }
+            do { _ = try enqueue(method, params: .object([:]), purpose: .bootstrap, timeout: runtime.requestTimeout) }
+            catch { retryBusyRowsBootstrap(id, error: .localBusy) }
         }
     }
 
-    // Recover the initial read-only subscription in the background. Callers
-    // waiting on a busy request still receive its typed error.
-    /// The wait before busy retry `attempt` (1-based) of the initial rows subscription: four quick ones, then 1, 2, 4 ...
-    /// at most 30 s, for as long as the server stays busy.
+    /// Four quick retries, then 1, 2, 4 ... at most 30 s while accepted facts are missing.
     static func rowsBootstrapRetryDelay(attempt: Int) -> Duration {
         attempt <= 4 ? .milliseconds(250) : .seconds(min(30, pow(2, Double(min(attempt - 5, 5)))))
     }
     func retryBusyRowsBootstrap(_ id: UUID, error: EngineClientError) {
-        guard child?.id == id, sequence == nil, rowsBootstrapRetry == nil else { return }
-        // Recovery contract (step 5): after four quick retries the rows are reported unavailable once, and the subscription
-        // keeps being asked for with a capped backoff (1, 2, 4 ... at most 30 s) instead of giving up.
-        if rowsBootstrapBusyCount == 4 { emit(.featureFailure(.rows, error)) }
+        guard child?.id == id, !gateClosed, !stopped, !stopping, rowsBootstrapRetry == nil,
+              deliveredRowRevision != revision || deliveredConsentRevision != revision else { return }
+        if rowsBootstrapBusyCount == 4 {
+            if deliveredRowRevision != revision { emit(.featureFailure(.rows, error)) }
+            if deliveredConsentRevision != revision { emit(.featureFailure(.consent, error)) }
+        }
         rowsBootstrapBusyCount += 1
-        let sleep = runtime.sleep
+        let sleep = runtime.sleep, expected = revision
         let delay = Self.rowsBootstrapRetryDelay(attempt: rowsBootstrapBusyCount)
         rowsBootstrapRetry = Task { [weak self] in
             do { try await sleep(delay); try Task.checkCancellation() }
             catch { return }
-            await self?.resumeRowsBootstrap(id)
+            await self?.resumeRowsBootstrap(id, revision: expected)
         }
     }
-    func resumeRowsBootstrap(_ id: UUID) {
+    func resumeRowsBootstrap(_ id: UUID, revision expected: UInt64) {
+        guard child?.id == id, revision == expected else { return }
         rowsBootstrapRetry = nil
-        guard child?.id == id, handshaken, !gateClosed, !stopped, sequence == nil,
-              !pending.values.contains(where: { $0.method == "rows/subscribe" }) else { return }
-        do { _ = try enqueue("rows/subscribe", params: .object([:]), purpose: .bootstrap, timeout: runtime.requestTimeout) }
-        catch { emit(.featureFailure(.rows, .localBusy)) }
+        bootstrap()
     }
 
     func receive(_ id: UUID, bytes: Data) {
@@ -333,7 +338,7 @@ extension ProcessEngineClient {
                 }
                 if entry.purpose == .credentialProbe {
                     facts = try decodeEnvelope(envelope, as: WireConsentFacts.self).value
-                    finishRequest(key); attemptCredentials(); return
+                    finishRequest(key); attemptCredentials(); bootstrap(); return
                 }
                 try response(entry, key: key, envelope: envelope, context: current, bytes: bytes.count)
             case .failure(let failure):
@@ -345,12 +350,12 @@ extension ProcessEngineClient {
                 }
                 if let key, let entry = pending[key] {
                     let error = EngineClientError.rpc(code: failure.error.code, context: failure.error.data)
-                    // An ordinary retry after a bootstrap timeout can still be acquiring the first rows.
-                    // Keep recovery on this child until it has an accepted sequence.
-                    if entry.method == "rows/subscribe", failure.error.code == WireErrorCode.busy, sequence == nil {
-                        finishRequest(key, error: error)
-                        retryBusyRowsBootstrap(id, error: error)
-                        return
+                    if (entry.method == "rows/subscribe" || entry.method == "consent/get"),
+                       failure.error.code == WireErrorCode.consentChanged,
+                       entry.purpose == .bootstrap || entry.purpose == .request {
+                        if failure.error.data.storeEpoch == nil || failure.error.data.consentGeneration == nil {
+                            beginEpochProbe()
+                        }
                     }
                     if entry.purpose == .initialize { initializationFailed(id, error: error); return }
                     if entry.purpose == .epochProbe { epochProbe = nil; emit(.featureFailure(.consent, error)); scheduleEpochProbeRetry() }
@@ -385,9 +390,28 @@ extension ProcessEngineClient {
             ended(id, protocolFault: true)
         }
     }
-    func acceptSequence(_ next: UInt64) -> Bool {
-        if let sequence, next <= sequence { return false }
-        sequence = next; return true
+    /// A snapshot already acknowledged or on its way to the ordered consumer for this revision.
+    var hasRowsForRevision: Bool {
+        if deliveredRowRevision == revision { return true }
+        func containsRows(_ item: ClientDelivery) -> Bool {
+            guard item.revision == revision else { return false }
+            switch item.event {
+            case .rowsChanged, .response(_, .rows): return true
+            default: return false
+            }
+        }
+        if let delivering, containsRows(delivering) { return true }
+        return deliveries.contains { item in
+            containsRows(item) && (item.requestKey.map { pending[$0] != nil } ?? true)
+        }
+    }
+    func acceptSequence(_ next: UInt64, requestedSnapshot: Bool = false) -> Bool {
+        if let sequence {
+            if next < sequence { return false }
+            if next == sequence && (!requestedSnapshot || hasRowsForRevision) { return false }
+        }
+        sequence = next
+        return true
     }
     func response(_ entry: ClientPending, key: String, envelope: WireEnvelope<WireJSONValue>, context: EngineDeliveryContext, bytes: Int) throws {
         let feature: EngineFeature
@@ -397,6 +421,7 @@ extension ProcessEngineClient {
         case "history/query": feature = .history
         case "cockpit/query": feature = .cockpit
         case "unread/acknowledge": feature = .unread
+        case "surfaces/query": feature = .surfaces
         case "publication/get": feature = .publication
         case "plugin/install": feature = .pluginInstall
         case "readerkey/set", "readerkey/test", "readerkey/remove", "readerkey/status", "readerkey/handoff", "readerkey/moved", "readerkey/kept": feature = .readerKey
@@ -410,11 +435,11 @@ extension ProcessEngineClient {
             var metadata = false
             switch entry.method {
             case "rows/subscribe":
-                rowsBootstrapRetry?.cancel(); rowsBootstrapRetry = nil; rowsBootstrapBusyCount = 0
                 let decoded = try decodeEnvelope(envelope, as: WireRowsSnapshot.self)
-                guard acceptSequence(decoded.value.data.sequence) else {
+                guard acceptSequence(decoded.value.data.sequence, requestedSnapshot: true) else {
                     if deliveredRowRevision == revision, let deliveredSequence, deliveredSequence >= decoded.value.data.sequence { finishRequest(key) }
-                    else { pending[key]?.waitsForSequence = decoded.value.data.sequence }
+                    else if hasRowsForRevision { pending[key]?.waitsForSequence = decoded.value.data.sequence }
+                    else { finishRequest(key, error: .staleValue) }
                     return
                 }
                 rowCount = decoded.invalidRowCount
@@ -444,6 +469,7 @@ extension ProcessEngineClient {
                 result = .unreadAcknowledged
             case "history/query": result = .history(EngineReply(envelope: try decodeEnvelope(envelope, as: WireHistoryPage.self).value, delivery: context))
             case "cockpit/query": result = .cockpit(EngineReply(envelope: try decodeEnvelope(envelope, as: WireCockpitData.self).value, delivery: context))
+            case "surfaces/query": result = .surfaces(EngineReply(envelope: try decodeEnvelope(envelope, as: WireSurfaces.self).value, delivery: context))
             case "publication/get": result = .publication(EngineReply(envelope: try decodeEnvelope(envelope, as: WirePublicationResult.self).value, delivery: context))
             case "plugin/install":
                 let decoded = try decodeEnvelope(envelope, as: WirePluginInstallResult.self).value
@@ -464,7 +490,7 @@ extension ProcessEngineClient {
             default: throw EngineClientError.protocolViolation
             }
             emit(.response(requestID: entry.id, result), bytes: bytes, revision: revision, request: key,
-                 data: ["rows/subscribe", "history/query", "cockpit/query", "publication/get", "plugin/install"].contains(entry.method), receipt: metadata, epoch: envelope.storeEpoch)
+                 data: ["rows/subscribe", "history/query", "cockpit/query", "surfaces/query", "publication/get", "plugin/install"].contains(entry.method), receipt: metadata, epoch: envelope.storeEpoch)
         } catch {
             if let grant = entry.grant, !entry.receiptKnown {
                 finishRequest(key, error: .mutationOutcomeUnknown(requestID: grant.requestId, expected: EngineConsentFloor(storeEpoch: grant.expectStoreEpoch, generation: grant.expectGeneration)))

@@ -474,3 +474,16 @@ With this capability, each row and account with a granted live scope has a
 lower bound, including a stable past timestamp when the reader is already due;
 `null` means the deadline or member binding is unknown. The timestamp is not
 permission to bypass the server's admission, in-flight or budget checks.
+
+### Publication cache status
+
+Clients that negotiate `cockpitPublicationStateV1` receive optional
+`publicationState` in rows and cockpit projections and cockpit details.
+`current` and `stale` describe a verified cached revision (stale means no
+successful pointer check within 48 hours). `absent` means there is no cached
+revision, and `rejected` means the cache could not be read or verified. A rejected
+cache supplies no publication models, prices or official reset events. Independent
+fallback observations retain their own provenance. The cockpit's publication,
+models, prices, reset events and calendar are derived from the same captured
+revision. The on-disk state, manifest and content-addressed object formats are
+unchanged. Older clients receive the existing projection without this field.

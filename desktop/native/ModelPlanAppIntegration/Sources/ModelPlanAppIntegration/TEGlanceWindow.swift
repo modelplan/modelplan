@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import QuartzCore
 
 /// The Glance panel: borderless and nonactivating, yet key, so Esc, ⌘↩ and ⌘W reach it without activating ModelPlan
@@ -30,10 +31,29 @@ import QuartzCore
 /// The body plate (spec 5). The cockpit page's Glance form (D680 renderer) is installed above it in `contentHost`.
 @MainActor final class TEGlanceBodyView: NSView {
     var finish: TEGlanceFinish = .silver { didSet { if finish != oldValue { needsDisplay = true } } }
+    private let plate = TECompactPlate()
     override var isFlipped: Bool { false }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)
+        // Match the page's header and the two-point margin around its screen.
+        let keys: [CGRect] = [
+            CGRect(x: 180, y: 12, width: 76, height: 24),
+            CGRect(x: 264, y: 12, width: 76, height: 24),
+        ]
+        let glass = CGRect(x: 10, y: 42, width: bounds.width - 20, height: bounds.height - 52)
+        // The signed Glance body is taller than the square frozen material reference.
+        if let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
+                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
+                                   reflectionHeight: 352) {
+            image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+        } else if let context = NSGraphicsContext.current?.cgContext {
+            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)
+        }
     }
 }
 
@@ -45,6 +65,8 @@ import QuartzCore
     var onViewChanged: (() -> Void)? { get set }
     /// The page takes Esc first: it closes its own layers (Alerts, a preview) and then asks for `glanceEscape`.
     var takesEscape: Bool { get }
+    /// The plate's finish was read again while Glance is on screen (a setting, or macOS switching light or dark): the page takes the same finish.
+    func finishDidChange()
     /// Glance is about to grow: show and feed the page; `ready` runs once its data is on screen (or at once without any).
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
@@ -53,6 +75,10 @@ import QuartzCore
     var route: ((TEEntry) -> Void)? { get set }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
     var enabled: Bool { get set }
+}
+
+extension TEGlanceContent {
+    func finishDidChange() {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should
@@ -69,6 +95,10 @@ import QuartzCore
         /// A press on the menu-bar mark is the mark's own click (routed as `markClick`), never a click-away.
         var isMarkPress: @MainActor (NSEvent) -> Bool = { _ in false }
         var route: @MainActor (TEEntry) -> Void = { _ in }
+        /// Calls `changed` whenever macOS switches between light and dark; the returned token keeps the watch alive.
+        var observeSystemAppearance: @MainActor (@escaping @MainActor () -> Void) -> Any? = { changed in
+            NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) { _, _ in Task { @MainActor in changed() } }
+        }
     }
     enum Phase: Equatable { case hidden, opening, open, closing }
 
@@ -102,6 +132,7 @@ import QuartzCore
     private var monitors: [Any] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
+    private var appearanceWatch: Any?
 
     init(environment: Environment) { self.environment = environment }
 
@@ -160,6 +191,13 @@ import QuartzCore
         page.autoresizingMask = [.width, .height]
         contentHost.addSubview(page)
         if isVisible { panel?.makeFirstResponder(page) }
+    }
+
+    /// Re-reads the finish (a setting changed, or macOS switched while it follows the system) for the Glance on screen.
+    func refreshFinish() {
+        guard phase != .hidden else { return }
+        body.finish = environment.finish()
+        content?.finishDidChange()
     }
 
     func close() {
@@ -328,6 +366,7 @@ import QuartzCore
         if let global = NSEvent.addGlobalMonitorForEvents(matching: presses, handler: { [weak self] _ in
             MainActor.assumeIsolated { if self?.isVisible == true { self?.environment.route(.glanceDismiss) } }
         }) { monitors.append(global) }
+        appearanceWatch = environment.observeSystemAppearance { [weak self] in self?.refreshFinish() }
         // A Space or display change takes Glance's place away: it closes (through the state machine).
         for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
                                (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)] {
@@ -342,6 +381,7 @@ import QuartzCore
         monitors.removeAll()
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
+        appearanceWatch = nil
     }
 
     private func makePanel() -> TEGlancePanel {

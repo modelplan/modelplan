@@ -2,13 +2,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { liveStateViolations } from "../test-live-state-lint.mjs";
+import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -390,4 +392,117 @@ test("the TE prototype diff mode comes from a flag or TE_PROTO_DIFF", () => {
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "1" }), "report");
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "strict" }), "strict");
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "0" }), false);
+});
+
+const routeSteps = (changed, goAvailable = true) => selectChecks({ changed, goAvailable }).filter((c) => c.name.startsWith("reader route contract"));
+
+test("one changed route file runs that route's contract only", () => {
+  for (const path of ["cli/internal/quota/grok.go", "cli/internal/quota/grok_test.go"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ name, kind, mustPass }) => [name, kind, mustPass]),
+      [["reader route contract grok.saved_login", "run", "TestGrokSingleReadIncludedWalletAndReadOnlyCredential"]]);
+    assert.deepEqual(steps[0].args, ["test", "-json", "-count=1", "-run", "^TestGrokSingleReadIncludedWalletAndReadOnlyCredential$", "./internal/quota"]);
+  }
+  // A replay fixture selects its own subtest; a ZCode route adds the differential replay.
+  const zcode = routeSteps(["cli/internal/quota/testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"]);
+  assert.deepEqual(zcode.map(({ mustPass }) => mustPass), ["TestD507RouteReplays/zcode.signin", "TestD702ZCodeDifferential/zcode.signin"]);
+  assert.equal(zcode[0].args[4], "^TestD507RouteReplays$/^zcode\\.signin$");
+  assert.equal(routeSteps(["cli/internal/quota/grok.go"], false)[0].skipped, true);
+});
+
+test("a changed shared file leaves its route contracts to CI with their number", () => {
+  const all = routeContracts.length;
+  for (const path of ["cli/internal/rows/build.go", "cli/internal/quota/production.go", "cli/go.mod"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ kind, skipped }) => [kind, skipped]), [["note", undefined]], path);
+    assert.match(steps[0].note, new RegExp(`CI will run ${all} affected route contract`));
+  }
+  // The route that also changed its own file still runs here.
+  const mixed = routeSteps(["cli/internal/rows/build.go", "cli/internal/quota/grok.go"]);
+  assert.deepEqual(mixed.map(({ kind }) => kind), ["run", "note"]);
+  assert.match(mixed[1].note, new RegExp(`CI will run ${all - 1} affected`));
+});
+
+test("more than three changed routes run three here and count the rest for CI", () => {
+  const changed = ["grok", "kiro", "copilot", "gemini", "cursor"].map((n) => `cli/internal/quota/${n}.go`);
+  const { run, ci } = localRouteContracts(changed);
+  assert.equal(run.length, ROUTE_CAP);
+  assert.equal(ci, 2);
+  const steps = routeSteps(changed);
+  assert.deepEqual(steps.map(({ kind }) => kind), ["run", "run", "run", "note"]);
+  assert.match(steps[3].note, /CI will run 2 affected/);
+  assert.deepEqual(routeSteps(["docs/readers/zai.md"]), []);
+});
+
+// A throwaway repository holding preflight, its gates, the registry and every registered input. `go` is a stand-in that
+// passes whichever test is asked for, as the real replay does while another case of the route is left.
+function routeRepo(t) {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-inputs-"));
+  const bin = mkdtempSync(join(tmpdir(), "fakego-"));
+  t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
+  const source = fileURLToPath(new URL("../../", import.meta.url));
+  const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
+  for (const path of ["scripts/preflight.mjs", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+    ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
+  for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
+  writeFileSync(join(bin, "go"), `#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.indexOf("-run") + 1].replace(/[\\\\^$]/g, "") }));
+`);
+  chmodSync(join(bin, "go"), 0o755);
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
+  delete env.PR_BODY_FILE;
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
+  return { dir, git, preflight };
+}
+
+const replayFixture = (route) => route.inputs.find((path) => path.includes("/testdata/replay/"));
+const replayRoute = routeContracts.find((route) => route.inputs.filter((path) => path.includes("/testdata/replay/")).length > 1);
+
+for (const [how, change] of [
+  ["deleted", (git, path) => git("rm", "-q", path)],
+  ["renamed", (git, path) => git("mv", path, `${path}.moved`)],
+]) {
+  test(`preflight fails when a registered route fixture is ${how}, though the replay still passes`, (t) => {
+    const { git, preflight } = routeRepo(t);
+    const path = replayFixture(replayRoute);
+    change(git, path);
+    git("commit", "-qm", how);
+    const r = preflight();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /FAIL  reader route inputs:/);
+    assert.ok(r.stdout.includes(`${replayRoute.id}: missing replay input ${path}`), r.stdout);
+  });
+}
+
+test("preflight passes a changed registered route fixture", (t) => {
+  const { dir, git, preflight } = routeRepo(t);
+  writeFileSync(join(dir, replayFixture(replayRoute)), "\n", { flag: "a" });
+  git("commit", "-qam", "edit");
+  const r = preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /PASS  reader route inputs:/);
+});
+
+test("unit tests use fixtures for GitHub and merge queue state (#2341)", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+  const violations = [...new Set(files)].filter((file) => /\.test\.[cm]?[jt]sx?$|_test\.go$|(?:^|\/)test_[^/]+\.py$/.test(file))
+    .filter((file) => existsSync(join(root, file)))
+    .flatMap((file) => liveStateViolations(file, readFileSync(join(root, file), "utf8")));
+  assert.deepEqual(violations, [], "Use synthetic fixtures for GitHub and merge queue reads");
+});
+
+test("live-state lint rejects seeded network and remote-ref reads, accepts fixture data", () => {
+  const fixture = (name) => readFileSync(new URL(`fixtures/live-state-${name}.txt`, import.meta.url), "utf8");
+  const violations = liveStateViolations("seed.test.mjs", fixture("violation"));
+  assert.equal(violations.length, 5, violations.join("\n"));
+  assert.ok(violations.every((message) => /^seed\.test\.mjs:\d+:/.test(message)));
+  assert.deepEqual(liveStateViolations("seed.test.mjs", fixture("valid")), []);
 });

@@ -207,8 +207,15 @@ extension ProcessEngineClient {
         // may retry admission before nextWrite/writeCompleted runs. The worker
         // has ended, but this operation already owns its sole result.
         credentialRequests[provider]?.resultQueued = true
+        var result = result
+        if provider == "claude", result.outcome == .ok, let token = result.accessToken, !token.isEmpty,
+           token.utf8.count <= 64 << 10, let expiry = credentialExpiry(result), expiry <= Date(),
+           let expired = try? WireCredentialResult(operationId: result.operationId, outcome: .loginExpired) {
+            result = expired // The token expired between the native read and the callback. Send only the reason.
+        }
         guard result.operationId == worker.operation,
-              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error"].contains(result.outcome.rawValue),
+              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired"].contains(result.outcome.rawValue),
+              result.outcome != .loginExpired || provider == "claude",
               (result.outcome.rawValue == "ok" ? validCredentialToken(result) : result.accessToken == nil && result.expiresAt == nil) else {
             sendCredentialOutcome(worker.operation, outcome: "error")
             if let waiting = credentialRequests.removeValue(forKey: provider) { waiting.timer?.cancel() }
@@ -227,11 +234,14 @@ extension ProcessEngineClient {
     }
     func validCredentialToken(_ result: WireCredentialResult) -> Bool {
         guard let token = result.accessToken, !token.isEmpty, token.utf8.count <= 64 << 10 else { return false }
-        guard let expires = result.expiresAt else { return true }
+        guard result.expiresAt != nil else { return true }
+        return credentialExpiry(result).map { $0 > Date() } ?? false
+    }
+    private func credentialExpiry(_ result: WireCredentialResult) -> Date? {
+        guard let expires = result.expiresAt else { return nil }
         let plain = ISO8601DateFormatter(); plain.formatOptions = [.withInternetDateTime]
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue) else { return false }
-        return date > Date()
+        return plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue)
     }
     func sendCredentialOutcome(_ operation: String, outcome: String) {
         guard child != nil else { return }

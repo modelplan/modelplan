@@ -102,7 +102,7 @@ func load(root string) (*model, error) {
 			files = append(files, "reset_events.go")
 		}
 		if pkg == "wire" {
-			files = append(files, "cockpit.go", "cockpit_history.go", "results.go", "unread.go")
+			files = append(files, "cockpit.go", "cockpit_history.go", "results.go", "unread.go", "surfaces.go")
 		}
 		for _, file := range files {
 			f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "cli/internal", dir, file), nil, 0)
@@ -214,6 +214,9 @@ func strict(name, field string) bool {
 		return true
 	}
 	if strings.HasPrefix(name, "WireCockpit") {
+		return true
+	}
+	if strings.HasPrefix(name, "WireSurface") {
 		return true
 	}
 	if name == "WireCockpitQueryParams" {
@@ -616,7 +619,7 @@ func Generate(root string) ([]byte, error) {
 	var b bytes.Buffer
 	fmt.Fprint(&b, "// SPDX-License-Identifier: MIT\n// Code generated from Go wire DTOs and JSON tags. DO NOT EDIT.\n// Regenerate: cd cli && go run ./internal/swiftwire/cmd --write\nimport Foundation\n")
 	fmt.Fprintf(&b, "public enum WireProtocol {\n    public static let version = %s\n    public static let jsonrpc = %s\n    public static let rowsVersion = %d\n    public static let maxFrameBytes = %d\n}\n\n", quoted(wire.ProtocolVersion), quoted(wire.JSONRPC), rows.Version, wire.MaxFrameBytes)
-	fmt.Fprintf(&b, "// Named JSON-RPC error codes used by the Swift client.\npublic enum WireErrorCode {\n    public static let protocolMismatch: Int = %d\n    public static let busy: Int = %d\n    /// No tool may be read at this consent generation (or a grant was refused).\n    public static let consentRejected: Int = %d\n}\n\n", wire.CodeProtocolMismatch, wire.CodeBusy, wire.CodeConsentRejected)
+	fmt.Fprintf(&b, "// Named JSON-RPC error codes used by the Swift client.\npublic enum WireErrorCode {\n    public static let protocolMismatch: Int = %d\n    public static let busy: Int = %d\n    /// No tool may be read at this consent generation (or a grant was refused).\n    public static let consentRejected: Int = %d\n    public static let consentChanged: Int = %d\n}\n\n", wire.CodeProtocolMismatch, wire.CodeBusy, wire.CodeConsentRejected, wire.CodeConsentChanged)
 	writeChildEnvironmentSwift(&b)
 	b.WriteString(support)
 	b.WriteString("\n")

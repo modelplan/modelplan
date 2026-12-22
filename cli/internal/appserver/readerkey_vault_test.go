@@ -144,7 +144,7 @@ func TestOwnKeyCredentialAdmission(t *testing.T) {
 		"interactive": func() error {
 			n := need
 			n.Interactive = true
-			_, err := c.server.openCredential(context.Background(), n, true, nil)
+			_, err := c.server.openCredential(context.Background(), n, true, nil, nil)
 			return err
 		},
 		"another provider's scope": func() error {

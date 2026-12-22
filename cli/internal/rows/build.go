@@ -204,6 +204,8 @@ func buildCandidate(in Input, c *candidate) Row {
 	allow := permitted(c.consent.State) && !c.consent.CleanupPending
 	if allow {
 		row.Surfaces = []Surface{SurfaceDock, SurfaceMenu, SurfaceSettings}
+	} else if permitted(c.consent.State) && c.consent.CleanupPending {
+		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
 	if !f.Declared && f.Retired && allow {
 		row.Consent = ConsentRetired

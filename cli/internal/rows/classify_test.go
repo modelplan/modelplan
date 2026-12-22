@@ -30,6 +30,7 @@ func TestTotalClassifierAndNamedOverlaps(t *testing.T) {
 		{"outdated beats retained", func(f *classification) { f.Outdated = true; f.Retained = 1 }, CodeConsentOutdated},
 		{"unset is reader consent", func(f *classification) { f.Consent = ConsentUnset }, CodeConsentRequired},
 		{"denied beats current", func(f *classification) { f.Consent = ConsentDenied; f.Current = 1 }, CodeConsentDenied},
+		{"cleanup after regrant", func(f *classification) { f.Consent = ConsentAllowed; f.Cleanup = true; f.Current = 1 }, CodeNotReadYet},
 		{"cleanup wins", func(f *classification) { f.Consent = ConsentDenied; f.Cleanup = true; f.Current = 1 }, CodeCleanupPending},
 		{"changed before values", func(f *classification) { f.Changed = true; f.Current = 1 }, CodeConsentChanged},
 		{"missing beats no reader", func(f *classification) { f.Detected = false; f.ReaderExists = false }, CodeToolNotFound},
