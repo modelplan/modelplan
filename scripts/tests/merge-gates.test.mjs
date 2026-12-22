@@ -420,7 +420,8 @@ test("auto-carry: tier rules apply to the carried verdict; tier 2 needs a Sol la
   }
 });
 
-test("design marker: paths, pin-only bundle updates, exact-head approval in enforce mode", () => {
+// Preserve the registered D243 test title. #2526 supersedes its design-only advisory assertions.
+test("design marker: paths, pin-only bundle updates, DESIGN lines only in design-conformance reviews (advisory, D243)", () => {
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Sources/View.swift")], conf).touching, true);
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Tests/ViewTests.swift")], conf).touching, false);
   assert.equal(R.designTouch([file("docs/x.md"), file("desktop/cockpit/src/ui.md")], conf).touching, false);
