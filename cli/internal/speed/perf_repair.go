@@ -447,13 +447,18 @@ func (u repairUsage) matches(source string, out int64, k *TokenKinds) bool {
 	if source == "opencode" {
 		return sameCache(u.kinds) && sameCount(k.InputTokens, u.kinds.InputTokens)
 	}
-	// Those releases also summed ZCode's cache counters without clamping each request to its input.
-	if !sameCache(u.kinds) && !sameCache(u.raw) || k.InputTokens == nil || u.kinds.InputTokens == nil {
+	if k.InputTokens == nil || u.kinds.InputTokens == nil {
 		return false
 	}
-	stale := u.kinds
-	splitZCodeKinds(&stale) // the old migration clamped the saved aggregate once
-	return *k.InputTokens == *u.kinds.InputTokens || *k.InputTokens == *stale.InputTokens
+	// input reports whether the saved input is the current sum (also what a repair leaves), or
+	// what splitZCodeKinds left when it took the cache out of a saved sum once.
+	input := func(saved TokenKinds) bool {
+		splitZCodeKinds(&saved)
+		return sameCount(k.InputTokens, u.kinds.InputTokens) || sameCount(k.InputTokens, saved.InputTokens)
+	}
+	// Those releases summed ZCode's counters raw, and the upgrade split that sum. Development builds
+	// had already split each request, so the upgrade split their sum a second time.
+	return sameCache(u.raw) && input(u.raw) || sameCache(u.kinds) && input(u.kinds)
 }
 
 // apply corrects a sum that matches. One saved without buckets gains none.

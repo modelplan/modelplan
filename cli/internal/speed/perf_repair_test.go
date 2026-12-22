@@ -206,9 +206,9 @@ func count64(n int64) *int64 { return &n }
 
 // zcodeV0581 is what v0.5.81 saved for the fixture's two requests, after the upgrade split it once:
 // raw cache sums, the input clamped on the aggregate, and no total.
-func zcodeV0581(cacheRead int64) func(*int64, *TokenKinds) {
+func zcodeV0581(input, cacheRead int64) func(*int64, *TokenKinds) {
 	return func(_ *int64, k *TokenKinds) {
-		*k = TokenKinds{InputTokens: count64(55500), CacheReadTokens: count64(cacheRead), CacheWriteTokens: count64(0)}
+		*k = TokenKinds{InputTokens: count64(input), CacheReadTokens: count64(cacheRead), CacheWriteTokens: count64(0)}
 		splitZCodeKinds(k)
 	}
 }
@@ -372,7 +372,7 @@ func TestUsageRepairZCodeTotal(t *testing.T) {
 // v0.5.81 saved a request's cache raw even when it exceeded the request's input. That sum still
 // identifies the same requests; any other one does not.
 func TestUsageRepairZCodeCacheSavedByOldReader(t *testing.T) {
-	c := newRepairCase(t, repairShape{source: "zcode", cacheA: 6000, save: zcodeV0581(56000)})
+	c := newRepairCase(t, repairShape{source: "zcode", cacheA: 6000, save: zcodeV0581(55500, 56000)})
 	l := c.repaired(2)
 	long, _ := LoadLong(c.cache)
 	for name, k := range map[string]TokenKinds{"row": l.Rows[0].TokenKinds, "hour": l.Hourly[0].TokenKinds,
@@ -382,13 +382,45 @@ func TestUsageRepairZCodeCacheSavedByOldReader(t *testing.T) {
 		}
 	}
 	t.Run("another sum", func(t *testing.T) {
-		newRepairCase(t, repairShape{source: "zcode", cacheA: 6000, save: zcodeV0581(56001)}).refused()
+		newRepairCase(t, repairShape{source: "zcode", cacheA: 6000, save: zcodeV0581(55500, 56001)}).refused()
+	})
+}
+
+// The upgrade subtracted the raw cache sum from the raw input sum, once per saved view. With 5200
+// cache on the 5000-token request it left 55500-55200 = 300, where the request-by-request input is 500.
+func TestUsageRepairZCodeInputLeftByTheMigration(t *testing.T) {
+	t.Run("same requests", func(t *testing.T) {
+		c := newRepairCase(t, repairShape{source: "zcode", cacheA: 5200, save: zcodeV0581(55500, 55200)})
+		if got := readPerfFile(t, c.cache).Rows[0].InputTokens; *got != 300 {
+			t.Fatalf("migrated input %d, want 300", *got)
+		}
+		l := c.repaired(2)
+		long, _ := LoadLong(c.cache)
+		for name, k := range map[string]TokenKinds{"row": l.Rows[0].TokenKinds, "hour": l.Hourly[0].TokenKinds,
+			"session day": *l.Sessions[0].Days[0].Kinds, "long row": long.Rows[0].TokenKinds} {
+			if *k.InputTokens != 500 || *k.CacheReadTokens != 55200 {
+				t.Errorf("%s: %+v", name, k)
+			}
+		}
+	})
+	// The second request had 50000 input when it was saved, so the migration left zero. The database
+	// now says 50500; its cache and output are unchanged and no total was saved.
+	t.Run("input changed since", func(t *testing.T) {
+		c := newRepairCase(t, repairShape{source: "zcode", cacheA: 5200, save: zcodeV0581(55000, 55200)})
+		if got := readPerfFile(t, c.cache).Rows[0].InputTokens; *got != 0 {
+			t.Fatalf("migrated input %d, want 0", *got)
+		}
+		c.refused()
+	})
+	t.Run("view input changed since", func(t *testing.T) {
+		newRepairCase(t, repairShape{source: "zcode", cacheA: 5200, save: zcodeV0581(55500, 55200),
+			shape: func(l *PerfLedger) { l.Hourly[0].InputTokens = count64(0) }}).refused()
 	})
 }
 
 // A ZCode row v0.5.81 saved correctly stays proven, although it has no total.
 func TestUsageRepairZCodeCorrectRowStaysProven(t *testing.T) {
-	c := newRepairCase(t, repairShape{source: "zcode", save: zcodeV0581(50000)})
+	c := newRepairCase(t, repairShape{source: "zcode", save: zcodeV0581(55500, 50000)})
 	before := c.bytes()
 	c.apply(UsageRepairReport{ProvenRows: 1, ProvenRequests: 2})
 	if c.bytes() != before {
