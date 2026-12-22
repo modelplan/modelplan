@@ -508,6 +508,64 @@ test("a rejected submission is logged without its secrets and the next PR is sti
   assert.equal(lines.at(-1), "::error::auto-merge failed for #7");
 });
 
+const EXPECTED_CHECK = 'Pull request could not be added to the merge queue: Required status check "repo-checks result" is expected.';
+const MERGE_UUID = "12345678-1234-1234-1234-123456789abc";
+function refusedMerge(prs, path, message = EXPECTED_CHECK) {
+  const gh = fakeGh(prs);
+  const put = gh.put;
+  const get = gh.get;
+  gh.put = async (...args) => {
+    const response = await put(...args);
+    if (args[0] === "/pulls/7/merge-async") {
+      if (path === "submit") throw new Error(`HTTP 405 ${message}`);
+      return { status: "pending", details: { uuid: MERGE_UUID } };
+    }
+    throw new Error("HTTP 405 Merge conflict");
+  };
+  gh.get = async path => path === `/pulls/7/merge-async/${MERGE_UUID}`
+    ? { status: "failed", details: { type: "FAILED", message } } : get(path);
+  return gh;
+}
+
+for (const path of ["submit", "async"]) {
+  test(`#2625 ${path}: an expected required check ends the sweep green`, async () => {
+    const gh = refusedMerge([pr()], path);
+    const { result, lines } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.deepEqual(result, { acted: [], failed: 0 });
+    assert.ok(lines.some(line => line.startsWith("::warning::#7:")));
+    assert.ok(!lines.some(line => line.startsWith("::error::")));
+    assert.equal(lines.at(-1), "LANDER_SWEEP completed");
+  });
+
+  test(`#2625 ${path}: the same head is submitted on the next event`, async () => {
+    const gh = refusedMerge([pr()], path);
+    const first = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    const next = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H], ["/pulls/7/merge-async", H]]);
+    assert.deepEqual([first.result, next.result], [{ acted: [], failed: 0 }, { acted: [], failed: 0 }]);
+  });
+
+  test(`#2625 ${path}: an expected check beside a real failure stays red`, async () => {
+    const gh = refusedMerge([pr(), pr({ number: 8, headRefOid: H2 })], path);
+    const { result, lines } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.equal(result.failed, 1);
+    assert.ok(lines.includes("::error::auto-merge failed for #8"));
+    assert.ok(!lines.includes("LANDER_SWEEP completed"));
+
+    // The expected-check exception must not also suppress other required-check refusals.
+    for (const message of [
+      EXPECTED_CHECK.replace("is expected", "has failed"),
+      EXPECTED_CHECK.replace("is expected", "was cancelled"),
+      EXPECTED_CHECK + " Merge conflict.",
+      "Merge conflict. " + EXPECTED_CHECK,
+    ]) {
+      const gh = refusedMerge([pr()], path, message);
+      const { result } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+      assert.equal(result.failed, 1, message);
+    }
+  });
+}
+
 test("gate status transitions reconcile live eligibility without any scheduled delivery", async () => {
   const text = fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8");
   const workflow = parseWorkflowYaml(text).doc;
