@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { trialEligibility } from '../auto-merge/trial.mjs';
 import { admission, queueEvidence, repeatedFailure, report, runShadow, shadowRecord } from '../auto-merge/shadow.mjs';
 const head = 'a'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
 const gateContext = { __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' };
-const pr = { number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
+const pr = { releases: { nodes: [], pageInfo: { hasPreviousPage: false } }, number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
 const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], releaseFreeze: false, higherPriority: false, higherWaiting: false, fixFirst: false, failures: [] };
 const withLabel = name => ({ ...pr, labels: { nodes: [{ name: "priority:P1" }, { name }] } });
 test('admission requires the exact gate publisher and preserves legacy checks', () => {
@@ -62,16 +63,23 @@ test('report deduplicates heads and exposes differences and incomplete samples',
   assert.equal(report([legacyDraft]).unknownDraftState, 0);
 });
 
-async function sweep({ nodes = [pr], fresh = candidate => candidate, rollupPages = {}, releaseFreeze = "" } = {}) {
+async function sweep({ nodes = [pr], fresh = candidate => candidate, rollupPages = {}, releaseFreeze = "", trialFiles = [] } = {}) {
   const rollupReads = [];
   const statusReads = [];
   const listQueries = [];
   const gh = {
     get: async path => {
+      const match = /^\/pulls\/(\d+)$/.exec(path);
+      if (match) {
+        const candidate = nodes.find(p => p.number === Number(match[1]));
+        return { number: candidate.number, state: 'open', head: { sha: candidate.headRefOid },
+          base: { sha: 'b'.repeat(40) }, changed_files: trialFiles.length };
+      }
       assert.equal(path, '/rules/branches/main');
       return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
     },
     pages: async path => {
+      if (/^\/pulls\/\d+\/files$/.test(path)) return { complete: true, items: trialFiles };
       assert.match(path, /^\/commits\/[0-9a-f]{40}\/statuses$/);
       statusReads.push(path);
       return { complete: true, items: [gate] };
@@ -103,7 +111,7 @@ test('shadow sweep reads the full rollup once for a head shared by two PRs', asy
   const commit = { ...pr.commits.nodes[0].commit, statusCheckRollup: { contexts: page(0, 'second') } };
   const candidate = { ...pr, commits: { nodes: [{ commit }] } };
   const { rows, rollupReads, statusReads } = await sweep({
-    nodes: [candidate, { ...candidate, number: 1908 }],
+    nodes: [candidate, { ...candidate, number: 1911 }],
     rollupPages: { second: page(100, 'third'), third: { nodes: [gateContext], pageInfo: { hasNextPage: false } } },
   });
   assert.deepEqual(rows.map(row => row.decision), ['arm', 'arm']);
@@ -113,7 +121,7 @@ test('shadow sweep reads the full rollup once for a head shared by two PRs', asy
 
 test('shadow sweep uses reads only and skips a head changed during collection', async () => {
   const { rows, lines } = await sweep({
-    nodes: [pr, { ...pr, number: 1908 }],
+    nodes: [pr, { ...pr, number: 1911 }],
     fresh: candidate => candidate.number === pr.number ? { ...candidate, isInMergeQueue: true } : { ...candidate, headRefOid: 'c'.repeat(40) },
   });
   assert.equal(rows.length, 1);
@@ -123,7 +131,7 @@ test('shadow sweep uses reads only and skips a head changed during collection', 
 });
 
 test('shadow compares every open non-draft PR and reports waits-for-higher-priority in both directions', async () => {
-  const held = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] }, autoMergeRequest: {} };
+  const held = { ...pr, number: 1911, labels: { nodes: [{ name: 'priority:P2' }] }, autoMergeRequest: {} };
   const p3 = { ...held, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] }, autoMergeRequest: null };
   const otherBase = { ...pr, number: 1910, baseRefName: 'release' };
   const { rows, listQueries } = await sweep({ nodes: [pr, held, p3, otherBase] });
@@ -139,7 +147,7 @@ test('shadow compares every open non-draft PR and reports waits-for-higher-prior
 });
 
 test('shadow arms both CLEAN P2 and P3 when no higher PR waits and reports freeze', async () => {
-  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p2 = { ...pr, number: 1911, labels: { nodes: [{ name: 'priority:P2' }] } };
   const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
   const { rows } = await sweep({ nodes: [p2, p3, { ...pr, isInMergeQueue: true }] });
   assert.deepEqual(rows.map(row => row.decision), ['arm', 'arm', 'arm']);
@@ -150,7 +158,7 @@ test('shadow arms both CLEAN P2 and P3 when no higher PR waits and reports freez
 });
 
 test('shadow counts a P1 as waiting when its admission decision is arm', async () => {
-  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p2 = { ...pr, number: 1911, labels: { nodes: [{ name: 'priority:P2' }] } };
   const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
   const failedHead = 'c'.repeat(40);
   const failedCommit = { ...pr.commits.nodes[0].commit, oid: failedHead, statusCheckRollup: {
@@ -222,4 +230,39 @@ test('aggregate result jobs cannot supply repeated product-failure evidence', as
   const product = await capture('Run synthetic samples');
   assert.deepEqual(product.failures, groups.map(group => ({ head, group, workflow, job: 'synthetic-samples', step: 'Run synthetic samples' })));
   assert.equal(repeatedFailure(product.failures, head)?.job, 'synthetic-samples');
+});
+
+test('#2565 trial eligibility requires a complete file list at the exact live head and base', async () => {
+  const candidate = { ...pr, number: 2224, autoMergeRequest: {} };
+  const meta = { number: 2224, state: 'open', head: { sha: head }, base: { sha: 'b'.repeat(40) }, changed_files: 1 };
+  const ordinary = { filename: 'scripts/route-selectors.mjs', status: 'modified', additions: 1, deletions: 0, patch: '+change' };
+  async function classify({ before = meta, after = meta, files = [ordinary], complete = true } = {}) {
+    let reads = 0;
+    const gh = {
+      async get() { return reads++ === 0 ? before : after; },
+      async pages() { return { items: files, complete }; },
+    };
+    return trialEligibility(gh, candidate);
+  }
+  assert.equal(await classify(), true);
+  for (const options of [
+    { after: { ...meta, head: { sha: 'c'.repeat(40) } } },
+    { after: { ...meta, base: { sha: 'c'.repeat(40) } } },
+    { before: { ...meta, changed_files: 2 }, after: { ...meta, changed_files: 2 } },
+    { before: { ...meta, changed_files: 3000 }, after: { ...meta, changed_files: 3000 } },
+    { files: [ordinary, ordinary], before: { ...meta, changed_files: 2 }, after: { ...meta, changed_files: 2 } },
+    { complete: false },
+    { files: [{ ...ordinary, additions: 2 }] },
+    { files: [{ filename: 'scripts/other.mjs', previous_filename: 'cli/internal/consent/consent.go', status: 'renamed', additions: 0, deletions: 0 }] },
+  ]) assert.equal(await classify(options), false, JSON.stringify(options));
+  assert.equal(admission(candidate, { ...ctx, trialEligible: await classify() }).action, 'none');
+  assert.equal(admission(candidate, { ...ctx, trialEligible: await classify({ complete: false }) }).action, 'disarm');
+});
+
+test('#2565 shadow sweep classifies trial requests at the live head', async () => {
+  const candidate = { ...pr, number: 2224, autoMergeRequest: {} };
+  const ordinary = await sweep({ nodes: [candidate], trialFiles: [{ filename: 'scripts/route-selectors.mjs', status: 'modified', additions: 1, deletions: 0, patch: '+change' }] });
+  assert.equal(ordinary.rows[0].decision, 'none');
+  const sensitive = await sweep({ nodes: [candidate], trialFiles: [{ filename: 'cli/internal/consent/consent.go', status: 'modified', additions: 1, deletions: 0, patch: '+change' }] });
+  assert.equal(sensitive.rows[0].decision, 'disarm');
 });
