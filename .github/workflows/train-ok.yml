@@ -60,6 +60,7 @@ jobs:
         id: retry
         env:
           TRAIN_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/requeue.mjs
   # A retry API failure still permits a fresh evaluation; success and green require a final exact-attempt read.
@@ -138,6 +139,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TRAIN_RED_INCIDENT: ${{ vars.TRAIN_RED_INCIDENT }}
           TRAIN_REVERT: ${{ vars.TRAIN_REVERT }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
         run: node scripts/train/red.mjs
   revert:
     needs: red

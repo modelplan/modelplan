@@ -437,20 +437,61 @@ test("#2555: the evidence group missed and its retry passed while the checks gro
   if (body) { issues = [{ number: 5, body, user: { id: 41898282 } }]; assert.deepEqual(await pass(), [], "and not again on the next pass"); }
 });
 
-test("#2507: the hosted retry calls the same workflow, only for a leg the selector named", () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
-  const again = jobs["hosted-macos-distribution-retry"], first = jobs["hosted-macos-distribution"];
-  assert.deepEqual([again.uses, again.permissions, again.name], [first.uses, first.permissions, "hosted-macos-distribution-retry"]);
-  assert.match(again.if, /outputs\.attempt == github\.run_attempt && contains\(needs\.select-fallback\.outputs\.retries, '"macos-distribution:neutral-build"'\)/);
-  assert.ok(jobs["select-fallback"].needs.includes("hosted-macos-distribution"));
+test("#2507: with the switch off a train recovers from hosted misses exactly as before", async () => {
+  const { fallbackPlan } = await import("../train/fallback.mjs");
+  const plan = (names, over, attempt = 1) => {
+    const r = trainRun(A, { run_attempt: attempt });
+    const jobs = names.map((name) => missed({ ...HOSTED, id: id++, name, head_sha: A, run_attempt: attempt, status: "completed" }));
+    const history = names.map((name) => missed({ ...HOSTED, id: id++, name, head_sha: A, run_attempt: 1, status: "completed" }));
+    return fallbackPlan({ run: r, jobs, history: over.first ? [] : history, notes: new Set([...jobs, ...history].map((j) => j.id)), twoMisses: over.off });
+  };
+  assert.deepEqual([plan([U11], { off: true, first: true }), plan([U11], { off: true }, 2)], [[], ["u11-native"]], "two misses");
+  assert.deepEqual([plan([U11, "hosted-mac-checks-v2"], { off: true }, 2), plan([U11, "hosted-mac-checks-v2"], { off: false }, 2)], [[], ["u11-native"]], "a missed shared Mac holds every fallback back until its last attempt");
+
+  // The red rerun and the train retry do not look for a replacement either.
+  const { r, jobs } = sameAttempt(), failing = jobs.find((j) => j.name === POLICY.legs[0].job);
+  const items = jobs.map((j) => (j === failing ? { ...j, conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] } : j));
+  const gh = github({ trains: [r], jobs: { [r.id]: items } }), { all, get } = gh;
+  gh.all = async (path, ...rest) => (path.startsWith("/issues?") ? [] : all(path, ...rest));
+  gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
+  gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : items, complete: true });
+  await runRed({ gh, tools: line(A, G), incidentOn: true, revertOn: false, switchOn: false });
+  assert.deepEqual(gh.writes.map(([path]) => path), [`/actions/runs/${r.id}/rerun-failed-jobs`]);
+  const retried = async (switchOn) => {
+    const { first, one } = twoAttempts(), posts = [];
+    const covered = one.filter((j) => j.name !== "hosted-desktop / app-smoke");
+    await retryTrainAcquisition({ switchOn, gh: { runJobs: async () => covered, all: async () => [first], post: async (path) => { posts.push(path); },
+      get: async (path) => (path === "/git/ref/heads/main" ? { object: { sha: A } } : [{ message: NOT_ACQUIRED }]) } });
+    return posts.length;
+  };
+  assert.deepEqual([await retried(false), await retried(true)], [1, 0]);
+  const ok = parseWorkflowYaml(read(".github/workflows/train-ok.yml")).doc.jobs;
+  for (const script of ["requeue.mjs", "red.mjs"]) {
+    const step = Object.values(ok).flatMap((j) => j.steps ?? []).find((s) => s.run === "node scripts/train/" + script);
+    assert.equal(step.env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}", script);
+  }
 });
 
-test("#2507: the owner pool is read after the miss, on the same condition as the selector", () => {
+test("#2507: the hosted retry has its own selector, only with the switch on, and never delays the owner fallback", () => {
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  const again = jobs["hosted-macos-distribution-retry"], first = jobs["hosted-macos-distribution"], pick = jobs["select-hosted-retry"];
+  assert.deepEqual([again.uses, again.permissions, again.name, again.needs], [first.uses, first.permissions, "hosted-macos-distribution-retry", "select-hosted-retry"]);
+  assert.match(again.if, /needs\.select-hosted-retry\.outputs\.attempt == github\.run_attempt && contains\(needs\.select-hosted-retry\.outputs\.retries, '"macos-distribution:neutral-build"'\)/);
+  assert.match(pick.if, /^\$\{\{ always\(\) && vars\.MAC_POOL_INVENTORY == 'on' && /);
+  assert.deepEqual(pick.needs, ["plan", "hosted-macos-distribution"]);
+  assert.deepEqual(pick.steps.at(-1).env, { GITHUB_TOKEN: "${{ github.token }}", INVENTORY_SWITCH: "${{ vars.MAC_POOL_INVENTORY }}", SELECT: "hosted-retry" });
+  assert.ok(!jobs["select-fallback"].needs.includes("hosted-macos-distribution"));
+  assert.deepEqual(Object.keys(jobs["select-fallback"].outputs), ["legs", "attempt"]);
+});
+
+test("#2507: the owner pool is read after the miss, on the selector's condition, only with the switch on", () => {
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc, pick = jobs["select-fallback"];
   assert.equal(jobs["fallback-inventory"].uses, "./.github/workflows/runner-inventory.yml");
-  assert.equal(jobs["fallback-inventory"].if, jobs["select-fallback"].if);
-  assert.deepEqual(jobs["select-fallback"].needs.filter((n) => n !== "fallback-inventory"), jobs["fallback-inventory"].needs);
-  assert.equal(jobs["select-fallback"].steps.at(-1).env.RUNNER_INVENTORY, "${{ needs.fallback-inventory.outputs.inventory }}");
+  assert.equal(jobs["fallback-inventory"].if.replace("vars.MAC_POOL_INVENTORY == 'on' && ", ""), pick.if);
+  assert.notEqual(jobs["fallback-inventory"].if, pick.if);
+  assert.deepEqual(pick.needs.filter((n) => n !== "fallback-inventory"), jobs["fallback-inventory"].needs);
+  assert.equal(pick.steps.at(-1).env.RUNNER_INVENTORY, "${{ needs.fallback-inventory.outputs.inventory }}");
+  assert.equal(pick.steps.at(-1).env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}");
 });
 
 // --- obligation and recovery -------------------------------------------------------------------------------------------
@@ -503,20 +544,49 @@ test("#2507: only a full train with passing GUI legs on owner hardware resolves 
   assert.deepEqual((await sweep(many, { issues })).writes, []);
 });
 
-test("#2507: recovery starts one full train on main's head, only with a fresh online pool and an idle train", async () => {
-  const D = "/actions/workflows/train.yml/dispatches", inventory = stock(1, 1);
-  const r = trainRun(A, ago(1000));
+test("#2507: recovery repeats the deferred train at main's head, only with an idle GUI Mac and an idle train", async () => {
+  const D = "/actions/workflows/train.yml/dispatches", inventory = stock(1, 1), incident = ["/labels", "/issues"];
+  const r = trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) });
   const ok = await sweep([[r, "hosted"]], { inventory });
-  assert.deepEqual([ok.writes, ok.bodies], [[D], [{ ref: "main" }]]);
-  for (const bad of [null, stock(0, 0), stock(1, 1, NOW - 91_000), { at: NOW, error: "HTTP 401" }]) assert.deepEqual((await sweep([[r, "hosted"]], { inventory: bad })).writes, [], JSON.stringify(bad));
+  assert.deepEqual([ok.writes, ok.bodies.at(-1)], [[...incident, D], { ref: "main" }]);
+  for (const bad of [null, stock(0, 0), stock(1, 0), stock(1, 1, NOW - 91_000), { at: NOW, error: "HTTP 401" }]) assert.deepEqual((await sweep([[r, "hosted"]], { inventory: bad })).writes, incident, JSON.stringify(bad));
   assert.deepEqual((await sweep([[r, "owner"]], { inventory })).writes, [], "nothing outstanding");
-  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, head: B })).writes, [], "main moved");
+  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, head: B })).writes, incident, "main moved");
   const active = trainRun(B, { status: "queued", conclusion: null });
-  assert.deepEqual((await sweep([[active, "hosted"], [r, "hosted"]], { inventory })).writes, [], "a train is waiting");
-  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, onList: (n) => (n === 2 ? [active, r] : undefined) })).writes, [], "a train appeared before the write");
-  assert.deepEqual((await sweep([[trainRun(B), "owner", { native: { conclusion: "failure" } }], [r, "hosted"]], { inventory })).writes, [], "a red train belongs to the red path");
-  assert.deepEqual((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(1000) }), "hosted"]], { inventory })).writes, [], "no loop when the recovery train falls back too");
-  assert.ok((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) }), "hosted"]], { inventory })).writes.includes(D), "one more try after the hold");
+  assert.deepEqual((await sweep([[active, "hosted"], [r, "hosted"]], { inventory })).writes, incident, "a train is waiting");
+  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, onList: (n) => (n === 2 ? [active, r] : undefined) })).writes, incident, "a train appeared before the write");
+  assert.deepEqual((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS - 1000) }), "hosted"]], { inventory })).writes, [], "under two hours");
+});
+
+test("#2507: a failed train is never repeated by recovery, also when some of its GUI evidence is deferred", async () => {
+  const D = "/actions/workflows/train.yml/dispatches", inventory = stock(1, 1), old = { event: "workflow_dispatch", ...ago(2 * HOLD_MS) };
+  const failure = { conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] };
+  for (const over of [{ transport: failure }, { native: failure }]) {
+    const r = trainRun(A, { ...old, conclusion: "failure" }), verdict = judge(r, jobsOf(r, "hosted", over));
+    assert.equal(verdict.state, "fail");
+    assert.ok(verdict.deferred.length, "it carries deferred evidence as well");
+    const out = await sweep([[r, "hosted", over]], { inventory });
+    assert.equal(out.dispatched, false);
+    assert.ok(!out.writes.includes(D), JSON.stringify(over));
+  }
+});
+
+test("#2507: a pool that never takes the legs gets a bounded number of recovery trains", async () => {
+  const { MAX_RECOVERIES } = await import("../train/owner-evidence.mjs"), inventory = stock(1, 1);
+  // Every train falls back again. One sweep per hold for two days, main does not move.
+  const list = [[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) }), "hosted"]];
+  let started = 0;
+  for (let n = 0; n < 24; n++) {
+    if (!(await sweep(list, { inventory, issues: [issueBy("<!-- train-owner-deferred since=1 -->")] })).dispatched) continue;
+    started++;
+    list.unshift([trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS) }), "hosted"]);
+  }
+  assert.equal(MAX_RECOVERIES, 2);
+  assert.equal(started, MAX_RECOVERIES);
+  // A new commit has no train yet. The cadence starts it once; a sweep never does.
+  const jobs = Object.fromEntries(list.map(([r, mode]) => [r.id, jobsOf(r, mode)]));
+  const gh = github({ trains: list.map(([r]) => r), jobs, head: B });
+  assert.equal((await runOwnerEvidence({ gh, git: line(B, A, G), inventory, repo: "o/r", now: () => NOW })).dispatched, false);
 });
 
 // --- workflow wiring ---------------------------------------------------------------------------------------------------
