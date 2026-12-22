@@ -9,14 +9,15 @@ import { fallbackLadder } from '../te-comparison-fixture.mjs';
 globalThis.document = { createElement: () => ({ getContext: () => null }) };
 const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const { compare } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/comparison.js');
-const { dialAngle } = await import('../../../cockpit/.tmp/compiled/src/skins/te/controls.js');
+const { dialAngle, paintDial, paintDot } = await import('../../../cockpit/.tmp/compiled/src/skins/te/controls.js');
+const { stepDial } = await import('../../../cockpit/.tmp/compiled/src/skins/te/input.js');
 
 const now = Date.parse('2026-12-13T12:00:00Z');
 const level = (effort, ability, cost, time, star = false) => ({ effort, label: effort, ability, cost, time, star });
 const starred = { id: 'starred', name: 'Starred', developerId: 'openai', recommended: 'medium',
   efforts: [level('low', 30, 1, 20), level('medium', 40, 2, 30, true), level('high', 46, 3, 45)] };
 const plain = { id: 'plain', name: 'Plain', developerId: 'openai', recommended: '',
-  efforts: [level('low', 30, 1, 20), level('high', 46, 3, 45), level('max', 46, 4, 90)] };
+  efforts: [level('high', 40, 2, 30), level('xhigh', 46, 3, 45), level('max', 46, 4, 90)] };
 const used = { ...starred, id: 'used', name: 'Used' };
 
 const data = (ladders) => ({
@@ -60,14 +61,44 @@ test('previewing a higher tier shows the engine step, not a client computation',
   assert.deepEqual(cells(html), [`+${target.abilityPercent}%`, `×${target.costRatio.toFixed(1)}`, `×${target.speedRatio.toFixed(1)}`]);
 });
 
-test('an unused model with no ★ rests on the tier its page shows and has numbers', () => {
+test('an unused model with no ★ rests at XH, previews MAX and returns without claiming a current effort', () => {
   const key = keyOf(data(published), 'plain');
-  assert.equal(key.base, null);
-  assert.equal(key.ladder.targets.find(target => target.costRatio === 1 && target.abilityPercent === 0)?.effort, 'high'); // the baseline: highest ability, the cheaper of the tie
-  assert.ok(key.ladder.targets.length > 0);
-  const html = compare(screen, key);
-  assert.doesNotMatch(html, /★|Now/);
-  assert.deepEqual(cells(html), ['±0%', '×1.0', '×1.0']);
+  assert.equal(key.current, null);
+  assert.deepEqual(key.ladder.baseline, { effort: 'xhigh', basis: 'fallback' });
+  const attributes = new Map();
+  const output = { dataset: {}, getAttribute: name => attributes.get(name),
+    setAttribute: (name, value) => attributes.set(name, value), querySelector: () => null };
+  const button = { setAttribute() {} };
+  const lamps = ['H', 'XH', 'MAX'].map(level => ({ dataset: { level }, classes: new Map() }));
+  for (const lamp of lamps) lamp.classList = { toggle: (name, on) => lamp.classes.set(name, on) };
+  const style = new Map();
+  const face = { style: { setProperty: (name, value) => style.set(name, value) }, querySelectorAll: () => lamps };
+  const deck = { ...screen, modelID: 'plain', models: [key], hardware: true,
+    get: id => id === 'te-dot' ? output : button, buttons: () => [],
+    root: { querySelector: () => face, querySelectorAll: () => [] }, refresh() {} };
+  const paint = () => paintDot(deck, key, paintDial(deck, key));
+  const settled = () => {
+    const html = compare(deck, key);
+    assert.equal(deck.preview, null);
+    assert.equal(style.get('--te-detent'), '60deg');
+    assert.doesNotMatch(html, /★|Now/);
+    assert.deepEqual(cells(html), ['±0%', '×1.0', '×1.0']);
+    assert.ok(lamps.every(lamp => !lamp.classes.get('observed') && !lamp.classes.get('preview')));
+  };
+
+  paint();
+  settled();
+  stepDial(deck, 1);
+  paint();
+  assert.equal(deck.preview, 'max');
+  assert.equal(style.get('--te-detent'), '120deg');
+  assert.ok(lamps[2].classes.get('preview'));
+  assert.ok(lamps.every(lamp => !lamp.classes.get('observed')));
+  assert.match(attributes.get('aria-label'), /Preview.*MAX/);
+  assert.doesNotMatch(attributes.get('aria-label'), /Now|Current|★/i);
+  stepDial(deck, -1);
+  paint();
+  settled();
 });
 
 test('without a published ladder the model is still listed (the knob then has nothing to turn)', () => {
