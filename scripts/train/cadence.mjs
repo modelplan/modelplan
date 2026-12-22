@@ -2,7 +2,7 @@
 import { client } from "../merge-gates/github.mjs";
 import { cancelledWithoutJobs } from "../merge-gates/hosted-retry.mjs";
 import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
-import { matchesRequestedSha } from "./train.mjs";
+import { matchesRequestedSha, POLICY } from "./train.mjs";
 
 export const MISSED_MS = 4 * 60 * 60 * 1000;
 
@@ -13,7 +13,15 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
     .filter(matchesRequestedSha);
   // A train cancelled before it produced any job is neither a request to retain nor start evidence for either watchdog.
   const requested = [];
-  for (const run of runs) if (!(await cancelledWithoutJobs(gh, run))) requested.push(run);
+  for (const run of runs) {
+    if (await cancelledWithoutJobs(gh, run)) continue;
+    // A skipped plan means MAIN_TRAIN was off, even when the run reports success.
+    if (run.status === "completed") {
+      const jobs = await gh.all(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs", 1000);
+      if (jobs.some((job) => job.name === POLICY.planJob && job.conclusion === "skipped")) continue;
+    }
+    requested.push(run);
+  }
   const latest = requested[0];
   const changed = latest?.head_sha !== sha;
   const startedRuns = requested.filter((run) => run.run_started_at && !["queued", "pending", "waiting", "requested"].includes(run.status));

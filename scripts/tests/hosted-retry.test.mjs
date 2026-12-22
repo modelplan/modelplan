@@ -624,3 +624,18 @@ test("train publisher entry point selects acquisition retries or owner candidate
   assert.equal((await runTrainRequeue({ gh, env: reservationEnv })).run, candidate.id);
   assert.deepEqual(posts, [`/actions/runs/${candidate.id}/rerun`]);
 });
+
+test("#2613 item 2: a raced dispatch does not hide the valid acquisition retry", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  for (const firstRead of [true, false]) {
+    const w = trainRetryFixture([trainMiss()]);
+    const raced = { ...w.run, id: w.run.id + 1, event: "workflow_dispatch",
+      display_title: "main train " + "b".repeat(40), conclusion: "failure" };
+    const read = w.gh.all;
+    let reads = 0;
+    w.gh.all = async (path) => [...await read(path), ...(++reads > 1 || firstRead ? [raced] : [])];
+    assert.equal((await retryTrainAcquisition(w)).pending, true);
+    assert.deepEqual(w.posts, [`/actions/runs/${w.run.id}/rerun-failed-jobs`]);
+    assert.equal(reads, 2);
+  }
+});

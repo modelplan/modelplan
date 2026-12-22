@@ -22,7 +22,10 @@ function world({ head = B, runs = [], changedAt = now - MISSED_MS, jobsByRun = {
       }
       return { commit: { committer: { date: new Date(changedAt).toISOString() } }, parents: [{ sha: A }] };
     },
-    all: async () => runs,
+    all: async (path) => {
+      const match = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(path);
+      return match ? jobsByRun[match[1]] ?? [{ name: "plan", conclusion: "success" }] : runs;
+    },
     pages: async (path) => ({ complete: true, items: path.includes("head_sha=") ? runs.filter((r) => path.includes("head_sha=" + r.head_sha)) : runs.filter((r) => path.includes("status=" + r.status)) }),
     post: async (path, body) => posts.push([path, body]),
   };
@@ -116,4 +119,11 @@ test("reservation rechecks the requested SHA immediately before a rerun", async 
   assert.equal(result.run, null);
   assert.match(result.why, /window changed/);
   assert.deepEqual(posts, []);
+});
+
+test("#2613 item 3: a skipped plan neither retains the request nor satisfies the watchdog", async () => {
+  const disabled = { ...run(B), id: 2, run_started_at: new Date(now - 60_000).toISOString() };
+  const { gh, posts } = world({ runs: [disabled, run(A)], jobsByRun: { 2: [{ name: "plan", conclusion: "skipped" }] } });
+  assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: true, missed: true, dispatched: true });
+  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main" }]]);
 });
