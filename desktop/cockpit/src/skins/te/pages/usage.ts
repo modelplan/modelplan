@@ -12,8 +12,7 @@ export function createUsagePage(): TEPage {
       if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const view = usageHTML(v.model?.data, v.selected ? [v.selected] : [...v.rows], [...v.visible],
         v.selected, [...v.models], v.now, countedDay(v.model?.data.calculatedOn), v.range, v.appearance.locale, row => rowBrand(c, row), row => observe(c, row, v.now), bar);
-      return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true,
-        header: marker => `<span class="te-usage-header-meta"><small data-role="te-usage-header-range">${view.rangeLabel}</small>${marker}</span>` };
+      return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true };
     },
     nextDeadline(c) {
       return c.model?.data.history?.coverage === 'local-history' ?

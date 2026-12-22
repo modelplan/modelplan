@@ -41,7 +41,7 @@ async function open(page, form, locale, name, secondBank = false, otherWindows =
   await page.locator('[data-role=te-deck]').evaluate(root => root.getAnimations().forEach(animation => animation.cancel()));
 }
 
-async function bounded(label, name, next) {
+async function bounded(label, name, next, cut = true) {
   await expect(label).toHaveAttribute('title', name);
   await expect(label).toHaveCSS('text-overflow', 'ellipsis');
   await expect(label).toHaveCSS('overflow-x', 'hidden');
@@ -51,7 +51,8 @@ async function bounded(label, name, next) {
     width: node.clientWidth, content: node.scrollWidth, right: node.getBoundingClientRect().right,
   }));
   if (next) expect(right).toBeLessThanOrEqual((await next.boundingBox()).x + 1);
-  expect(content).toBeGreaterThan(width);
+  if (cut) expect(content).toBeGreaterThan(width);
+  else expect(content).toBeLessThanOrEqual(width);
 }
 
 test('Catalogue 1 Deck Usage bank two bounds names and plan labels', async ({ page }) => {
@@ -78,12 +79,12 @@ test('Catalogue 2 Glance next reset exposes the full name', async ({ page }) => 
   }
 });
 
-test('Catalogue 3 Quota keeps Copilot in its original name column', async ({ page }) => {
+test('Catalogue 3 Quota shows Copilot in full in the 120 point name column', async ({ page }) => {
   for (const locale of ['en', 'zh-CN']) {
     for (const occupied of [true, false]) {
       await open(page, 'deck', locale, { en: copilot, zh: copilot }, false, occupied);
       const row = page.locator('.te-screen > .te-top .te-quota-home-row');
-      await bounded(row.locator('.te-reading-name'), copilot, row.locator('.te-home-quota-cell').first());
+      await bounded(row.locator('.te-reading-name'), copilot, row.locator('.te-home-quota-cell').first(), false);
     }
   }
 });

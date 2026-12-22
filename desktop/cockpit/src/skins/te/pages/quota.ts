@@ -277,15 +277,18 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const rows = [...row.windows].sort((a, b) => rank(a) - rank(b)).map(window => {
     const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
     const label = c.local(window.wire.label);
+    // A run-out is a fact on the first line; what it assumes stands under it.
+    const [note, basis = ''] = quotaPace(c, window, row, now).split(/ ?[（(]/);
     return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
       <b class="te-home-line-one">${html(label)}</b><small class="te-home-line-two" title="${html(period)}">${html(period)}</small>
       </span><span role="cell">${value(c, window, row, now, false, window === tightest)}</span>
-      <small class="te-home-window-note" role="cell">${html(quotaPace(c, window, row, now))}</small></div>`;
+      <span class="te-home-window-note" role="cell"><small class="te-home-line-one${basis ? ' te-home-fact' : ''}">${html(note)}</small>${
+        basis ? ` <small class="te-home-line-two">${html(basis.replace(/[）)]$/, ''))}</small>` : ''}</span></div>`;
   });
   if (reserve) rows.push(`<div class="te-home-window-row" role="row">
     <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${words.reserve}</b></span>
-    <span role="cell">${reserve.count === null ? '' : `<b class="te-home-line-one">${reserve.count}<sup>${words.reserveUnit}</sup></b>`}</span>
-    <small class="te-home-window-note" role="cell">${html(deadline)}</small></div>`);
+    <span class="te-home-reserve" role="cell">${reserve.count === null ? '' : `<b class="te-home-line-one">${reserve.count}<sup>${words.reserveUnit}</sup></b>`}</span>
+    <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(deadline)}</small></span></div>`);
   return rows;
 }
 
@@ -342,7 +345,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
         slots.map((window, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && neverRead(row) ? neverReadMark() : value(c, window, row, now, !!window &&
           (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest, '', index === 1 || (!!slots[1] && slots[1].remaining !== null))}</div>`).join('') +
-          (extra ? `<div class="te-home-usage-value" role="cell">${value(c, extra, row, now, true, true, '', true, true)}</div>` :
+          (extra ? `<div class="te-home-usage-value" role="cell">${value(c, extra, row, now, true, !tightest || !slots.includes(tightest), '', true, true)}</div>` :
             usage?.column(row) ?? '')}</div>`;
   }).join('');
 }

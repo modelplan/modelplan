@@ -170,7 +170,7 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.setProperty('--te-baseline-position', mark.dataset.nowLeft + 'px');
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
-      column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
+      column.parentElement!.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
     c.lower.dataset.html = shownLower;
     fitQuotaConclusion(c);

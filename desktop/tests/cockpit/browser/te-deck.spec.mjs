@@ -543,6 +543,9 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await expect(quotas.nth(1)).toHaveClass(/te-secondary/);
   await expect(quotas.nth(2)).toContainText('Credit pool');
   await expect(quotas.nth(2)).not.toHaveClass(/te-secondary/);
+  // The tightest reading leads the row in white 19/600, also in the last column.
+  await expect(quotas.nth(2).locator('b')).toHaveCSS('font-size', '19px');
+  await expect(quotas.nth(2).locator('b')).toHaveCSS('color', 'rgb(240, 240, 236)');
   await expect(row).not.toContainText('Opus weekly');
 
   await page.locator('[data-role=te-subscription]').first().press('Enter');
@@ -552,9 +555,9 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await expect(windows).toContainText('Opus weekly');
   await expect(usage.locator('.te-home-usage-value b')).toHaveText(['300M', '3.9B']);
   expect(await usage.first().evaluate(row => row.offsetTop)).toBe(40 + 48 * account.windows.length);
-  // More than four rows: the list scrolls and shows a thin visible indicator, and Tab reaches it with a focus mark.
-  expect(await windows.evaluate(node => [node.offsetWidth - node.clientWidth, node.scrollHeight > node.clientHeight])).toEqual([2, true]);
-  expect(await windows.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor)).toBe('rgb(149, 149, 146)');
+  // More than four rows: the list scrolls without a system scroll bar in the glass, and Tab reaches it with a focus mark.
+  expect(await windows.evaluate(node => [node.offsetWidth - node.clientWidth, node.scrollHeight > node.clientHeight])).toEqual([0, true]);
+  expect(await windows.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').display)).toBe('none');
   await windows.focus();
   await expect(windows).toHaveCSS('outline-style', 'solid');
 });
@@ -1679,6 +1682,7 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
+// D712 set the ellipsis and the gutter; the approved grid of #2600 widened its column to 120 pt.
 test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = readings();
@@ -1695,9 +1699,8 @@ test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter',
     return { columns, gap: reading.getBoundingClientRect().left - label.getBoundingClientRect().right, overflow: getComputedStyle(label).textOverflow,
       clips: label.scrollWidth > label.clientWidth };
   });
-  // The signed redesign shifts the first window to glass x=118 and keeps the 8 px label gutter.
-  expect(geometry.columns.slice(0, 3)).toEqual([88, 104, 104]);
-  expect(geometry.columns[3]).toBeGreaterThan(100);
+  // The approved grid: columns at glass x 150, 246 and 342, right edge 442, and an 8 px label gutter.
+  expect(geometry.columns).toEqual([120, 96, 96, 100]);
   expect(geometry).toMatchObject({ overflow: 'ellipsis', clips: true });
   expect(geometry.gap).toBeCloseTo(8, 1);
 });
@@ -1740,7 +1743,7 @@ test('D712: the plan is ellipsized with its full text available beside a reading
     return reading.left - summary.right;
   });
   expect(gap).toBeGreaterThanOrEqual(8);
-  await expect(row.locator('strong')).toHaveCSS('width', '88px');
+  await expect(row.locator('strong')).toHaveCSS('width', '120px');
 });
 
 test('D712: the preview dot matrix names the current tier and clears the legend at rest', async ({ page }) => {
@@ -2145,23 +2148,24 @@ test.describe('P2-58 Deck forecasts', () => {
 
         expect(await receive('shell', { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 })).toBe(true);
         const note = page.getByRole('row').filter({ hasText: language === 'zh' ? '每 7 天' : 'Every 7 days' }).locator('.te-home-window-note');
+        // The run-out stands on the first line and its basis under it.
         const singleUsage = page.locator('[data-role=quota-home-single-usage][data-range="7d"] .te-home-usage-value small');
         await expect.soft(singleUsage).toHaveText(emptyText, { timeout: 2000 });
         expect(await fits(singleUsage)).toBe(true);
-        await expect(note).toHaveText(language === 'zh' ? '约 周四 04:00 用完（按当前速度）' : 'Out ~Thu 04:00 (at current pace)', { timeout: 2000 });
-        expect(await fits(note)).toBe(true);
+        await expect(note).toHaveText(language === 'zh' ? '约 周四 04:00 用完 按当前速度' : 'Out ~Thu 04:00 at current pace', { timeout: 2000 });
+        for (const line of await note.locator('small').all()) expect(await fits(line)).toBe(true);
         await capture('weekly-run-out');
 
         for (const [at, en, zh] of [
-          ['2026-11-04T12:37:00Z', 'Runs out ~12:30 (at current pace)', '约 12:30 用完（按当前速度）'],
-          ['2026-11-05T00:07:00Z', 'Out ~Thu 00:00 (at current pace)', '约 周四 00:00 用完（按当前速度）'],
-          ['2026-11-10T04:07:00Z', 'Out ~Tue 04:00 (at current pace)', '约 周二 04:00 用完（按当前速度）'],
-          ['2026-11-11T04:07:00Z', 'Out ~Nov 11 04:00 (at current pace)', '约 11月11日 04:00 用完（按当前速度）'],
+          ['2026-11-04T12:37:00Z', 'Runs out ~12:30 at current pace', '约 12:30 用完 按当前速度'],
+          ['2026-11-05T00:07:00Z', 'Out ~Thu 00:00 at current pace', '约 周四 00:00 用完 按当前速度'],
+          ['2026-11-10T04:07:00Z', 'Out ~Tue 04:00 at current pace', '约 周二 04:00 用完 按当前速度'],
+          ['2026-11-11T04:07:00Z', 'Out ~Nov 11 04:00 at current pace', '约 11月11日 04:00 用完 按当前速度'],
         ]) {
           forecast.runsOutAt = at;
           expect(await receive('display', { data })).toBe(true);
           await expect(note).toHaveText(language === 'zh' ? zh : en);
-          expect(await fits(note)).toBe(true);
+          for (const line of await note.locator('small').all()) expect(await fits(line)).toBe(true);
         }
       });
     }
@@ -2367,7 +2371,7 @@ test.describe('#2086 Deck Quota layout', () => {
       const glass = row.closest('.te-top').getBoundingClientRect();
       return Array.from(row.children, cell => [cell.getBoundingClientRect().x - glass.x, cell.getBoundingClientRect().y - glass.y]);
     }));
-    expect(grid).toEqual([40, 88, 136, 184].map(y => [[30, y], [118, y], [226, y]]));
+    expect(grid).toEqual([40, 88, 136, 184].map(y => [[30, y], [150, y], [246, y]]));
     const origin = await glass.locator('.te-top').boundingBox();
     expect((await title.boundingBox()).x - origin.x).toBe(30);
     await expect(rows.nth(2).getByRole('rowheader').locator('small')).toHaveText('用量');
@@ -2423,7 +2427,7 @@ test.describe('#2086 Deck Quota layout', () => {
       const x = columns[0].closest('.te-top').getBoundingClientRect().x;
       return columns.map(column => column.getBoundingClientRect().x - x);
     });
-    expect(labelColumns).toEqual([118, 222, 326]);
+    expect(labelColumns).toEqual([150, 246, 342]);
     const fourth = name => glass.getByRole('row').filter({ hasText: name }).getByRole('cell').nth(2);
     await expect(fourth('ZCode')).toContainText('100%');
     await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
@@ -2456,6 +2460,143 @@ test.describe('#2087 Deck page details', () => {
         expect.soft(lower.y + lower.height - top.y, 'page ' + id + ' glass bottom').toBe(352);
       }
     }
+  });
+
+  // Usage and Where data for the quota fixture: every subscription measured, six sessions in six projects.
+  const gridFixture = () => {
+    const data = quotaHomeDesignFixture();
+    const at = '2026-11-04T11:59:00Z';
+    const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+    const none = { tokens: tokens(0), costUsd: null, costState: 'unpriced', count: 0, share: 0 };
+    const refs = data.projection.rows.map(row => row.accounts[0].subscriptionRef);
+    const sources = data.projection.rows.map(row => row.id);
+    const [alpha, bravo] = data.details.publication.models.map(model => model.id);
+    const sessions = Array.from({ length: 6 }, (_, index) => ({ projectRef: 'p' + index, projectKind: 'repo', projectState: 'named',
+      projectLabel: 'Project ' + index, title: null, model: index % 2 ? bravo : alpha, effort: 'medium', modelApprox: false, costUsd: null,
+      costState: 'unpriced', firstObservedAt: '2026-11-04T11:40:00Z', lastObservedAt: at, running: index === 0, share: .1,
+      sessionRef: '00000000000000d' + index, source: sources[index % 4], subscriptionRef: refs[index % 4], tokens: tokens(6_000 - index * 1_000 + 500) }));
+    const range = { tokens: tokens(10_000_000), costUsd: null, costState: 'unpriced', projectCount: 6, sessionCount: 6, sessions,
+      projects: sessions.map(session => ({ ref: session.projectRef, label: session.projectLabel, kind: 'repo', tokens: session.tokens, share: .1,
+        sessions: 1, running: false, firstObservedAt: session.firstObservedAt, lastObservedAt: at, model: session.model, modelApprox: false,
+        effort: 'medium', costUsd: null, costState: 'unpriced', sources: [session.source], subscriptionRefs: [session.subscriptionRef] })),
+      otherProjects: none, otherSessions: none, backgroundReview: null,
+      bindings: refs.map((subscriptionRef, index) => ({ source: sources[index], state: 'bound', subscriptionRef, sessions: 1,
+        pricedTokens: (index + 1) * 1e6, tokens: tokens((index + 1) * 1e6), costUsd: index + 1 })),
+      subscriptionProjects: refs.map((subscriptionRef, index) => ({ subscriptionRef, sessionCount: 1, otherProjects: 0,
+        projects: [{ kind: 'repo', label: 'Project ' + index, sessions: 1, tokens: 1_000 }],
+        models: [{ model: alpha, tokens: (index + 1) * 1e6, effort: 'medium', lastObservedAt: at }] })) };
+    const models = refs.map((_, index) => ({ model: alpha, source: sources[index], pricedTokens: (index + 1) * 1e6, unpricedTokens: 0, estimatedUsd: index + 1 }));
+    data.history.subscriptions = refs.map((subscriptionRef, index) => ({ ...data.history.subscriptions[Math.min(index, 1)], subscriptionRef,
+      sources: [{ ...data.history.subscriptions[0].sources[0], source: sources[index] }] }));
+    data.history.usage = { measure: 'total-tokens', today: range, recent7d: range, recent30d: range };
+    data.history.cost = { basis: 'api-list-price', currency: 'USD', pricesAsOf: null, models: { today: models, recent7d: models, recent30d: models },
+      hourly: [], daily: refs.map((_, index) => ({ at: '2026-11-04', source: sources[index], pricedTokens: (index + 1) * 1e6, unpricedTokens: 0, estimatedUsd: index + 1 })) };
+    return data;
+  };
+  // Every text on the glass: where it starts, its baseline and its type, from the glass's top left corner.
+  const glassText = page => page.locator('.te-screen').evaluate(screen => {
+    const origin = screen.querySelector(':scope > .te-top').getBoundingClientRect(), texts = [];
+    const walker = document.createTreeWalker(screen, NodeFilter.SHOW_TEXT), nodes = [];
+    while (walker.nextNode()) if (walker.currentNode.textContent.trim()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const box = range.getBoundingClientRect(), style = getComputedStyle(node.parentElement);
+      if (!box.width) continue;
+      const probe = document.createElement('span');
+      probe.style.cssText = 'display:inline-block!important;position:static!important;width:0!important;height:0!important;margin:0!important';
+      node.before(probe);
+      const baseline = probe.getBoundingClientRect().bottom - origin.y;
+      probe.remove();
+      texts.push({ text: node.textContent.trim(), x: box.x - origin.x, right: box.right - origin.x, baseline, type: parseFloat(style.fontSize) + '/' + style.fontWeight,
+        lower: !!node.parentElement.closest('.te-lower'), title: !!node.parentElement.closest('.te-screen-title b'),
+        badge: !!node.parentElement.closest('.te-badge'), tape: !!node.parentElement.closest('.te-time'),
+        heading: !!node.parentElement.closest('h2'), opens: !node.previousSibling && !node.parentElement.matches('sup') && !node.parentElement.closest('.te-unlisted, .te-home-usage-detail button') });
+    }
+    return texts;
+  });
+  const near = (value, wanted) => wanted.some(number => Math.abs(value - number) <= .5);
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`Quota, Usage and Where stand on one grid with four type styles in ${locale}`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true, showProjectNames: true }, shell: { ...shell, range: '7d' } });
+      expect(await receive('display', { data: gridFixture() })).toBe(true);
+      const settled = () => page.evaluate(() => Promise.all(document.getAnimations()
+        .filter(animation => animation.effect.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
+      const headers = [];
+      for (const id of [0, 1, 2]) for (const scope of ['all', 'one']) {
+        const at = ['quota', 'usage', 'where'][id] + ' ' + scope;
+        await page.locator(`[data-role=te-page-key][data-act=page${id}]`).press('Enter');
+        await (scope === 'all' ? page.locator('[data-role=te-all]') : page.locator('[data-role=te-subscription]').first()).press('Enter');
+        await settled();
+        const texts = await glassText(page);
+        const title = texts.find(text => text.title);
+        expect.soft([Math.round(title.x), Math.round(title.baseline), title.type], at + ' title').toEqual([30, 24, '11/700']);
+        // Four styles: the title's own, and three for everything else (the "!" and "?" plates are marks).
+        expect.soft([...new Set(texts.filter(text => !text.title && !text.badge).map(text => text.type))].filter(type => !['19/600', '14/700', '11/500'].includes(type)), at + ' type').toEqual([]);
+
+        // Rows: 48 high from y 40; text starts on a column and stands on + 20 or + 42; rules run from 30 to 442 under each row.
+        const rows = page.locator('.te-screen > .te-top').locator('.te-quota-home-row, .te-home-window-row, .te-usage-row, .te-where-session');
+        expect(await rows.count(), at).toBeGreaterThan(0);
+        const boxes = await rows.evaluateAll(nodes => nodes.map(node => {
+          const origin = node.closest('.te-top').getBoundingClientRect(), own = node.getBoundingClientRect(), rule = getComputedStyle(node, '::after');
+          return [own.y - origin.y, own.height, own.x - origin.x + parseFloat(rule.left), parseFloat(rule.width), parseFloat(rule.top), rule.backgroundColor];
+        }));
+        expect.soft(boxes, at + ' rows').toEqual(boxes.map((_, index) => [40 + 48 * index, 48, 30, 412, 48, 'rgb(34, 34, 33)']));
+        const upper = texts.filter(text => !text.lower && !text.title && !text.badge && text.baseline > 40 && text.baseline < 232);
+        expect.soft(upper.filter(text => ![20, 42].some(line => near((text.baseline - 40) % 48, [line]))), at + ' baselines').toEqual([]);
+        expect.soft(upper.filter(text => text.opens && !near(text.x, [30, 150, 246, 342])).map(text => [text.text, text.x]), at + ' columns').toEqual([]);
+        // A plan that does not fit beside the last column's name wraps out of the one-line header and is not drawn.
+        const labels = texts.filter(text => !text.lower && !text.title && near(text.baseline, [24]) && !text.text.includes('/') && Math.abs(text.right - 442) > 1);
+        if (labels.length) headers.push(labels.map(text => Math.round(text.x)));
+        const marks = await rows.locator('.te-vendor').evaluateAll(nodes => nodes.map(node => {
+          const origin = node.closest('.te-top').getBoundingClientRect(), box = node.getBoundingClientRect();
+          return box.x + box.width / 2 - origin.x;
+        }));
+        expect.soft(marks.length, at + ' marks').toBe(scope === 'all' ? boxes.length : 0);
+        expect.soft(marks.filter(center => Math.abs(center - 15) > .5), at + ' marks at 8').toEqual([]);
+
+        // The lower area: the page's answer on 253 in 14/700, the last line on 344, nothing past the right edge.
+        const lower = texts.filter(text => text.lower);
+        const answer = lower.filter(text => text.heading);
+        expect.soft(answer.filter(text => !near(text.baseline, [253])), at + ' first line').toEqual([]);
+        expect.soft(answer[0].type, at + ' first line').toBe('14/700');
+        const last = Math.max(...lower.map(text => text.baseline));
+        if (scope === 'all') expect.soft(near(last, [344]), at + ' last line ' + last).toBe(true);
+        else expect.soft(last, at + ' last line').toBeLessThanOrEqual(344.5);
+        expect.soft(texts.filter(text => text.right > 442.5).map(text => text.text), at + ' right edge').toEqual([]);
+
+        // No system scroll bar, also where the content is longer than the glass.
+        const bars = await page.locator('.te-screen').evaluate(screen => [screen, ...screen.querySelectorAll('*')]
+          .filter(node => ['auto', 'scroll'].includes(getComputedStyle(node).overflowY))
+          .filter(node => getComputedStyle(node, '::-webkit-scrollbar').display !== 'none' || node.offsetWidth !== node.clientWidth).map(node => node.className));
+        expect.soft(bars, at + ' scroll bars').toEqual([]);
+      }
+      // Quota, Usage and Where name the same three columns.
+      expect(headers.length).toBeGreaterThanOrEqual(5);
+      for (const header of headers) expect.soft(header).toEqual([150, 246, 342]);
+    });
+  }
+
+  test('Usage says each row\'s share and the lower area sums what it leaves out', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true, showProjectNames: true }, shell: { ...shell, range: '7d' } });
+    const data = gridFixture();
+    expect(await receive('display', { data })).toBe(true);
+    await page.locator('[data-role=te-page-key][data-act=page1]').press('Enter');
+    const rows = page.locator('[data-role=te-usage-rows] .te-usage-row');
+    await expect(rows.locator('.te-usage-caption')).toHaveText(['占 10%', '占 20%', '占 30%', '占 40%']);
+    expect(await rows.evaluateAll(nodes => nodes.map(row => row.querySelectorAll('.te-bar .lit').length))).toEqual([1, 2, 4, 5]);
+    await expect(page.locator('[data-role=te-usage-rows]')).not.toContainText('7天');
+    await expect(page.locator('[data-role=te-usage-chart] h2')).toHaveText('7天 10M token ≈$10 估算');
+    await page.locator('[data-role=te-page-key][data-act=page2]').press('Enter');
+    const projects = page.locator('[data-role=te-where-projects]');
+    await expect(projects.locator('h2')).toHaveText('7天 6 个会话 · 6 个项目 运行中 1 个在前');
+    await expect(projects.locator('li')).toHaveCount(5);
+    await expect(projects.locator('li').last()).toHaveText(/^其余 2 个项目2 个会话\s+4K$/);
+    // The engine's own count of projects it left out is added; their unread sessions and tokens are not guessed.
+    data.history.usage.recent7d.otherProjects = { ...data.history.usage.recent7d.otherProjects, count: 3 };
+    expect(await receive('display', { data })).toBe(true);
+    await expect(projects.locator('h2')).toContainText('9 个项目');
+    await expect(projects.locator('li').last()).toHaveText('其余 5 个项目');
   });
 
   for (const [locale, all, waiting, names] of [
@@ -2597,7 +2738,7 @@ test.describe('#2087 Deck page details', () => {
   });
 
   for (const locale of ['en', 'zh-CN']) {
-    test(`Usage keeps the signed 88 point name column and the full hover text in ${locale}`, async ({ page }) => {
+    test(`Usage keeps the approved 120 point name column and the full hover text in ${locale}`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
       const data = readings();
       data.projection.rows[2].name = { en: 'GitHub Copilot', zh: 'GitHub Copilot' };
@@ -2606,7 +2747,7 @@ test.describe('#2087 Deck page details', () => {
       await page.locator('[data-role=te-page-key][data-act=page1]').click();
       for (const name of ['Claude Code', 'GitHub Copilot', data.projection.rows[3].name[locale === 'en' ? 'en' : 'zh']]) {
         const column = page.getByRole('rowheader').filter({ hasText: name });
-        expect.soft((await column.boundingBox()).width).toBe(88);
+        expect.soft((await column.boundingBox()).width).toBe(120);
         const label = column.locator('b');
         await expect(label).toHaveAttribute('title', name);
         await expect(label).toHaveCSS('text-overflow', 'ellipsis');

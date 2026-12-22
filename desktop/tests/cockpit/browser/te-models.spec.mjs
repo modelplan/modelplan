@@ -1355,8 +1355,8 @@ test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rul
   expect(await receive('display', { data: mutators.failed(made.data) })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   const title = page.locator('.te-screen > .te-top > .te-screen-title');
-  const style = await title.evaluate(node => { const b = getComputedStyle(node.querySelector('b')), s = getComputedStyle(node);
-    return { size: b.fontSize, weight: b.fontWeight, spacing: b.letterSpacing, bg: s.backgroundColor, rule: s.borderBottomColor, width: s.borderBottomWidth }; });
+  const style = await title.evaluate(node => { const b = getComputedStyle(node.querySelector('b')), s = getComputedStyle(node), rule = getComputedStyle(node, '::after');
+    return { size: b.fontSize, weight: b.fontWeight, spacing: b.letterSpacing, bg: s.backgroundColor, rule: rule.backgroundColor, width: rule.height }; });
   expect(style).toMatchObject({ size: '11px', weight: '700', bg: 'rgba(0, 0, 0, 0)', rule: 'rgb(34, 34, 33)', width: '1px' });
   expect(style.spacing === 'normal' || parseFloat(style.spacing) === 0).toBe(true);
   const light = await page.locator('.te-screen').evaluate(node => { const s = getComputedStyle(node, '::after'); return { image: s.backgroundImage, events: s.pointerEvents }; });
@@ -2090,10 +2090,11 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
         await expect(header.getByTitle(full, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
         await expect(header.locator('.te-unlisted')).toHaveText(marker);
         expect(await header.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-        expect(await header.evaluate(node => node.offsetWidth)).toBe(88);
+        expect(await header.evaluate(node => node.offsetWidth)).toBe(120);
         await expect(header.locator('..').locator('.star')).toHaveCount(0);
       }
-      expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+      // The 120 point name column holds this name whole.
+      expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 
       await pageKeys.nth(3).click();
       await deck.locator('[data-role=te-model-key]').and(page.getByTitle('Aurora', { exact: true })).click();
