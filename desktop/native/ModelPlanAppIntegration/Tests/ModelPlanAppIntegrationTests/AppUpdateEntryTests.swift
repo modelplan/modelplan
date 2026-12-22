@@ -6,11 +6,12 @@ import XCTest
 import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanWire
+import ModelPlanCockpitWeb
 @testable import ModelPlanAppIntegration
 
 /// Records what the app asks of the updater (no Sparkle).
 @MainActor private final class RecordingUpdater: AppUpdateServing {
-    var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
@@ -67,8 +68,73 @@ private actor IdleEngineClient: EngineClient {
         XCTAssertEqual(updater.starts.first?.1, .beta)
         try app.settingsHost.application.editor.request(.checkForUpdates)
         XCTAssertEqual(updater.checks, 1, "Check for updates reaches the updater")
-        updater.onStateChange?(.available, "1.2.0")
+        let offer = AppUpdateOffer(buildVersion: "120", displayVersion: "1.2.0")
+        updater.onStateChange?(.available, offer)
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+        XCTAssertNil(app.teUpdateReminder, "Automatic checks off: a manual offer never creates an unread reminder")
+        try await app.settingsHost.application.editor.commit(SettingsB21Edit.automaticUpdates(true))
+        let id = try XCTUnwrap(app.teUpdateReminder)
+        app.acknowledgeTEUpdate(id)
+        XCTAssertNil(app.teUpdateReminder)
+        XCTAssertEqual(app.teUpdateAlert, .init(id: id, read: true), "A read offer stays listed while it is offered")
+        XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+        var reminderChanges = 0
+        app.onTEReminderChange = { reminderChanges += 1 }
+        updater.onStateChange?(.available, offer)
+        XCTAssertNil(app.teUpdateReminder, "Repeated delivery of the same offer stays read")
+        XCTAssertEqual(reminderChanges, 0)
+        updater.onStateChange?(.available, .init(buildVersion: "121", displayVersion: "1.2.0"))
+        let next = try XCTUnwrap(app.teUpdateReminder)
+        XCTAssertNotEqual(next, id)
+        XCTAssertEqual(reminderChanges, 1, "Publish the new unread offer even when the About row is unchanged")
+        XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+        app.acknowledgeTEUpdate(id)
+        XCTAssertEqual(app.teUpdateReminder, next)
+        app.acknowledgeTEUpdate(next)
+        XCTAssertNil(app.teUpdateReminder)
+        updater.onStateChange?(.failed, nil)
+        XCTAssertEqual(app.teUpdateAlert, .init(id: next, read: true), "A failed check keeps the read row")
+        updater.onStateChange?(.current, nil)
+        XCTAssertNil(app.teUpdateAlert, "Installed or withdrawn: the row leaves the list")
+
+        // Restart: the same build is found again and stays read.
+        let relaunched = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")), createsNativePanels: false,
+            makeClient: { _, store in IdleEngineClient(store: store) },
+            makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        let again = RecordingUpdater()
+        relaunched.updateService = again
+        await relaunched.prepare()
+        again.onStateChange?(.available, .init(buildVersion: "121", displayVersion: "1.2.0"))
+        XCTAssertEqual(relaunched.teUpdateAlert?.read, true)
+        XCTAssertNil(relaunched.teUpdateReminder)
+    }
+
+    /// The production writer through to the page text: local time, both languages, no machine strings.
+    func testRefreshRepliesReachDiagnosticsAsLocalTimeAndPlainWords() async throws {
+        _ = NSApplication.shared
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("refresh-history-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let moment = Date(timeIntervalSince1970: 1_797_768_180) // 2026-12-20T12:03:00Z
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")), createsNativePanels: false,
+            deadlineNow: { moment },
+            makeClient: { _, store in IdleEngineClient(store: store) },
+            makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        await app.prepare()
+        let delivery = EngineDeliveryContext(sessionID: "synthetic-update-entry", floor: .init(storeEpoch: "synthetic-update-entry", generation: 1), revision: 1)
+        let scheduled = [try WireRefreshScheduled(scope: "a", at: WireTimestamp("2026-12-20T12:03:00Z")),
+                         try WireRefreshScheduled(scope: "b", at: WireTimestamp("2026-12-20T12:03:00Z"), disabledReason: .cooldown)]
+        let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: 1, data: scheduled)
+        await app.composition.store.consume(.response(requestID: .string("synthetic-refresh"), .refresh(.init(envelope: envelope, delivery: delivery))))
+        var context = app.settingsHost.application.editor.context
+        context.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        for (language, expected) in [(SettingsLanguage.english, "Dec 20, 20:03 · Refresh started: 1; Skipped (just refreshed): 1"),
+                                     (.chinese, "12月20日 20:03 · 开始刷新 1 项；刚刷新过，跳过 1 项")] {
+            var preferences = SettingsPreferences(); preferences.language = language
+            let rows = try SettingsCatalogue.rows(preferences: preferences, context: context, paneID: "diagnostics")
+            XCTAssertEqual(rows.first { $0.key == .refreshHistory }?.value, .text(expected))
+        }
     }
 }
