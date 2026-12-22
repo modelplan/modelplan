@@ -6,7 +6,7 @@ import type { CockpitRange } from '../../range.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
-import { PAGE_SIZE, type ModelKey } from './quota.js';
+import { allRowsHidden, PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
@@ -173,7 +173,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.actions.action(intent);
   }
   else if (action === 'subscriptions') {
-    const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
+    // All hidden restores from the list, so no detected tool's own row is opened instead.
+    const first = !c.glance && !c.rows.length && c.scope === 'all' &&
+      !allRowsHidden(c.model?.data, c.model?.now ?? Date.now(), c.managedSubscriptions) ? pendingTools(c)[0] : undefined;
     const tool = consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');

@@ -1,0 +1,1 @@
+Cockpit: when every connected subscription is hidden, the TE Deck, its Glance and the Subscriptions window say they are all hidden and lead to restoring one, instead of saying there are no subscriptions yet.

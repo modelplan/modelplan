@@ -75,8 +75,8 @@ export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now
   };
 }
 
-export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false, includeHidden = false): QuotaRow[] {
+  const rows = cockpitMembers(data, includeHidden).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
     if (consent || row.state === 'unsupported') return false;
@@ -93,6 +93,12 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
   };
   return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now))]
     .sort((a, b) => rank(a) - rank(b));
+}
+
+/** ADR 0002: nothing is shown only because every subscription that would be shown is hidden. The app's own state. */
+export function allRowsHidden(data: WireCockpitData | undefined, now: number, managedSubscriptions = false): boolean {
+  return !!data && hasHiddenMembers(data) && !quotaRows(data, now, managedSubscriptions).length &&
+    quotaRows(data, now, managedSubscriptions, true).length > 0;
 }
 
 function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number): QuotaRow {

@@ -10,7 +10,7 @@ import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
+import { allRowsHidden, displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -196,6 +196,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const summary = c.model?.data.projection.rowsSummary;
   const readersOff = summary?.state === 'readers_off' ? summary.text : c.readersOffText;
   if (!c.glance && !c.rows.length && readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (!c.rows.length && allRowsHidden(c.model?.data, now, c.managedSubscriptions)) return `<h2 data-role="te-all-hidden">${teEdgeWords[c.appearance.locale].allHidden}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].allHiddenNote}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;

@@ -109,7 +109,14 @@ export function subscriptionPanel(post: (message: string) => void) {
         <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ') || words[tool.status]}</small></button>`).join('')}</div>`;
     const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
       retry: words.shortRetry, key: words.key };
-    const list = heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), words.details) +
+    const hiddenRows = dismissed.map(tool => `<div class="te-sub-manage-row"><span class="te-sub-summary">
+          <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}</span></span>
+          <span class="te-sub-status">${html(words[tool.status])}</span>
+          <div class="te-sub-row-action">${button(words.restore, 'restore', tool.id, 'te-sub-outline')}</div></div>`).join('');
+    // ADR 0002: with every connected entry hidden, the hidden list is the page, so Restore needs no disclosure or scroll.
+    const allHidden = !attached.length && dismissed.some(entry => entry.attached);
+    const list = allHidden ? heading(words.allHidden, words.allHiddenHint) + hiddenRows :
+      heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), words.details) +
       (attached.length ? attached.map(tool => {
         const primary = actionFor(tool);
         const selected = expanded === tool.id || pending?.id === tool.id;
@@ -147,10 +154,7 @@ export function subscriptionPanel(post: (message: string) => void) {
             signIn ? words.retryLogin : words[primary]) : ''}</div></div>${disclosure}`;
       }).join('') : empty(words.empty, words.emptyHint)) +
       (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>
-        ${dismissed.map(tool => `<div class="te-sub-manage-row"><span class="te-sub-summary">
-          <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}</span></span>
-          <span class="te-sub-status">${html(words[tool.status])}</span>
-          <div class="te-sub-row-action">${button(words.restore, 'restore', tool.id, 'te-sub-outline')}</div></div>`).join('')}</details>` : '');
+        ${hiddenRows}</details>` : '');
     return {
       add: button(adding ? words.back : words.add, adding ? 'back' : 'add', '', 'te-key'),
       body: `<div class="te-sub-frame" aria-hidden="true"></div><div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>
