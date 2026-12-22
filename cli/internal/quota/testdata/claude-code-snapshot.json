@@ -59,5 +59,34 @@
         "version": "2.1.300"
       }
     }
-  ]
+  ],
+  "readings": [
+    {
+      "sessionKey": "81f50290a3af0a79",
+      "observedAt": "2026-10-14T09:58:00Z",
+      "since": "2026-10-14T09:58:00Z",
+      "windows": [
+        {
+          "kind": "five_hour",
+          "used": 39,
+          "resetsAt": "2026-10-14T10:42:00Z"
+        },
+        {
+          "kind": "weekly",
+          "used": 41,
+          "resetsAt": "2026-10-17T14:00:00Z"
+        }
+      ]
+    }
+  ],
+  "evidence": {
+    "five_hour": {
+      "since": "2026-10-14T09:58:00Z",
+      "firstSeen": true
+    },
+    "weekly": {
+      "since": "2026-10-14T09:58:00Z",
+      "firstSeen": true
+    }
+  }
 }

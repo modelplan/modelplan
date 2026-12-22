@@ -224,6 +224,8 @@ def read_claude_code(cache, session="", now=None):
             # Snapshots also retain a sparse day; keep the newest readings for the burst rate.
             x["_recent"] = [{"at": parse_time(r.get("at")), "used": finite(r.get("used"), 0, 1000), "resetsAt": parse_time(r.get("resetsAt"))}
                             for r in samples[-64:] if isinstance(r, dict) and parse_time(r.get("at")) and finite(r.get("used"), 0, 1000) is not None]
+            # Another open session reports other numbers that cannot be ordered against these.
+            x["_disputed"] = s.get("conflict") is True
             windows.append(x)
     except (ValueError, AssertionError, AttributeError, TypeError):
         st["status"] = "invalid"
@@ -558,6 +560,7 @@ def read_local(path, now):
 def eval_window(w, now):
     observed = w.get("observedAt")
     recent = w.pop("_recent", [])
+    disputed = w.pop("_disputed", False)
     w["remainingPercent"] = w["resetsInMinutes"] = w["elapsedPercent"] = w["projectedPercent"] = None
     w["ageMinutes"] = int(max(0, (now - observed).total_seconds() / 60)) if observed else None
     if observed and (now - observed).total_seconds() / 60 > STALE_AFTER:
@@ -604,7 +607,7 @@ def eval_window(w, now):
     rem, time_left = 100 - used, left / length * 100
     if (rem < time_left - PACE_MARGIN and (elapsed >= 0.2 or used >= 50)) or (out is not None and out <= RUNS_OUT_TIGHT) or (rem < 10 and rem < time_left):
         w["pace"] = "tight"
-    elif out is None and rem >= time_left + PACE_MARGIN and rem >= 5:
+    elif out is None and not disputed and rem >= time_left + PACE_MARGIN and rem >= 5:
         w["pace"] = "surplus"
     else:
         w["pace"] = "on_track"

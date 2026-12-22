@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// sharedReading drives the recorder as several open Claude Code sessions do.
+type sharedReading struct {
+	t        *testing.T
+	cache    string
+	at       time.Time
+	weekly   time.Time
+	five     time.Time
+	endpoint string
+}
+
+func newSharedReading(t *testing.T) *sharedReading {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	return &sharedReading{t: t, cache: t.TempDir(), at: now, weekly: now.Add(33 * time.Hour), five: now.Add(2 * time.Hour)}
+}
+
+// render is one status-line render a minute after the last; a negative share is not reported.
+func (s *sharedReading) render(session string, weekly, five float64) {
+	s.t.Helper()
+	s.at = s.at.Add(time.Minute)
+	limits := map[string]any{}
+	if weekly >= 0 {
+		limits["seven_day"] = map[string]any{"used_percentage": weekly, "resets_at": s.weekly.Unix()}
+	}
+	if five >= 0 {
+		limits["five_hour"] = map[string]any{"used_percentage": five, "resets_at": s.five.Unix()}
+	}
+	doc := map[string]any{"session_id": session, "model": map[string]string{"id": "synthetic"}}
+	if len(limits) > 0 {
+		doc["rate_limits"] = limits
+	}
+	raw, _ := json.Marshal(doc)
+	var in StatuslineInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		s.t.Fatal(err)
+	}
+	in.Endpoint = s.endpoint
+	if err := RecordClaudeCode(s.cache, in, s.at); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *sharedReading) window(kind string) *Window {
+	s.t.Helper()
+	as, st := readClaudeCode(s.cache, "", s.at)
+	if len(as) != 1 {
+		s.t.Fatal(st)
+	}
+	Evaluate(&as[0], s.at)
+	return windowOf(as[0].Windows, kind)
+}
+
+func (s *sharedReading) want(step string, weekly, five float64) {
+	s.t.Helper()
+	for kind, want := range map[string]float64{"weekly": weekly, "five_hour": five} {
+		w := s.window(kind)
+		switch {
+		case want < 0 && w != nil:
+			s.t.Fatalf("%s: %s = %v, want none", step, kind, deref(w.UsedPercent))
+		case want >= 0 && (w == nil || w.UsedPercent == nil || *w.UsedPercent != want):
+			s.t.Fatalf("%s: %s = %+v, want %v", step, kind, w, want)
+		}
+	}
+}
+
+func TestRepeatedSessionReadingNeverReplacesACurrentOne(t *testing.T) {
+	for _, first := range []string{"current", "idle"} {
+		t.Run(first+" first", func(t *testing.T) {
+			s := newSharedReading(t)
+			if first == "idle" {
+				s.render("idle", 55, 20)
+			}
+			for i := 0; i < 12; i++ {
+				s.render("current", 92, 75)
+				s.want("current", 92, 75)
+				s.render("idle", 55, 20)
+				s.want("idle", 92, 75)
+			}
+			for _, kind := range []string{"weekly", "five_hour"} {
+				w := s.window(kind)
+				if w.Pace == "surplus" || w.RunsOutInMinutes != nil {
+					t.Fatalf("%s pace %s, runs out %v", kind, w.Pace, deref(w.RunsOutInMinutes))
+				}
+				for _, x := range w.recent[min(1, len(w.recent)):] {
+					if x.Used < 60 {
+						t.Fatalf("%s history kept the idle value: %+v", kind, w.recent)
+					}
+				}
+			}
+			// The idle session gets a response: its own numbers are current again.
+			s.render("idle", 94, 77)
+			s.want("idle answered", 94, 77)
+			s.render("current", 92, 75)
+			s.want("now the other repeats", 94, 77)
+		})
+	}
+}
+
+// A reading the window keeps because no newer one came must age, not look current.
+func TestRefusedReadingDoesNotRefreshTheSharedTime(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("current", 92, 60)
+	seen := s.at
+	for i := 0; i < 5; i++ {
+		s.render("idle", 55, 20)
+	}
+	if w := s.window("weekly"); !w.ObservedAt.Equal(seen) {
+		t.Fatalf("observed %s, want %s", w.ObservedAt, seen)
+	}
+}
+
+func TestResetsStillLowerTheSharedReadingAtOnce(t *testing.T) {
+	t.Run("new reset time from an unseen session", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("a", 92, 60)
+		old := *s
+		s.weekly, s.five = s.weekly.Add(7*24*time.Hour), s.five.Add(5*time.Hour)
+		s.render("b", 1, 2)
+		s.want("reset", 1, 2)
+		s.weekly, s.five = old.weekly, old.five
+		s.render("a", 92, 60)
+		s.want("the old cycle repeated", 1, 2)
+		s.render("c", 93, 61)
+		s.want("the old cycle from an unseen session", 1, 2)
+	})
+	t.Run("early reset under the same reset time", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("a", 92, 60)
+		s.render("b", 91, 58)
+		s.render("a", 3, 1)
+		s.want("early reset", 3, 1)
+		if w := s.window("weekly"); w.RecentPercentPerHour != nil {
+			t.Fatalf("a rate across the reset: %v", *w.RecentPercentPerHour)
+		}
+		s.render("b", 91, 58)
+		s.want("a repeat from before the reset", 3, 1)
+		s.render("unseen", 92, 60)
+		s.want("an unseen session after the reset", 3, 1)
+		if w := s.window("weekly"); w.Pace == "surplus" {
+			t.Fatal("surplus while an open session disputes the reading")
+		}
+		s.render("b", 4, 2)
+		s.want("the next response", 4, 2)
+		if w := s.window("weekly"); w.Pace != "surplus" {
+			t.Fatalf("pace %s: the response settled the dispute", w.Pace)
+		}
+	})
+	t.Run("new session's first response", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("a", 92, 60)
+		s.render("new", -1, -1)
+		s.want("before its first response", 92, 60)
+		s.render("new", 2, 1)
+		s.want("after it", 2, 1)
+	})
+}
+
+func TestUnprovenLowerReadingWithholdsSurplus(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("a", 40, 30)
+	if w := s.window("weekly"); w.Pace != "surplus" {
+		t.Fatalf("fixture pace %s", w.Pace)
+	}
+	s.render("unseen", 10, 5)
+	s.want("unseen lower", 40, 30)
+	for _, session := range []string{"a", "unseen"} {
+		s.render(session, map[string]float64{"a": 40, "unseen": 10}[session], map[string]float64{"a": 30, "unseen": 5}[session])
+		if as, _ := readClaudeCode(s.cache, "", s.at); len(as) == 1 {
+			Evaluate(&as[0], s.at)
+			if as[0].Headroom == "spend" {
+				t.Fatalf("spend while readings conflict (after %s)", session)
+			}
+		}
+	}
+	// A response that leaves the weekly share as it was settles it: the unseen value is older.
+	s.render("a", 40, 31)
+	s.render("unseen", 10, 5)
+	s.want("settled", 40, 31)
+	if w := s.window("weekly"); w.Pace != "surplus" {
+		t.Fatalf("settled pace %s", w.Pace)
+	}
+}
+
+func TestSessionThatChangesItsIdCarriesNoNewEvidence(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("idle", 55, 20)
+	s.render("resumed", 91, 59)
+	s.render("current", 92, 60)
+	s.render("cleared", 55, 20) // /clear in the idle process
+	s.want("cleared", 92, 60)
+	s.render("resumed", 55, 20) // /resume in the idle process: this id reported 91 before
+	s.want("resumed", 92, 60)
+}
+
+func TestSessionWithoutLimitsKeepsTheSharedReading(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("a", 92, 60)
+	s.render("starting", -1, -1)
+	s.want("starting", 92, 60)
+	s.endpoint = "https://api.z.ai/api/anthropic"
+	s.render("other vendor", -1, -1)
+	s.want("other vendor's session", -1, -1) // it must not be judged by Claude's windows
+	s.endpoint = ""
+	s.render("a", 92, 60)
+	s.want("back", 92, 60)
+}
+
+func TestForgottenIdleSessionIsStillNotTrusted(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("idle", 55, 20)
+	s.render("current", 92, 60)
+	for i := 0; i < ccReadingsKept+2; i++ {
+		s.render(fmt.Sprint("other", i), 92, 60)
+	}
+	s.render("idle", 55, 20)
+	s.want("after eviction", 92, 60)
+}
+
+func TestMoreOpenSessionsThanKeptStillSeeAnEarlyReset(t *testing.T) {
+	s := newSharedReading(t)
+	step := func(used float64) {
+		for i := 0; i < ccReadingsKept+4; i++ {
+			s.at = s.at.Add(-45 * time.Second) // all of them render within a few minutes
+			s.render(fmt.Sprint("session", i), used, used)
+		}
+	}
+	step(80)
+	step(80)
+	step(3)
+	s.want("early reset", 3, 3)
+}
+
+func TestSubscriptionChangeLowersAtOnceAndIsNotUndone(t *testing.T) {
+	s := newSharedReading(t)
+	home, _ := os.UserHomeDir()
+	login := func(id string) {
+		t.Helper()
+		if err := os.WriteFile(ClaudeConfigFile(home), []byte(`{"oauthAccount":{"accountUuid":"`+id+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login("synthetic-one")
+	s.render("a", 92, 60)
+	s.render("b", 91, 58)
+	if as, _ := readClaudeCode(s.cache, "", s.at); as[0].Subscription == nil {
+		t.Fatal("fixture has no subscription")
+	}
+	login("synthetic-number-two")
+	s.render("a", 92, 60)
+	s.want("the first subscription's numbers after the change", -1, -1)
+	s.weekly = s.weekly.Add(-time.Hour) // the second one resets earlier
+	s.render("a", 7, 3)
+	s.want("the second subscription", 7, 3)
+	s.weekly = s.weekly.Add(time.Hour)
+	s.render("b", 91, 58)
+	s.want("the first repeated", 7, 3)
+}
+
+// A snapshot written before this rule holds the alternation of issue 2542.
+func TestRecordedAlternationDoesNotAffectPace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		used []float64
+	}{
+		{"alternating", []float64{92, 55, 55, 92, 92, 55, 92, 93}},
+		{"starts on the old value", []float64{55, 55, 92, 92, 55, 92, 93}},
+		{"old value only first", []float64{55, 55, 92, 92, 93}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSharedReading(t)
+			var samples []Sample
+			for i, used := range tc.used {
+				samples = append(samples, Sample{At: s.at.Add(time.Duration(i-len(tc.used)) * 5 * time.Minute), Used: used, ResetsAt: &s.weekly})
+			}
+			old := ccSnapshot{SchemaVersion: 1, Source: "claude-code-statusline", ObservedAt: s.at, SessionKey: SessionKey("current"),
+				Windows: []Window{{Kind: "weekly", UsedPercent: ptr(93.0), WindowMinutes: 10080, ResetsAt: &s.weekly, ResetMode: "fixed", ObservedAt: s.at}},
+				Recent:  map[string][]Sample{"weekly": samples}}
+			if err := os.MkdirAll(filepath.Dir(snapshotPath(s.cache)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// Keep the capture's consent stamp: record once, then replace the reading.
+			s.render("current", 93, -1)
+			var stamped ccSnapshot
+			raw, _ := os.ReadFile(snapshotPath(s.cache))
+			if err := json.Unmarshal(raw, &stamped); err != nil {
+				t.Fatal(err)
+			}
+			old.Admission = stamped.Admission
+			if err := os.WriteFile(snapshotPath(s.cache), marshal(old), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.render("idle", 55, -1)
+			s.render("current", 93, -1)
+			s.want("after the update", 93, -1)
+			w := s.window("weekly")
+			if w.RunsOutInMinutes != nil || w.RecentPercentPerHour != nil && *w.RecentPercentPerHour > 4 { // 92 to 93 is real
+				t.Fatalf("rate %v, runs out %v from %+v", deref(w.RecentPercentPerHour), deref(w.RunsOutInMinutes), w.recent)
+			}
+			for _, x := range w.recent {
+				if x.Used == 55 {
+					t.Fatalf("kept %+v", w.recent)
+				}
+			}
+		})
+	}
+}
+
+// The skills read the snapshot without the CLI; they must withhold surplus as the CLI does.
+func TestSkillReadersWithholdSurplusWhileReadingsConflict(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python reader parity requires python3")
+	}
+	s := newSharedReading(t)
+	s.render("a", 40, 30)
+	s.render("unseen", 10, 5)
+	conflict := s.at
+	root, _ := filepath.Abs("../../..")
+	script := `import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+accounts, status = q.read_claude_code(sys.argv[2])
+ws = accounts[0]["windows"]
+for w in ws: q.eval_window(w, q.parse_time(sys.argv[3]))
+assert not any(k.startswith("_") for w in ws for k in w), ws
+print(json.dumps({w["kind"]: [w["usedPercent"], w["pace"]] for w in ws}))
+`
+	read := func(path string, at time.Time) map[string][]any {
+		t.Helper()
+		raw, err := exec.Command(python, "-B", "-c", script, filepath.Join(root, path), s.cache, at.Format(time.RFC3339)).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, raw)
+		}
+		out := map[string][]any{}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	paths := []string{"skills/model-plan/scripts/quota.py", "claude-code/skills/model-plan/scripts/quota.py", "codex/skills/model-plan/scripts/quota.py"}
+	for _, path := range paths {
+		if got := read(path, conflict)["weekly"]; got[0] != 40.0 || got[1] == "surplus" {
+			t.Fatalf("%s: %v", path, got)
+		}
+	}
+	s.render("a", 41, 31)
+	for _, path := range paths {
+		if got := read(path, s.at)["weekly"]; got[0] != 41.0 || got[1] != "surplus" {
+			t.Fatalf("%s after a response: %v", path, got)
+		}
+	}
+}
+
+// A snapshot over the readers' 64 KB bound would read as no quota at all.
+func TestManySessionsAndAFullDayFitTheSnapshotBudget(t *testing.T) {
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(4*24*time.Hour), now.Add(30*time.Hour)
+	for i := 0; i < 25*60; i += 2 {
+		s.at = s.at.Add(time.Minute)
+		used := 20 + 40*float64(i)/(25*60)
+		s.render(fmt.Sprint("session", i%(2*ccReadingsKept)), used, used)
+	}
+	b, err := os.ReadFile(snapshotPath(s.cache))
+	var snap ccSnapshot
+	if err != nil || json.Unmarshal(b, &snap) != nil || len(snap.Readings) != ccReadingsKept || len(snap.Recent["weekly"]) < 150 {
+		t.Fatal("fixture must fill the readings and the day", err, len(snap.Readings), len(snap.Recent["weekly"]))
+	}
+	t.Logf("%d bytes", len(b))
+	// The two full days here stand for the weekly and spend windows; the five-hour one adds 8 KB.
+	if len(b) > 56<<10 {
+		t.Fatalf("%d bytes leave no room under 64 KB", len(b))
+	}
+}
