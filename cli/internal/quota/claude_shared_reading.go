@@ -170,6 +170,35 @@ func (s ccSnapshot) pool(endpoint string) ccPool {
 	return ccPool{Endpoint: endpoint, ObservedAt: s.ObservedAt}
 }
 
+// windowsFor is the one way to the windows a session on endpoint is given, on every surface: the full
+// shared set of its endpoint, and only
+//   - under the subscription they were recorded under, and
+//   - to a session that has reported a window there itself. One that has not is starting up or on an
+//     API key, and whether it draws on the subscription is not known.
+//
+// key is "" for a caller that asks for the account rather than for a session; a session the snapshot
+// does not know is answered the same way.
+func (s ccSnapshot) windowsFor(key, endpoint string) (ccPool, []Window) {
+	p := s.pool(endpoint)
+	if endpoint == "" && p.Ref != "" && s.Identity != nil && s.Identity.Ref != "" && s.Identity.Ref != p.Ref {
+		return p, nil
+	}
+	if r := s.reading(key, endpoint); r != nil && len(r.Windows) == 0 {
+		return p, nil
+	}
+	return p, p.shared()
+}
+
+func (s ccSnapshot) reading(key, endpoint string) *ccSessionReading {
+	want := ccSessionReading{Key: key, Endpoint: SessionKey(endpoint)}
+	for i := range s.Readings {
+		if key != "" && s.Readings[i].is(want) {
+			return &s.Readings[i]
+		}
+	}
+	return nil
+}
+
 // stored is p with its history as text, for Pools.
 func (p ccPool) stored() ccPool {
 	p.History = map[string]string{}

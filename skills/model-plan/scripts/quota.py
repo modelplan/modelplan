@@ -218,6 +218,14 @@ def read_claude_code(cache, session="", now=None):
         if endpoint != (top.get("endpoint") or ""):
             src = next((p for p in s.get("pools") or [] if isinstance(p, dict) and (p.get("endpoint") or "") == endpoint), {})
             observed = parse_time(src.get("observedAt")) or observed
+        # Windows go only with the subscription they were recorded under, and only to a session that
+        # has reported one on its endpoint itself (key|since|observed|subscription|endpoint|flags|windows).
+        rows = [f for f in (x.split("|") for x in s.get("readings") or [] if isinstance(x, str)) if len(f) == 7]
+        mine = [f for f in rows if session and f[0] == session_key(session) and f[4] == session_key(endpoint)]
+        ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
+        kept_ref = s.get("windowsRef") if src is s else src.get("subscriptionRef")
+        if mine and not mine[0][6] or not endpoint and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"]:
+            src = {}
         windows = []
         for w in src.get("windows") or []:
             kind = w.get("kind") if w.get("kind") in ("five_hour", "weekly", "spend") else "unknown"
@@ -248,7 +256,8 @@ def read_claude_code(cache, session="", now=None):
     # The subscription the CLI's status line recorded (a random local reference, never an identity).
     ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
     ref = ident.get("subscriptionRef")
-    if isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
+    # Not with a custom endpoint's own windows: the signed-in account does not meter them.
+    if (not endpoint or not windows) and isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
             and os.environ.get("MODELPLAN_IDENTITY", "").lower() not in ("off", "0", "false"):
         acct["subscription"] = {"subscriptionRef": ref, "status": "verified", "basis": "claude-config", "observedAt": parse_time(ident["observedAt"])}
     return [acct], st

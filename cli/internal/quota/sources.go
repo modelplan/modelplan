@@ -258,9 +258,6 @@ func AttachRecent(cache string, a *Account) {
 	if a.Source != "claude-code" {
 		return // the snapshot holds Claude Code readings only; another provider's windows must not borrow them
 	}
-	if len(a.Windows) == 0 {
-		return // starting up or on an API key: whether it draws on the subscription is not known
-	}
 	b, status := readBounded(snapshotPath(cache), 64<<10)
 	var s ccSnapshot
 	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
@@ -274,7 +271,11 @@ func AttachRecent(cache string, a *Account) {
 	if a.Harness != nil {
 		endpoint = a.Harness.Endpoint
 	}
-	shared := s.pool(endpoint).shared()
+	// The account is the snapshot's latest writer: the status line records before it reads.
+	if len(a.Windows) == 0 && s.reading(s.SessionKey, endpoint) == nil {
+		return
+	}
+	_, shared := s.windowsFor(s.SessionKey, endpoint)
 	a.Windows = append([]Window{}, shared...)
 }
 
@@ -341,12 +342,14 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 			a.Harness.Attribution = "recent-thread"
 		}
 	}
-	pool := s.pool(a.Harness.Endpoint)
-	a.ObservedAt, a.Windows = pool.ObservedAt, pool.shared()
+	pool, shared := s.windowsFor(SessionKey(session), a.Harness.Endpoint)
+	a.ObservedAt, a.Windows = pool.ObservedAt, shared
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}
-	if id := s.Identity; id != nil && id.Ref != "" && !IdentityOff() {
+	if id := s.Identity; id != nil && id.Ref != "" && !IdentityOff() && (a.Harness.Endpoint == "" || len(a.Windows) == 0) {
+		// Not with a custom endpoint's own windows: the signed-in account does not meter them.
+
 		a.Subscription = &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
 	}
 	st.Status = "ok"

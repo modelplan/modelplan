@@ -800,6 +800,12 @@ func TestSubscriptionChangeSeenFromAnotherEndpointDropsTheOldWindows(t *testing.
 	if w := s.windowFor("claude", "weekly"); w == nil || *w.UsedPercent != 93 {
 		t.Fatalf("same account: %+v", w)
 	}
+	for session, bound := range map[string]bool{"claude": true, "gateway": false} {
+		as, _ := readClaudeCode(s.cache, session, s.at)
+		if (as[0].Subscription != nil) != bound {
+			t.Fatalf("%s windows bound to the Claude account: %v", session, !bound)
+		}
+	}
 	login("synthetic-number-two")
 	s.render("gateway", -1, -1)
 	if w := s.windowFor("claude", "weekly"); w != nil {
@@ -815,5 +821,113 @@ func TestSubscriptionChangeSeenFromAnotherEndpointDropsTheOldWindows(t *testing.
 	s.want("the second account", 4, 2)
 	if w := s.window("weekly"); len(w.recent) != 0 {
 		t.Fatalf("history of the first account: %+v", w.recent)
+	}
+}
+
+// Two rules that hold on every path that hands out Claude windows: a session is given its endpoint's
+// full shared set once it has reported any window there itself, and none before; and windows are only
+// given with the subscription they were recorded under.
+func TestEverySurfaceGivesASessionTheSameWindows(t *testing.T) {
+	python, _ := exec.LookPath("python3")
+	root, _ := filepath.Abs("../../..")
+	script := `import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+accounts, status = q.read_claude_code(sys.argv[2], sys.argv[3], q.parse_time(sys.argv[4]))
+print(json.dumps({w["kind"]: w["usedPercent"] for w in accounts[0]["windows"]}))
+`
+	// surfaces: the reader of hooks, quota, advise and the app, and the three skill readers.
+	surfaces := func(s *sharedReading, session string) map[string]string {
+		t.Helper()
+		as, _ := readClaudeCode(s.cache, session, s.at)
+		used := map[string]float64{}
+		for _, w := range as[0].Windows {
+			used[w.Kind] = *w.UsedPercent
+		}
+		b, _ := json.Marshal(used)
+		out := map[string]string{"Go reader": string(b)}
+		for _, path := range []string{"skills/model-plan/scripts/quota.py", "claude-code/skills/model-plan/scripts/quota.py", "codex/skills/model-plan/scripts/quota.py"} {
+			if python == "" {
+				continue
+			}
+			raw, err := exec.Command(python, "-B", "-c", script, filepath.Join(root, path), s.cache, session, s.at.Format(time.RFC3339)).CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s: %v %s", path, err, raw)
+			}
+			got := map[string]float64{}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			b, _ := json.Marshal(got)
+			out[path] = string(b)
+		}
+		return out
+	}
+	// line is what the status line of the session that rendered last is given.
+	line := func(s *sharedReading, weekly, five float64) string {
+		t.Helper()
+		a := Account{Source: "claude-code", Harness: &Harness{Endpoint: s.endpoint}, Windows: []Window{}}
+		for kind, used := range map[string]float64{"weekly": weekly, "five_hour": five} {
+			if used >= 0 {
+				a.Windows = append(a.Windows, Window{Kind: kind, UsedPercent: &used})
+			}
+		}
+		AttachRecent(s.cache, &a)
+		used := map[string]float64{}
+		for _, w := range a.Windows {
+			used[w.Kind] = *w.UsedPercent
+		}
+		b, _ := json.Marshal(used)
+		return string(b)
+	}
+	s := newSharedReading(t)
+	for _, step := range []struct {
+		session, endpoint  string
+		weekly, five       float64
+		want, claude, name string
+	}{
+		{"claude", "", 40, 100, `{"five_hour":100,"weekly":40}`, `{"five_hour":100,"weekly":40}`, "reports both"},
+		{"idle", "", 10, -1, `{"five_hour":100,"weekly":40}`, `{"five_hour":100,"weekly":40}`, "reports one, an old one"},
+		{"api key or starting", "", -1, -1, `{}`, `{"five_hour":100,"weekly":40}`, "has reported none"},
+		{"claude", "", -1, -1, `{"five_hour":100,"weekly":40}`, `{"five_hour":100,"weekly":40}`, "restarted"},
+		{"claude", "https://vendor.example/v1", -1, -1, `{}`, `{}`, "same id, vendor without limits"},
+		{"gateway", "https://gateway.example/v1", 7, -1, `{"weekly":7}`, `{}`, "gateway"},
+		{"claude", "", 41, 100, `{"five_hour":100,"weekly":41}`, `{"five_hour":100,"weekly":41}`, "back on Claude"},
+	} {
+		s.endpoint = step.endpoint
+		s.render(step.session, step.weekly, step.five)
+		if got := line(s, step.weekly, step.five); got != step.want {
+			t.Fatalf("%s: status line %s, want %s", step.name, got, step.want)
+		}
+		for surface, got := range surfaces(s, step.session) {
+			if got != step.want {
+				t.Fatalf("%s: %s gives %s, want %s", step.name, surface, got, step.want)
+			}
+		}
+		for surface, got := range surfaces(s, "claude") {
+			if got != step.claude {
+				t.Fatalf("%s: %s gives the Claude session %s, want %s", step.name, surface, got, step.claude)
+			}
+		}
+	}
+
+	// A snapshot whose windows and account disagree, however it came about, gives no windows.
+	raw, _ := os.ReadFile(snapshotPath(s.cache))
+	var snap ccSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatal(err)
+	}
+	snap.WindowsRef, snap.Identity = "0123456789abcdef", &ccIdentity{Ref: "fedcba9876543210", ObservedAt: s.at}
+	if err := os.WriteFile(snapshotPath(s.cache), marshal(snap), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for surface, got := range surfaces(s, "claude") {
+		if got != `{}` {
+			t.Fatalf("%s gives one account's windows under another: %s", surface, got)
+		}
+	}
+	if got := line(s, 41, 100); got != `{}` {
+		t.Fatalf("status line gives one account's windows under another: %s", got)
 	}
 }
