@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"net"
 	"net/http"
@@ -831,7 +832,7 @@ func antigravityNoReset(raw json.RawMessage) bool {
 	return at != nil && antigravityUnscheduled(*at)
 }
 
-// antigravityThirdParty names the model families of a third-party group: "Claude", "GPT", "Claude/GPT", or "" when
+// antigravityThirdParty names the model families of a third-party group: Claude, GPT, Claude/GPT, or "" when
 // the report does not say. agy can keep an older group name, so only an explicit model list overrides the name,
 // never incidental prose. Neither text is stored or shown.
 // Reference: CodexBar@4f9045bfa AntigravityStatusProbe.swift:displayTitle(forQuotaGroup:).
@@ -847,24 +848,24 @@ func antigravityThirdParty(display string, description json.RawMessage) string {
 		}
 	}
 	switch lower := strings.ToLower(strings.Join(strings.Fields(display), " ")); {
-	case lower == "claude" || lower == "claude models":
-		return "Claude"
+	case lower == toolid.Claude || lower == toolid.Claude+" models":
+		return rows.PoolClaude
 	case lower == "gpt" || lower == "gpt models":
-		return "GPT"
+		return rows.PoolGPT
 	}
 	return ""
 }
 
 // antigravityModelFamily reads lower-case text for the two third-party families.
 func antigravityModelFamily(text string) string {
-	claude, gpt := strings.Contains(text, "claude"), strings.Contains(text, "gpt") || strings.Contains(text, "openai")
+	claude, gpt := strings.Contains(text, toolid.Claude), strings.Contains(text, "gpt") || strings.Contains(text, "openai")
 	switch {
 	case claude && gpt:
 		return "Claude/GPT"
 	case claude:
-		return "Claude"
+		return rows.PoolClaude
 	case gpt:
-		return "GPT"
+		return rows.PoolGPT
 	}
 	return ""
 }

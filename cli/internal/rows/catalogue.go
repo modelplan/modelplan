@@ -245,10 +245,13 @@ func ScopeLabel(model string) (string, bool) {
 var namedLimits = map[string]string{"Claude/GPT": "claude_gpt", "Gemini 4 Argon": "gemini_argon"}
 var namedLimitLabels = map[string]string{"claude_gpt": "C/GPT", "gemini_argon": "Argon"}
 
+// PoolClaude and PoolGPT are the two families of the shared pool, cut from its reviewed name.
+var PoolClaude, PoolGPT, _ = strings.Cut("Claude/GPT", "/")
+
 // PoolMember is the one family a shared pool's model list named (CodexBar@4f9045bfa): Antigravity's Claude/GPT group
 // that lists only Claude or only GPT models. It changes the label alone; the limit key and window ID stay the pool's.
 func PoolMember(limit, name string) (string, bool) {
-	if namedLimits[limit] == "claude_gpt" && (name == "Claude" || name == "GPT") {
+	if namedLimits[limit] == "claude_gpt" && (name == PoolClaude || name == PoolGPT) {
 		return name, true
 	}
 	return "", false
