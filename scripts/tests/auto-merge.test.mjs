@@ -508,6 +508,64 @@ test("a rejected submission is logged without its secrets and the next PR is sti
   assert.equal(lines.at(-1), "::error::auto-merge failed for #7");
 });
 
+const EXPECTED_CHECK = 'Pull request could not be added to the merge queue: Required status check "repo-checks result" is expected.';
+const MERGE_UUID = "12345678-1234-1234-1234-123456789abc";
+function refusedMerge(prs, path, message = EXPECTED_CHECK) {
+  const gh = fakeGh(prs);
+  const put = gh.put;
+  const get = gh.get;
+  gh.put = async (...args) => {
+    const response = await put(...args);
+    if (args[0] === "/pulls/7/merge-async") {
+      if (path === "submit") throw new Error(`HTTP 405 ${message}`);
+      return { status: "pending", details: { uuid: MERGE_UUID } };
+    }
+    throw new Error("HTTP 405 Merge conflict");
+  };
+  gh.get = async path => path === `/pulls/7/merge-async/${MERGE_UUID}`
+    ? { status: "failed", details: { type: "FAILED", message } } : get(path);
+  return gh;
+}
+
+for (const path of ["submit", "async"]) {
+  test(`#2625 ${path}: an expected required check ends the sweep green`, async () => {
+    const gh = refusedMerge([pr()], path);
+    const { result, lines } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.deepEqual(result, { acted: [], failed: 0 });
+    assert.ok(lines.some(line => line.startsWith("::warning::#7:")));
+    assert.ok(!lines.some(line => line.startsWith("::error::")));
+    assert.equal(lines.at(-1), "LANDER_SWEEP completed");
+  });
+
+  test(`#2625 ${path}: the same head is submitted on the next event`, async () => {
+    const gh = refusedMerge([pr()], path);
+    const first = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    const next = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H], ["/pulls/7/merge-async", H]]);
+    assert.deepEqual([first.result, next.result], [{ acted: [], failed: 0 }, { acted: [], failed: 0 }]);
+  });
+
+  test(`#2625 ${path}: an expected check beside a real failure stays red`, async () => {
+    const gh = refusedMerge([pr(), pr({ number: 8, headRefOid: H2 })], path);
+    const { result, lines } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.equal(result.failed, 1);
+    assert.ok(lines.includes("::error::auto-merge failed for #8"));
+    assert.ok(!lines.includes("LANDER_SWEEP completed"));
+
+    // The expected-check exception must not also suppress other required-check refusals.
+    for (const message of [
+      EXPECTED_CHECK.replace("is expected", "has failed"),
+      EXPECTED_CHECK.replace("is expected", "was cancelled"),
+      EXPECTED_CHECK + " Merge conflict.",
+      "Merge conflict. " + EXPECTED_CHECK,
+    ]) {
+      const gh = refusedMerge([pr()], path, message);
+      const { result } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+      assert.equal(result.failed, 1, message);
+    }
+  });
+}
+
 test("gate status transitions reconcile live eligibility without any scheduled delivery", async () => {
   const text = fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8");
   const workflow = parseWorkflowYaml(text).doc;
@@ -2110,7 +2168,15 @@ for (const number of [2224, 2308, 2548, 2228, 1908]) {
         assert.deepEqual(writes(gh), [], JSON.stringify({ sw, more, over }));
         assert.deepEqual(result, { acted: [], failed: 0 });
       }
-      assert.deepEqual(writes((await lander([candidate(armed)], sw, { ...more, RELEASE_FREEZE: "on" })).gh), []);
+      const frozen = await lander([candidate(armed)], sw, { ...more, RELEASE_FREEZE: "on" });
+      assert.deepEqual(disarms(frozen.gh), [`PR_${number}`]);
+      assert.deepEqual(submissions(frozen.gh), []);
+      assert.equal(frozen.result.failed, 0);
+      for (const over of [{}, { ...armed, isInMergeQueue: true }]) {
+        const held = await lander([candidate(over)], sw, { ...more, RELEASE_FREEZE: "on" });
+        assert.deepEqual(writes(held.gh), []);
+        assert.equal(held.result.failed, 0);
+      }
       const higher = pr({ number: 8, id: "PR_8", headRefOid: H2 });
       const low = candidate({ ...armed, labels: ["priority:P2"] });
       const { gh } = await lander([low, higher], sw, more);
@@ -2175,6 +2241,16 @@ test("#2565 a later sensitive head takes a trial PR back and withdraws native au
   assert.deepEqual(submissions(ordinary.gh), [["/pulls/2224/merge-async", H2]]);
 });
 
+test("#2603 leaves a queued, ineligible trial PR alone", async () => {
+  const p = pr({ number: 2224, id: "PR_2224", ...armed, isInMergeQueue: true });
+  const trialFiles = { [H]: [{ filename: "cli/internal/consent/consent.go", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  for (const more of [{}, { RELEASE_FREEZE: "on" }, { PR: "2224", FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" }]) {
+    const { gh, result } = await lander([p], "on", more, { trialFiles });
+    assert.deepEqual(writes(gh), []);
+    assert.equal(result.failed, 0);
+  }
+});
+
 test("#2565 visual renames and incomplete or unreadable trial file lists withdraw native auto-merge", async () => {
   const p = pr({ number: 2224, id: "PR_2224", ...armed });
   for (const files of [
@@ -2201,6 +2277,66 @@ test("#2565 revoked stack member withdraws its own request even if stack landing
     assert.deepEqual(submissions(gh), []);
     assert.equal(result.failed, 0);
   }
+});
+
+// The operator's freeze command uses the live repository and PR state, independent of the lander switch.
+function freezeFixture(over = {}) {
+  const candidates = [2224, 2308, 2548, 2228, 1908].map(number => pr({ number, id: `PR_${number}`, ...armed, ...over[number] }));
+  const calls = [], lines = [];
+  let allowAutoMerge = true;
+  const gh = {
+    async get(path) {
+      assert.equal(path, "");
+      calls.push(["settings read", allowAutoMerge]);
+      return { allow_auto_merge: allowAutoMerge };
+    },
+    async patch(path, body) {
+      calls.push(["patch", path, body]);
+      if (path === "") allowAutoMerge = body.allow_auto_merge;
+    },
+    async graphql(query, vars) {
+      if (query.includes("disablePullRequestAutoMerge")) {
+        calls.push(["withdraw", vars.id]);
+        const p = candidates.find(p => p.id === vars.id);
+        if (!over.keepArmed) p.autoMergeRequest = null;
+        return {};
+      }
+      const p = candidates.find(p => p.number === vars.number);
+      calls.push(["read", p.number, !!p.autoMergeRequest]);
+      return { repository: { pullRequest: structuredClone(p) } };
+    },
+  };
+  const activate = sw => run(env(sw), { gh, activateFreeze: true, out: line => lines.push(line) });
+  return { activate, calls, lines };
+}
+
+test("#2603 freeze activation withdraws and reads back every trial before setting the variable", async () => {
+  for (const sw of ["off", "canary:7"]) {
+    const { activate, calls } = freezeFixture();
+    assert.equal((await activate(sw)).failed, 0);
+    assert.deepEqual(calls.filter(([kind]) => kind === "withdraw").map(([, id]) => id), [2224, 2308, 2548, 2228, 1908].map(n => `PR_${n}`));
+    assert.deepEqual(calls.filter(([kind, , armed]) => kind === "read" && !armed).map(([, n]) => n), [2224, 2308, 2548, 2228, 1908]);
+    assert.deepEqual(calls.at(-1), ["patch", "/actions/variables/RELEASE_FREEZE", { name: "RELEASE_FREEZE", value: "on" }]);
+  }
+  const { activate, calls } = freezeFixture({ keepArmed: true });
+  assert.notEqual((await activate("off")).failed, 0);
+  assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
+});
+
+test("#2603 freeze activation reports queued trial numbers and waits for the queue", async () => {
+  const { activate, calls, lines } = freezeFixture({ 2224: { isInMergeQueue: true }, 2308: { isInMergeQueue: true } });
+  assert.notEqual((await activate("off")).failed, 0);
+  for (const n of [2224, 2308]) {
+    assert.ok(lines.some(line => line.includes(`#${n}`) && line.includes("queue")));
+    assert.ok(!calls.some(([kind, id]) => kind === "withdraw" && id === `PR_${n}`));
+  }
+  assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
+});
+
+test("#2603 freeze activation disables native arming before draining trial requests", async () => {
+  const { activate, calls } = freezeFixture();
+  assert.equal((await activate("off")).failed, 0);
+  assert.deepEqual(calls.slice(0, 2), [["patch", "", { allow_auto_merge: false }], ["settings read", false]]);
 });
 
 test("#2565 removed #2511 is an ordinary lander candidate again", async () => {

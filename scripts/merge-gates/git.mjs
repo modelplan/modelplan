@@ -11,11 +11,16 @@ export function gitEnv(base = process.env) {
   return { ...rest, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
 }
 
+// A time limit in ms for every git process while work with a deadline runs (evaluate.mjs serveHeadGroup); null for none.
+// The default SIGTERM lets git remove its lock files, so later work in the same clone is not blocked by them.
+let timeLimit = null;
+export const limitTime = (left) => { timeLimit = left; };
+
 export function git(cwd, args, { allowFail = false, negativeExit } = {}) {
   try {
     // Replace refs and grafts would let a fetched ref rewrite a commit's parents or tree under every proof below.
     return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
-      env: gitEnv() });
+      env: gitEnv(), ...(timeLimit && { timeout: timeLimit() }) });
   } catch (e) {
     if (allowFail || (negativeExit !== undefined && e.status === negativeExit)) return null;
     throw e;
