@@ -18,7 +18,10 @@ owner-authored, same-repository PR into `main` whose current head has no stored 
 - **Once.** The key is PR, head SHA and scenario set, recorded by every capture run as the artifact
   `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for. A run that finds its
   set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
-- **Bounds.** Two failed runs end a key until a new head or set. At most two captures are queued or running when it
+  A stored capture counts for a set only when the run's latest attempt uploaded
+  `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
+- **Bounds.** Two failed runs end a key until a new head or set. A run that could not read the PR head counts; only a
+  run that read it and found another head does not. At most two captures are queued or running when it
   dispatches.
 - **Shared harness failure.** Capture failures of two PRs with no success between them open one issue and fail that
   readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository

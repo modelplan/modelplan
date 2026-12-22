@@ -44,8 +44,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Verify the current PR head
-        id: head
+      # Reading and comparing are separate steps: a failed read uses up a retry, a head that differs does not.
+      - name: Read the PR head
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || inputs.pr || 2466 }}
@@ -55,10 +55,17 @@ jobs:
             echo "::error::Supply a PR number and its full 40-character head SHA"
             exit 1
           fi
-          details=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/design-capture-pr.json"
+          jq -e '.state and .head.sha' "$RUNNER_TEMP/design-capture-pr.json" > /dev/null
+      - name: Verify the current PR head
+        id: head
+        env:
+          PR: ${{ github.event.pull_request.number || inputs.pr || 2466 }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sha || github.sha }}
+        run: |
           jq -e --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" \
             '.state == "open" and .head.sha == $sha
-             and ($event == "pull_request" or .head.repo.full_name == $repo)' <<< "$details"
+             and ($event == "pull_request" or .head.repo.full_name == $repo)' "$RUNNER_TEMP/design-capture-pr.json"
           printf 'pr=%s\nsha=%s\n' "$PR" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
       # Trusted harness: the registry, the parser, the extra test files and the verifier always come from main.
       - uses: actions/checkout@v4
@@ -160,6 +167,14 @@ jobs:
             while IFS= read -r out; do test -s "$MODELPLAN_DESIGN_CAPTURE_OUT/$out"; done < <(jq -r '.outputs[]' <<< "$s")
             echo "::endgroup::"
           done
+      # The proof that this attempt captured this set; a rerun of the run can capture another one.
+      - name: Record the captured set
+        if: steps.dedupe.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-capture-done-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}-${{ steps.dedupe.outputs.set }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/design-capture-set/set.txt
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: steps.dedupe.outputs.skip != 'true'
         with:

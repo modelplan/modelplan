@@ -7,7 +7,8 @@
 //  - One key per PR, head and scenario set: design-captures.yml records it as the artifact
 //    design-capture-set-pr-<pr>-<sha>-<set> before capturing, for manual, pull_request and dispatched runs alike.
 //  - Only a successful run of main's definition (or a pull_request run of a PR that leaves the workflow alone) with the
-//    images still stored counts. Results for an older head never count.
+//    images still stored counts, and only for the set its latest attempt proved with
+//    design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>. Results for an older head never count.
 //  - MAX_ATTEMPTS failed runs end a key; MAX_IN_FLIGHT caps the captures queued or running.
 //  - Capture failures of two PRs with no success between them are a shared harness fault: one issue is opened (that run
 //    fails), and nothing is dispatched until somebody closes it.
@@ -41,6 +42,7 @@ const visualChange = (body) => String(body ?? "").split("\n")
 export const setKey = (ids) => [...ids].sort().join("+");
 const imagesName = (pr, sha) => `design-captures-pr-${pr}-${sha}`;
 const setName = (pr, sha, ids) => `design-capture-set-pr-${pr}-${sha}-${setKey(ids)}`;
+const doneName = (pr, sha, ids, attempt) => `design-capture-done-pr-${pr}-${sha}-${setKey(ids)}-attempt-${attempt}`;
 
 const prFiles = async (gh, pr) => prPaths(await gh.all(`/pulls/${pr}/files`));
 const recordedRuns = async (gh, name) =>
@@ -54,13 +56,15 @@ function trustedDefinition(run, repo, paths) {
   return run.event === "pull_request" && !paths.includes(WORKFLOW);
 }
 
-async function hasImages(gh, run, pr, sha) {
-  const artifacts = await gh.all(`/actions/runs/${run.id}/artifacts`, "artifacts");
-  return artifacts.some((a) => a.name === imagesName(pr, sha) && !a.expired && a.size_in_bytes > 0);
+// The images, and the latest attempt's proof for this set: a rerun keeps what earlier attempts uploaded.
+async function hasProof(gh, run, pr, sha, ids) {
+  const stored = (await gh.all(`/actions/runs/${run.id}/artifacts`, "artifacts"))
+    .filter((a) => !a.expired && a.size_in_bytes > 0).map((a) => a.name);
+  return [imagesName(pr, sha), doneName(pr, sha, ids, run.run_attempt)].every((name) => stored.includes(name));
 }
 
-const captured = async (gh, repo, run, paths, pr, sha) =>
-  run.status === "completed" && run.conclusion === "success" && trustedDefinition(run, repo, paths) && hasImages(gh, run, pr, sha);
+const captured = async (gh, repo, run, paths, pr, sha, ids) =>
+  run.status === "completed" && run.conclusion === "success" && trustedDefinition(run, repo, paths) && hasProof(gh, run, pr, sha, ids);
 
 export async function dedupe({ gh, repo, pr, sha, ids, runId }) {
   const paths = await prFiles(gh, pr);
@@ -68,7 +72,7 @@ export async function dedupe({ gh, repo, pr, sha, ids, runId }) {
     if (id === Number(runId)) continue;
     const run = await gh.get(`/actions/runs/${id}`);
     if (id < Number(runId) && run.status !== "completed" && trustedDefinition(run, repo, paths)) return true;
-    if (await captured(gh, repo, run, paths, pr, sha)) return true;
+    if (await captured(gh, repo, run, paths, pr, sha, ids)) return true;
   }
   return false;
 }
@@ -93,8 +97,8 @@ async function buildProof(gh, repo, pr, paths) {
   return { ok: runs.find((r) => r.status === "completed")?.conclusion === "success", of: file };
 }
 
-// Failed runs of this key. A run that stopped before recording its set counts for every set of its head; a run that
-// found the head already moved counts for none.
+// Failed runs of this key. A run that stopped before recording its set (a failed head read included) counts for every
+// set of its head; a run that read the head and found it moved counts for none.
 async function attempts(gh, recent, pr, sha, ids) {
   const failed = new Set();
   for (const id of await recordedRuns(gh, setName(pr, sha, ids))) {
@@ -185,7 +189,7 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
       if (recent.some((r) => r.display_title === title && r.status !== "completed")) { say("a capture run is queued or running"); continue; }
       let done = false;
       for (const id of await recordedRuns(gh, setName(pr.number, sha, ids))) {
-        done ||= await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr.number, sha);
+        done ||= await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr.number, sha, ids);
       }
       if (done) { say(`${setKey(ids)} is captured`); continue; }
       const tried = await attempts(gh, recent, pr.number, sha, ids);

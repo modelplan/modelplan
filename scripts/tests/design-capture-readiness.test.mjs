@@ -2,6 +2,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { dedupe, MAX_ATTEMPTS, MAX_IN_FLIGHT, reconcile, setKey } from "../design-capture-readiness.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -79,11 +82,15 @@ function world({ prs = [], runs = [], issues = [] } = {}) {
   return w;
 }
 
+const proof = (pr, head, ids, attempt) =>
+  ({ name: `design-capture-done-pr-${pr}-${head}-${setKey(ids)}-attempt-${attempt}`, size_in_bytes: 100, expired: false });
+
 // failedAt: the step that failed. ids: the scenario set the run recorded (null: it stopped before recording one).
 function run({ id, pr, sha: head, status = "completed", conclusion = "success", ids = null, failedAt = null, event = "workflow_dispatch", branch = "main", at = NOW - 60_000 }) {
   const artifacts = [];
   if (ids) artifacts.push({ name: `design-capture-set-pr-${pr}-${head}-${setKey(ids)}`, size_in_bytes: 100, expired: false });
   if (ids && conclusion === "success") artifacts.push({ name: `design-captures-pr-${pr}-${head}`, size_in_bytes: 70_000, expired: false });
+  if (ids && conclusion === "success") artifacts.push(proof(pr, head, ids, 1));
   const step = (name, c) => ({ name, conclusion: c });
   const steps = [step("Verify the current PR head", failedAt === "head" ? "failure" : "success")];
   if (failedAt !== "head") steps.push(step("Capture the declared scenarios", failedAt === "capture" ? "failure" : "success"));
@@ -167,6 +174,62 @@ test("a success covers only its scenario set, and only when it came from main's 
   const editedWorkflow = world({ prs: [visual({ files: [NATIVE, WORKFLOW] })], runs: [run({ id: 1, pr: 7, sha: A, ids: ["2487-te-deck"], event: "pull_request" })] });
   await editedWorkflow.tick();
   assert.equal(editedWorkflow.dispatched.length, 1);
+});
+
+test("a rerun for another set does not make the set of the failed attempt captured", async () => {
+  // Attempt 1 recorded set A and failed; after a body edit, attempt 2 of the same run captured set B.
+  const rerun = run({ id: 1, pr: 7, sha: A, ids: ["settings-general"] });
+  rerun.run_attempt = 2;
+  rerun.artifacts = [
+    ...run({ id: 1, pr: 7, sha: A, ids: ["2487-te-deck"], conclusion: "failure" }).artifacts,
+    ...rerun.artifacts.filter((a) => !a.name.startsWith("design-capture-done-")),
+    proof(7, A, ["settings-general"], 2),
+  ];
+  const w = world({ prs: [visual()], runs: [rerun] });
+  const same = (ids) => dedupe({ gh: w.gh, repo: REPO, pr: 7, sha: A, ids, runId: 99 });
+  assert.equal(await same(["2487-te-deck"]), false);
+  assert.equal(await same(["settings-general"]), true);
+  await w.tick();
+  assert.deepEqual(w.dispatched, [{ pr: "7", sha: A }]);
+});
+
+// Runs design-captures.yml's own steps up to the head verification against a stub gh, and returns their conclusions.
+function headSteps(doc, gh) {
+  const all = doc.jobs["design-captures"].steps;
+  const steps = all.slice(0, all.findIndex((s) => s.name === "Verify the current PR head") + 1);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-capture-head-"));
+  try {
+    fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\n${gh}\n`, { mode: 0o755 });
+    let failed = false;
+    return steps.map((s) => {
+      const env = {
+        PATH: `${dir}${path.delimiter}${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, "output"),
+        GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: "workflow_dispatch", PR: "7", HEAD_SHA: A,
+      };
+      const conclusion = failed ? "skipped" : spawnSync("bash", ["-eo", "pipefail", "-c", s.run], { env }).status === 0 ? "success" : "failure";
+      failed ||= conclusion === "failure";
+      return { name: s.name, conclusion };
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a failed head read uses up the retry allowance; only a head that was read and differs is superseded", { skip: process.platform === "win32" }, async () => {
+  const { doc, unavailable } = parseWorkflowYaml(fs.readFileSync(new URL(`../../${WORKFLOW}`, import.meta.url), "utf8"));
+  if (unavailable) return;
+  const answer = (head) => `echo '${JSON.stringify({ state: "open", head: { sha: head, repo: { full_name: REPO } } })}'`;
+  assert.ok(headSteps(doc, answer(A)).every((s) => s.conclusion === "success"));
+  for (const [gh, dispatches] of [["exit 1", MAX_ATTEMPTS], [answer(B), 5]]) {
+    const steps = headSteps(doc, gh);
+    const w = world({ prs: [visual()] });
+    for (let i = 0; i < 5; i++) {
+      await w.tick();
+      const r = w.runs.at(-1);
+      if (r && r.status !== "completed") Object.assign(r, { status: "completed", conclusion: "failure", jobs: [{ steps }] });
+    }
+    assert.equal(w.dispatched.length, dispatches, gh);
+  }
 });
 
 test("the retry cap: a failing head is retried up to the cap and no further", async () => {
@@ -279,4 +342,7 @@ test("the workflows: hosted Linux readiness with main's code, and design-capture
   const names = steps.map((s) => s.name ?? s.uses);
   assert.ok(names.indexOf("Record the scenario set") < names.indexOf("Capture the declared scenarios"));
   assert.match(steps.find((s) => s.name === "Capture the declared scenarios").if, /skip != 'true'/);
+  const done = steps.findIndex((s) => s.name === "Record the captured set");
+  assert.ok(done > names.indexOf("Capture the declared scenarios"), "the proof is stored only after the capture");
+  assert.match(steps[done].with.name, /^design-capture-done-.*\.set \}\}-attempt-\$\{\{ github\.run_attempt \}\}$/);
 });
