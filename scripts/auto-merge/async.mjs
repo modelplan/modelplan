@@ -5,6 +5,7 @@ import { decide, inScope, priority, STACK_SWITCH } from "./decide.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
+import { lastRelease, releaseUrl } from "../merge-gates/release.mjs";
 import { MAX_STACK_LAYERS, openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
@@ -153,7 +154,8 @@ function cheapNone(pr) {
   if (pr.isDraft && !pr.autoMergeRequest) return "draft";
   return null;
 }
-const GREEN_GATE = [{ context: "modelplan-gates", state: "success", creator: GATE_CREATOR }];
+// A trusted success evaluated after the last release of this PR.
+const greenGate = pr => [{ context: "modelplan-gates", state: "success", creator: GATE_CREATOR, target_url: releaseUrl("run", lastRelease(pr.releases)) }];
 const trustedGate = s => s?.context === "modelplan-gates" && s.creator?.login === GATE_CREATOR.login && s.creator?.id === GATE_CREATOR.id;
 // A child lands with its parent only when its head has a trusted gate success and GitHub's compare API shows that the
 // child head contains the parent's exact current head. Timestamps cannot establish this: a parent may return to an
@@ -344,7 +346,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     // The mark describes the PR as GitHub reports it, with its own base.
     const live = { ...full, baseRefName: pr.baseRefName };
     const fixed = fixedHold(live, stackable(pr.number));
-    // The mark holds no publication time, so a refusal that a newer green gate lifts is never kept (#2545).
+    // Neither mark names the release a status was evaluated after, so a refusal that a newer green lifts is never kept (#2545).
     if (!fixed && (ready || !judge || judge().awaitsGate)) return null;
     const mark = markOf(live);
     // A hold that ends by itself (the delayed queue retry) is not carried past its end.
@@ -352,7 +354,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (mark === null || !lifetime) return null;
     // The mark covers the check rollup, not the REST gate status. When a trusted success there would lift the refusal, now or
     // by the end of its lifetime, the refusal is bound to the status it was judged on. Any other refusal needs no such read.
-    const gated = !fixed && [0, lifetime].some(ms => judge({ now: now + ms, statuses: GREEN_GATE }).action === "arm");
+    const gated = !fixed && [0, lifetime].some(ms => judge({ now: now + ms, statuses: greenGate(pr) }).action === "arm");
     return { mark, gate: gated ? gateMark(statuses) : null, by: pr.number, at: now, until: now + lifetime, why: clean(fixed ?? judge().why) };
   }
   // members: one standalone PR, or the verified members of one stack from the bottom up.

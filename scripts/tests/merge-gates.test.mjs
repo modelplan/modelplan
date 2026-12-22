@@ -1029,7 +1029,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
   const git = (...args) => G.git(dir, args).trim();
   const posts = new Map(), statuses = new Map(), requests = [], conditional = [];
-  let reply;
+  let reply, failOnce, releases = () => ({ nodes: [], pageInfo: { hasPreviousPage: false } });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(/^\/repos\/modelplan\/modelplan/, "");
@@ -1042,7 +1042,15 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       posts.set(sha, status.state);
       statuses.set(sha, status);
     }
-    const data = req.method === "POST" && path.startsWith("/statuses/") ? {} : await reply(path, url.searchParams, req);
+    let query = "";
+    if (path === "/graphql") {
+      for await (const chunk of req) query += chunk;
+    }
+    if (failOnce?.(path)) { res.writeHead(502); res.end(); return; }
+    // The release history is answered here, so a test that replaces /graphql for review threads need not know it.
+    const data = req.method === "POST" && path.startsWith("/statuses/") ? {}
+      : query.includes("query Releases") ? { data: { repository: { pullRequest: { releases: releases() } } } }
+        : await reply(path, url.searchParams, req);
     const etag = '"' + createHash("sha256").update(JSON.stringify(data ?? null)).digest("hex") + '"';
     const matched = data != null && data !== "rate limit" && req.headers["if-none-match"] === etag;
     if (req.headers["if-none-match"]) conditional.push({ path, matched });
@@ -1135,8 +1143,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
         return { files: [file("scripts/tool.mjs")] };
       }
       if (kind === "pulls" && ["reviews", "comments"].includes(suffix)) return [];
-      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } },
-        releases: { nodes: [], pageInfo: { hasPreviousPage: false } } } } } };
+      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
     };
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const replay = async (wr = headRun, name = "workflow_run", inputs, evaluationFile, extraEnv) => {
@@ -1168,7 +1175,8 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     await check({ replay, headRun, repoChecksRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir, commit,
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
-      setRefs: (next) => { active = next; }, intercept: (next) => { override = next; } });
+      setRefs: (next) => { active = next; }, intercept: (next) => { override = next; },
+      setReleases: (next) => { releases = next; }, setFailOnce: (next) => { failOnce = next; } });
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
@@ -2041,7 +2049,7 @@ test("2311: repo-checks metadata events still revalidate the current head", asyn
       if (path === "/issues/7/comments") return comments;
       if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
         totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
-      }, releases: { nodes: [], pageInfo: { hasPreviousPage: false } } } } } };
+      } } } } };
       if (path === "/pulls/7/comments") return [];
       if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
       if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
@@ -4824,14 +4832,12 @@ test("#2545: an event that starts no probe job cannot cancel the run that carrie
   assert.match(doc.jobs.probe.concurrency.group, /format\('pr-\{0\}', github\.event\.pull_request\.number\)/);
   assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
 });
-test("#2545: an unchanged green is published again when the PR was released after the previous one", async () => {
-  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, headRun, first }) => {
+const releasedBy = (...ids) => ({ nodes: ids.map((id) => ({ __typename: "UnlabeledEvent", id, label: { name: "hold" } })), pageInfo: { hasPreviousPage: false } });
+test("#2545: an unchanged green is published again, once, when the PR was released after its evaluation", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, setReleases, headRun, first }) => {
     setRefs([]);
-    let releases = { nodes: [], pageInfo: { hasPreviousPage: false } }, created_at = "2026-12-04T11:00:00Z";
     intercept((path) => {
-      if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [{ ...statuses.get(first), created_at }] : [] };
-      if (path === "/graphql") return { data: { repository: { pullRequest: { releases,
-        reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
+      if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
     });
     const evaluate = async () => {
       const result = await replay(headRun, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99" });
@@ -4839,11 +4845,63 @@ test("#2545: an unchanged green is published again when the PR was released afte
       return posts.get(first);
     };
     assert.equal(await evaluate(), R.SUCCESS);
+    assert.match(statuses.get(first).target_url, /\/runs\/99$/);
     assert.equal(await evaluate(), undefined, "no release: the identical status is not written again");
-    releases = { nodes: [{ __typename: "UnlabeledEvent", createdAt: "2026-12-04T11:30:00Z", label: { name: "hold" } }], pageInfo: { hasPreviousPage: false } };
+    setReleases(() => releasedBy("UE_1"));
     assert.equal(await evaluate(), R.SUCCESS, "released after the status");
-    created_at = "2026-12-04T11:31:00Z";
+    assert.match(statuses.get(first).target_url, /\/runs\/99#release-UE_1$/);
     assert.equal(await evaluate(), undefined, "once per release");
+  });
+});
+test("#2545: a release during a retried status read is evaluated again; the green from before it is never published", async () => {
+  for (const [name, previous] of [["an unchanged green", true], ["a first green", false]]) {
+    await gateReplay(async ({ replay, statuses, intercept, setRefs, setReleases, setFailOnce, headRun, first }) => {
+      setRefs([]);
+      const comments = [{ ...comment(v("merge", first)), created_at: "2026-11-04T00:00:00Z" }];
+      const published = [];
+      let reads = 0, released = false;
+      setReleases(() => releasedBy(...(released ? ["UE_1", "UE_2"] : ["UE_1"])));
+      intercept((path) => {
+        if (path === "/issues/7/comments") return comments;
+        if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
+      });
+      const evaluate = async () => {
+        const result = await replay(headRun, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99" });
+        assert.equal(result.code, 0, result.out);
+        return result.out;
+      };
+      if (previous) {
+        await evaluate();
+        assert.equal(statuses.get(first).state, R.SUCCESS);
+      }
+      const set = statuses.set.bind(statuses);
+      statuses.set = (sha, status) => { if (sha === first) published.push(status); return set(sha, status); };
+      // The second status read is the evaluator's last evidence read. It fails once; during the client's retry delay the PR
+      // is held, loses what made it green and is released, so its metadata looks as before.
+      setFailOnce((path) => {
+        if (path !== `/commits/${first}/status` || ++reads !== 2) return false;
+        released = true;
+        comments.push({ ...comment(v("block", first, "macrevb")), created_at: "2026-11-05T00:00:00Z" });
+        return true;
+      });
+      const out = await evaluate();
+      assert.ok(released && reads > 2, `${name}: the retry happened`);
+      assert.deepEqual(published.map((s) => s.state), [R.FAILURE], `${name}: ${out}`);
+    });
+  }
+});
+test("#2545: a PR released again during every evaluation, or with an unreadable history, is published as pending", async () => {
+  await gateReplay(async ({ replay, posts, statuses, setRefs, setReleases, headRun, first }) => {
+    setRefs([]);
+    let n = 0;
+    for (const [releases, why] of [[() => releasedBy(`UE_${++n}`), /released during the evaluation/], [() => null, /release history unreadable/]]) {
+      setReleases(releases);
+      const result = await replay(headRun);
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), R.PENDING, result.out);
+      assert.match(statuses.get(first).description, why);
+    }
+    assert.equal(n, 6, "three evaluations, two reads each");
   });
 });
 test("#2499: a native approval of the current head signals the lander; any other review by the same account does not", () => {

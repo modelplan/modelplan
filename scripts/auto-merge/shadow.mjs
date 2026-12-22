@@ -5,7 +5,7 @@ import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
-import { gateCovers } from '../merge-gates/release.mjs';
+import { gateCovers, lastRelease } from '../merge-gates/release.mjs';
 import { all, bindQueueRemoval, removalHistory } from './queue-removals.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { readFileSync } from 'node:fs';
@@ -55,9 +55,9 @@ export function admission(pr, ctx) {
   if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
   const gate = greenGate(ctx.statuses);
   if (!gate) return block('modelplan-gates missing trusted success');
-  // #2545: not ready until the gate is evaluated after the release, which publishes a status and so wakes the lander. That
+  // #2545: not ready until the gate was evaluated after the last release, which publishes a status and so wakes the lander. That
   // is a wait, not a refusal: it withdraws no earlier request, and async.mjs keeps no evidence of it.
-  if (!gateCovers(gate, pr.releases)) return { action: 'none', why: 'modelplan-gates is older than the last release', awaitsGate: true };
+  if (!gateCovers(gate, lastRelease(pr.releases))) return { action: 'none', why: 'modelplan-gates was not evaluated after the last release', awaitsGate: true };
   if (labels(pr).includes(OVERLAP_LABEL)) return block('overlap label');
   if (priority(pr) <= 1) {
     if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');

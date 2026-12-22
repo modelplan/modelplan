@@ -13,7 +13,7 @@ import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/resu
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
-import { RELEASES, gateCovers } from "./release.mjs";
+import { RELEASES, gateCovers, lastRelease, releaseUrl } from "./release.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
@@ -78,24 +78,25 @@ if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs 
 const sameGate = ({ previousGate, state, why }) => runUrl && previousGate?.state === state && previousGate.description === description(why)
   && previousGate.target_url?.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1));
 
-// #2545: whether an unchanged success must be published again because the PR was released after the previous one. An unreadable
-// history publishes: the verdict was evaluated just now. batchGh keeps this read out of the reusable evidence.
-async function releasedSince(number, gate) {
+// #2545: the PR's last release (release.mjs), or null when it cannot be read. The read before a publication is not retried: a
+// wait would age the evidence. batchGh keeps this read out of the reusable evidence.
+async function readRelease(number, options) {
   try {
     const [owner, name] = repo.split("/");
-    return !gateCovers(gate, (await batchGh.graphql(RELEASES, { owner, name, number })).repository?.pullRequest?.releases);
+    return lastRelease((await batchGh.graphql(RELEASES, { owner, name, number }, options)).repository?.pullRequest?.releases);
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
     log({ pr: number, releases: `unreadable: ${String(e).slice(0, 120)}` });
-    return true;
+    return null;
   }
 }
 
-async function post(sha, { previousGate, ...result }) {
+async function post(sha, { previousGate, release, ...result }) {
   const text = description(result.why);
-  const unchanged = sameGate({ previousGate, ...result });
+  // A green from before the last release is published again, naming the release: the lander waits for that.
+  const unchanged = sameGate({ previousGate, ...result }) && (!release || gateCovers(previousGate, release));
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
-  if (!dryRun && !unchanged) await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: text, target_url: runUrl });
+  if (!dryRun && !unchanged) await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: text, target_url: releaseUrl(runUrl, release) });
   return Boolean(unchanged);
 }
 
@@ -452,29 +453,30 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
 // D576 (Astra 02:24Z): a green verdict only on job lists of attempts their runs still name (group-pass.mjs greenOnCurrentAttempts).
 const attemptsMoved = (target) => (moved) => log({ ...target, jobAttemptsMoved: moved, why: "re-evaluated on fresh reads (D576)" });
 
-async function evaluatePrAndPost(number, expectedHead) {
+// The verdict to publish for a PR, or null when there is none.
+async function evaluateOnce(number, expectedHead) {
   let evaluated;
   const result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => {
     evaluated = await prResult(number, { expectedHead });
     return evaluated.result;
   }, attemptsMoved({ pr: number }));
-  if (!result) return log({ pr: number, skipped: "PR is not ready at the listed head" });
+  if (!result) return log({ pr: number, skipped: "PR is not ready at the listed head" }), null;
   const now = await gh.get(`/pulls/${number}`);
-  if (!ready(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
+  if (!ready(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
   let verdict = result;
   if (result.state === SUCCESS) {
     const fresh = await readReviewEvidence(number);
     const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true) : null;
     const admission = await readAdmission(now);
     const current = await gh.get(`/pulls/${number}`);
-    if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
+    if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
     const combined = await gh.get(`/commits/${result.head}/status`);
     if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
     const previousGate = gateStatus(combined.statuses);
     // Also guard against a publisher from the old workflow concurrency slot.
     // A fresh failure must remain published until an evaluation that began after it.
     if (JSON.stringify(previousGate) !== JSON.stringify(result.previousGate)) {
-      return log({ pr: number, skipped: "gate status changed during evaluation" });
+      return log({ pr: number, skipped: "gate status changed during evaluation" }), null;
     }
     if (JSON.stringify({ ...fresh, codex }) !== JSON.stringify(evaluated.reviewEvidence)
       || current.body !== evaluated.pr.body || current.title !== evaluated.pr.title
@@ -485,7 +487,27 @@ async function evaluatePrAndPost(number, expectedHead) {
       verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
-  if (verdict.state === SUCCESS && sameGate(verdict) && await releasedSince(number, verdict.previousGate)) verdict = { ...verdict, previousGate: null };
+  return verdict;
+}
+
+const EVALUATIONS = 3;
+async function evaluatePrAndPost(number, expectedHead) {
+  let verdict;
+  for (let i = 1; ; i++) {
+    // Read before any evidence: a release after this read is not covered, however late the status is written.
+    const release = await readRelease(number);
+    verdict = await evaluateOnce(number, expectedHead);
+    if (!verdict) return;
+    if (verdict.state !== SUCCESS) break;
+    const latest = release && await readRelease(number, { retry: false });
+    if (latest && latest === release) { verdict = { ...verdict, release }; break; }
+    const why = latest ? "PR released during the evaluation" : "release history unreadable";
+    log({ pr: number, evaluation: i, why });
+    if (latest && i < EVALUATIONS) continue;
+    invalidateEvidence?.();
+    verdict = { ...verdict, state: PENDING, why };
+    break;
+  }
   const unchanged = await post(verdict.head, { pr: number, ...verdict });
   return { head: verdict.head, state: verdict.state, unchanged, autoCarried: verdict.autoCarried };
 }
