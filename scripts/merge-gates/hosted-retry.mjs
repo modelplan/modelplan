@@ -119,16 +119,20 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   // The publisher still reports the final attempt using its normal verdict.
   if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
   // The evaluator and GUI deferral use sparse checkouts without train code.
-  const { MAX_ATTEMPTS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } = await import("../train/shared-mac.mjs");
+  const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
   const eligible = misses.filter((j) => {
-    const limit = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].includes(j.name) ? MAX_ATTEMPTS : 2;
+    const limit = SHARED_MAC_GROUP_NAMES.includes(j.name) ? MAX_ATTEMPTS : 2;
     const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
     return confirmed.length < limit;
   });
-  // The native failed-jobs request must retry only eligible acquisition misses,
-  // including unsuccessful jobs carried from earlier attempts.
-  const jobs = retryJobs(latest);
-  if (!jobs.length || jobs.length !== eligible.length) return done;
+  if (!eligible.length) return done;
+  // With newer trains waiting, only a single capacity-only failed-jobs retry
+  // is allowed. On idle main, an eligible miss can still be retried alone.
+  const bad = retryJobs(latest);
+  const batch = bad.length === eligible.length;
+  const newerWaiting = (list) => list.some((r) => r.id > run.id && r.status !== "completed");
+  if (!batch && newerWaiting(runs)) return done;
+  const jobs = batch ? bad : eligible.slice(0, 1);
 
   const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
   if (!head) return done;
@@ -139,8 +143,8 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   const fresh = await trainRuns(gh);
   const current = latestFinished(fresh);
   if (current?.id !== run.id || current.head_sha !== run.head_sha || current.run_attempt !== run.run_attempt
-      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh)) return done;
-  const path = `/actions/runs/${run.id}/rerun-failed-jobs`;
+      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))) return done;
+  const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
   if (dryRun) {
     say({ wouldAutoRetry: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
     return done;

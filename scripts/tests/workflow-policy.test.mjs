@@ -788,7 +788,7 @@ test("macrevb-1904-2: source policy excludes a block-scalar header comment from 
   assert.notEqual(harmless, canonical);
   assert.deepEqual(workflowProblems(harmless, AUTO_MERGE_PATH), []);
   const required = canonical.match(/github\.actor_id == '[^']+'/)[0];
-  const candidate = canonical.replace(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
+  const candidate = canonical.replaceAll(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
   if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
   assert.ok(workflowProblems(candidate, AUTO_MERGE_PATH).some((p) => p.includes("job condition must keep " + required)));
 });
@@ -1272,14 +1272,18 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
   for (const [file, text] of workflows()) {
     const { doc } = parseWorkflowYaml(text);
     if (!doc?.on || !Object.hasOwn(doc.on, "pull_request")) continue;
-    assert.ok(doc.concurrency, file);
-    assert.match(doc.concurrency.group, /github\.event\.pull_request\.number/, file);
+    // #2545: the probe cancels on its only job, after the job condition, so an event that starts no job cancels nothing.
+    const probe = file === "merge-gates-probe.yml";
+    if (probe) assert.deepEqual([doc.concurrency, Object.keys(doc.jobs)], [undefined, ["probe"]], file);
+    const concurrency = probe ? doc.jobs.probe.concurrency : doc.concurrency;
+    assert.ok(concurrency, file);
+    assert.match(concurrency.group, /github\.event\.pull_request\.number/, file);
     if (file === "repo-checks.yml") {
-      assert.equal(doc.concurrency.queue, "max");
+      assert.equal(concurrency.queue, "max");
       continue;
     }
-    assert.ok(doc.concurrency["cancel-in-progress"] === true ||
-      doc.concurrency["cancel-in-progress"].includes("github.event_name == 'pull_request'"), file);
+    assert.ok(concurrency["cancel-in-progress"] === true ||
+      concurrency["cancel-in-progress"].includes("github.event_name == 'pull_request'"), file);
   }
 });
 
@@ -2014,7 +2018,8 @@ test("D655 step 0: a main train runs native-headless once, not again through des
   const desktop = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   assert.equal(trainNativeHeadlessRuns(train, desktop), 1);
   // Dropping the exclusion brings the duplicate back, and so does a second direct leg.
-  assert.equal(trainNativeHeadlessRuns(train, desktop.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", "")), 2);
+  const headless = jobBlock(desktop, "native-headless");
+  assert.equal(trainNativeHeadlessRuns(train, desktop.replace(headless, headless.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", ""))), 2);
   assert.equal(trainNativeHeadlessRuns(train + "\n  again:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff\n    with:\n      task: native-headless\n", desktop), 2);
   // PR, merge group and dispatch keep their native-headless job. #1477: a push leaves it to the train, only while the train is on.
   assert.ok(/^    if: (.*)$/m.exec(jobBlock(desktop, "native-headless"))[1].endsWith(" && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}"));

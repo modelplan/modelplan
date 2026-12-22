@@ -150,12 +150,10 @@ export const AUTO_MERGE_TRIGGERS = Object.freeze(["status", "workflow_run", "sch
 export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
 const AUTO_MERGE_STATUS_GUARD = "(github.event_name != 'status' || github.event.context == 'modelplan-gates')";
 const AUTO_MERGE_CI_GUARD = "(github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != 'main' && ((github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.event == 'pull_request') || (github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'success' && contains(fromJSON('[\"pull_request\",\"pull_request_review\"]'), github.event.workflow_run.event)))))";
-// PR fields reach a step only as these environment values, never inside a script or an action input.
-const AUTO_MERGE_EVENT_ENV = Object.freeze([
-  "WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}",
-  "WAKE_RUN_EVENT: ${{ github.event.workflow_run.event }}",
-  "WAKE_BRANCH: ${{ github.event.workflow_run.head_branch }}",
-]);
+// #2553: at most one automatic run and one waiting, manual runs apart, and one writer. The workflow-level group repeats the job
+// condition, or an event that starts no job could replace the waiting run.
+const AUTO_MERGE_COALESCE = (conjuncts) => `\${{ ${[...conjuncts, "github.event_name != 'workflow_dispatch'", "'auto-merge-on-approval-wake'"].join(" && ")} || format('auto-merge-on-approval-run-{0}', github.run_id) }}`;
+const AUTO_MERGE_WRITER_LOCK = "    concurrency:\n      group: auto-merge-on-approval\n      queue: max\n      cancel-in-progress: false\n";
 export function autoMergeProblems(text) {
   const problems = [];
   if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from status, workflow_run, schedule and workflow_dispatch");
@@ -163,8 +161,8 @@ export function autoMergeProblems(text) {
   if (trigger("workflow_run") !== "  workflow_run:\n    workflows: [ci, repo checks, merge-gates probe]\n    types: [completed]")
     problems.push("auto-merge-on-approval.yml's workflow_run follows only ci, repo checks and merge-gates probe completions");
   const steps = text.slice(text.search(/^ {4}steps:/m));
-  if (steps.split("\n").some((l) => /\bgithub\s*(?:\.\s*(?:event\b|head_ref\b)|\[)|toJSON\(\s*github\b/i.test(l) && !AUTO_MERGE_EVENT_ENV.includes(l.trim())))
-    problems.push("auto-merge-on-approval.yml's steps read event fields only as the canonical WAKE_ environment values");
+  if (steps.split("\n").some((l) => /\bgithub\s*(?:\.\s*(?:event\b|head_ref\b)|\[)|toJSON\(\s*github\b/i.test(l)))
+    problems.push("auto-merge-on-approval.yml's steps read no event field: every automatic run reconciles live state");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
   if (/self-hosted|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
   // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, and a manual run only by the owner account.
@@ -194,6 +192,10 @@ export function autoMergeProblems(text) {
   const conjuncts = topConjuncts(cond);
   for (const guard of [AUTO_MERGE_STATUS_GUARD, AUTO_MERGE_CI_GUARD])
     if (!conjuncts?.includes(guard)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${guard}`);
+  const coalesce = significant(topLevelBlock(text, "concurrency") ?? "").replace(/\s+/g, " ").trim();
+  if (!conjuncts || coalesce !== `concurrency: group: >- ${AUTO_MERGE_COALESCE(conjuncts)} cancel-in-progress: false`)
+    problems.push("auto-merge-on-approval.yml's workflow concurrency coalesces exactly the automatic events that its job condition admits");
+  if (text.split(AUTO_MERGE_WRITER_LOCK).length !== 2) problems.push("auto-merge-on-approval.yml's job keeps the shared writer lock (queue: max, no cancellation)");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))
     problems.push("auto-merge-on-approval.yml checks out main only, without credentials");

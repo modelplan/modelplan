@@ -374,7 +374,7 @@ for (const conclusion of ["cancelled", "failure"]) {
   });
 }
 
-test("train does not retry acquisition misses alongside real failures", async () => {
+test("idle train retries only the acquisition miss alongside real failures", async () => {
   const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
   const miss = trainMiss();
   const real = trainMiss({ id: 8200, name: "real failure", conclusion: "failure", steps: fixtures.ran.job.steps });
@@ -382,8 +382,12 @@ test("train does not retry acquisition misses alongside real failures", async ()
   const assigned = trainMiss({ id: 8202, name: "runner assigned", runner_id: 42 });
   const failures = [real, unannotated, assigned];
   const mixed = trainRetryFixture([miss, ...failures]);
-  assert.equal((await retryTrainAcquisition(mixed)).pending, false);
-  assert.deepEqual(mixed.posts, []);
+  assert.equal((await retryTrainAcquisition(mixed)).pending, true);
+  assert.deepEqual(mixed.posts, [`/actions/jobs/${miss.id}/rerun`]);
+  const newer = { ...mixed.run, id: mixed.run.id + 1, status: "queued", conclusion: null };
+  const waiting = trainRetryFixture([miss, ...failures], { newer: [newer] });
+  assert.equal((await retryTrainAcquisition(waiting)).pending, false);
+  assert.deepEqual(waiting.posts, []);
   const onlyReal = trainRetryFixture(failures);
   assert.equal((await retryTrainAcquisition(onlyReal)).pending, false);
   assert.deepEqual(onlyReal.posts, []);
@@ -411,7 +415,7 @@ test("a second train acquisition miss is final, and a successful retry is publis
 
 test("#2454: shared Mac receives a third acquisition attempt, then stops", async () => {
   const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
-  for (const name of ["hosted-mac-checks", "hosted-mac-evidence"]) {
+  for (const name of ["hosted-mac-checks", "hosted-mac-evidence", "hosted-mac-checks-v2", "hosted-mac-evidence-v2"]) {
     const first = trainMiss({ name });
     const second = { ...first, id: 8102, run_attempt: 2, conclusion: "failure" };
     const w = trainRetryFixture([second], { attempt: 2, prior: [first] });
@@ -511,7 +515,7 @@ test("two train acquisition misses are both retried once", async () => {
   assert.deepEqual(w.posts, []);
 });
 
-test("a carried product failure or exhausted miss blocks the entire failed-jobs request", async () => {
+test("idle train retries an eligible shared Mac despite a carried product failure or exhausted miss", async () => {
   const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
   const a = trainMiss();
   const b = trainMiss({ id: 8300, name: "hosted-mac-checks" });
@@ -521,8 +525,19 @@ test("a carried product failure or exhausted miss blocks the entire failed-jobs 
   for (const prior of [[a, b], [b, real]]) {
     const jobs = prior.includes(real) ? [bAgain] : [aAgain, bAgain];
     const w = trainRetryFixture(jobs, { attempt: 2, prior });
-    assert.equal((await retryTrainAcquisition(w)).pending, false);
-    assert.deepEqual(w.posts, []);
+    assert.equal((await retryTrainAcquisition(w)).pending, true);
+    assert.deepEqual(w.posts, [`/actions/jobs/${bAgain.id}/rerun`]);
+    const newer = { ...w.run, id: w.run.id + 1, status: "queued", conclusion: null, run_attempt: 1 };
+    const waiting = trainRetryFixture(jobs, { attempt: 2, prior, newer: [newer] });
+    assert.equal((await retryTrainAcquisition(waiting)).pending, false);
+    assert.deepEqual(waiting.posts, []);
+    const stale = trainRetryFixture(jobs, { attempt: 2, prior });
+    const read = stale.gh.all;
+    let reads = 0;
+    stale.gh.all = async (path) => ++reads === 1 ? read(path) : [stale.run, newer];
+    assert.equal((await retryTrainAcquisition(stale)).pending, false);
+    assert.equal(reads, 2);
+    assert.deepEqual(stale.posts, []);
   }
 });
 

@@ -212,13 +212,13 @@ lacks or shares with the GUI Mac's session.
 newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
 evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac and `native-headless` on the ordinary
-owner Macs. The hosted part of a complete train requests **seven Macs**, down from **17** before #1952.
+owner Macs when available. A complete train requests **five hosted Macs** when native-headless falls back to hosted, down from eight before #2540.
 
 | Hosted jobs | Checks |
 | --- | --- |
-| `hosted-mac-checks` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code and notices |
-| `hosted-mac-evidence` on `macos-latest` | U10 candidate packaging and U14 macOS app evidence |
-| Five separate hosted jobs | Geometry, neutral build, app smoke, cockpit SPI tests and U11 native |
+| `hosted-mac-checks-v2` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code, notices, cockpit SPI tests and official Dock geometry |
+| `hosted-mac-evidence-v2` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence and packaged app smoke |
+| Separate hosted jobs | Neutral build, U11 native and native-headless (when the owner pool is unavailable) |
 
 The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
 A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
