@@ -90,10 +90,10 @@ const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool|fallback-inventory)
 const OK = new Set(["success", "skipped", "neutral"]);
 
 // --- one train run ---------------------------------------------------------------------------------------------------
-// state: pass | fail | pending | unverified (only capacity misses) | void (no main train).
+// state: pass | fail | reduced (historical coverage) | deferred | pending | unverified (only capacity misses) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
 // cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
-// deferred (#2507): the keys of the owner legs that a hosted Mac replaced. Such a train is at most deferred.
+// deferred (#2507): the keys of the owner legs that a hosted Mac replaced. A train that passed with any of them is deferred.
 // carried: the jobs of the EARLIER attempts of this run. A partial rerun keeps
 // earlier passes and the failures of untouched legs that actually ran.
 export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { notes: new Set(), tasks: new Set() }, carried = [] }) {
@@ -136,7 +136,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   // can never authorize full proof even when all listed jobs succeeded.
   if (plan?.steps?.some((step) => step.conclusion === "success" &&
       ["Scope selection: inert", "Scope selection: affected"].includes(step.name))) {
-    v.state = "fail";
+    v.state = "reduced";
     v.reasons.push("historical reduced train requires a full run");
     return v;
   }
@@ -252,7 +252,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
 // The train-ok check run for a verdict; null publishes nothing (void: a coalesced-away commit acquires no evidence).
 // Only "success" allows anything; pending is in_progress.
 export function statusFor(state, detail) {
-  const map = { pass: "success", fail: "failure", pending: null, unverified: "neutral", deferred: "neutral" };
+  const map = { pass: "success", fail: "failure", reduced: "failure", pending: null, unverified: "neutral", deferred: "neutral" };
   if (!(state in map)) return null;
   return { state: state === "pending" ? "in_progress" : map[state], description: String(detail).replace(/\s+/g, " ").slice(0, 139) };
 }

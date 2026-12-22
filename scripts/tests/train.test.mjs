@@ -1068,8 +1068,8 @@ test("historical reduced proof never earns full green even with full-looking job
     const marked = jobs(r).map((job) => job.name === "plan" ? { ...job, steps: [
       { name: "Scope selection: " + scope, conclusion: "success" },
     ] } : job);
-    assert.equal(trainVerdict({ run: r, jobs: marked, sha: A }).state, "fail");
-    assert.equal(trainVerdict({ run: { ...r, run_attempt: 2 }, jobs: [], carried: marked, sha: A }).state, "fail");
+    assert.equal(trainVerdict({ run: r, jobs: marked, sha: A }).state, "reduced");
+    assert.equal(trainVerdict({ run: { ...r, run_attempt: 2 }, jobs: [], carried: marked, sha: A }).state, "reduced");
   }
   assert.equal(trainVerdict({ run: r, jobs: jobs(r), sha: A }).state, "pass");
 });
@@ -1183,7 +1183,7 @@ test("candidate reservation reruns a verified scoped success for full proof at i
   const planJob = { ...jobs(candidate)[0], steps: [{ name: "Scope selection: inert", conclusion: "success" }] };
   const cheap = { name: "hosted-repo-checks / result", head_sha: A, run_attempt: 1, status: "completed", conclusion: "success" };
   const scopedJobs = [planJob, cheap];
-  assert.equal(trainVerdict({ run: candidate, jobs: scopedJobs, sha: A }).state, "fail");
+  assert.equal(trainVerdict({ run: candidate, jobs: scopedJobs, sha: A }).state, "reduced");
   const rerun = { ...candidate, run_attempt: 2 };
   for (const [current, evidence, reservable] of [
     [candidate, scopedJobs, true],
