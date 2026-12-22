@@ -23,6 +23,15 @@ Codex records in one file. Live snapshots replace a changed file's prior live co
 only their requested per-file intervals, preserving earlier valid intervals and
 independently owned live records. Records seen by both paths are counted once.
 
+Claude copies and cache writes (ccusage d1450843, 0720eaef, c0aab394). A stated
+`cache_creation_input_tokens` is the cache-write count; the `cache_creation` split, or the summed
+splits of the message iterations, is the count only without it, and a sum too large to count refuses
+the record. A record with zero top-level counters beside message iterations that report usage is the
+copy auto-compact writes: it is skipped. So is a record whose `forkedFrom.sessionId` names another
+session (Agent SDK `forkSession`). Advisor iterations are not counted as entries of their own.
+Records stored by an earlier version are replaced when their transcript changes and is read again;
+otherwise they, and imported ones, stay until the 35-day retention drops them.
+
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
 paths. It retains 35 local days. A live observer fills its first local day; older

@@ -34,7 +34,7 @@ var claudeMessageSpec = &jspec{keys: []jkey{
 
 var claudeLineSpec = &jspec{keys: []jkey{
 	{name: "type"}, {name: "timestamp"}, {name: "isSidechain"}, {name: "isMeta"}, {name: "isCompactSummary"},
-	{name: "requestId"}, {name: "sessionId"}, {name: "uuid"}, {name: "parentUuid"}, {name: "cwd"}, {name: "effort"}, {name: "thinkingDurationMs"},
+	{name: "requestId"}, {name: "sessionId"}, {name: "forkedFrom"}, {name: "uuid"}, {name: "parentUuid"}, {name: "cwd"}, {name: "effort"}, {name: "thinkingDurationMs"},
 	{name: "payload"}, {name: "message", sub: claudeMessageSpec},
 	{name: "data", sub: &jspec{keys: []jkey{{name: "message", sub: &jspec{keys: []jkey{
 		{name: "timestamp"}, {name: "isSidechain"}, {name: "requestId"}, {name: "sessionId"}, {name: "message", sub: claudeMessageSpec},
