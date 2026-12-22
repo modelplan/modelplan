@@ -92,19 +92,29 @@ test('a renamed fixture test leaves earlier and later results publishable', () =
     assert.doesNotMatch(qwen, /ModelPlan output|Reference output|MATCH/);
     assert.match(issue, /Provider: codex[\s\S]*ModelPlan output: [^\n]*"total":1011/);
 
-    writeFixture(pulsePath, [
+    const qwenFixture = record => [
       'func qwenMetadata() {',
       '  try Self.write("""',
-      '  {"type":"assistant","timestamp":"2026-01-02T03:04:05Z","sessionId":"q-1","model":"qwen3-coder","usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20}}',
+      `  ${record}`,
       '  """)',
       '}',
       otherPulseTests,
-    ].join('\n'));
+    ].join('\n');
+    // A record without a message identity counts for nothing in production.
+    // That is a difference to report, not a comparison to skip.
+    writeFixture(pulsePath, qwenFixture('{"type":"assistant","timestamp":"2026-01-02T03:04:05Z","sessionId":"q-1","model":"qwen3-coder","usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20}}'));
     const [unkeyedSummary, unkeyedIssue] = runWeekly().split('Weekly reader fixture differences\n');
-    assert.match(unkeyedSummary, /- qwen: could not compare/);
+    assert.match(unkeyedSummary, /- qwen: DIFF/);
     const unkeyed = unkeyedIssue.split('Provider: qwen\n')[1].split('\n\n')[0];
-    assert.match(unkeyed, /could not compare.*fixture reader did not produce a comparable result/);
-    assert.doesNotMatch(unkeyed, /ModelPlan output|Reference output|MATCH/);
+    assert.match(unkeyed, /ModelPlan output: \{"sessions":0,"models":\[\],"tokens":\{"output":null,"cacheRead":null\}\}/);
+    assert.doesNotMatch(unkeyed, /could not compare/);
+
+    writeFixture(pulsePath, qwenFixture('{"type":"assistant",'));
+    const [brokenSummary, brokenIssue] = runWeekly().split('Weekly reader fixture differences\n');
+    assert.match(brokenSummary, /- qwen: could not compare/);
+    const broken = brokenIssue.split('Provider: qwen\n')[1].split('\n\n')[0];
+    assert.match(broken, /could not compare.*fixture reader did not produce a comparable result/);
+    assert.doesNotMatch(broken, /ModelPlan output|Reference output|MATCH/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

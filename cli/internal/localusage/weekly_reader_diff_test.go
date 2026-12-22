@@ -203,6 +203,7 @@ func weeklyHistoryJSONL(t *testing.T, tool, name, data string) []historyDatum {
 	// Anchor the history window to the fixture's records so old fixtures
 	// still exercise the reducer. Only the production refresh supplies totals.
 	var now time.Time
+	decoded := 0
 	for _, line := range strings.Split(data, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -211,6 +212,7 @@ func weeklyHistoryJSONL(t *testing.T, tool, name, data string) []historyDatum {
 		if err != nil {
 			t.Fatal(err)
 		}
+		decoded += len(rows)
 		for _, row := range rows {
 			if row.At.After(now) {
 				now = row.At
@@ -226,8 +228,11 @@ func weeklyHistoryJSONL(t *testing.T, tool, name, data string) []historyDatum {
 	fixtureFile(t, filepath.Join(root, rel), strings.TrimRight(data, "\n")+"\n")
 	RefreshHistory(context.Background(), tool, root, cache, a, now)
 	entries := historyReadState(cache, tool, a).Entries
-	if tool == "qwen" && len(entries) == 0 {
-		t.Fatal("Qwen fixture produced no keyed usage records")
+	// A record the production decoder rejects, such as a Qwen record with no
+	// message identity, is an observed zero and is still compared. Rows that
+	// decode but never reach the store mean there is nothing to compare.
+	if decoded > 0 && len(entries) == 0 {
+		t.Fatalf("%s fixture decoded %d rows but the history reducer stored none", tool, decoded)
 	}
 	if tool == "kimi" {
 		entries = kimiUnpairedEntries(entries, now.AddDate(0, 0, -35), now)
@@ -250,6 +255,22 @@ func TestWeeklyHistoryFixtureReplacesQwenMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = `{"models":["qwen-test"],"sessions":1,"tokens":{"input":25,"output":0}}`
+	if string(got) != want {
+		t.Fatalf("weekly summary = %s, want %s", got, want)
+	}
+}
+
+func TestWeeklyHistoryFixtureReportsUnkeyedQwenRecord(t *testing.T) {
+	fixture := filepath.Join(t.TempDir(), "session.jsonl")
+	fixtureFile(t, fixture, qwenHistoryLine("", 10))
+	output := filepath.Join(t.TempDir(), "output.json")
+	t.Setenv("WEEKLY_READER_OUTPUT", output)
+	weeklyHistoryDecoder(t, "qwen", []string{fixture})
+	got, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"models":[],"sessions":0,"tokens":{}}`
 	if string(got) != want {
 		t.Fatalf("weekly summary = %s, want %s", got, want)
 	}
