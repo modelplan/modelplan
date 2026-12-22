@@ -62,12 +62,9 @@ type Window struct {
 	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
 	savedLogin         bool
 	scopedCodexRuntime bool
-	// disputed: another open session reports other numbers that cannot be ordered against these
-	// (claude_shared_reading.go). Memory only; the window is then never called surplus.
-	disputed bool
-	// fromSession: the reading came from a Claude Code session, which repeats it while idle. Once it
-	// is stale it is never called surplus either. Memory only.
-	fromSession bool
+	// fromSession: a Claude Code session reported this, and repeats it while idle. disputed: an open
+	// session disagrees, or it belongs to another account (claude_shared_reading.go). Memory only.
+	fromSession, disputed bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -685,6 +682,9 @@ func (w *Window) ObservedUsage() (*float64, *float64) {
 	return w.UsedPercent, w.UsedUSD
 }
 
+// unsure: a session reading that is stale, disputed or another account's never gives a surplus hint.
+func (w *Window) unsure() bool { return w.fromSession && (w.Stale || w.disputed) }
+
 func evalWindow(w *Window, now time.Time) {
 	if w.UnknownReason == "reset_passed" {
 		w.UsedPercent, w.UsedUSD = w.observedUsedPercent, w.observedUsedUSD
@@ -756,7 +756,7 @@ func evalWindow(w *Window, now time.Time) {
 		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
 		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case w.RunsOutInMinutes == nil && !w.disputed && !(w.fromSession && w.Stale) && rem >= timeLeft+PaceMargin && rem >= 5:
+	case w.RunsOutInMinutes == nil && !w.unsure() && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"

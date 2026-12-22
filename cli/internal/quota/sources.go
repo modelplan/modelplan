@@ -348,8 +348,7 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}
-	if id := s.Identity; id != nil && id.Ref != "" && !IdentityOff() && (a.Harness.Endpoint == "" || len(a.Windows) == 0) {
-		// Not with a custom endpoint's own windows: the signed-in account does not meter them.
+	if id := s.Identity; id != nil && id.Ref != "" && !IdentityOff() {
 
 		a.Subscription = &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
 	}

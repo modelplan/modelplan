@@ -218,13 +218,14 @@ def read_claude_code(cache, session="", now=None):
         if endpoint != (top.get("endpoint") or ""):
             src = next((p for p in s.get("pools") or [] if isinstance(p, dict) and (p.get("endpoint") or "") == endpoint), {})
             observed = parse_time(src.get("observedAt")) or observed
-        # Windows go only with the subscription they were recorded under, and only to a session that
-        # has reported one on its endpoint itself (key|since|observed|subscription|endpoint|flags|windows).
+        # Windows go only to a session that has reported one on its endpoint itself
+        # (key|since|observed|subscription|endpoint|flags|windows).
         rows = [f for f in (x.split("|") for x in s.get("readings") or [] if isinstance(x, str)) if len(f) == 7]
         mine = [f for f in rows if session and f[0] == session_key(session) and f[4] == session_key(endpoint)]
         ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
         kept_ref = s.get("windowsRef") if src is s else src.get("subscriptionRef")
-        if mine and not mine[0][6] or not endpoint and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"]:
+        other_account = bool(not endpoint and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"])
+        if mine and not mine[0][6]:
             src = {}
         windows = []
         for w in src.get("windows") or []:
@@ -243,8 +244,8 @@ def read_claude_code(cache, session="", now=None):
             # Snapshots also retain a sparse day; keep the newest readings for the burst rate.
             x["_recent"] = [{"at": parse_time(r.get("at")), "used": finite(r.get("used"), 0, 1000), "resetsAt": parse_time(r.get("resetsAt"))}
                             for r in samples[-64:] if isinstance(r, dict) and parse_time(r.get("at")) and finite(r.get("used"), 0, 1000) is not None]
-            # Another open session reports other numbers that cannot be ordered against these.
-            x["_disputed"], x["_from_session"] = src.get("conflict") is True, True
+            # Disputed by an open session, or recorded under another account: never surplus.
+            x["_disputed"], x["_from_session"] = src.get("conflict") is True or other_account, True
             windows.append(x)
         if windows:  # the age of the last response, not of the last render
             observed = max((x["observedAt"] for x in windows if x["observedAt"]), default=observed)
@@ -258,8 +259,7 @@ def read_claude_code(cache, session="", now=None):
     # The subscription the CLI's status line recorded (a random local reference, never an identity).
     ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
     ref = ident.get("subscriptionRef")
-    # Not with a custom endpoint's own windows: the signed-in account does not meter them.
-    if (not endpoint or not windows) and isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
+    if isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
             and os.environ.get("MODELPLAN_IDENTITY", "").lower() not in ("off", "0", "false"):
         acct["subscription"] = {"subscriptionRef": ref, "status": "verified", "basis": "claude-config", "observedAt": parse_time(ident["observedAt"])}
     return [acct], st
@@ -629,7 +629,7 @@ def eval_window(w, now):
     rem, time_left = 100 - used, left / length * 100
     if (rem < time_left - PACE_MARGIN and (elapsed >= 0.2 or used >= 50)) or (out is not None and out <= RUNS_OUT_TIGHT) or (rem < 10 and rem < time_left):
         w["pace"] = "tight"
-    elif out is None and not disputed and not (from_session and w.get("stale")) and rem >= time_left + PACE_MARGIN and rem >= 5:
+    elif out is None and not (from_session and (disputed or w.get("stale"))) and rem >= time_left + PACE_MARGIN and rem >= 5:
         w["pace"] = "surplus"
     else:
         w["pace"] = "on_track"

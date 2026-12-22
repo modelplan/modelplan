@@ -781,52 +781,8 @@ func TestSnapshotTrimsHistoryOnlyAsALastResort(t *testing.T) {
 	}
 }
 
-// The account can change while only a session on another endpoint renders. The old account's windows
-// must not be read under the new account's binding.
-func TestSubscriptionChangeSeenFromAnotherEndpointDropsTheOldWindows(t *testing.T) {
-	s := newSharedReading(t)
-	home, _ := os.UserHomeDir()
-	login := func(id string) {
-		t.Helper()
-		if err := os.WriteFile(ClaudeConfigFile(home), []byte(`{"oauthAccount":{"accountUuid":"`+id+`"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	login("synthetic-one")
-	s.render("claude", 92, 75)
-	s.render("claude", 93, 76)
-	s.endpoint, s.spend = "https://gateway.example/v1", 5
-	s.render("gateway", -1, -1)
-	if w := s.windowFor("claude", "weekly"); w == nil || *w.UsedPercent != 93 {
-		t.Fatalf("same account: %+v", w)
-	}
-	for session, bound := range map[string]bool{"claude": true, "gateway": false} {
-		as, _ := readClaudeCode(s.cache, session, s.at)
-		if (as[0].Subscription != nil) != bound {
-			t.Fatalf("%s windows bound to the Claude account: %v", session, !bound)
-		}
-	}
-	login("synthetic-number-two")
-	s.render("gateway", -1, -1)
-	if w := s.windowFor("claude", "weekly"); w != nil {
-		t.Fatalf("the first account's reading under the second: %+v", w)
-	}
-	if w := s.windowFor("gateway", "spend"); w == nil || *w.UsedPercent != 5 {
-		t.Fatalf("gateway: %+v", w)
-	}
-	s.endpoint, s.spend = "", 0
-	s.render("claude", 93, 76)
-	s.want("the first account's numbers repeated", -1, -1)
-	s.render("claude", 4, 2)
-	s.want("the second account", 4, 2)
-	if w := s.window("weekly"); len(w.recent) != 0 {
-		t.Fatalf("history of the first account: %+v", w.recent)
-	}
-}
-
-// Two rules that hold on every path that hands out Claude windows: a session is given its endpoint's
-// full shared set once it has reported any window there itself, and none before; and windows are only
-// given with the subscription they were recorded under.
+// On every path that hands out Claude windows a session is given its endpoint's full shared set once
+// it has reported any window there itself, and none before.
 func TestEverySurfaceGivesASessionTheSameWindows(t *testing.T) {
 	python, _ := exec.LookPath("python3")
 	root, _ := filepath.Abs("../../..")
@@ -911,25 +867,6 @@ print(json.dumps({w["kind"]: w["usedPercent"] for w in accounts[0]["windows"]}))
 			}
 		}
 	}
-
-	// A snapshot whose windows and account disagree, however it came about, gives no windows.
-	raw, _ := os.ReadFile(snapshotPath(s.cache))
-	var snap ccSnapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		t.Fatal(err)
-	}
-	snap.WindowsRef, snap.Identity = "0123456789abcdef", &ccIdentity{Ref: "fedcba9876543210", ObservedAt: s.at}
-	if err := os.WriteFile(snapshotPath(s.cache), marshal(snap), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for surface, got := range surfaces(s, "claude") {
-		if got != `{}` {
-			t.Fatalf("%s gives one account's windows under another: %s", surface, got)
-		}
-	}
-	if got := line(s, 41, 100); got != `{}` {
-		t.Fatalf("status line gives one account's windows under another: %s", got)
-	}
 }
 
 // Formal review round 1, (1): the age of a reading is the age of the last response, not of a render.
@@ -994,5 +931,65 @@ func TestSmallUnresolvedDisagreementWithholdsSurplus(t *testing.T) {
 	s.render("a", 41, 30)
 	if w := s.window("weekly"); w.Pace != "surplus" {
 		t.Fatalf("pace %s after a response settled it", w.Pace)
+	}
+}
+
+// One rule for every surface: a stale, disputed or other account's reading gives no surplus.
+func TestAnUnsureReadingNeverGivesSurplus(t *testing.T) {
+	python, _ := exec.LookPath("python3")
+	root, _ := filepath.Abs("../../../skills/model-plan/scripts/quota.py")
+	for _, tc := range []struct {
+		name    string
+		change  func(*ccSnapshot)
+		age     time.Duration
+		surplus bool
+	}{
+		{"sure", func(*ccSnapshot) {}, 0, true},
+		{"stale", func(*ccSnapshot) {}, 61 * time.Minute, false},
+		{"disputed", func(s *ccSnapshot) { s.Conflict = true }, 0, false},
+		{"another account", func(s *ccSnapshot) {
+			s.WindowsRef, s.Identity = "0123456789abcdef", &ccIdentity{Ref: "fedcba9876543210", ObservedAt: now}
+		}, 0, false},
+		{"same account", func(s *ccSnapshot) {
+			s.WindowsRef, s.Identity = "0123456789abcdef", &ccIdentity{Ref: "0123456789abcdef", ObservedAt: now}
+		}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSharedReading(t)
+			s.render("a", 40, -1)
+			raw, _ := os.ReadFile(snapshotPath(s.cache))
+			var snap ccSnapshot
+			if err := json.Unmarshal(raw, &snap); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(&snap)
+			if err := os.WriteFile(snapshotPath(s.cache), marshal(snap), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at := s.at.Add(tc.age)
+			reader, _ := readClaudeCode(s.cache, "a", at)
+			line := Account{Source: "claude-code", Harness: &Harness{}, Windows: []Window{{Kind: "weekly", UsedPercent: ptr(40.0)}}}
+			AttachRecent(s.cache, &line)
+			for surface, a := range map[string]*Account{"reader": &reader[0], "status line": &line} {
+				Evaluate(a, at)
+				if len(a.Windows) != 1 || (a.Windows[0].Pace == "surplus") != tc.surplus || (a.Headroom == "spend") != tc.surplus {
+					t.Fatalf("%s: %+v, headroom %s, want surplus %v", surface, a.Windows, a.Headroom, tc.surplus)
+				}
+			}
+			if python == "" {
+				return
+			}
+			out, err := exec.Command(python, "-B", "-c", `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+now = q.parse_time(sys.argv[3])
+w = q.read_claude_code(sys.argv[2], "a", now)[0][0]["windows"][0]
+q.eval_window(w, now)
+print(w["pace"] == "surplus")`, root, s.cache, at.Format(time.RFC3339)).CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != map[bool]string{true: "True", false: "False"}[tc.surplus] {
+				t.Fatalf("Python: %s %v, want surplus %v", out, err, tc.surplus)
+			}
+		})
 	}
 }

@@ -171,22 +171,24 @@ func (s ccSnapshot) pool(endpoint string) ccPool {
 }
 
 // windowsFor is the one way to the windows a session on endpoint is given, on every surface: the full
-// shared set of its endpoint, and only
-//   - under the subscription they were recorded under, and
-//   - to a session that has reported a window there itself. One that has not is starting up or on an
-//     API key, and whether it draws on the subscription is not known.
+// shared set of its endpoint, once the session has reported a window there itself. One that has not is
+// starting up or on an API key, and whether it draws on the subscription is not known. key is "" for a
+// caller that asks for the account rather than for a session; a session the snapshot does not know is
+// answered the same way.
 //
-// key is "" for a caller that asks for the account rather than for a session; a session the snapshot
-// does not know is answered the same way.
+// It also marks what must not be called surplus: a reading that is disputed by an open session, or was
+// recorded under another account than the one signed in. Evaluate adds a stale one (Window.unsure).
 func (s ccSnapshot) windowsFor(key, endpoint string) (ccPool, []Window) {
 	p := s.pool(endpoint)
-	if endpoint == "" && p.Ref != "" && s.Identity != nil && s.Identity.Ref != "" && s.Identity.Ref != p.Ref {
-		return p, nil
-	}
 	if r := s.reading(key, endpoint); r != nil && len(r.Windows) == 0 {
 		return p, nil
 	}
-	return p, p.shared()
+	otherAccount := endpoint == "" && p.Ref != "" && s.Identity != nil && s.Identity.Ref != "" && s.Identity.Ref != p.Ref
+	ws := p.shared()
+	for i := range ws {
+		ws[i].fromSession, ws[i].disputed = true, p.Conflict || otherAccount
+	}
+	return p, ws
 }
 
 // answeredAt is when the newest of ws was reported by a response, else at.
@@ -231,7 +233,6 @@ func (p ccPool) shared() []Window {
 	out := append([]Window(nil), p.Windows...)
 	for i := range out {
 		out[i].Origin = "local_history" // PRIV-09: the status-line snapshot (Origin is not saved)
-		out[i].disputed, out[i].fromSession = p.Conflict, true
 		out[i].recent = append([]Sample(nil), p.recent[out[i].Kind]...)
 		out[i].recent = trueSamples(out[i]) // a snapshot saved before readings were settled
 	}
@@ -338,12 +339,9 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	for i, w := range own {
 		usage[i] = reportedUsage(w)
 	}
-	endpoint, account, ref := snap.Harness.Endpoint, "", ""
-	if snap.Identity != nil {
-		account = snap.Identity.Ref
-	}
-	if endpoint == "" {
-		ref = account // the signed-in Claude account pays for nothing on another endpoint
+	endpoint, ref := snap.Harness.Endpoint, ""
+	if snap.Identity != nil && endpoint == "" {
+		ref = snap.Identity.Ref // the signed-in Claude account pays for nothing on another endpoint
 	}
 	base := ccPool{}
 	var readings []ccSessionReading
@@ -351,15 +349,16 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		readings = prev.Readings
 		for _, p := range prev.pools() {
 			switch {
-			case p.Endpoint == "" && p.Ref != "" && account != "" && p.Ref != account:
-				// Another subscription, also when a session elsewhere is the first to render under it:
-				// its predecessor's numbers and history say nothing about it.
 			case p.Endpoint == endpoint:
 				base = p
 			case len(p.Windows) > 0 && now.Sub(p.ObservedAt) < ccSessionAge && len(snap.Pools) < ccPoolsKept:
 				snap.Pools = append(snap.Pools, p.stored())
 			}
 		}
+	}
+	if base.Ref != "" && ref != "" && base.Ref != ref {
+		// Another subscription: its predecessor's numbers and history say nothing about it.
+		base = ccPool{}
 	}
 	snap.WindowsRef = ref
 	if ref == "" && endpoint == "" {
