@@ -66,7 +66,7 @@ import XCTest
         XCTAssertThrowsError(try SettingsB21Edit(key: .updateChannel, value: "nightly"))
     }
 
-    func testRowAppearsInAboutOnlyWithAnUpdateService() throws {
+    func testEditableChannelAppearsInGeneralOnlyWithAnUpdateService() throws {
         var context = SettingsPageContext(); context.configureV1NormalEntry()
         func row() throws -> SettingsRow? {
             try SettingsCatalogue.rows(preferences: .init(), context: context).first { $0.key == .updateChannel }
@@ -76,7 +76,7 @@ import XCTest
         XCTAssertNil(try row(), "the service must also clear the unavailable reason")
         for key in [SettingKey.automaticUpdates, .updateStatus, .updateChannel] { context.unavailableControls.removeValue(forKey: key) }
         let shown = try XCTUnwrap(try row())
-        XCTAssertEqual(shown.paneID, "about")
+        XCTAssertEqual(shown.paneID, "general")
         XCTAssertEqual(shown.availability, .available)
         XCTAssertEqual(shown.value, .choice("stable", options: ["stable", "beta"]))
         XCTAssertEqual(shown.title.chinese, "更新渠道")

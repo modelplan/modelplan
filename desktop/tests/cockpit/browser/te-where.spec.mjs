@@ -174,10 +174,11 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   data.details.publication.models[1].name = 'Claude Sonnet 4.6';
   expect(await receive('display', { data })).toBe(true);
   const model = claude.locator('.te-where-model');
-  await expect(model).toHaveText('Claude Sonnet 4.6 ★H');
+  await expect(model).toHaveText('Sonnet 4.6 ★H');
+  await expect(model.locator('.te-name')).toHaveAttribute('title', 'Claude Sonnet 4.6');
   expect(await model.evaluate(cell => cell.scrollWidth <= cell.clientWidth)).toBe(true);
   const projects = page.locator('[data-role=te-where-projects]');
-  await expect(projects.locator('h2')).toContainText('Today · 2 sessions · 1 running');
+  await expect(projects.locator('h2')).toContainText('Today · 2 sessions · 1 running first');
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect(projects.locator('h2')).toContainText('Today · 1 session');
   await expect(projects.locator('li small')).toHaveText('1 session');
@@ -509,6 +510,45 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
   }
 });
 
+test('#2050: Where lists running sessions first, then by recent activity, never by token count', async ({ page }) => {
+  const data = usageData();
+  const today = data.history.usage.today;
+  const [claude, codex] = today.sessions;
+  const session = (base, title, id, total, lastObservedAt, running = false) => ({ ...base, title, running, lastObservedAt,
+    sessionRef: `00000000000000c${id}`, tokens: tokens(total) });
+  today.sessions = [
+    session(claude, 'Ended long ago', 1, 15_000_000, '2026-10-19T12:00:00Z'),
+    session(claude, 'Ended yesterday', 2, 12_400_000, '2026-11-03T12:00:00Z'),
+    session(claude, 'Running in history', 3, 6_000, '2026-11-04T12:21:00Z', true),
+    // The live detail decides over the history flag, in both directions.
+    session(claude, 'Running live', 4, 2_000, '2026-11-04T12:22:00Z'),
+    session(claude, 'Idle live', 5, 40_000_000, '2026-11-04T12:24:00Z', true),
+    // A history flag this old no longer counts as running.
+    session(claude, 'Expired flag', 6, 50_000_000, '2026-11-04T11:00:00Z', true),
+    session(codex, 'Other subscription', 7, 90_000_000, '2026-11-04T12:25:00Z'),
+  ];
+  today.sessionCount = today.sessions.length;
+  data.details.sessions = [['4', 'running'], ['5', 'idle']].map(([id, state]) => ({ subscriptionRef: ref2,
+    sessionRef: `00000000000000c${id}`, source: 'claude', model: 'model-a', effort: 'medium', rate: null, state,
+    projectLabel: null, lastObservedAt: last }));
+  const { receive, sessions, projects } = await openWhere(page, data);
+  const names = sessions.locator('[role=rowheader] b');
+  const summary = projects.locator('h2 small');
+  const own = ['Running live', 'Running in history', 'Idle live', 'Expired flag', 'Ended yesterday', 'Ended long ago'];
+
+  await expect(names).toHaveText([...own.slice(0, 2), 'Other subscription', ...own.slice(2)]);
+  await expect(summary).toHaveText('Today · 7 sessions · 2 running first');
+
+  await page.getByRole('button', { name: '2 · Claude Code' }).click();
+  await expect(names).toHaveText(own);
+  // One subscription counts its running sessions without "first", as the approved design words it.
+  await expect(summary).toContainText(/Today · 6 sessions · 2 running(?! first)/);
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(summary).toContainText(/今天 6 个会话 · 运行中 2 个(?!在前)/);
+  await page.getByRole('button', { name: '全部', exact: true }).click();
+  await expect(summary).toContainText('运行中 2 个在前');
+});
+
 function pagedWhereData() {
   const data = usageData();
   const providers = [['cursor', 'Cursor'], ['gemini', 'Gemini CLI'], ['antigravity', 'Antigravity'], ['kimi', 'Kimi']];
@@ -527,7 +567,7 @@ function pagedWhereData() {
     if (index < 2) continue;
     const total = id === 'kimi' ? independent.totalTokens : 4_000;
     today.sessions.push({ ...today.sessions[1], title: `${name} work`, sessionRef: `00000000000000b${index}`,
-      source: id, subscriptionRef, tokens: id === 'kimi' ? { ...tokens(total), input: independent.input, output: independent.output } : tokens(total),
+      source: id, subscriptionRef, lastObservedAt: id === 'kimi' ? '2026-11-04T12:26:00Z' : last, tokens: id === 'kimi' ? { ...tokens(total), input: independent.input, output: independent.output } : tokens(total),
       costUsd: id === 'kimi' ? independent.expectedUsd : null, costState: id === 'kimi' ? 'priced' : 'unpriced' });
     project.subscriptionRefs.push(subscriptionRef);
     project.sources.push(id);
@@ -550,7 +590,7 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
   await expect(bank).toHaveText('1/2');
   await expect.soft(names).toHaveText(['Claude work', 'Codex work'], { timeout: 1500 });
   await expect(projects.locator('li strong')).toHaveText('24K');
-  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running first');
 
   await next.click();
   await expect(bank).toHaveText('2/2');
@@ -560,7 +600,7 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
     assertChartOrder(positions, ['Kimi work', 'Antigravity work'], 'Where second-bank session order');
   }
   await expect(projects.locator('li strong')).toHaveText('24K');
-  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running first');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
   await expect.soft(title).toHaveText('去向 · 全部 6 家', { timeout: 1500 });
 
@@ -608,7 +648,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await expect(sessions).not.toContainText('No sessions recorded');
   await expect(names).toHaveCount(0);
   await expect(projects.locator('li strong')).toHaveText(projectTotal);
-  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions listed · 1 running');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions listed · 1 running first');
   const capture = async name => {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: testInfo.outputPath(`f06-${name}.png`), scale: 'css' });
@@ -617,7 +657,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await capture('silver-capped');
   expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN' })).toBe(true);
   await expect(sessions).toContainText('2 个会话未列出');
-  await expect(projects.locator('h2 small')).toHaveText('今天 已列出 2 个会话 · 运行中 1 个');
+  await expect(projects.locator('h2 small')).toHaveText('今天 已列出 2 个会话 · 运行中 1 个在前');
   await capture('black-capped');
   expect(await receive('appearance', appearance)).toBe(true);
 
@@ -681,4 +721,258 @@ test('Projects ellipsizes rows and Alerts uses a three-pixel thumb', async ({ pa
   await expect(page.locator('.te-where-status').last()).toHaveText('5m ago');
   await page.keyboard.press('l');
   expect(await page.locator('.te-screen > .te-lower').evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('3px');
+});
+
+function manySessions(count) {
+  const data = usageData();
+  const today = data.history.usage.today;
+  const base = today.sessions[1];
+  today.sessions = Array.from({ length: count }, (_, index) => ({ ...base, title: 'Work ' + (index + 1),
+    sessionRef: '00000000000000b' + index, tokens: tokens(9_000 - index * 1_000) }));
+  today.sessionCount = count;
+  data.history.usage.recent7d = data.history.usage.recent30d = today;
+  return data;
+}
+const box = locator => locator.evaluate(node => {
+  const { x, y, width, height } = node.getBoundingClientRect();
+  return { x, y, width, height };
+});
+const scrolled = list => list.evaluate(node => node.scrollTop);
+// A row is reachable when it is drawn whole inside the list's window.
+async function expectInList(list, row) {
+  await expect.poll(async () => {
+    const outer = await box(list), inner = await box(row);
+    return inner.y >= outer.y && inner.y + inner.height <= outer.y + outer.height;
+  }).toBe(true);
+}
+
+for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]) {
+  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }) => {
+    const { receive, sessions } = await openWhere(page, manySessions(count));
+    expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    // The Deck's opening scale must be over before anything is measured.
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+    const rows = sessions.getByRole('row');
+    const header = page.locator('.te-where-labels'), more = page.locator('[data-role=te-where-position]');
+    for (const range of ['today', '7d', '30d']) {
+      expect(await receive('shell', { ...shell, range })).toBe(true);
+      await expect(rows).toHaveCount(count);
+      await expect(more).toHaveText(`1–4 / ${count}`);
+      await expect(more).toBeInViewport();
+      expect(await scrolled(sessions)).toBe(0);
+      const top = await box(page.locator('[data-role=te-screen] .te-top'));
+      const headerBox = await box(header);
+      // The four visible rows fill the rest of the upper area, 48 px each.
+      for (let index = 0; index < 4; index++) {
+        const row = await box(rows.nth(index));
+        expect([row.y - top.y, row.height]).toEqual([40 + index * 48, 48]);
+      }
+      await rows.first().hover();
+      await page.mouse.wheel(0, 2000);
+      await expectInList(sessions, rows.last());
+      expect(await box(header)).toEqual(headerBox);
+      expect(await page.locator('[data-role=te-screen] .te-top').evaluate(node => node.scrollTop)).toBe(0);
+      await expect(more).toHaveText(`${count - 3}–${count} / ${count}`);
+      await page.mouse.wheel(0, -2000);
+      await expectInList(sessions, rows.first());
+
+      await page.keyboard.press('End');
+      await expectInList(sessions, rows.last());
+      await page.keyboard.press('Home');
+      await expectInList(sessions, rows.first());
+      await page.keyboard.press('PageDown');
+      await expectInList(sessions, rows.nth(Math.min(count - 1, 7)));
+      await page.keyboard.press('PageUp');
+      await expectInList(sessions, rows.first());
+    }
+  });
+}
+
+test('#2044: a focused Where list scrolls by arrows, keeps its place across repaints and starts over in a new scope', async ({ page }) => {
+  const data = manySessions(8);
+  const { receive, sessions } = await openWhere(page, data);
+  const rows = sessions.getByRole('row');
+  await sessions.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => scrolled(sessions)).toBe(48);
+  // Arrows belong to the focused list: the deck does not select a subscription.
+  await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => scrolled(sessions)).toBe(0);
+  await page.keyboard.press('End');
+  await expectInList(sessions, rows.last());
+  const offset = await scrolled(sessions);
+  data.history.usage.today.sessions[7].title = 'Renamed work';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(rows.last()).toContainText('Renamed work');
+  expect(await scrolled(sessions)).toBe(offset);
+  await expect(sessions).toBeFocused();
+  expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
+  await expect.poll(() => scrolled(sessions)).toBe(0);
+});
+
+test('#2044: four Where sessions show no count, and an unlisted-session notice stays in view with them', async ({ page }) => {
+  const data = manySessions(4);
+  const { receive, sessions } = await openWhere(page, data);
+  const more = page.locator('[data-role=te-where-more]');
+  await expect(sessions.getByRole('row')).toHaveCount(4);
+  await expect(more).toHaveCount(0);
+  await expect(page.locator('[data-role=te-where-position]')).toHaveCount(0);
+  await expect(sessions).not.toHaveAttribute('tabindex', '0');
+  const today = data.history.usage.today;
+  today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
+  expect(await receive('display', { data })).toBe(true);
+  await expect(more).toHaveText('More sessions fall outside this list');
+  await expect(more).toBeInViewport();
+  expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+});
+
+test('#2044: unassigned sessions count towards the visible range and can be reached', async ({ page }) => {
+  const data = manySessions(6);
+  const today = data.history.usage.today;
+  today.sessions.slice(3).forEach(session => { session.subscriptionRef = null; });
+  today.bindings = [{ source: 'claude', state: 'unbound', subscriptionRef: null, sessions: 3,
+    reason: 'signed_out_at_read', pricedTokens: 0, tokens: tokens(12_000), costUsd: null }];
+  const { sessions } = await openWhere(page, data);
+  const rows = sessions.getByRole('row');
+  await expect(rows).toHaveCount(6);
+  await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
+  // The long notice keeps to the fourth row's second line; it never covers that row's first line.
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+  const notice = await box(page.locator('[data-role=te-where-more]')), fourth = await box(rows.nth(3));
+  expect(notice.y).toBeGreaterThanOrEqual(fourth.y + fourth.height / 2);
+  await page.keyboard.press('End');
+  await expectInList(sessions, rows.last());
+});
+
+for (const how of ['number key', 'subscription key']) {
+  test(`#2044: the page under a subscription wipe stays where the Where list was scrolled: ${how}`, async ({ page }) => {
+    const { sessions } = await openWhere(page, manySessions(8));
+    await page.keyboard.press('End');
+    const offset = await scrolled(sessions);
+    expect(offset).toBeGreaterThan(0);
+    await page.locator('[data-role=te-screen]').evaluate(screen => new MutationObserver(() => {
+      const old = screen.querySelector('.te-ghost .te-where-sessions');
+      if (old) window.ghostOffset = old.scrollTop;
+    }).observe(screen, { childList: true }));
+    if (how === 'number key') await page.keyboard.press('1');
+    else await page.locator('[data-act="0"]').click();
+    await expect.poll(() => page.evaluate(() => window.ghostOffset)).toBe(offset);
+  });
+}
+
+// Every piece of text and every vendor mark of the rows in view, against the floating notice.
+const covered = list => list.evaluate(node => {
+  const view = node.getBoundingClientRect(), notice = node.querySelector('[data-role=te-where-more]')
+    ?? node.parentElement.querySelector('[data-role=te-where-more]');
+  const box = notice.getBoundingClientRect(), hits = [];
+  const meets = r => r.width > 0 && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top;
+  for (const row of node.querySelectorAll('.te-where-session')) {
+    const own = row.getBoundingClientRect();
+    if (own.bottom <= view.top + 1 || own.top >= view.bottom - 1) continue;
+    for (const mark of row.querySelectorAll('.te-vendor')) if (meets(mark.getBoundingClientRect())) hits.push('mark');
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let text; (text = walker.nextNode());) {
+      if (!text.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      // An ellipsized name draws only as far as its box.
+      const clip = text.parentElement.getBoundingClientRect();
+      for (const r of range.getClientRects()) {
+        const right = Math.min(r.right, clip.right);
+        if (meets({ left: r.left, right, top: r.top, bottom: r.bottom, width: right - r.left })) hits.push(text.textContent.trim());
+      }
+    }
+  }
+  return hits;
+});
+
+function noticeData(fixture) {
+  const data = manySessions(fixture === 'unassigned' ? 6 : 8);
+  const today = data.history.usage.today;
+  today.sessions.slice(3, 6).forEach(session => { session.subscriptionRef = null; });
+  today.bindings = ['signed_out_at_read', 'two_accounts', 'imported_without_session'].map(reason => ({ source: 'claude',
+    state: 'unbound', subscriptionRef: null, sessions: 1, reason, pricedTokens: 0, tokens: tokens(4_000), costUsd: null }));
+  if (fixture === 'running') {
+    today.sessions.forEach(session => { session.running = true; session.lastObservedAt = '2026-11-04T12:21:00Z'; });
+  }
+  if (fixture !== 'unassigned') today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
+  return data;
+}
+
+for (const fixture of ['unassigned', 'unlisted', 'running']) {
+  for (const [theme, locale] of [['day', 'en'], ['day', 'zh-CN'], ['night', 'en'], ['night', 'zh-CN']]) {
+    test(`#2044: the floating Where notice covers no row text: ${fixture}, ${theme}, ${locale}`, async ({ page }) => {
+      const { receive, sessions } = await openWhere(page, noticeData(fixture));
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+      await page.evaluate(() => document.fonts.ready);
+      const notice = page.locator('[data-role=te-where-more]');
+      const labels = page.locator('[data-role=te-screen] .te-where-labels small');
+      for (const step of ['Home', 'ArrowDown', 'End']) {
+        if (step === 'ArrowDown') await sessions.focus();
+        await page.keyboard.press(step);
+        await expect.poll(() => covered(sessions)).toEqual([]);
+      }
+      const own = await box(notice), first = await box(labels.nth(0)), last = await box(labels.nth(2));
+      expect(own.x).toBeGreaterThanOrEqual(first.x);
+      expect(own.x + own.width).toBeLessThanOrEqual(last.x + last.width + 27);
+      // The full sentence stays one hover away, and a cut one says so.
+      await expect(notice).toHaveAttribute('title', await notice.textContent());
+      expect(await notice.evaluate(node => getComputedStyle(node).textOverflow)).toBe('ellipsis');
+      await expect.poll(() => notice.evaluate(node => {
+        const r = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return hit === node ? 'notice' : hit?.outerHTML.slice(0, 120);
+      })).toBe('notice');
+      // The wheel over the notice still moves the list.
+      await page.keyboard.press('Home');
+      await notice.hover();
+      await page.mouse.wheel(0, 2000);
+      await expect.poll(() => scrolled(sessions)).toBeGreaterThan(0);
+      // The three column names keep one baseline beside the range.
+      const bottoms = await labels.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom));
+      expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1);
+    });
+  }
+}
+
+test('#2044: the page under a range wipe stays where the Where list was scrolled', async ({ page }) => {
+  const { sessions } = await openWhere(page, manySessions(8));
+  await page.keyboard.press('End');
+  const offset = await scrolled(sessions);
+  expect(offset).toBeGreaterThan(0);
+  await page.locator('[data-role=te-screen]').evaluate(screen => new MutationObserver(() => {
+    const old = screen.querySelector('.te-ghost .te-where-sessions');
+    if (old) window.ghostOffset = old.scrollTop;
+  }).observe(screen, { childList: true }));
+  await page.keyboard.press('t');
+  await expect.poll(() => page.evaluate(() => window.ghostOffset)).toBe(offset);
+});
+
+test('#2118 unpublished models keep their names and tokens on Where and Usage', async ({ page }) => {
+  const data = usageData();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const seed = data.history.usage.today.sessions[1];
+  const named = { ...seed, model: 'unknown', modelDisplay: 'Aurora', tokens: tokens(3000) };
+  const unreadable = { ...seed, sessionRef: '00000000000000a3', model: 'unknown', tokens: tokens(2000) };
+  delete unreadable.modelDisplay;
+  data.history.usage.today = { ...data.history.usage.today, bindings: [], sessions: [named, unreadable],
+    subscriptionProjects: [{ subscriptionRef: ref, sessionCount: 2, projects: [], otherProjects: 0,
+      models: [{ model: 'unknown', modelDisplay: 'Aurora', effort: null, lastObservedAt: last, tokens: 3000 }] }] };
+  await openWhere(page, data);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const where = page.locator('[data-role=te-where-sessions]');
+  for (const [name, count] of [['Aurora · Unlisted', '3K'], ['Unknown model', '2K']]) {
+    const row = where.getByRole('row').filter({ hasText: name });
+    await expect(row).toContainText(count);
+    await expect(row.locator('.star')).toHaveCount(0);
+  }
+  await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
+  await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');
+  await expect(usage.locator('.te-unlisted')).toHaveText('· Unlisted');
+  await expect(usage).toContainText('3K');
+  await expect(usage.locator('.star')).toHaveCount(0);
 });

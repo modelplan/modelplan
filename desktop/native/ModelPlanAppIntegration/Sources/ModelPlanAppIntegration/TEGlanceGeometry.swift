@@ -118,7 +118,9 @@ enum TEGlancePlate {
         if finish == .black {
             context.saveGState()
             context.addPath(path)
-            context.setStrokeColor(color(0xffffff, 0.22)); context.setLineWidth(0.5); context.strokePath()
+            context.setStrokeColor(color(0xffffff, 0.22))
+            context.setLineWidth(0.5)
+            context.strokePath()
             context.restoreGState()
         }
     }

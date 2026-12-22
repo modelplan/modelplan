@@ -10,6 +10,7 @@ import (
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -207,7 +208,7 @@ func ReadNativeCache(cache string, a NativeAccess, now time.Time) NativeReport {
 	}
 	s := nativeLoad(cache, a)
 	r.Availability = s.Availability
-	if r.Availability == "ok" && s.ModelValidationRevision != localusage.ModelValidationRevision(publication.CachedModelIDs(cache, "qwen")) {
+	if r.Availability == "ok" && s.ModelValidationRevision != localusage.ModelValidationRevision(publication.CachedModelIDs(cache, toolid.Qwen)) {
 		r.Availability = "stale"
 	}
 	if r.Availability == "" {
@@ -306,7 +307,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 	if nativeAdmission(a) != "" || cache == "" {
 		return ReadNativeCache(cache, a, now)
 	}
-	published := publication.CachedModelIDs(cache, "qwen")
+	published := publication.CachedModelIDs(cache, toolid.Qwen)
 	revision := localusage.ModelValidationRevision(published)
 	lockPath := filepath.Join(cache, "observed", "qwen-usage.lock")
 	_ = os.MkdirAll(filepath.Dir(lockPath), 0700)

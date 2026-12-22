@@ -3,11 +3,11 @@ import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
 import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
-import { AFFECTED_FAMILIES, selectedScope } from "./scope-policy.mjs";
 export { stem };
 
-import { capacityNotes, isCapacityMiss, unstarted } from "../merge-gates/hosted-retry.mjs";
-export { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
+import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
+export { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
+export { unstarted };
 
 // GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
 export const FALLBACK_LEGS = Object.freeze({
@@ -37,7 +37,8 @@ const hosted = [
 ];
 
 const matching = (jobs, leg) => jobs.filter(leg.match);
-export { capacityNotes, isCapacityMiss };
+export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
+export const isCapacityMiss = (job, notes) => confirmedMiss(job, notes, unstarted);
 
 export function fallbackPlan({ run, jobs, history, notes }) {
   const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
@@ -99,11 +100,7 @@ async function main() {
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
   const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true });
-  const scope = selectedScope(jobs.items.find((job) => job.name === "plan"), run.head_sha)
-    ?? (env.TRAIN_EXECUTION_SCOPE === "affected" ? "affected" : null);
-  // A never-acquired shared runner projects onto every shared step, even intentionally skipped ones.
-  const allowed = scope === "affected" ? AFFECTED_FAMILIES.map((key) => FALLBACK_LEGS[key]).filter(Boolean) : [];
-  const selected = scope === null ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
+  const selected = [...tasks];
   console.log(JSON.stringify({ run: id, attempt, fallback: selected }));
   appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nattempt=" + attempt + "\n");
 }

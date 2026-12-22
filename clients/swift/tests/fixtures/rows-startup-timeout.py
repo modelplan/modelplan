@@ -47,6 +47,7 @@ for line in sys.stdin:
         if rows_requests == 1:
             bootstrap_id = request["id"]
             trace("bootstrap rows held")
+            (home / "rows-bootstrap-held").touch()
             continue
         if rows_requests == 2:
             trace("first retry received")

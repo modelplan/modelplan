@@ -15,6 +15,7 @@ import (
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"os"
 	"regexp"
 	"sort"
@@ -67,7 +68,7 @@ func claudeFieldString(b json.RawMessage) string {
 // Every field is decoded independently: an older/null/unknown effort never
 // discards a present model or causes inheritance from a different turn.
 func parseClaudeSessionFields(b []byte) ClaudeSessionFields {
-	return parseClaudeSessionFieldsPublished(b, func(model string) bool { return publication.CachedModelIDs("", "claude")[model] })
+	return parseClaudeSessionFieldsPublished(b, func(model string) bool { return publication.CachedModelIDs("", toolid.Claude)[model] })
 }
 
 func parseClaudeSessionFieldsPublished(b []byte, published func(string) bool) ClaudeSessionFields {
@@ -506,7 +507,7 @@ type claudeSessionSnapshotEntry struct {
 // keyed graph references, enum classification, timestamps and approved fields are
 // retained. A lost prefix or frontier bound cannot establish complete ancestry.
 func ClaudeSessionReducer(a localusage.HistoryAccess, now time.Time) localusage.ProjectionReducer {
-	return claudeSessionReducer(a, now, publication.CachedModelIDs("", "claude"))
+	return claudeSessionReducer(a, now, publication.CachedModelIDs("", toolid.Claude))
 }
 
 func claudeSessionReducer(a localusage.HistoryAccess, now time.Time, published map[string]bool) localusage.ProjectionReducer {
@@ -713,7 +714,7 @@ func selectClaudeSessions(snapshot []byte, a localusage.HistoryAccess, caller st
 // supplies the consent-scoped root/access and suspends scheduling while asleep
 // or hidden. No network quota schedule or provider account reader is involved.
 func RefreshClaudeSessions(ctx context.Context, root, cache string, a localusage.HistoryAccess, now time.Time) localusage.ProjectionResult {
-	published := publication.CachedModelIDs(cache, "claude")
+	published := publication.CachedModelIDs(cache, toolid.Claude)
 	return localusage.RefreshProjection(ctx, "claude", root, cache, a, now, claudeSessionReducer(a, now, published), published)
 }
 
