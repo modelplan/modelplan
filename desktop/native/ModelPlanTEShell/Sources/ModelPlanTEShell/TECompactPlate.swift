@@ -44,7 +44,9 @@ import AppKit
     templates[request.dark] = template
     let size = [Double(request.size.width), Double(request.size.height)]
     let scale = Double(request.scale)
-    var uniforms = template.uniforms
+    // The Deck's aluminium stays on the Deck: this surface keeps its own hull finish.
+    guard let finish = template.compact, !finish.isEmpty else { throw TEShellError.encode("scene \(name) lacks the compact finish") }
+    var uniforms = template.uniforms.merging(finish) { _, small in small }
     uniforms["uCanvas"] = size
     uniforms["uDevice"] = size
     uniforms["uOrigin"] = [0, 0]
