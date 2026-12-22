@@ -23,7 +23,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
-  "train.yml:shadow-scope": "Observational scope logging for the post-merge train; no test or queue gate depends on this job",
   "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,

@@ -9,11 +9,10 @@ import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
 import { decide, main as selectPool } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence } from "../train/owner-evidence.mjs";
 import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
-import { classifyOutcome } from "../train/outcomes.mjs";
+import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { runRed } from "../train/red.mjs";
-import { familyTokens, NATIVE_SMOKE } from "../train/scope-policy.mjs";
 import { reservationPlan } from "../train/requeue.mjs";
-import { deferredEvidence, describe, gitTools, hostedLegs, POLICY, publish, runnerOk, statusFor, trainVerdict } from "../train/train.mjs";
+import { buildCheck, deferredEvidence, describe, gitTools, hostedLegs, POLICY, publish, runnerOk, statusFor, trainVerdict, verify } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const NOW = Date.parse("2026-12-21T12:00:00Z");
@@ -113,16 +112,16 @@ function jobsOf(r, mode, over = {}) {
 }
 const judge = (r, jobs, carried = []) => trainVerdict({ run: r, jobs, sha: r.head_sha, carried });
 
-test("#2507: a hosted fallback is scoped evidence with named deferrals, never a full pass", () => {
+test("#2507: a hosted fallback is a deferred result with named deferrals, never a full pass", () => {
   const r = trainRun(A);
   const full = judge(r, jobsOf(r, "owner"));
   assert.deepEqual([full.state, full.deferred], ["pass", []], "owner hardware: unchanged");
   const v = judge(r, jobsOf(r, "hosted"));
-  assert.deepEqual([v.state, v.scope, v.deferred, v.failed], ["scoped-pass", "hosted-fallback", ["native", "perf"], []]);
+  assert.deepEqual([v.state, v.deferred, v.failed], ["deferred", ["native", "perf"], []]);
   assert.equal(statusFor(v.state, "x").state, "neutral");
-  assert.equal(describe({ state: v.state, train: v }), "hosted-fallback train passed; owner evidence deferred: native, perf; green unchanged");
+  assert.equal(describe({ state: v.state, train: v }), "hosted GUI fallback passed; owner evidence deferred: native, perf; green unchanged");
   const mixed = jobsOf(r, "owner").map((j) => (j.name === POLICY.legs[0].job ? { ...j, name: POLICY.legs[0].hostedFallback.job, ...HOSTED } : j));
-  assert.deepEqual([judge(r, mixed).state, judge(r, mixed).deferred], ["scoped-pass", ["native"]], "one deferred leg is enough");
+  assert.deepEqual([judge(r, mixed).state, judge(r, mixed).deferred], ["deferred", ["native"]], "one deferred leg is enough");
 });
 
 test("#2507: a failure on a hosted Mac stays a failure; the wrong runner or a missing leg is no evidence", () => {
@@ -139,6 +138,10 @@ test("#2507: a failure on a hosted Mac stays a failure; the wrong runner or a mi
   const job = { ...HOSTED, conclusion: "cancelled" };
   const jobs = jobsOf(r, "hosted", { native: job }), run = { ...r, created_at: "2026-12-21T10:00:00Z", conclusion: "failure" };
   assert.notEqual(classifyOutcome({ run, verdict: judge(r, jobs), jobs, notes: new Map() }).outcome, "runner admission failure", "a hosted Mac is the admitted runner of a fallback leg");
+  const passed = { ...r, created_at: "2026-12-21T10:00:00Z" };
+  const records = ["owner", "hosted"].map((mode) => classifyOutcome({ run: passed, verdict: judge(r, jobsOf(r, mode)), jobs: jobsOf(r, mode), notes: new Map() }));
+  assert.deepEqual(records.map((x) => [x.outcome, x.deferred]), [["success", false], ["success", true]]);
+  assert.equal(dailyRates(records)[0].deferredSuccesses, 1, "the daily report keeps deferred successes apart");
 });
 
 test("#2507: a hosted rerun does not replace a test that failed on owner hardware, but replaces a lost runner", () => {
@@ -152,13 +155,13 @@ test("#2507: a hosted rerun does not replace a test that failed on owner hardwar
     assert.deepEqual([v.state, v.failed.map((f) => [f.key, f.cls])], ["fail", [[key, "product"]]]);
     assert.equal(v.legs.find((l) => l.key === key).attempt, 1, "the verdict points at the owner job");
     assert.equal(verdict(undefined).state, "fail", "no step record: keep the failure");
-    assert.equal(verdict([{ name: "Test", conclusion: "cancelled" }]).state, "scoped-pass", "the Mac went away before any step failed");
+    assert.equal(verdict([{ name: "Test", conclusion: "cancelled" }]).state, "deferred", "the Mac went away before any step failed");
   }
 });
 
 test("#2507: a partial rerun keeps the leg that already passed, on either pool", () => {
   const r2 = trainRun(A, { run_attempt: 2 });
-  for (const [mode, state] of [["owner", "pass"], ["hosted", "scoped-pass"]]) {
+  for (const [mode, state] of [["owner", "pass"], ["hosted", "deferred"]]) {
     const first = jobsOf({ ...r2, run_attempt: 1 }, mode);
     assert.equal(judge(r2, [first[0]].map((j) => ({ ...j, run_attempt: 2 })), first).state, state, mode);
   }
@@ -189,14 +192,28 @@ function github({ trains, jobs, green = G, issues = [], candidates = [], head = 
 }
 const line = (...shas) => ({ firstParent: () => shas, isAncestor: () => true, tree: () => "t", guiClasses: () => ["SomeGuiTests"] });
 
-test("#2507: the publisher posts train-scoped success with the deferred list, neutral train-ok, and leaves green alone", async () => {
+test("#2507: the publisher posts a separate train-deferred result, neutral train-ok, and leaves green alone", async () => {
   const r = trainRun(A);
   const gh = github({ trains: [r], jobs: { [r.id]: jobsOf(r, "hosted") } });
   const out = await publish({ gh, app: null, git: line(A, G), now: NOW });
   assert.equal(out.next, null);
-  assert.deepEqual(gh.writes.map(([path, c]) => [path, c.name, c.conclusion]), [["/check-runs", "train-scoped", "success"], ["/check-runs", "train-ok", "neutral"]]);
+  assert.deepEqual(gh.writes.map(([path, c]) => [path, c.name, c.conclusion]), [["/check-runs", "train-deferred", "success"], ["/check-runs", "train-ok", "neutral"]]);
   for (const [, check] of gh.writes) for (const text of ["D41KeychainJourneyTests", "DockAccessibilityFrameTests", "without running a test", "performance budgets", "SomeGuiTests"]) assert.ok(check.output.summary.includes(text), text);
   assert.equal(deferredEvidence({ sha: A, train: judge(r, jobsOf(r, "owner")) }, line(A)), "");
+});
+
+test("#2507: a deferred result permits no build or release until a full owner train passes at that commit", async () => {
+  const r = trainRun(A);
+  const check = async (mode) => {
+    // green already names the commit, so only the verdict at this exact commit can refuse.
+    const gh = github({ trains: [r], jobs: { [r.id]: jobsOf(r, mode) }, green: A }), get = gh.get;
+    gh.get = async (path) => (path === "/actions/runs/77" ? { path: ".github/workflows/walkthrough.yml", head_sha: A, status: "completed", conclusion: "success" } : get(path));
+    const result = await verify({ gh, git: line(A, G), sha: A });
+    const build = await buildCheck({ gh, git: line(A, G), sha: A, walkthroughRun: "77" });
+    return [result.ok, result.train.state, build.ok, build.problems.some((p) => p.includes("deferred"))];
+  };
+  assert.deepEqual((await check("owner")).slice(0, 2), [true, "pass"]);
+  assert.deepEqual(await check("hosted"), [false, "deferred", false, true]);
 });
 
 test("#2507: the deferred list matches the partition: owner classes named, headless classes absent", () => {
@@ -276,10 +293,12 @@ function sameAttempt({ again = {}, owner = {} } = {}) {
 test("#2507: with other trains waiting, misses are recovered inside the first attempt and green moves", async () => {
   const { r, jobs } = sameAttempt(), waiting = trainRun(B, { status: "pending", conclusion: null });
   const gh = github({ trains: [waiting, r], jobs: { [r.id]: jobs, [waiting.id]: [] } }), get = gh.get;
+  gh.runJobs = async () => jobs;
   gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
   gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : jobs, complete: true });
   const { retryTrainAcquisition: retry } = await import("../merge-gates/hosted-retry.mjs");
-  assert.equal((await retry({ gh })).pending, false, "the train retry never runs behind a waiting train");
+  assert.equal((await retry({ gh })).pending, false, "both misses have a replacement: the train retry has nothing to start");
+  assert.deepEqual(gh.writes, []);
   const out = await publish({ gh, app: null, git: line(B, A, G), now: NOW });
   const mine = out.records.find((e) => e.sha === A);
   assert.deepEqual([mine.state, mine.train.failed, mine.train.attempt], ["pass", [], 1]);
@@ -339,19 +358,15 @@ test("#2507: a replacement record counts in every later attempt, also when the h
   assert.deepEqual(verdict([NEUTRAL]), ["pass", []], "neutral-build missed again: its second start of attempt 1 stands");
 });
 
-test("#2507: an affected train passes when the replacement of its missed leg passed", () => {
-  const step = (name) => ({ name, status: "completed", conclusion: "success" });
-  const families = [...NATIVE_SMOKE, "u11-native:native", "macos-distribution:neutral-build"].sort();
+test("#2507: a train passes only when the replacement of its missed leg passed", () => {
   const state = ({ again, owner, extra = [] } = {}) => {
-    const { r, jobs } = sameAttempt({ again, owner });
-    const cheap = ["hosted-repo-checks / result", "hosted-ci / result"].map((name) => ({ id: id++, name, run_id: r.id, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", runner_name: "x", labels: ["ubuntu-latest"] }));
-    const items = [...jobs.map((j) => (j.name === "plan" ? { ...j, steps: [step("Scope selection: affected"), step("Scope families: " + familyTokens(families))] } : j)), ...cheap, ...extra];
+    const { r, jobs } = sameAttempt({ again, owner }), items = [...jobs, ...extra];
     return trainVerdict({ run: r, jobs: items, sha: A, capacity: { notes: new Set(items.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["u11-native"]) } }).state;
   };
-  assert.equal(state(), "scoped-pass");
-  assert.equal(state({ owner: { conclusion: "failure" } }), "scoped-fail", "the replacement failed");
-  assert.equal(state({ again: missed({}) }), "scoped-fail", "the second start missed too");
-  assert.equal(state({ extra: [{ id: id++, name: "hosted-ci / cli", head_sha: A, run_attempt: 1, status: "completed", conclusion: "failure", runner_name: "x", labels: ["ubuntu-latest"] }] }), "scoped-fail", "any other failed job");
+  assert.equal(state(), "pass");
+  assert.equal(state({ owner: { conclusion: "failure" } }), "fail", "the replacement failed");
+  assert.equal(state({ again: missed({}) }), "unverified", "the second start missed too");
+  assert.equal(state({ extra: [{ id: id++, name: "hosted-ci / cli", head_sha: A, run_attempt: 1, status: "completed", conclusion: "failure", runner_name: "x", labels: ["ubuntu-latest"] }] }), "fail", "any other failed job");
 });
 
 test("#2507: the red rerun starts one failed leg, never a miss that its replacement covered", async () => {
@@ -404,6 +419,7 @@ test("#2507: one incident after two hours, none before, updated in place across 
   assert.deepEqual(opened.writes, ["/labels", "/issues"]);
   assert.match(opened.bodies[1].title, /^TRAIN-OWNER-DEFERRED/);
   assert.match(opened.bodies[1].body, /Route: Mac maintenance/);
+  assert.match(opened.bodies[1].body, /The `train-deferred` check on each commit/);
   const list = [[trainRun(C, ago(500)), "hosted"], [trainRun(A, ago(HOLD_MS)), "hosted"]];
   const updated = await sweep(list, { issues: [issueBy(opened.bodies[1].body)] });
   assert.deepEqual(updated.writes, ["/issues/7"], "a later commit edits the open issue");
@@ -429,9 +445,9 @@ test("#2507: only a full train with passing GUI legs on owner hardware resolves 
   assert.equal(closed.bodies[1].state, "closed");
   assert.deepEqual((await sweep([old], { issues, green: A })).writes, ["/issues/7/comments", "/issues/7"], "green reached it");
   assert.deepEqual((await sweep([[trainRun(B), "owner", { native: { conclusion: "failure" } }], old], { issues })).writes, ["/issues/7"], "a failed owner leg covers nothing");
-  const r = trainRun(B), scoped = judge(r, jobsOf(r, "owner"));
-  assert.equal(covers({ train: scoped }), true);
-  assert.equal(covers({ train: { ...scoped, scope: "affected" } }), false, "scoped coverage is not a full verification");
+  const r = trainRun(B), full = judge(r, jobsOf(r, "owner"));
+  assert.equal(covers({ train: full }), true);
+  assert.equal(covers({ train: { ...full, legs: [] } }), false, "a train without the owner legs verifies nothing");
   // The bound ends the walk before green: nothing is proved, so the issue stays.
   const many = Array.from({ length: MAX_JUDGED + 1 }, (_, i) => [trainRun(String(i).padStart(40, "e"), { conclusion: "cancelled" }), "owner", { transport: { conclusion: "failure" }, native: { conclusion: "cancelled" } }]);
   assert.deepEqual((await sweep(many, { issues })).writes, []);
@@ -467,19 +483,19 @@ test("#2507: train.yml decides before runs-on, and exactly one job serves each G
   assert.deepEqual([env.RUNNER_INVENTORY, run], ["${{ needs.gui-inventory.outputs.inventory }}", "node scripts/ci-pool/select.mjs"], "the #2430 selector, no second one");
   assert.equal(jobs.native.with.task, "${{ " + owner + " && 'native' || 'native-hosted-gui' }}");
   assert.equal(jobs.native.with.os, "${{ " + owner + " && 'macos-latest' || 'macos-15' }}");
-  assert.ok(jobs.perf.if.includes("&& " + owner + " &&"));
-  assert.ok(jobs["perf-hosted"].if.includes("&& vars.MAC_POOL_INVENTORY == 'on' && !(" + own + ") &&"));
+  assert.ok(jobs.perf.if.includes("&& " + owner + " }}"));
+  assert.ok(jobs["perf-hosted"].if.includes("&& vars.MAC_POOL_INVENTORY == 'on' && !(" + own + ") }}"));
   assert.ok(jobs["perf-hosted"].needs.includes("perf"), "a failed-jobs rerun evaluates the hosted job again");
-  for (const name of ["native", "perf", "perf-hosted"]) assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success' &&"), name + ": a failed selector still runs it");
+  for (const name of ["native", "perf", "perf-hosted"]) assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success'"), name + ": a failed selector still runs it");
   assert.equal(jobs["perf-hosted"].name, POLICY.legs.find((l) => l.key === "perf").hostedFallback.job);
   assert.equal(jobs["perf-hosted"]["runs-on"], "macos-15");
 });
 
 // Evaluates a workflow expression for one state of the switch, the selector and the plan.
-function evaluate(expression, { MAC_POOL_INVENTORY, pool, result = "success", attempt = "1", scope = "full", families = "" }) {
-  const needs = { plan: { result: "success", outputs: { scope, families } }, "gui-pool": { result, outputs: { pool, attempt } }, "gui-inventory": { result: "success", outputs: {} } };
+function evaluate(expression, { MAC_POOL_INVENTORY, pool, result = "success", attempt = "1" }) {
+  const needs = { plan: { result: "success", outputs: {} }, "gui-pool": { result, outputs: { pool, attempt } }, "gui-inventory": { result: "success", outputs: {} } };
   const js = String(expression).replace(/^\$\{\{|\}\}$/g, "").replace(/needs\.([a-z-]+)/g, 'needs["$1"]');
-  return new Function("needs", "vars", "github", "cancelled", "contains", "return " + js)(needs, { MAC_POOL_INVENTORY }, { run_attempt: "1" }, () => false, (a, b) => String(a ?? "").includes(b));
+  return new Function("needs", "vars", "github", "cancelled", "return " + js)(needs, { MAC_POOL_INVENTORY }, { run_attempt: "1" }, () => false);
 }
 
 test("#2507: with the switch off, both GUI legs go to the owner GUI Mac as before, and the train can earn green", () => {
@@ -495,9 +511,6 @@ test("#2507: with the switch off, both GUI legs go to the owner GUI Mac as befor
   assert.deepEqual(route({ ...on, pool: "hosted" }), fallback);
   assert.deepEqual(route({ ...on, pool: "", result: "failure" }), fallback);
   assert.deepEqual(route({ ...on, pool: "owner", attempt: "0" }), fallback, "a choice of another attempt");
-  // Scope still decides, whatever the switch says.
-  assert.deepEqual([route({ scope: "affected", families: ",perf," }).native, route({ scope: "affected", families: ",perf," }).perf], [false, true]);
-  assert.equal(route({ scope: "inert" }).native, false);
   const r = trainRun(A);
   assert.equal(judge(r, jobsOf(r, "owner")).state, "pass", "the owner jobs of that route are full proof");
 });

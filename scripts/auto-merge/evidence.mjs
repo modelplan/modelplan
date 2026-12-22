@@ -4,12 +4,12 @@
 // ready and never authorizes a write: missing, expired or malformed evidence only means that the PR is evaluated.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { priority } from "./decide.mjs";
+import { priority, statusMeets } from "./decide.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const MARK = /^[0-9a-f]{64}$/;
 // Raise the version when a decision rule changes, so evidence from older rules is not reused.
-const VERSION = 2;
+const VERSION = 3;
 // Bounds what the mark cannot see. An expired entry is evaluated again.
 export const EVIDENCE_TTL = 60 * 60 * 1000;
 
@@ -22,7 +22,7 @@ export const EVIDENCE_TTL = 60 * 60 * 1000;
 export function requiredEvidence(nodes, required) {
   const wanted = [{ context: "modelplan-gates", integrationId: null }, ...required];
   const of = ({ context, integrationId }) => nodes.flatMap(c => {
-    if (c?.__typename === "StatusContext" && c.context === context && integrationId === null) return [["status", c.state, c.creator?.login ?? null]];
+    if (statusMeets(c, { context, integrationId })) return [["status", c.state, c.creator?.login ?? null, c.creator?.databaseId ?? null]];
     const app = c?.checkSuite?.app?.databaseId ?? null;
     if (c?.__typename !== "CheckRun" || c.name !== context || (integrationId !== null && Number(app) !== integrationId)) return [];
     return [["run", app, c.status, c.conclusion ?? null, c.startedAt ?? null]];

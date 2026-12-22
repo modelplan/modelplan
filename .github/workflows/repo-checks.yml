@@ -106,6 +106,19 @@ jobs:
       - name: "source-policy: i18n pairs (D18)"
         if: ${{ !cancelled() }}
         run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
+      - name: "source-policy: train and release workflow syntax (actionlint)"
+        if: ${{ !cancelled() }}
+        run: |
+          archive="$RUNNER_TEMP/actionlint-1.7.12.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$archive"
+          printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          # v1.7.12 predates GitHub's concurrency queue key; workflow-policy still checks queue: max.
+          "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes='' \
+            -ignore '^unexpected key "queue" for "concurrency" section\.' \
+            .github/workflows/train.yml .github/workflows/train-cadence.yml .github/workflows/train-ok.yml \
+            .github/workflows/desktop.yml .github/workflows/macos-release.yml .github/workflows/release.yml .github/workflows/repo-checks.yml
       - name: "source-policy: workflow policy tests"
         if: ${{ !cancelled() }}
         env:
@@ -196,7 +209,7 @@ jobs:
         run: node --test scripts/tests/train-gui-fallback.test.mjs
       - name: "source-policy: hosted macOS capacity while trains wait"
         if: ${{ !cancelled() }}
-        run: node --test scripts/tests/train-capacity.test.mjs
+        run: node --test scripts/tests/train-capacity.test.mjs scripts/tests/train-cadence.test.mjs
       - name: "source-policy: red train attribution and revert (D587 WP3)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train-red.test.mjs
