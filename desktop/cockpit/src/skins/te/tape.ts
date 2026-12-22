@@ -5,11 +5,14 @@ import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
 import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+const zcodeRowID = providerCatalogue.providers.find(provider =>
+  provider.routeIds.some(route => route === 'zai.manual_key'))?.id;
 
 /** Local calendar days from `now`, so DST cannot move a cutoff. */
 function daysAhead(date: Date, now: number) {
@@ -227,7 +230,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
           .filter(([from, to]) => from < to)
           .map(([from, to]) => item('peak', label + ' · ' + hint, from, to));
       }).join('');
-    const missingRules = row.row.id === 'zai' && row.account && !row.consent && !rules.length;
+    const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
     const peakNotice = missingRules ? escapeHTML(teTapeLegend[locale].peakMissing) : '';
     const notice = missingRules ? `<small class="te-tape-peak-notice" data-tip="${peakNotice}">${peakNotice}</small>` : '';
     const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
