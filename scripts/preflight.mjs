@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Local push preflight (D481): runs only the cheap checks that matter for the diff against origin/main, one at a time,
 // and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
-//   node scripts/preflight.mjs [--cloud] [--strict] [--all-webkit] [--stress] [--pr-body <file>] [--te-proto-diff[=strict]]
-// Hosted CI remains the evidence; this stamp is for the push guard.
+//   node scripts/preflight.mjs [--strict] [--all-webkit] [--pr-body <file>] [--te-proto-diff[=strict]]
 // Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
 // third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
 // never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
@@ -12,11 +11,6 @@
 // Every affected reader route has its registered inputs checked. Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
 // affected through shared files, and routes past the cap, are counted in a "CI will run" note (ci.yml runs every affected one).
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
-// Go checks run on CI's Go 1.24 (GOTOOLCHAIN under a newer Go). Go, app-contract and plugin, data and skill changes also run
-// their ci.yml commands through scripts/ci-ok/linux-ci.sh. --stress (or a timing/flake fix) repeats the selected tests 5 times.
-// --cloud (D913, cloud attempts only, never guessed from the environment) replaces the narrow D891 selection: full Go vet and
-// tests, every affected route contract and all canaries for Go changes, and the full behaviour WebKit suite for cockpit
-// changes. A check that cannot run is reported UNAVAILABLE, never passed.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -86,17 +80,14 @@ export function importedPaths(testPath, text) {
 // timeout, so one slow package fails by name instead of consuming the whole step. The step itself gets room for many packages.
 export const GO_TEST_FLAGS = ["-short", "-timeout", "600s"];
 export const GO_STEP_TIMEOUT_MS = 3600000;
-// ci.yml's go-version "1.24" resolves to the newest 1.24 patch.
-export const CI_GO_TOOLCHAIN = "go1.24.13";
-// The canary packages of linux-ci.sh; a local run takes only the changed ones.
-const CANARY_DIRS = ["internal/testenv", "internal/quota", "internal/connections", "cmd/modelplan"];
-
 // What the cloud preflight treats as a cockpit change: the paths u11-cockpit.yml watches in the queue, the shared cockpit
 // sources and the workflow itself.
 export const CLOUD_COCKPIT_PATHS = /^(desktop\/(cockpit|tests\/cockpit|shared|official-visuals|third-party\/fonts)\/|schema\/app-cli\/|source-policy\.json$|scripts\/(check-source-policy|check-visual-pack|workflow-policy|check-porthole-pack|check-font-pack|visual-pack-format|merge-gates\/visual)\.mjs$|\.github\/workflows\/u11-cockpit\.yml$)/;
+export const WEBKIT_NOT_RUN = "WebKit not run, hosted CI runs it";
+// ci.yml's go-version "1.24" resolves to the newest 1.24 patch.
+export const CI_GO_TOOLCHAIN = "go1.24.13";
 
-// The environment for the Go checks, from `go version` output: GOTOOLCHAIN (fetched once) under another Go that can switch
-// (1.21+). Empty for a local 1.24, and for an older or unreadable Go, which runs as it is.
+// The environment for the cloud Go checks: under a newer Go (a toolchain it can switch from, 1.21 on) CI's Go.
 export function goCheckEnv(versionOutput) {
   const minor = Number(/\bgo1\.(\d+)/.exec(versionOutput ?? "")?.[1]);
   return minor >= 21 && minor !== 24 ? { GOTOOLCHAIN: CI_GO_TOOLCHAIN } : {};
@@ -129,34 +120,51 @@ export function localRouteContracts(changed) {
   return { run, ci: findRouteContracts(changed).length - run.length };
 }
 
-// Only recognize specific environmental diagnostics. A timeout, assertion, compiler
-// error or missing test is a failure even when another package could not download.
-export function checkOutcome(step, result) {
-  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  if (result.timedOut) return "failed";
-  if (stepSkip(step, output)) return "unavailable";
-  // go test can exit zero without running the named test, so a route contract also needs its pass event.
-  if (result.status === 0) return !step.mustPass || replayPassed(result.stdout, step.mustPass) ? "passed" : "failed";
-  if (/^--- FAIL:|^not ok |^✖ |^\s+\d+ (?:failed|flaky)\b|panic:|AssertionError|error TS\d+/m.test(output)) return "failed";
-  if (result.error?.code === "ENOENT" || result.status === 127 ||
-      /module lookup disabled by GOPROXY|(?:https?:.*(?:dial tcp|i\/o timeout|TLS handshake timeout|403 Forbidden|502 Bad Gateway|connection refused))|(?:ENETUNREACH|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ETIMEDOUT)|npm (?:ERR!|error) code E(?:403|502)|Executable doesn't exist at|Download failed: server returned code (?:403|407|429|5\d\d)|Host system is missing dependencies|toolchain not available|go: download go1\.\d+|UNAVAILABLE: toolchain|checksums\.txt (?:403|429|5\d\d)|UND_ERR_CONNECT_TIMEOUT/i.test(output)) return "unavailable";
-  return "failed";
-}
-
-// Whether a check that did not pass still allows the stamp: a recorded skip, or an unavailable check marked optional.
-export function stampAllows(step, result) {
-  return checkOutcome(step, result) === "unavailable" && Boolean(step.optional || stepSkip(step, `${result.stdout ?? ""}\n${result.stderr ?? ""}`));
-}
-
+// One ci.yml command, run by the cloud preflight. Its suite is required: it has to run for the stamp.
 function linuxCheck(name, key, { args = [], ...options } = {}) {
-  return { name, kind: "run", cmd: "bash", args: ["scripts/ci-ok/linux-ci.sh", key, ...args], timeoutMs: GO_STEP_TIMEOUT_MS, ...options };
+  return { name, kind: "run", cmd: "bash", args: ["scripts/ci-ok/linux-ci.sh", key, ...args], timeoutMs: GO_STEP_TIMEOUT_MS, required: true, ...options };
 }
 
-// A ci.yml plugin, data or skill command on the Node major CI uses. It may need a download, so it is optional when unavailable.
-function nodeMatrixCheck(name, key, major) {
-  const step = linuxCheck(name, key, { optional: true });
+// The same on the Node major ci.yml uses for it.
+function nodeMatrixCheck(name, key, major, options) {
+  const step = linuxCheck(name, key, options);
   if (Number(process.versions.node.split(".")[0]) === major) return step;
   return { ...step, cmd: "npm", args: ["exec", "--yes", `--package=node@${major}`, "--", step.cmd, ...step.args] };
+}
+
+// D913: the ci.yml and u11-cockpit.yml commands for what a diff touches, in place of the narrow D891 selection.
+function cloudChecks({ changed, base, goAvailable, goEnv, stress, allWebkit }) {
+  const checks = [];
+  const any = (re) => changed.some((f) => re.test(f));
+  const workflows = any(/^\.github\/workflows\/|^scripts\/ci-ok\/linux-ci\.sh$/);
+  const go = (name, key, options = {}) => checks.push(goAvailable ? linuxCheck(name, key, { env: goEnv, ...options })
+    : { name, kind: "note", required: true, skipped: true, note: "go is not on PATH" });
+  if (workflows || any(/^cli\/|^go\.work(\.sum)?$|^Makefile$/) || findRouteContracts(changed).length) {
+    go("reader route contracts", "routes", { env: { ...goEnv, ROUTE_BASE: base ?? "" } });
+    go("go vet and test (full suite)", "go-tests", { perPackage: true });
+    go("reader canaries", "canaries", { perPackage: true });
+    go("release source guard", "releaseguard");
+    go("real-binary app contract", "app-contract");
+    if (stress) go("Go timing stress (5 repetitions)", "go-stress", { args: ["./..."], perPackage: true });
+  } else if (any(/^schema\/app-cli\//)) go("real-binary app contract", "app-contract");
+  if (allWebkit || any(CLOUD_COCKPIT_PATHS)) {
+    checks.push(nodeMatrixCheck("cockpit types and unit tests", "cockpit", 22));
+    checks.push(nodeMatrixCheck("cockpit full WebKit suite", "cockpit-webkit", 22, { webkit: true, timeoutMs: 2 * GO_STEP_TIMEOUT_MS }));
+    if (stress) checks.push(nodeMatrixCheck("WebKit timing stress (5 repetitions)", "cockpit-stress", 22, { webkit: true, timeoutMs: 10 * GO_STEP_TIMEOUT_MS }));
+  }
+  if (workflows || any(/^codex\//)) {
+    for (const major of [22, 24]) checks.push(nodeMatrixCheck(`Codex plugin Node ${major}`, "codex-matrix", major));
+  }
+  const plugins = workflows || any(/^(claude-code|codex)\//);
+  if (plugins) for (const key of ["claude-tests", "handshake-tests"]) checks.push(nodeMatrixCheck(key, key, 24));
+  if (plugins || any(/(^|\/)cli-pin\.json$/)) checks.push(nodeMatrixCheck("pin-cli", "pin-cli", 24));
+  if (plugins) checks.push(nodeMatrixCheck("pin-codexbar", "pin-codexbar", 24));
+  if (workflows || any(/^data\/|^scripts\/data-sync(\.test)?\.mjs$/)) checks.push(nodeMatrixCheck("data", "data", 24));
+  // The skill evaluations also read the Go reader's fixtures.
+  if (workflows || changed.some((f) => SKILL_PATHS.some((p) => f.startsWith(p))) || any(/^cli\/internal\/quota\/testdata\//)) {
+    for (const key of ["skill-package", "skill-evals"]) checks.push(nodeMatrixCheck(key, key, 24));
+  }
+  return checks;
 }
 
 // The go test steps route-contracts.mjs runs for one route; mustPass names the test that has to report a pass.
@@ -173,7 +181,7 @@ function routeContractChecks({ id, test }) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, goEnv = {}, stress = false, cloud = false }) {
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, cloud = false, goEnv = {}, stress = false }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -243,7 +251,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       if (!cockpitDepsInstalled && !checks.some((c) => c.name === "cockpit dependencies")) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
       checks.push({ name: "cockpit official build", kind: "run", cmd: "node", args: ["build.mjs", "--official"], cwd: cockpit });
       for (const spec of run) {
-        checks.push({ name: "webkit spec", kind: "run", cmd: "node", args: ["node_modules/@playwright/test/cli.js", "test", "--config", "../tests/cockpit/playwright.config.mjs", `browser/${basename(spec).replace(/\./g, "\\.")}$`, ...(stress ? ["--repeat-each=5"] : [])], cwd: cockpit, ...(stress ? { timeoutMs: GO_STEP_TIMEOUT_MS } : {}) });
+        checks.push({ name: "webkit spec", kind: "run", cmd: "node", args: ["node_modules/@playwright/test/cli.js", "test", "--config", "../tests/cockpit/playwright.config.mjs", `browser/${basename(spec).replace(/\./g, "\\.")}$`], cwd: cockpit });
       }
     }
     if (rest.length) checks.push({ name: "webkit", kind: "note", note: `CI will run ${rest.length} more related spec(s): ${rest.join(", ")}` });
@@ -253,7 +261,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   if (base) checks.push({ name: "reader route inputs", kind: "run", cmd: "node", args: ["scripts/merge-gates/route-contracts.mjs", "--inputs-only", "--base", base] });
   const routes = cloud ? { run: [], ci: 0 } : localRouteContracts(changed);
   if (routes.run.length) {
-    if (goAvailable) checks.push(...routes.run.flatMap(routeContractChecks).map((c) => ({ ...c, env: goEnv })));
+    if (goAvailable) checks.push(...routes.run.flatMap(routeContractChecks));
     else checks.push({ name: "reader route contracts", kind: "note", skipped: true, note: `Go is unavailable; hosted CI runs ${routes.run.length} reader route contract(s): ${routes.run.map(({ id }) => id).join(", ")}` });
   }
   if (routes.ci) checks.push({ name: "reader route contracts", kind: "note", note: `CI will run ${routes.ci} affected route contract(s) not run here (shared files changed, or more than ${ROUTE_CAP} routes)` });
@@ -267,46 +275,12 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       // Surviving packages that import a deleted package must still build.
       const vet = goModChanged ? ["./..."] : packages(goAffectedDirs(changedDirs, goImporters));
       const tests = packages([...changedDirs]);
-      if (vet.length) checks.push({ name: goModChanged ? "go vet (all packages)" : "go vet (changed packages and importers)", kind: "run", cmd: "go", args: ["vet", ...vet], cwd: "cli", env: goEnv });
+      if (vet.length) checks.push({ name: goModChanged ? "go vet (all packages)" : "go vet (changed packages and importers)", kind: "run", cmd: "go", args: ["vet", ...vet], cwd: "cli" });
       else checks.push({ name: "go", kind: "note", note: "only deleted Go packages changed and nothing imports them" });
-      if (tests.length) checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, ...tests], cwd: "cli", env: goEnv, timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
-      const canaries = tests.filter((t) => CANARY_DIRS.includes(t.slice(2)));
-      if (canaries.length) checks.push(linuxCheck("reader canaries (changed packages)", "canaries", { args: canaries, env: goEnv, perPackage: true }));
-      if (stress && tests.length) checks.push(linuxCheck("Go timing stress (5 repetitions, changed packages)", "go-stress", { args: tests, env: goEnv, perPackage: true }));
-    } else checks.push({ name: "go", kind: "note", skipped: true, note: "Go files or module metadata changed; Go checks run in CI (go is not on PATH)" });
+      if (tests.length) checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, ...tests], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
+    } else checks.push({ name: "go", kind: "note", note: "Go files or module metadata changed; Go checks run in CI (go is not on PATH)" });
   }
-  const ciScript = changed.some((f) => f === "scripts/ci-ok/linux-ci.sh" || f === ".github/workflows/ci.yml");
-  const workflows = ciScript || changed.some((f) => f.startsWith(".github/workflows/"));
-  const goSource = goModChanged || goFiles.length > 0;
-  const contractInput = changed.some((f) => f === "Makefile" || f.startsWith("schema/app-cli/"));
-  const shared = (name, key, options = {}) => (goAvailable ? checks.push(linuxCheck(name, key, { env: goEnv, ...options }))
-    : checks.push({ name, kind: "note", skipped: true, note: "go is not on PATH; CI runs it" }));
-  if (!cloud) {
-    if (goSource || ciScript) shared("release source guard", "releaseguard");
-    if (goSource || ciScript || contractInput) shared("real-binary app contract", "app-contract");
-  } else if (workflows || changed.some((f) => f.startsWith("cli/") || /^go\.work(\.sum)?$/.test(f) || f === "Makefile") || findRouteContracts(changed).length) {
-    // D913: the full ci.yml commands, through the script CI runs.
-    shared("reader route contracts", "routes", { env: { ...goEnv, ROUTE_BASE: base ?? "" } });
-    shared("go vet and test (full suite)", "go-tests", { perPackage: true });
-    shared("reader canaries", "canaries", { perPackage: true });
-    shared("release source guard", "releaseguard");
-    shared("real-binary app contract", "app-contract");
-    if (stress) shared("Go timing stress (5 repetitions)", "go-stress", { args: ["./..."], perPackage: true });
-  } else if (contractInput) shared("real-binary app contract", "app-contract");
-  if (cloud && (allWebkit || changed.some((f) => CLOUD_COCKPIT_PATHS.test(f)))) {
-    checks.push(nodeMatrixCheck("cockpit types and unit tests", "cockpit", 22));
-    checks.push({ ...nodeMatrixCheck("cockpit full WebKit suite", "cockpit-webkit", 22), timeoutMs: 2 * GO_STEP_TIMEOUT_MS });
-    if (stress) checks.push({ ...nodeMatrixCheck("WebKit timing stress (5 repetitions)", "cockpit-stress", 22), timeoutMs: 10 * GO_STEP_TIMEOUT_MS });
-  }
-  if (workflows || changed.some((f) => f.startsWith("codex/"))) {
-    for (const major of [22, 24]) checks.push(nodeMatrixCheck(`Codex plugin Node ${major}`, "codex-matrix", major));
-  }
-  if (workflows || changed.some((f) => /^(claude-code|codex)\//.test(f))) {
-    for (const key of ["claude-tests", "handshake-tests", "pin-cli", "pin-codexbar"]) checks.push(nodeMatrixCheck(key, key, 24));
-  }
-  if (workflows) {
-    for (const key of ["data", "skill-package", "skill-evals"]) checks.push(nodeMatrixCheck(key, key, 24));
-  }
+  if (cloud) checks.push(...cloudChecks({ changed, base, goAvailable, goEnv, stress, allWebkit }));
   if (teProtoDiff) {
     // Opt-in (--te-proto-diff[=strict] or TE_PROTO_DIFF=1|strict): renders the D24 prototype and the built TE cockpit side by side and writes
     // a report. A missing prototype page is a recorded SKIP; strict also fails on unexplained differences. docs: desktop/cockpit/README.md.
@@ -334,6 +308,29 @@ export function freePort() {
     s.once("error", no);
     s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); });
   });
+}
+
+const TEST_FAILURE = /^--- FAIL:|^not ok |^✖ |^\s+\d+ (?:failed|flaky)\b|panic:|AssertionError|error TS\d+/m;
+
+// PASS, FAIL or UNAVAILABLE for one cloud check.
+export function checkOutcome(step, result) {
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  if (result.timedOut) return "failed";
+  if (stepSkip(step, output)) return "unavailable";
+  // go test can exit zero without running the named test, so a route contract also needs its pass event.
+  if (result.status === 0) return !step.mustPass || replayPassed(result.stdout, step.mustPass) ? "passed" : "failed";
+  if (TEST_FAILURE.test(output)) return "failed";
+  if (result.error?.code === "ENOENT" || result.status === 127 ||
+      /module lookup disabled by GOPROXY|(?:https?:.*(?:dial tcp|i\/o timeout|TLS handshake timeout|403 Forbidden|502 Bad Gateway|connection refused))|(?:ENETUNREACH|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ETIMEDOUT)|npm (?:ERR!|error) code E(?:403|502)|Executable doesn't exist at|Download failed: server returned code (?:403|407|429|5\d\d)|Host system is missing dependencies|toolchain not available|go: download go1\.\d+|UNAVAILABLE: toolchain|checksums\.txt (?:403|429|5\d\d)|UND_ERR_CONNECT_TIMEOUT/i.test(output)) return "unavailable";
+  return "failed";
+}
+
+// True only when Playwright gave up on downloading WebKit because the network refused it: the one way a required cloud
+// suite may stay unrun with a stamp.
+export function webkitDownloadBlocked(result) {
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  return !result.timedOut && result.status !== 0 && !TEST_FAILURE.test(output) &&
+    /Download failed: server returned code (?:403|407)\b/.test(output) && /Failed to download Webkit\b/i.test(output);
 }
 
 // Runs a command in its own process group so a timeout, a signal or our own exit kills the whole tree (playwright's web
@@ -468,16 +465,19 @@ async function main() {
   const head = git(["rev-parse", "HEAD"], root);
   const teProtoDiff = teProtoDiffMode(process.argv, process.env);
   const base = git(["merge-base", "origin/main", head], root);
-  const changed = git(["diff", "--no-renames", "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
+  const cloud = process.argv.includes("--cloud");
+  // The cloud scope also counts the old path of a renamed file.
+  const changed = git(["diff", ...(cloud ? ["--no-renames"] : []), "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
   const goVersion = spawnSync("go", ["version"], { encoding: "utf8" });
   const goAvailable = goVersion.status === 0;
-  const goEnv = goCheckEnv(goVersion.stdout);
-  const cloud = process.argv.includes("--cloud");
+  const goEnv = cloud ? goCheckEnv(goVersion.stdout) : {};
+  const stress = cloud && (process.argv.includes("--stress") || /timing|flak|race|timeout/i.test(git(["log", "--format=%s", `${base}..${head}`], root)));
   const userModules = resolve(root, "desktop/cockpit/node_modules");
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
   const ran = [];
   const skipped = [];
   let failed = 0;
+  let webkitNotRun = false;
   const port = String(await freePort());
   // One source of truth for PR-body rules: the gate's own code (scripts/check-pr-body.mjs). It reads the body file and the diff
   // against origin/main, so it runs in the worktree (clean, HEAD committed) rather than the snapshot.
@@ -519,11 +519,12 @@ async function main() {
     const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, base, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null, goEnv, cloud, stress: process.argv.includes("--stress") || /timing|flak|race|timeout/i.test(git(["log", "--format=%s", `${base}..${head}`], root)) });
+    const checks = selectChecks({ changed, base, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null, cloud, goEnv, stress });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {
-        console.log(`${c.skipped ? "UNAVAILABLE" : "NOTE"}  ${c.name}: ${c.note}`);
+        if (c.required) { failed++; console.log(`UNAVAILABLE  ${c.name}: ${c.note}`); continue; }
+        console.log(`${c.skipped ? "SKIP" : "NOTE"}  ${c.name}: ${c.note}`);
         if (c.skipped) skipped.push(c.note);
         continue;
       }
@@ -535,37 +536,53 @@ async function main() {
         for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
       }
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
+      if (c.webkit && webkitNotRun) { console.log(`UNAVAILABLE  ${c.name}: ${WEBKIT_NOT_RUN}`); continue; }
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
       const started = Date.now();
-      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port, npm_config_fetch_retries: "1", npm_config_fetch_timeout: "30000", ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
+      const r = await runGrouped(c.cmd, args, { cwd: resolve(snap, c.cwd ?? "."), env: { ...process.env, COCKPIT_TEST_PORT: port, ...(c.env ?? {}) }, ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}) });
       const took = `${Math.round((Date.now() - started) / 1000)}s`;
       const perPackage = c.perPackage ? goPackageLines(`${r.stdout ?? ""}\n${r.stderr ?? ""}`) : [];
       if (perPackage.length) console.log(perPackage.map((l) => `      ${l}`).join("\n"));
-      const outcome = checkOutcome(c, r);
-      const skip = stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`);
-      if (outcome === "passed") { console.log(`PASS  ${label} (${took})`); ran.push(label); }
-      else if (stampAllows(c, r)) {
-        const note = skip ?? label;
-        console.log(`UNAVAILABLE  ${label}${skip ? `: ${skip}` : ` (${took})`}`);
+      if (c.required) {
+        const outcome = checkOutcome(c, r);
+        if (outcome === "passed") { console.log(`PASS  ${label} (${took})`); ran.push(label); continue; }
+        if (c.webkit && webkitDownloadBlocked(r)) {
+          webkitNotRun = true;
+          skipped.push(WEBKIT_NOT_RUN);
+          console.log(`UNAVAILABLE  ${label} (${took}): ${WEBKIT_NOT_RUN}`);
+          continue;
+        }
+        failed++;
+        console.log(`${outcome === "unavailable" ? "UNAVAILABLE" : "FAIL"}  ${label} (${took}${r.timedOut ? "; timed out, process group killed" : ""})`);
+        process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`.split("\n").slice(-40).join("\n"));
+        continue;
+      }
+      if (r.timedOut) { failed++; console.log(`FAIL  ${label} (step timed out after ${took}; process group killed)`); continue; }
+      // go test can exit zero without running the named test, so a route contract also needs its pass event.
+      if (r.status === 0 && (!c.mustPass || replayPassed(r.stdout, c.mustPass))) { console.log(`PASS  ${label} (${took})`); ran.push(label); }
+      else if (stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`)) {
+        const note = stepSkip(c, `${r.stdout ?? ""}${r.stderr ?? ""}`);
+        console.log(`SKIP  ${label}: ${note}`);
         skipped.push(note);
       } else {
         failed++;
-        console.log(`${outcome === "unavailable" ? "UNAVAILABLE" : "FAIL"}  ${label} (${took}${r.timedOut ? "; timed out, process group killed" : ""})`);
+        console.log(`FAIL  ${label} (${took})`);
         process.stdout.write(`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`.split("\n").slice(-40).join("\n"));
       }
     }
   });
-  console.log(`preflight advisory results: ${ran.length} passed, ${failed} failed or blocking, ${skipped.length} unavailable. GitHub CI remains the evidence.`);
   if (failed) {
     rmSync(resolve(common, "preflight", `${head}.ok`), { force: true });   // an earlier passing stamp for this head no longer attests
-    console.error(`preflight: ${failed} check(s) failed or could not run; no stamp written`);
+    console.error(`preflight: ${failed} check(s) failed${cloud ? " or could not run" : ""}; no stamp written`);
     return 1;
   }
-  if (strict && skipped.length) { rmSync(resolve(common, "preflight", `${head}.ok`), { force: true }); console.error(`preflight: --strict and ${skipped.length} check(s) skipped; no stamp written`); return 1; }
+  if (strict && skipped.length) { console.error(`preflight: --strict and ${skipped.length} check(s) skipped; no stamp written`); return 1; }
   const dir = resolve(common, "preflight");
   mkdirSync(dir, { recursive: true });
   writeFileSync(resolve(dir, `${head}.ok`), `${STAMP_HEADER}\n${ran.join("\n")}\n${skipped.map((n) => `${cloud ? "unavailable" : "skipped"}: ${n}`).join("\n")}${skipped.length ? "\n" : ""}`);
-  console.log(`preflight: all ${ran.length} check(s) passed; stamp ${resolve(dir, `${head}.ok`)}`);
+  // A cloud run that left something out never says all passed.
+  const notRun = cloud && skipped.length ? `; ${webkitNotRun ? WEBKIT_NOT_RUN : `${skipped.length} not run`}` : "";
+  console.log(`preflight: ${notRun ? "" : "all "}${ran.length} check(s) passed${notRun}; stamp ${resolve(dir, `${head}.ok`)}`);
   return 0;
 }
 

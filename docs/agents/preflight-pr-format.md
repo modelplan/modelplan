@@ -6,11 +6,17 @@ Local `go test -short` runs only in packages with changed Go files. `go vet` als
 
 Preflight checks that the registered inputs of every affected route exist, with the hosted runner's own check (`route-contracts.mjs --inputs-only`, no Go needed). A reader route contract runs locally only when a file of that route changed (its reader, fixtures or own test), at most three routes, in registry order. Contracts affected through shared files, and routes past the cap, are not run here; a `CI will run` note gives their number. The `ci` workflow runs every affected contract, and `node scripts/merge-gates/route-contracts.mjs --base origin/main` runs them all by hand.
 
-Go checks run on CI's Go 1.24: under a newer Go they run through `GOTOOLCHAIN`, which downloads it once. A check that fails or cannot run leaves no stamp, except that a plugin, data, skill or cloud cockpit check reported UNAVAILABLE (a blocked download) is recorded and does not block. Go source and app-contract changes also run the release guard and the app contract, plus the CI canaries of changed canary packages; plugin and workflow changes run their `ci.yml` commands through `scripts/ci-ok/linux-ci.sh`. These steps can use the network. `--stress`, or a commit subject naming a timing fix or flake, repeats the changed Go packages and the selected WebKit specs five times.
-
 ## Cloud preflight (D913)
 
-A cloud attempt runs `node scripts/preflight.mjs --cloud`; the mode is never guessed from the environment. It replaces the narrow Go, WebKit and route selection above with the Linux CI commands, through `scripts/ci-ok/linux-ci.sh`: full Go vet and tests, every affected route contract, all canaries, the release guard and the app contract for Go changes; cockpit types, unit tests and the full behaviour WebKit suite for the paths `u11-cockpit.yml` watches; and the plugin and workflow matrices. Each check is reported PASS, FAIL or UNAVAILABLE, never passed when it could not run, and the stamp lists the unavailable ones. The WebKit suite needs Playwright's download host to be allowed. Hosted CI stays the evidence. D913 replaces D891 for the cloud preflight only; a local run keeps D891's selective scope.
+A cloud attempt runs `node scripts/preflight.mjs --cloud`; the mode is never guessed from the environment. It replaces the narrow Go, WebKit and route selection with the Linux CI commands, through `scripts/ci-ok/linux-ci.sh`:
+
+- Go changes: full vet and tests, every affected route contract, all canaries, the release guard and the app contract, on CI's Go 1.24 (`GOTOOLCHAIN` under a newer Go, which downloads it once).
+- The paths `u11-cockpit.yml` watches: cockpit types, unit tests and the full behaviour WebKit suite, from `desktop/cockpit/ci-linux.sh`, which the workflow calls too.
+- Plugin, data, skill and workflow changes: their `ci.yml` commands.
+
+Each check is PASS, FAIL or UNAVAILABLE. A required suite that did not run blocks the stamp. The one exception is WebKit when its download is blocked: the stamp and the last line say "WebKit not run, hosted CI runs it" and never that all checks passed. `--stress`, or a commit subject naming a timing fix or flake, repeats the Go and WebKit suites five times. Hosted CI stays the evidence.
+
+D913 replaces D891 for the cloud preflight only. Without `--cloud` the commands are those of D891, and `--stress` does nothing.
 
 ## Supplying the body draft
 

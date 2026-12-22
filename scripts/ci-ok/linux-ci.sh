@@ -54,8 +54,7 @@ case "$check" in
     ;;
   canaries)
     cd cli
-    if [[ $# -eq 0 ]]; then set -- ./internal/testenv ./internal/quota ./internal/connections ./cmd/modelplan; fi
-    go test -count=1 "$@" -run 'Test(ReaderReason|NativeConnectionReasons|CodexRuntimeErrorOutput|KiroRuntimeErrorOutput|CodexProcessErrorOutput|CodexTimeoutKeepsSafeReason|RuntimeErrorsStayOutOfCLIJSONAndLogs)'
+    go test -count=1 ./internal/testenv ./internal/quota ./internal/connections ./cmd/modelplan -run 'Test(ReaderReason|NativeConnectionReasons|CodexRuntimeErrorOutput|KiroRuntimeErrorOutput|CodexProcessErrorOutput|CodexTimeoutKeepsSafeReason|RuntimeErrorsStayOutOfCLIJSONAndLogs)'
     ;;
   go-stress)
     cd cli
@@ -63,16 +62,16 @@ case "$check" in
     go test -count=5 -timeout 30m "$@"
     ;;
   cockpit)
-    npm ci --prefix desktop/cockpit --ignore-scripts
-    npm run check --prefix desktop/cockpit
-    npm test --prefix desktop/cockpit
+    bash desktop/cockpit/ci-linux.sh deps
+    bash desktop/cockpit/ci-linux.sh check
+    bash desktop/cockpit/ci-linux.sh unit
     ;;
   cockpit-webkit)
-    (cd desktop/cockpit && npx playwright install --with-deps webkit)
-    npm run test:webkit --prefix desktop/cockpit
+    bash desktop/cockpit/ci-linux.sh browser
+    bash desktop/cockpit/ci-linux.sh webkit
     ;;
   cockpit-stress)
-    npm run test:webkit --prefix desktop/cockpit -- --repeat-each=5
+    bash desktop/cockpit/ci-linux.sh webkit --repeat-each=5
     ;;
   codex-matrix)
     bash scripts/ci-ok/linux-ci.sh codex-tests

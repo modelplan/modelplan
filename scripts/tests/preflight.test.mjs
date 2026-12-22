@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, checkOutcome, stampAllows, CI_GO_TOOLCHAIN, CLOUD_COCKPIT_PATHS, goCheckEnv, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, checkOutcome, webkitDownloadBlocked, CI_GO_TOOLCHAIN, CLOUD_COCKPIT_PATHS, goCheckEnv, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
@@ -434,45 +434,30 @@ test("more than three changed routes run three here and count the rest for CI", 
   assert.deepEqual(routeSteps(["docs/readers/zai.md"]), []);
 });
 
-// ---- shared Linux CI commands (#2297), inside the D891 limits ----
+// ---- shared Linux CI commands (#2297) ----
 const linuxKeys = (checks) => checks.flatMap((c) => c.args?.join(" ").match(/linux-ci\.sh ([\w-]+)(.*)/)?.slice(1).map((v) => v.trim()).join(" ").trim() ?? []);
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 
-test("Go source changes add the release guard, the app contract and only the changed canary packages", () => {
-  const goImporters = { "internal/quota": [], "internal/speed": [] };
-  const select = (changed) => linuxKeys(selectChecks({ changed, goAvailable: true, goExistingDirs: new Set(Object.keys(goImporters)), goImporters }));
-  assert.deepEqual(select(["cli/internal/quota/a.go"]), ["canaries ./internal/quota", "releaseguard", "app-contract"]);
-  assert.deepEqual(select(["cli/internal/speed/a.go"]), ["releaseguard", "app-contract"]);
-  assert.deepEqual(select(["schema/app-cli/app-server.json"]), ["app-contract"]);
-  assert.deepEqual(select(["docs/x.md"]), []);
-  const skipped = selectChecks({ changed: ["cli/internal/quota/a.go"] }).filter((c) => c.skipped).map((c) => c.name);
-  assert.deepEqual(skipped, ["pr-format: third-party notices", "go", "release source guard", "real-binary app contract"]);
-});
+// The plans main's selectChecks produces for these changes. Without --cloud nothing may be added to or taken from them.
+const step = (c) => (c.kind === "note" ? `note: ${c.name}` : [c.cmd, ...c.args].join(" "));
+const INPUTS = `node scripts/merge-gates/route-contracts.mjs --inputs-only --base ${"0".repeat(40)}`;
+const ALWAYS = ["node scripts/check-source-policy.mjs", "node scripts/changelog.mjs --check"];
+const MAIN_PLANS = {
+  "cli/internal/demo/a.go": [...ALWAYS, "python3 scripts/third-party-notices.py", INPUTS, "go vet ./internal/demo", "go test -short -timeout 600s ./internal/demo", "note: swift"],
+  "desktop/cockpit/web/cockpit.css": [...ALWAYS, "node generate-wire.mjs --check", "node sync-livery.mjs --check", "node node_modules/typescript/bin/tsc",
+    "node --test desktop/tests/cockpit/unit/host-strings.test.mjs", "python3 scripts/third-party-notices.py", "note: webkit", INPUTS, "note: swift"],
+  ".github/workflows/ci.yml": [...ALWAYS, INPUTS, "note: reader route contracts", "note: swift"],
+  "docs/x.md": [...ALWAYS, INPUTS, "note: swift"],
+};
 
-test("plugin and workflow changes select both Codex node versions and Linux checks", () => {
-  for (const path of ["codex/package-lock.json", ".github/workflows/ci.yml", "scripts/ci-ok/linux-ci.sh"]) {
-    const steps = selectChecks({ changed: [path] });
-    for (const version of [22, 24]) assert.ok(steps.some((step) => step.name === `Codex plugin Node ${version}`));
-    assert.ok(steps.some((step) => step.name === "claude-tests"));
+test("D891: without --cloud the plan is main's, for a Go, a cockpit, a workflow and a docs change", () => {
+  for (const [path, plan] of Object.entries(MAIN_PLANS)) {
+    for (const stress of [false, true]) {
+      const steps = selectChecks({ changed: [path], goAvailable: true, base: "0".repeat(40), stress, goEnv: { GOTOOLCHAIN: CI_GO_TOOLCHAIN } });
+      assert.deepEqual(steps.map(step), plan, path);
+      assert.ok(steps.every((c) => !c.env?.GOTOOLCHAIN), path);
+    }
   }
-});
-
-test("a ci.yml change runs every shared command ci.yml calls, except the full Go runs that D891 keeps in CI", () => {
-  const called = [...new Set([...read("../../.github/workflows/ci.yml").matchAll(/run: bash scripts\/ci-ok\/linux-ci\.sh ([\w-]+)/g)].map((m) => m[1]))];
-  const selected = linuxKeys(selectChecks({ changed: [".github/workflows/ci.yml"], goAvailable: true }))
-    .flatMap((key) => (key === "codex-matrix" ? ["codex-tests", "codex-drift"] : [key]));
-  assert.deepEqual(called.filter((key) => !selected.includes(key)), ["routes", "go-tests", "canaries"]);
-});
-
-test("timing stress repeats only the changed Go packages and the capped WebKit specs", () => {
-  const specs = Object.fromEntries(["a", "b", "c", "d"].map((n) => [`${B}${n}.spec.mjs`, "import '../../../cockpit/web/cockpit.css';"]));
-  const changed = ["cli/internal/quota/a.go", "desktop/cockpit/web/cockpit.css"];
-  const steps = selectChecks({ changed, goAvailable: true, browserSpecs: specs, stress: true });
-  assert.deepEqual(linuxKeys(steps).filter((key) => key.startsWith("go-stress")), ["go-stress ./internal/quota"]);
-  const webkit = steps.filter((c) => c.name === "webkit spec");
-  assert.equal(webkit.length, WEBKIT_CAP);
-  assert.ok(webkit.every((c) => c.args.includes("--repeat-each=5")));
-  assert.ok(!linuxKeys(selectChecks({ changed, goAvailable: true })).some((key) => key.startsWith("go-stress")));
 });
 
 test("Go timing stress gives five repetitions more than Go's default 10-minute package limit", () => {
@@ -489,13 +474,6 @@ test("preflight reports success, real failures and unavailable infrastructure di
   assert.equal(checkOutcome({}, { status: 1, stderr: "--- FAIL: TestFoo\nGet https://proxy.golang.org/x: 403 Forbidden" }), "failed");
   assert.equal(checkOutcome({}, { status: null, timedOut: true }), "failed");
   assert.equal(checkOutcome({ mustPass: "TestX" }, { status: 0, stdout: "" }), "failed");
-});
-
-test("an unavailable check still gets a stamp only when it is optional", () => {
-  const offline = { status: 1, stderr: "npm error code E403" };
-  assert.equal(stampAllows({ optional: true }, offline), true);
-  assert.equal(stampAllows({}, offline), false);
-  assert.equal(stampAllows({ optional: true }, { status: 1, stderr: "boom" }), false);
 });
 
 test("Go checks use CI's Go 1.24 under another Go 1.21 or newer", () => {
@@ -522,12 +500,30 @@ test("D913: cloud cockpit changes select types, unit tests and the full behaviou
     assert.deepEqual(linuxKeys(steps).filter((key) => key.startsWith("cockpit")), ["cockpit", "cockpit-webkit"], path);
     assert.ok(!steps.some((step) => step.name === "webkit spec" || step.name.startsWith("cockpit unit tests")), path);
   }
-  const script = read("../ci-ok/linux-ci.sh");
-  for (const key of ["cockpit-webkit", "cockpit-stress"]) {
-    const command = script.match(new RegExp(`^  ${key}\\)\\n([\\s\\S]*?)^    ;;`, "m"))[1];
-    assert.match(command, /npm run test:webkit --prefix desktop\/cockpit/);
-    assert.doesNotMatch(command, /test:rocket|--project=rocket/);
+});
+
+// The ci-linux.sh sub-commands a file runs, in order.
+const cockpitSteps = (text) => [...text.matchAll(/bash desktop\/cockpit\/ci-linux\.sh ([\w-]+)/g)].map((m) => m[1]);
+
+test("D913: preflight and u11-cockpit.yml run the same cockpit command sequence from one script", () => {
+  const workflow = read("../../.github/workflows/u11-cockpit.yml");
+  const shard = workflow.slice(workflow.indexOf("\n  webkit-shard:\n"), workflow.indexOf("\n  webkit:\n"));
+  const linux = read("../ci-ok/linux-ci.sh");
+  const keyed = (key) => linux.match(new RegExp(`^  ${key}\\)\\n([\\s\\S]*?)^    ;;`, "m"))[1];
+  const sequence = ["deps", "check", "unit", "browser", "webkit"];
+  assert.deepEqual(cockpitSteps(shard), sequence);
+  assert.deepEqual(cockpitSteps(keyed("cockpit") + keyed("cockpit-webkit")), sequence);
+  assert.deepEqual(cockpitSteps(keyed("cockpit-stress")), ["webkit"]);
+  // Neither caller repeats a command the script holds.
+  const repeated = /npm ci --prefix desktop\/cockpit|npm run check --prefix|npm test --prefix desktop\/cockpit|npm run test:webkit|playwright install|fonts-noto-cjk/;
+  assert.doesNotMatch(workflow, repeated);
+  assert.doesNotMatch(linux, repeated);
+  const script = read("../../desktop/cockpit/ci-linux.sh");
+  for (const command of ["npm ci --prefix desktop/cockpit --ignore-scripts", "npm run check --prefix desktop/cockpit",
+    "npm test --prefix desktop/cockpit", "npx playwright install --with-deps webkit", "fonts-noto-cjk", "npm run test:webkit --prefix desktop/cockpit"]) {
+    assert.ok(script.includes(command), command);
   }
+  assert.doesNotMatch(script, /test:rocket|--project=rocket/); // D700: frozen rocket specs never gate preflight
 });
 
 test("D913: the cloud cockpit suite applies wherever u11-cockpit.yml runs it", () => {
@@ -548,6 +544,15 @@ test("D913: a ci.yml change in the cloud runs every command ci.yml calls, plugin
   assert.deepEqual(called.filter((key) => !selected.includes(key)), []);
 });
 
+test("D913: data-only and skill-only changes select their hosted checks in the cloud", () => {
+  const keys = (path) => linuxKeys(selectChecks({ changed: [path], goAvailable: true, cloud: true }));
+  assert.deepEqual(keys("data/model-identities.json"), ["data"]);
+  assert.deepEqual(keys("skills/model-plan/SKILL.md"), ["skill-package", "skill-evals"]);
+  assert.deepEqual(keys("skills/model-plan/evals/test_quota.py"), ["skill-package", "skill-evals"]);
+  assert.deepEqual(keys("skills/model-plan/cli-pin.json"), ["pin-cli", "skill-package", "skill-evals"]);
+  assert.deepEqual(keys("docs/x.md"), []);
+});
+
 test("D913: cloud timing stress runs the full Go and WebKit suites with room for five repetitions", () => {
   const steps = selectChecks({ changed: ["cli/internal/quota/a.go", "desktop/cockpit/src/a.ts"], goAvailable: true, stress: true, cloud: true });
   assert.ok(linuxKeys(steps).includes("go-stress ./..."));
@@ -562,9 +567,15 @@ test("D913: the full scope needs cloud mode; a local run keeps the D891 selectio
   assert.ok(local.some((c) => c.name === "go test (changed packages)"));
 });
 
-test("D913: a blocked browser download is unavailable and a failing WebKit spec is failed, never passed", () => {
-  const blocked = `Error: Download failed: server returned code 403 body 'request blocked'. URL: https://cdn.playwright.dev/webkit.zip\nFailed to install browsers`;
+test("D913: only a finally blocked WebKit download counts as the WebKit suite not run", () => {
+  const blocked = "Error: Download failed: server returned code 403 body 'request blocked'. URL: https://cdn.playwright.dev/webkit.zip\nFailed to install browsers\nError: Failed to download Webkit 26.0 (playwright build v2203), caused by\n";
+  assert.equal(webkitDownloadBlocked({ status: 1, stderr: blocked }), true);
   assert.equal(checkOutcome({}, { status: 1, stderr: blocked }), "unavailable");
+  // A first mirror refused and a later one served: what failed afterwards is not the download.
+  const mirror = "Error: Download failed: server returned code 403 body 'x'\nWebkit 26.0 downloaded\n";
+  assert.equal(webkitDownloadBlocked({ status: 1, stderr: `${mirror}E: Unable to locate package fonts-noto-cjk\n` }), false);
+  assert.equal(webkitDownloadBlocked({ status: 1, stderr: "Host system is missing dependencies to run browsers" }), false);
+  assert.equal(webkitDownloadBlocked({ status: 1, stderr: blocked, stdout: "  1 failed\n" }), false);
   assert.equal(checkOutcome({}, { status: 1, stdout: "Error: connect ECONNREFUSED 127.0.0.1:4173\n  1 failed\n" }), "failed");
 });
 
@@ -646,20 +657,20 @@ if (${fetchFails}) { console.error("go: download go1.24.13: golang.org/toolchain
   return repo;
 }
 
-test("preflight on a newer Go runs its Go checks with CI's toolchain", (t) => {
+test("preflight --cloud on a newer Go runs its Go checks with CI's toolchain", (t) => {
   const { dir, preflight } = newerGoRepo(t);
-  const r = preflight();
+  const r = preflight("--cloud");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const calls = readFileSync(join(dir, "go-calls.log"), "utf8").trim().split("\n").map((l) => l.split(" "));
-  assert.deepEqual(calls.map(([, command]) => command).sort(), ["run", "run", "test", "vet"]);
+  assert.ok(["run", "test", "vet"].every((command) => calls.some(([, c]) => c === command)), calls.join("\n"));
   assert.deepEqual([...new Set(calls.map(([toolchain]) => toolchain))], [CI_GO_TOOLCHAIN]);
 });
 
-test("preflight writes no stamp when CI's Go cannot be fetched", (t) => {
+test("preflight --cloud writes no stamp when CI's Go cannot be fetched", (t) => {
   const { dir, git, preflight } = newerGoRepo(t, { fetchFails: true });
-  const r = preflight();
+  const r = preflight("--cloud");
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /UNAVAILABLE  go test \(changed packages\)/);
+  assert.match(r.stdout, /UNAVAILABLE  go vet and test \(full suite\)/);
   assert.equal(existsSync(join(dir, ".git/preflight", `${git("rev-parse", "HEAD").trim()}.ok`)), false);
 });
 
@@ -678,19 +689,16 @@ test("D913: preflight --cloud runs the full Go suite that a local run leaves to 
   assert.ok(cloud.includes("vet ./...") && cloud.includes("test ./..."), cloud.join("\n"));
 });
 
-test("D913: in the cloud an unavailable WebKit suite is recorded as unavailable and the user's modules survive", (t) => {
-  const { dir, bin, git, preflight } = routeRepo(t);
+// A cockpit edit under --cloud with stand-ins: `npm exec ... -- cmd` runs cmd, and linux-ci.sh is the given case body.
+function cloudCockpitRepo(t, cases) {
+  const repo = routeRepo(t);
+  const { dir, bin, git } = repo;
   const write = (path, text, mode) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text, { mode }); };
-  // Stand-ins: `npm exec ... -- cmd` runs cmd; the script loses WebKit's download, and its cockpit step replaces dependencies.
   writeFileSync(join(bin, "npm"), `#!/usr/bin/env node
 const a = process.argv.slice(2), i = a.indexOf("--");
 process.exit(require("node:child_process").spawnSync(a[i + 1], a.slice(i + 2), { stdio: "inherit" }).status);
 `, { mode: 0o755 });
-  write("scripts/ci-ok/linux-ci.sh", `case $1 in
-  cockpit) rm -rf desktop/cockpit/node_modules/typescript ;;
-  cockpit-webkit) echo "Error: Download failed: server returned code 403 body 'request blocked'" >&2; exit 1 ;;
-esac
-`);
+  write("scripts/ci-ok/linux-ci.sh", `case $1 in\n${cases}\nesac\n`);
   write(".gitignore", "node_modules/\n");
   write("desktop/cockpit/web/a.css", "a {}\n");
   git("add", "-A");
@@ -698,14 +706,50 @@ esac
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   write("desktop/cockpit/web/a.css", "b {}\n");
   git("commit", "-qam", "edit");
+  const stamp = () => join(dir, ".git/preflight", `${git("rev-parse", "HEAD").trim()}.ok`);
+  return { ...repo, write, stamp };
+}
+
+test("D913: a blocked WebKit download still stamps, named as not run, and the user's modules survive", (t) => {
+  const { dir, write, stamp, preflight } = cloudCockpitRepo(t, `  cockpit) rm -rf desktop/cockpit/node_modules/typescript ;;
+  cockpit-webkit) echo "Error: Download failed: server returned code 403 body 'request blocked'" >&2; echo "Error: Failed to download Webkit 26.0" >&2; exit 1 ;;`);
   write("desktop/cockpit/node_modules/typescript/keep", "mine\n");
-  const r = preflight("--cloud");
+  const r = preflight("--cloud", "--stress");
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /UNAVAILABLE  cockpit full WebKit suite:/);
-  assert.doesNotMatch(r.stdout, /PASS  cockpit full WebKit suite:/);
-  const stamp = readFileSync(join(dir, ".git/preflight", `${git("rev-parse", "HEAD").trim()}.ok`), "utf8");
-  assert.match(stamp, /^unavailable: cockpit full WebKit suite:/m);
+  assert.match(r.stdout, /UNAVAILABLE  cockpit full WebKit suite: .*WebKit not run, hosted CI runs it/);
+  assert.match(r.stdout, /UNAVAILABLE  WebKit timing stress \(5 repetitions\): WebKit not run, hosted CI runs it/);
+  assert.match(r.stdout.trim().split("\n").at(-1), /WebKit not run, hosted CI runs it/);
+  assert.doesNotMatch(r.stdout, /PASS  cockpit full WebKit suite:|all \d+ check\(s\) passed/);
+  assert.match(readFileSync(stamp(), "utf8"), /^unavailable: WebKit not run, hosted CI runs it$/m);
   assert.equal(existsSync(join(dir, "desktop/cockpit/node_modules/typescript/keep")), true);
+});
+
+test("D913: a WebKit suite that could not run for another reason leaves no stamp", (t) => {
+  const { stamp, preflight } = cloudCockpitRepo(t, `  cockpit-webkit) echo "Host system is missing dependencies to run browsers" >&2; exit 1 ;;`);
+  const r = preflight("--cloud");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /UNAVAILABLE  cockpit full WebKit suite:/);
+  assert.equal(existsSync(stamp()), false);
+});
+
+test("D913: a required cloud suite that did not run leaves no stamp", (t) => {
+  // No Go toolchain at all.
+  const go = newerGoRepo(t);
+  writeFileSync(join(go.bin, "go"), "#!/usr/bin/env node\nprocess.exit(127);\n");
+  const r = go.preflight("--cloud");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /UNAVAILABLE  go vet and test \(full suite\): go is not on PATH/);
+  assert.doesNotMatch(r.stdout, /all \d+ check\(s\) passed/);
+  assert.equal(existsSync(join(go.dir, ".git/preflight", `${go.git("rev-parse", "HEAD").trim()}.ok`)), false);
+  // A plugin matrix or a data check whose download fails blocks too.
+  const { write, git, stamp, preflight } = cloudCockpitRepo(t, `  data) echo "npm error code E403" >&2; exit 1 ;;`);
+  write("data/x.json", "{}\n");
+  git("add", "-A");
+  git("commit", "-qm", "data");
+  const blocked = preflight("--cloud");
+  assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+  assert.match(blocked.stdout, /UNAVAILABLE  data:/);
+  assert.equal(existsSync(stamp()), false);
 });
 
 test("unit tests use fixtures for GitHub and merge queue state (#2341)", () => {

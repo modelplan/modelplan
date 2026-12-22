@@ -160,20 +160,17 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/cockpit/package-lock.json
-      - run: npm ci --prefix desktop/cockpit --ignore-scripts
+      - run: bash desktop/cockpit/ci-linux.sh deps
         timeout-minutes: 5
       - if: ${{ matrix.shard == 1 }}
-        run: npm run check --prefix desktop/cockpit
+        run: bash desktop/cockpit/ci-linux.sh check
         timeout-minutes: 5
       - if: ${{ matrix.shard == 1 }}
-        run: npm test --prefix desktop/cockpit
+        run: bash desktop/cockpit/ci-linux.sh unit
         timeout-minutes: 10
       - name: Install the pinned headless WebKit and system font fallback
-        working-directory: desktop/cockpit
         timeout-minutes: 10
-        run: |
-          npx playwright install --with-deps webkit
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+        run: bash desktop/cockpit/ci-linux.sh browser
       - name: Record exact subject and browser profile
         run: |
           mkdir -p .tmp/u11
@@ -183,7 +180,7 @@ jobs:
           echo "shard ${{ matrix.shard }}/4" >> .tmp/u11/subject.txt
       - name: WebKit behaviour and callback counts (shard ${{ matrix.shard }}/4)
         timeout-minutes: 25
-        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/4
+        run: bash desktop/cockpit/ci-linux.sh webkit --shard=${{ matrix.shard }}/4
       - name: Find the evidence specs in this shard
         id: where
         working-directory: desktop/cockpit
@@ -309,12 +306,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/cockpit/package-lock.json
-      - run: npm ci --prefix desktop/cockpit --ignore-scripts
+      - run: bash desktop/cockpit/ci-linux.sh deps
       - name: Install the pinned headless WebKit and system font fallback
-        working-directory: desktop/cockpit
-        run: |
-          npx playwright install --with-deps webkit
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+        run: bash desktop/cockpit/ci-linux.sh browser
       - name: Render the subject
         working-directory: desktop/cockpit
         run: |
