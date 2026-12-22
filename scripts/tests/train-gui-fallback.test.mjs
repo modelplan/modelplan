@@ -374,7 +374,7 @@ test("#2507: the red rerun starts one failed leg, never a miss that its replacem
 });
 
 test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or one incident, never silence", async () => {
-  const CHECKS = "hosted-mac-checks";
+  const CHECKS = "hosted-mac-checks-v2";
   // neutral-build missed and its replacement passed. Every named check of the shared Mac passed, then the job failed in cleanup.
   const world = (over = {}) => {
     const { r, jobs } = sameAttempt(), members = Object.values(SHARED_MAC_LEGS).filter((l) => l.job === CHECKS);
@@ -399,13 +399,13 @@ test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or
   const hidden = { ...unknown, items: unknown.items.map((j) => (j === unknown.shared ? { ...j, conclusion: "action_required" } : j)) };
   const writes = await pass(hidden);
   assert.deepEqual(writes.map(([path]) => path), ["/labels", "/issues"]);
-  assert.match(writes[1][1].title, /^Main train red at a{12}: hosted-mac-checks/);
+  assert.match(writes[1][1].title, /^Main train red at a{12}: hosted-mac-checks-v2/);
   const again = await pass(hidden, [{ number: 5, body: writes[1][1].body, user: { id: 41898282 } }]);
   assert.deepEqual(again, [], "one incident: a later pass neither repeats nor closes it");
 });
 
 test("#2555: the evidence group missed and its retry passed while the checks group failed in cleanup: one incident", async () => {
-  const CHECKS = "hosted-mac-checks", EVIDENCE = "hosted-mac-evidence", members = (job) => Object.values(SHARED_MAC_LEGS).filter((l) => l.job === job);
+  const CHECKS = "hosted-mac-checks-v2", EVIDENCE = "hosted-mac-evidence-v2", members = (job) => Object.values(SHARED_MAC_LEGS).filter((l) => l.job === job);
   const r = trainRun(A, { conclusion: "failure", run_attempt: 2 });
   const group = (name, over) => ({ ...HOSTED, id: id++, run_id: r.id, name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", steps: members(name).map(({ step }) => ({ name: step, status: "completed", conclusion: "success" })), ...over });
   const checks = group(CHECKS); checks.conclusion = "failure"; checks.steps.push({ name: "Complete job", status: "completed", conclusion: "failure" });
