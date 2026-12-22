@@ -2,6 +2,7 @@
 package main
 
 import (
+	"slices"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
@@ -57,7 +58,7 @@ type effortEvidence struct {
 }
 
 // collectEffortEvidence reads view, which the caller has narrowed to the admitted sources.
-func collectEffortEvidence(view speed.PerfView, live []speed.LiveSession, verified map[string]bool,
+func collectEffortEvidence(view speed.PerfView, live []speed.LiveSession, verified map[string]bool, hidden []string,
 	resolve func(raw, source string) (string, *string, *digest.Model), trusted func(m *digest.Model, effort, status string) string) effortEvidence {
 	out := effortEvidence{live: map[string]map[string][]comparisonEvidence{}, history: map[string]map[string][]comparisonEvidence{}}
 	add := func(into map[string]map[string][]comparisonEvidence, basis, ref, model, source, effort string, at time.Time, minuteOnly bool) {
@@ -69,7 +70,7 @@ func collectEffortEvidence(view speed.PerfView, live []speed.LiveSession, verifi
 		if effort == "" {
 			status = "unreported"
 		}
-		for _, scope := range evidenceScopes(ref, verified) {
+		for _, scope := range evidenceScopes(ref, verified, hidden) {
 			if into[scope] == nil {
 				into[scope] = map[string][]comparisonEvidence{}
 			}
@@ -94,13 +95,17 @@ func subscriptionOf(s speed.LiveSession) string {
 	return *s.SubscriptionRef
 }
 
-// evidenceScopes: "all" and the thread's own subscription; none for a thread bound to an unverified one.
-func evidenceScopes(ref string, verified map[string]bool) []string {
+// evidenceScopes: "all" and the thread's own subscription; only its own for a hidden one, and none for a thread bound
+// to an unverified one.
+func evidenceScopes(ref string, verified map[string]bool, hidden []string) []string {
 	if ref == "" {
 		return []string{"all"}
 	}
 	if !verified[ref] {
 		return nil
+	}
+	if slices.Contains(hidden, ref) {
+		return []string{ref}
 	}
 	return []string{"all", ref}
 }

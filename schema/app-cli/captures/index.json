@@ -1350,6 +1350,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1749,6 +1757,14 @@
       "optional": [
         {
           "field": "redBelow",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
           "omission": true,
           "null": false,
           "wrongType": false,

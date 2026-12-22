@@ -65,6 +65,10 @@ export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;acco
 export function hasHiddenMembers(data:WireCockpitData):boolean {
  return emittedMembers(data).some(member=>hiddenMembers.has(member.key));
 }
+/** Whether these are exactly the members hidden here: what Go's "all" scope left out is what this page leaves out (AUD-05). */
+export function hidesExactly(data:WireCockpitData,refs:readonly string[]):boolean {
+ return refs.every(ref=>hiddenMembers.has(ref))&&emittedMembers(data).every(member=>!hiddenMembers.has(member.key)||refs.includes(member.key));
+}
 export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
  const members=emittedMembers(data).filter(m=>(includeHidden||!hiddenMembers.has(m.key))&&seenMember(m));if(!savedOrder.length)return members;
  const rank=new Map(savedOrder.map((key,i)=>[key,i] as const));

@@ -230,7 +230,7 @@ func (r *knobRig) read() knobResult {
 		r.t.Fatal("perf.json unreadable")
 	}
 	v := (speed.PerfView{Ledger: ledger, OK: true, Recording: true, Now: r.now}).Admitted(consent.Capture())
-	b, err := json.Marshal(cockpitComparisons(v, r.published, k2Sources, k2Verified))
+	b, err := json.Marshal(cockpitComparisons(v, r.published, k2Sources, k2Verified, nil))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestKnobActivityDoesNotRedateAnOlderRequest(t *testing.T) {
 	live := k2Live("1000000000000002", k2X, "alpha-alias", "low", old)
 	live.Activity = &speed.TurnActivity{Phase: "waiting", RecordAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute)}
 	view.Ledger.Live = []speed.LiveRecord{live}
-	got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified)
+	got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified, nil)
 	for _, scope := range []string{"all", k2X} {
 		k2Current(t, k2Scope(t, got.Today, scope), "alpha", "max", "history")
 	}
