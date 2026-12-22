@@ -54,22 +54,13 @@ case "$check" in
     ;;
   canaries)
     cd cli
-    go test -count=1 ./internal/testenv ./internal/quota ./internal/connections ./cmd/modelplan -run 'Test(ReaderReason|NativeConnectionReasons|CodexRuntimeErrorOutput|KiroRuntimeErrorOutput|CodexProcessErrorOutput|CodexTimeoutKeepsSafeReason|RuntimeErrorsStayOutOfCLIJSONAndLogs)'
+    if [[ $# -eq 0 ]]; then set -- ./internal/testenv ./internal/quota ./internal/connections ./cmd/modelplan; fi
+    go test -count=1 "$@" -run 'Test(ReaderReason|NativeConnectionReasons|CodexRuntimeErrorOutput|KiroRuntimeErrorOutput|CodexProcessErrorOutput|CodexTimeoutKeepsSafeReason|RuntimeErrorsStayOutOfCLIJSONAndLogs)'
     ;;
   go-stress)
     cd cli
     # One package limit covers all five repetitions; cmd/modelplan alone takes minutes per pass.
     go test -count=5 -timeout 30m "$@"
-    ;;
-  cockpit)
-    npm ci --prefix desktop/cockpit --ignore-scripts
-    npm run check --prefix desktop/cockpit
-    npm test --prefix desktop/cockpit
-    (cd desktop/cockpit && npx playwright install --with-deps webkit)
-    npm run test:webkit --prefix desktop/cockpit
-    ;;
-  cockpit-stress)
-    npm run test:webkit --prefix desktop/cockpit -- --repeat-each=5
     ;;
   codex-matrix)
     bash scripts/ci-ok/linux-ci.sh codex-tests

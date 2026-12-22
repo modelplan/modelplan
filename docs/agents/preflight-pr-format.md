@@ -6,6 +6,8 @@ Local `go test -short` runs only in packages with changed Go files. `go vet` als
 
 Preflight checks that the registered inputs of every affected route exist, with the hosted runner's own check (`route-contracts.mjs --inputs-only`, no Go needed). A reader route contract runs locally only when a file of that route changed (its reader, fixtures or own test), at most three routes, in registry order. Contracts affected through shared files, and routes past the cap, are not run here; a `CI will run` note gives their number. The `ci` workflow runs every affected contract, and `node scripts/merge-gates/route-contracts.mjs --base origin/main` runs them all by hand.
 
+Go checks run on CI's Go 1.24: under a newer Go they run through `GOTOOLCHAIN`, which downloads it once. A Go or plugin check that fails or cannot run leaves no stamp, except that a plugin, data or skill check reported UNAVAILABLE (a blocked download) is recorded and does not block. Go source and app-contract changes also run the release guard and the app contract, plus the CI canaries of changed canary packages; plugin and workflow changes run their `ci.yml` commands through `scripts/ci-ok/linux-ci.sh`. These steps can use the network. `--stress`, or a commit subject naming a timing fix or flake, repeats the changed Go packages and the selected WebKit specs five times.
+
 ## Supplying the body draft
 
 Write the PR body to one of these (first found wins), commit your work, and run preflight:

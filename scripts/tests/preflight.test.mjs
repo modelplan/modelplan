@@ -8,11 +8,12 @@ import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkOutcome, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goPackageLines, importedPaths, runGrouped, selectChecks, CI_GO_TOOLCHAIN, goCheckEnv, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, checkOutcome, stampAllows, CI_GO_TOOLCHAIN, goCheckEnv, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
 const names = (c) => c.map((x) => x.name);
+const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
 
 test("always runs source policy and changelog; Swift is only a note", () => {
   const c = selectChecks({ changed: ["README.md"] });
@@ -26,40 +27,108 @@ test("importedPaths resolves static, dynamic and URL references", () => {
   assert.deepEqual(importedPaths(p, text), ["desktop/cockpit/src/a.ts", "desktop/tests/cockpit/unit/b.mjs", "desktop/cockpit/study/c.js"]);
 });
 
+test("cockpit changes add the language audit and tests that import or share a name with the changed file", () => {
+  const cockpitTests = {
+    [A]: [],
+    "desktop/tests/cockpit/unit/calendar.test.mjs": ["desktop/cockpit/study/calendar.js"],
+    "desktop/tests/cockpit/unit/other.test.mjs": ["desktop/cockpit/study/other.js"],
+    "desktop/tests/cockpit/unit/credits-format.test.mjs": [],
+  };
+  const c = selectChecks({ changed: ["desktop/cockpit/study/calendar.js", "desktop/cockpit/study/credits-format.js"], cockpitTests });
+  const audit = c.findIndex((x) => x.name === "cockpit language audit");
+  assert.deepEqual(c[audit].args, ["--test", A]);
+  assert.deepEqual(c[audit + 1].args, ["--test", "desktop/tests/cockpit/unit/calendar.test.mjs", "desktop/tests/cockpit/unit/credits-format.test.mjs"]);
+  assert.ok(!names(selectChecks({ changed: ["README.md"], cockpitTests })).includes("cockpit language audit"));
+});
+
+test("a changed cockpit unit test runs itself", () => {
+  const t = "desktop/tests/cockpit/unit/d1.test.mjs";
+  const c = selectChecks({ changed: [t], cockpitTests: { [t]: [] } });
+  assert.ok(c.some((x) => x.args?.includes(t)));
+});
+
 test("scripts and workflows run the script tests that mention the changed file name", () => {
   const scriptTests = { "scripts/tests/a.test.mjs": "reads workflow-policy.mjs", "scripts/tests/b.test.mjs": "nothing" };
   const c = selectChecks({ changed: ["scripts/workflow-policy.mjs"], scriptTests });
   assert.deepEqual(c.find((x) => x.name.startsWith("script tests")).args, ["--test", "scripts/tests/a.test.mjs"]);
 });
 
-test("D913: Go changes select all shared CLI CI checks, even for module-only changes", () => {
-  for (const path of ["cli/internal/quota/a.go", "cli/go.mod", "cli/go.sum"]) {
-    const steps = selectChecks({ changed: [path], goAvailable: true });
-    for (const key of ["routes", "go-tests", "canaries", "releaseguard", "app-contract"]) {
-      assert.ok(steps.some(step => step.args?.[1] === key), key);
-    }
-    assert.ok(selectChecks({ changed: [path] }).some(step => step.name === "go vet and test (full suite)" && step.skipped));
+test("Go changes: note without go, vet and test per changed package with go", () => {
+  const changed = ["cli/internal/quota/a.go", "cli/internal/quota/b.go", "cli/cmd/modelplan/main.go"];
+  assert.equal(selectChecks({ changed }).find((x) => x.name === "go").kind, "note");
+  const c = selectChecks({ changed, goAvailable: true });
+  assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./cmd/modelplan", "./internal/quota"]);
+  assert.equal(c.find((x) => x.name.startsWith("go test")).cwd, "cli");
+});
+
+const U = "desktop/tests/cockpit/unit/";
+const real = {
+  [`${U}window-freshness.test.mjs`]: importedPaths(`${U}window-freshness.test.mjs`, "import {currentWindow} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';"),
+  [`${U}lcd-tap-no-trial.test.mjs`]: importedPaths(`${U}lcd-tap-no-trial.test.mjs`, "import '../../../cockpit/study/rocket-r1/strings/mfd.js';\nimport node from 'node:test';"),
+  [`${U}unrelated.test.mjs`]: importedPaths(`${U}unrelated.test.mjs`, "import '../../../cockpit/.tmp/compiled/src/members.js';"),
+};
+const unitArgs = (c) => c.find((x) => x.name.startsWith("cockpit unit tests"))?.args.slice(1);
+
+test("compiled imports map back to TypeScript and side-effect imports count", () => {
+  assert.ok(real[`${U}window-freshness.test.mjs`].includes("desktop/cockpit/src/prototype-data-adapter.ts"));
+  const b = selectChecks({ changed: ["desktop/cockpit/study/rocket-r1/strings/mfd.js"], cockpitTests: real });
+  assert.deepEqual(unitArgs(b), [`${U}lcd-tap-no-trial.test.mjs`]);
+});
+
+test("a change under desktop/cockpit/src runs the whole unit suite, not only the tests that import it", () => {
+  const c = selectChecks({ changed: ["desktop/cockpit/src/prototype-data-adapter.ts"], cockpitTests: { ...real, [A]: [] } });
+  // bundle.test.mjs-style guards read every source file and import nothing: only the whole suite sees them.
+  assert.deepEqual(unitArgs(c), [`${U}lcd-tap-no-trial.test.mjs`, `${U}unrelated.test.mjs`, `${U}window-freshness.test.mjs`]);
+  assert.ok(!unitArgs(c).includes(A), "the language audit already has its own step");
+});
+
+test("selected cockpit tests are preceded by a clean rebuild from this commit's TypeScript", () => {
+  const c = selectChecks({ changed: ["desktop/cockpit/src/x.ts"], cockpitTests: real });
+  const i = c.findIndex((x) => x.name === "cockpit compile");
+  assert.ok(i >= 0 && i < c.findIndex((x) => x.name === "cockpit language audit"));
+  assert.equal(c[i].clean, "desktop/cockpit/.tmp/compiled");
+  assert.equal(c[i].cwd, "desktop/cockpit");
+  assert.ok(!names(c).includes("cockpit dependencies"));
+  assert.equal(selectChecks({ changed: ["desktop/cockpit/src/x.ts"], cockpitDepsInstalled: false })[2].name, "cockpit dependencies");
+});
+
+test("a deleted Go package is skipped; surviving importers of it are checked", () => {
+  const changed = ["cli/internal/old/a.go", "cli/internal/user/u.go", "cli/internal/other/o.go"];
+  const goExistingDirs = new Set(["internal/user", "internal/other", "internal/dep"]);
+  const goImporters = { "internal/user": ["internal/old"], "internal/dep": ["internal/old"], "internal/other": [] };
+  const c = selectChecks({ changed, goAvailable: true, goExistingDirs, goImporters });
+  assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./internal/dep", "./internal/other", "./internal/user"]);
+  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./internal/other", "./internal/user"]);
+  const only = selectChecks({ changed: ["cli/internal/old/a.go"], goAvailable: true, goExistingDirs: new Set(), goImporters: {} });
+  assert.equal(only.find((x) => x.name === "go").kind, "note");
+});
+
+test("go test runs -short with a per-package timeout and a long step cap", () => {
+  const c = selectChecks({ changed: ["cli/internal/quota/a.go"], goAvailable: true });
+  const t = c.find((x) => x.name.startsWith("go test"));
+  assert.deepEqual(t.args, ["test", ...GO_TEST_FLAGS, "./internal/quota"]);
+  assert.ok(GO_TEST_FLAGS.includes("-short") && GO_TEST_FLAGS.includes("-timeout"));
+  assert.ok(t.timeoutMs > 600000 && t.perPackage);
+});
+
+test("D891: vet keeps transitive importers while short tests run only in changed Go packages", () => {
+  const goImporters = { "internal/a": ["internal/b"], "internal/b": ["internal/c"], "internal/c": [], "internal/d": ["internal/c"], "cmd/x": ["internal/d"], "internal/z": [] };
+  assert.deepEqual(goAffectedDirs(["internal/c"], goImporters).sort(), ["cmd/x", "internal/a", "internal/b", "internal/c", "internal/d"]);
+  assert.deepEqual(goAffectedDirs(["internal/z"], goImporters), ["internal/z"]);
+  const goExistingDirs = new Set(Object.keys(goImporters));
+  const c = selectChecks({ changed: ["cli/internal/c/c.go"], goAvailable: true, goExistingDirs, goImporters });
+  assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args.slice(1), ["./cmd/x", "./internal/a", "./internal/b", "./internal/c", "./internal/d"]);
+  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./internal/c"]);
+});
+
+test("cli/go.mod or go.sum changes vet every package and test only changed Go packages", () => {
+  for (const f of ["cli/go.mod", "cli/go.sum"]) {
+    const c = selectChecks({ changed: [f, "cli/internal/a/a.go"], goAvailable: true });
+    assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args, ["test", ...GO_TEST_FLAGS, "./internal/a"]);
+    assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./..."]);
+    assert.ok(!names(selectChecks({ changed: [f], goAvailable: true })).some((n) => n.startsWith("go test")));
+    assert.equal(selectChecks({ changed: [f] }).find((x) => x.name === "go").kind, "note");
   }
-});
-
-test("Go checks use CI's Go 1.24 whatever Go 1.21+ the session ships", () => {
-  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
-  assert.ok(CI_GO_TOOLCHAIN.startsWith(`go${ci.match(/go-version: "([\d.]+)"/)[1]}.`));
-  assert.deepEqual(goCheckEnv("go version go1.24.2 linux/amd64"), {});
-  for (const local of ["1.22.0", "1.27.5"]) assert.deepEqual(goCheckEnv(`go version go${local} linux/amd64`), { GOTOOLCHAIN: CI_GO_TOOLCHAIN });
-  for (const none of ["go version go1.20.14 linux/amd64", "", undefined]) assert.equal(goCheckEnv(none), null);
-});
-
-test("a toolchain that cannot be fetched is unavailable, a failing test on it is not", () => {
-  const offline = `go: downloading ${CI_GO_TOOLCHAIN} (linux/amd64)\ngo: download ${CI_GO_TOOLCHAIN}: golang.org/toolchain@v0.0.1: Get "https://x": Forbidden`;
-  assert.equal(checkOutcome({}, { status: 1, stderr: offline }), "unavailable");
-  assert.equal(checkOutcome({}, { status: 1, stderr: `go: downloading ${CI_GO_TOOLCHAIN} (linux/amd64)\nvet: x.go:1: bad` }), "failed");
-});
-
-test("timing stress repeats Go and WebKit checks", () => {
-  const steps = selectChecks({ changed: ["cli/internal/quota/a.go", "desktop/cockpit/src/a.ts"], goAvailable: true, stress: true });
-  assert.ok(steps.some(step => step.args?.includes("go-stress")));
-  assert.ok(steps.some(step => step.args?.includes("cockpit-stress")));
 });
 
 test("goPackageLines keeps per-package results and timeouts only", () => {
@@ -75,59 +144,64 @@ test("skill source or packaged copy changes run the skill copy check; other chan
   assert.ok(!names(selectChecks({ changed: ["codex/src/a.ts", "README.md"] })).includes("skill copies"));
 });
 
-test("cockpit changes and --all-webkit select the complete CI behaviour suite", () => {
-  for (const path of ["desktop/cockpit/src/a.ts", "desktop/tests/cockpit/browser/a.spec.mjs", "desktop/cockpit/package-lock.json"]) {
-    assert.ok(selectChecks({ changed: [path] }).some(step => step.args?.includes("cockpit")));
-  }
-  assert.ok(selectChecks({ changed: ["README.md"], allWebkit: true }).some(step => step.args?.includes("cockpit")));
-  assert.ok(!selectChecks({ changed: ["README.md"] }).some(step => step.args?.includes("cockpit")));
+const B = "desktop/tests/cockpit/browser/";
+const specs = {
+  [`${B}c-hud.spec.mjs`]: "import {shortLabel} from '../../../cockpit/study/rocket-r1/short-label.js';",
+  [`${B}c-forecast.spec.mjs`]: "await page.locator('.x'); // styles in cockpit.css",
+  [`${B}c-other.spec.mjs`]: "import '../../../cockpit/.tmp/compiled/src/members.js';",
+  [`${B}calendar-plugin.spec.mjs`]: "nothing",
+};
+const webkitArgs = (c) => c.filter((x) => x.name === "webkit spec").map((x) => x.args.at(-1));
+
+test("cockpit changes run the related WebKit specs one file at a time after an official build", () => {
+  const c = selectChecks({ changed: ["desktop/cockpit/study/rocket-r1/short-label.js", "desktop/cockpit/web/cockpit.css", "desktop/cockpit/src/calendar-plugin.ts"], browserSpecs: specs });
+  assert.deepEqual(webkitArgs(c), ["browser/c-hud\\.spec\\.mjs$"]);
+  assert.match(c.find((x) => x.name === "webkit").note, /CI will run.*c-forecast\.spec\.mjs, calendar-plugin\.spec\.mjs/);
+  assert.ok(c.findIndex((x) => x.name === "cockpit official build") < c.findIndex((x) => x.name === "webkit spec"));
+  assert.ok(c.filter((x) => x.name === "webkit spec").every((x) => x.cwd === "desktop/cockpit" && x.args.length === 5));
+  assert.ok(!names(selectChecks({ changed: ["README.md"], browserSpecs: specs })).includes("webkit spec"));
+});
+
+test("--all-webkit asks for every non-frozen browser spec, unrelated ones included", () => {
+  const c = selectChecks({ changed: ["README.md"], browserSpecs: specs, rocketSpecs: ["c-hud.spec.mjs"], allWebkit: true });
+  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$", "browser/c-other\\.spec\\.mjs$", "browser/calendar-plugin\\.spec\\.mjs$"]);
+  assert.ok(!c.some((x) => x.name === "webkit" && x.kind === "note"));
 });
 
 test("D700: frozen rocket specs never gate local preflight", () => {
-  // The full WebKit check delegates discovery to the existing behaviour project;
-  // the cockpit unit suite verifies its partition of frozen and required specs.
-  const script = readFileSync(new URL("../ci-ok/linux-ci.sh", import.meta.url), "utf8");
-  const cockpit = JSON.parse(readFileSync(new URL("../../desktop/cockpit/package.json", import.meta.url), "utf8"));
-  for (const key of ["cockpit", "cockpit-stress"]) {
-    const command = script.match(new RegExp(`^  ${key}\\)\\n([\\s\\S]*?)^    ;;`, "m"))[1];
-    assert.match(command, /npm run test:webkit --prefix desktop\/cockpit/);
-    assert.doesNotMatch(command, /test:rocket|--project=rocket/);
-  }
-  assert.match(cockpit.scripts["test:webkit"], /--project=behaviour\b/);
+  const c = selectChecks({
+    changed: [`${B}c-hud.spec.mjs`, "desktop/cockpit/web/cockpit.css"],
+    browserSpecs: specs,
+    rocketSpecs: ["c-hud.spec.mjs"],
+  });
+  assert.deepEqual(webkitArgs(c), []);
+  assert.ok(!names(c).includes("cockpit official build"));
 });
 
-test("plugin and workflow changes select both Codex node versions and Linux checks", () => {
-  for (const path of ["codex/package-lock.json", ".github/workflows/ci.yml", "scripts/ci-ok/linux-ci.sh"]) {
-    const steps = selectChecks({ changed: [path] });
-    for (const version of [22, 24]) assert.ok(steps.some(step => step.name === `Codex plugin Node ${version}`));
-    assert.ok(steps.some(step => step.name === "claude-tests"));
-  }
+test("a changed browser spec always runs and ranks first; unrelated specs are left out", () => {
+  const c = selectChecks({ changed: [`${B}c-other.spec.mjs`], browserSpecs: specs });
+  assert.deepEqual(webkitArgs(c), ["browser/c-other\\.spec\\.mjs$"]);
+  assert.deepEqual(relatedWebkitSpecs(["desktop/cockpit/web/cockpit.css", `${B}c-hud.spec.mjs`], specs).map((r) => [r.spec.slice(B.length), r.score]), [["c-hud.spec.mjs", 3], ["c-forecast.spec.mjs", 1]]);
 });
 
-test("a workflow change makes preflight run every shared check that ci.yml calls", () => {
-  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
-  const called = [...new Set([...read("../../.github/workflows/ci.yml").matchAll(/run: bash scripts\/ci-ok\/linux-ci\.sh ([\w-]+)/g)].map((m) => m[1]))];
-  assert.ok(called.length > 10, called.join());
-  const selected = selectChecks({ changed: [".github/workflows/ci.yml"], goAvailable: true })
-    .flatMap((c) => (c.args?.join(" ").match(/linux-ci\.sh ([\w-]+)/)?.[1] ?? []))
-    .flatMap((key) => (key === "codex-matrix" ? ["codex-tests", "codex-drift"] : [key]));
-  assert.deepEqual(called.filter((key) => !selected.includes(key)), []);
+test("D891: WebKit runs three changed or importing specs and names the rest for CI", () => {
+  const many = Object.fromEntries(["a", "b", "c"].map((n) => [`${B}${n}.spec.mjs`, "import '../../../cockpit/web/cockpit.css';"]));
+  many[`${B}mention.spec.mjs`] = "uses cockpit.css";
+  many[`${B}zz.spec.mjs`] = "";
+  const c = selectChecks({ changed: ["desktop/cockpit/web/cockpit.css", `${B}zz.spec.mjs`], browserSpecs: many });
+  assert.equal(WEBKIT_CAP, 3);
+  assert.deepEqual(webkitArgs(c), ["browser/zz\\.spec\\.mjs$", "browser/a\\.spec\\.mjs$", "browser/b\\.spec\\.mjs$"]);
+  const note = c.find((x) => x.name === "webkit" && x.kind === "note");
+  assert.equal(note.note, "CI will run 2 more related spec(s): c.spec.mjs, mention.spec.mjs");
 });
 
-test("Go timing stress gives five repetitions more than Go's default 10-minute package limit", () => {
-  const script = readFileSync(new URL("../ci-ok/linux-ci.sh", import.meta.url), "utf8");
-  const minutes = script.match(/^  go-stress\)\n[\s\S]*?go test -count=5 -timeout (\d+)m /m)?.[1];
-  assert.ok(Number(minutes) >= 30, `go-stress timeout: ${minutes}`);
-});
-
-test("preflight reports success, real failures and unavailable infrastructure distinctly", async () => {
-  assert.equal(checkOutcome({}, await runGrouped(process.execPath, ["-e", "process.exit(0)"])), "passed");
-  assert.equal(checkOutcome({}, await runGrouped(process.execPath, ["-e", "process.exit(1)"])), "failed");
-  assert.equal(checkOutcome({}, await runGrouped("nonexistent-modelplan-tool", [])), "unavailable");
-  assert.equal(checkOutcome({}, { status: 1, stderr: "go: module lookup disabled by GOPROXY=off" }), "unavailable");
-  assert.equal(checkOutcome({}, { status: 1, stderr: "Get https://proxy.golang.org/x: 403 Forbidden" }), "unavailable");
-  assert.equal(checkOutcome({}, { status: 1, stderr: "--- FAIL: TestFoo\nGet https://proxy.golang.org/x: 403 Forbidden" }), "failed");
-  assert.equal(checkOutcome({}, { status: null, timedOut: true }), "failed");
+test("without Playwright WebKit the specs are a recorded SKIP, not a silent pass", () => {
+  const c = selectChecks({ changed: [`${B}c-other.spec.mjs`, "desktop/cockpit/web/cockpit.css"], browserSpecs: specs, webkitAvailable: false });
+  const n = c.find((x) => x.name === "webkit");
+  assert.equal(n.skipped, true);
+  assert.match(n.note, /not installed/);
+  assert.ok(!names(c).includes("webkit spec") && !names(c).includes("cockpit official build"));
+  assert.equal(selectChecks({ changed: ["desktop/cockpit/web/cockpit.css"], browserSpecs: specs, webkitAvailable: false }).find((x) => x.name === "webkit").skipped, undefined);
 });
 
 test("Swift, GUI map or merge-gate changes run the GUI map test and every script test that reads the map", () => {
@@ -320,10 +394,119 @@ test("the TE prototype diff mode comes from a flag or TE_PROTO_DIFF", () => {
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "0" }), false);
 });
 
+const routeSteps = (changed, goAvailable = true) => selectChecks({ changed, goAvailable }).filter((c) => c.name.startsWith("reader route contract"));
+
+test("one changed route file runs that route's contract only", () => {
+  for (const path of ["cli/internal/quota/grok.go", "cli/internal/quota/grok_test.go"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ name, kind, mustPass }) => [name, kind, mustPass]),
+      [["reader route contract grok.saved_login", "run", "TestGrokSingleReadIncludedWalletAndReadOnlyCredential"]]);
+    assert.deepEqual(steps[0].args, ["test", "-json", "-count=1", "-run", "^TestGrokSingleReadIncludedWalletAndReadOnlyCredential$", "./internal/quota"]);
+  }
+  // A replay fixture selects its own subtest; a ZCode route adds the differential replay.
+  const zcode = routeSteps(["cli/internal/quota/testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"]);
+  assert.deepEqual(zcode.map(({ mustPass }) => mustPass), ["TestD507RouteReplays/zcode.signin", "TestD702ZCodeDifferential/zcode.signin"]);
+  assert.equal(zcode[0].args[4], "^TestD507RouteReplays$/^zcode\\.signin$");
+  assert.equal(routeSteps(["cli/internal/quota/grok.go"], false)[0].skipped, true);
+});
+
+test("a changed shared file leaves its route contracts to CI with their number", () => {
+  const all = routeContracts.length;
+  for (const path of ["cli/internal/rows/build.go", "cli/internal/quota/production.go", "cli/go.mod"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ kind, skipped }) => [kind, skipped]), [["note", undefined]], path);
+    assert.match(steps[0].note, new RegExp(`CI will run ${all} affected route contract`));
+  }
+  // The route that also changed its own file still runs here.
+  const mixed = routeSteps(["cli/internal/rows/build.go", "cli/internal/quota/grok.go"]);
+  assert.deepEqual(mixed.map(({ kind }) => kind), ["run", "note"]);
+  assert.match(mixed[1].note, new RegExp(`CI will run ${all - 1} affected`));
+});
+
+test("more than three changed routes run three here and count the rest for CI", () => {
+  const changed = ["grok", "kiro", "copilot", "gemini", "cursor"].map((n) => `cli/internal/quota/${n}.go`);
+  const { run, ci } = localRouteContracts(changed);
+  assert.equal(run.length, ROUTE_CAP);
+  assert.equal(ci, 2);
+  const steps = routeSteps(changed);
+  assert.deepEqual(steps.map(({ kind }) => kind), ["run", "run", "run", "note"]);
+  assert.match(steps[3].note, /CI will run 2 affected/);
+  assert.deepEqual(routeSteps(["docs/readers/zai.md"]), []);
+});
+
+// ---- shared Linux CI commands (#2297), inside the D891 limits ----
+const linuxKeys = (checks) => checks.flatMap((c) => c.args?.join(" ").match(/linux-ci\.sh ([\w-]+)(.*)/)?.slice(1).map((v) => v.trim()).join(" ").trim() ?? []);
+const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+test("Go source changes add the release guard, the app contract and only the changed canary packages", () => {
+  const goImporters = { "internal/quota": [], "internal/speed": [] };
+  const select = (changed) => linuxKeys(selectChecks({ changed, goAvailable: true, goExistingDirs: new Set(Object.keys(goImporters)), goImporters }));
+  assert.deepEqual(select(["cli/internal/quota/a.go"]), ["canaries ./internal/quota", "releaseguard", "app-contract"]);
+  assert.deepEqual(select(["cli/internal/speed/a.go"]), ["releaseguard", "app-contract"]);
+  assert.deepEqual(select(["schema/app-cli/app-server.json"]), ["app-contract"]);
+  assert.deepEqual(select(["docs/x.md"]), []);
+  const skipped = selectChecks({ changed: ["cli/internal/quota/a.go"] }).filter((c) => c.skipped).map((c) => c.name);
+  assert.deepEqual(skipped, ["pr-format: third-party notices", "go", "release source guard", "real-binary app contract"]);
+});
+
+test("plugin and workflow changes select both Codex node versions and Linux checks", () => {
+  for (const path of ["codex/package-lock.json", ".github/workflows/ci.yml", "scripts/ci-ok/linux-ci.sh"]) {
+    const steps = selectChecks({ changed: [path] });
+    for (const version of [22, 24]) assert.ok(steps.some((step) => step.name === `Codex plugin Node ${version}`));
+    assert.ok(steps.some((step) => step.name === "claude-tests"));
+  }
+});
+
+test("a ci.yml change runs every shared command ci.yml calls, except the full Go runs that D891 keeps in CI", () => {
+  const called = [...new Set([...read("../../.github/workflows/ci.yml").matchAll(/run: bash scripts\/ci-ok\/linux-ci\.sh ([\w-]+)/g)].map((m) => m[1]))];
+  const selected = linuxKeys(selectChecks({ changed: [".github/workflows/ci.yml"], goAvailable: true }))
+    .flatMap((key) => (key === "codex-matrix" ? ["codex-tests", "codex-drift"] : [key]));
+  assert.deepEqual(called.filter((key) => !selected.includes(key)), ["routes", "go-tests", "canaries"]);
+});
+
+test("timing stress repeats only the changed Go packages and the capped WebKit specs", () => {
+  const specs = Object.fromEntries(["a", "b", "c", "d"].map((n) => [`${B}${n}.spec.mjs`, "import '../../../cockpit/web/cockpit.css';"]));
+  const changed = ["cli/internal/quota/a.go", "desktop/cockpit/web/cockpit.css"];
+  const steps = selectChecks({ changed, goAvailable: true, browserSpecs: specs, stress: true });
+  assert.deepEqual(linuxKeys(steps).filter((key) => key.startsWith("go-stress")), ["go-stress ./internal/quota"]);
+  const webkit = steps.filter((c) => c.name === "webkit spec");
+  assert.equal(webkit.length, WEBKIT_CAP);
+  assert.ok(webkit.every((c) => c.args.includes("--repeat-each=5")));
+  assert.ok(!linuxKeys(selectChecks({ changed, goAvailable: true })).some((key) => key.startsWith("go-stress")));
+});
+
+test("Go timing stress gives five repetitions more than Go's default 10-minute package limit", () => {
+  const minutes = read("../ci-ok/linux-ci.sh").match(/^  go-stress\)\n[\s\S]*?go test -count=5 -timeout (\d+)m /m)?.[1];
+  assert.ok(Number(minutes) >= 30, `go-stress timeout: ${minutes}`);
+});
+
+test("preflight reports success, real failures and unavailable infrastructure distinctly", async () => {
+  assert.equal(checkOutcome({}, await runGrouped(process.execPath, ["-e", "process.exit(0)"])), "passed");
+  assert.equal(checkOutcome({}, await runGrouped(process.execPath, ["-e", "process.exit(1)"])), "failed");
+  assert.equal(checkOutcome({}, await runGrouped("nonexistent-modelplan-tool", [])), "unavailable");
+  assert.equal(checkOutcome({}, { status: 1, stderr: "go: module lookup disabled by GOPROXY=off" }), "unavailable");
+  assert.equal(checkOutcome({}, { status: 1, stderr: "Get https://proxy.golang.org/x: 403 Forbidden" }), "unavailable");
+  assert.equal(checkOutcome({}, { status: 1, stderr: "--- FAIL: TestFoo\nGet https://proxy.golang.org/x: 403 Forbidden" }), "failed");
+  assert.equal(checkOutcome({}, { status: null, timedOut: true }), "failed");
+  assert.equal(checkOutcome({ mustPass: "TestX" }, { status: 0, stdout: "" }), "failed");
+});
+
+test("an unavailable check still gets a stamp only when it is optional", () => {
+  const offline = { status: 1, stderr: "npm error code E403" };
+  assert.equal(stampAllows({ optional: true }, offline), true);
+  assert.equal(stampAllows({}, offline), false);
+  assert.equal(stampAllows({ optional: true }, { status: 1, stderr: "boom" }), false);
+});
+
+test("Go checks use CI's Go 1.24 under another Go 1.21 or newer", () => {
+  assert.ok(CI_GO_TOOLCHAIN.startsWith(`go${read("../../.github/workflows/ci.yml").match(/go-version: "([\d.]+)"/)[1]}.`));
+  for (const local of ["1.22.0", "1.27.5"]) assert.deepEqual(goCheckEnv(`go version go${local} linux/amd64`), { GOTOOLCHAIN: CI_GO_TOOLCHAIN });
+  for (const asIs of ["go version go1.24.2 linux/amd64", "go version go1.20.14 linux/amd64", "", undefined]) assert.deepEqual(goCheckEnv(asIs), {});
+});
+
 // A throwaway repository holding preflight, its gates, the registry and every registered input. `go` is a stand-in that
-// passes whichever test is asked for, as the real replay does while another case of the route is left. With `version`, it
-// also answers `go version` and logs each other call with its GOTOOLCHAIN.
-function routeRepo(t, version = null) {
+// passes whichever test is asked for, as the real replay does while another case of the route is left.
+function routeRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-inputs-"));
   const bin = mkdtempSync(join(tmpdir(), "fakego-"));
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
@@ -334,10 +517,7 @@ function routeRepo(t, version = null) {
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node
 const a = process.argv.slice(2);
-const version = ${JSON.stringify(version)};
-if (version && a[0] === "version") { console.log("go version go" + version + " linux/amd64"); process.exit(0); }
-if (version) require("node:fs").appendFileSync(${JSON.stringify(join(dir, "go-calls.log"))}, process.env.GOTOOLCHAIN + " " + a[0] + "\\n");
-if (a[0] === "test" && a.includes("-json")) console.log(JSON.stringify({ Action: "pass", Test: a[a.indexOf("-run") + 1].replace(/[\\\\^$]/g, "") }));
+if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.indexOf("-run") + 1].replace(/[\\\\^$]/g, "") }));
 `);
   chmodSync(join(bin, "go"), 0o755);
   const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
@@ -349,7 +529,7 @@ if (a[0] === "test" && a.includes("-json")) console.log(JSON.stringify({ Action:
   git("commit", "-qm", "base");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
-  return { dir, git, preflight };
+  return { dir, bin, env, git, preflight };
 }
 
 const replayFixture = (route) => route.inputs.find((path) => path.includes("/testdata/replay/"));
@@ -380,19 +560,43 @@ test("preflight passes a changed registered route fixture", (t) => {
   assert.match(r.stdout, /PASS  reader route inputs:/);
 });
 
-test("preflight on a newer Go runs every Go check with CI's toolchain instead of skipping it", (t) => {
-  const { dir, git, preflight } = routeRepo(t, "1.27.5");
-  writeFileSync(join(dir, "Makefile"), "app-cli-contract-check:\n\tgo run ./contract\n");
-  git("add", "Makefile");
-  git("commit", "-qm", "contract target");
+// The route repository plus one changed Go package, with a `go` newer than CI's that logs the toolchain of each call.
+function newerGoRepo(t, { fetchFails = false } = {}) {
+  const repo = routeRepo(t);
+  const { dir, bin, git } = repo;
+  const write = (path, text) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); };
+  cpSync(fileURLToPath(new URL("../ci-ok", import.meta.url)), join(dir, "scripts/ci-ok"), { recursive: true });
+  write("Makefile", "app-cli-contract-check:\n\tgo run ./contract\n");
+  write("cli/internal/demo/a.go", "package demo\n");
+  git("add", "-A");
+  git("commit", "-qm", "package");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  writeFileSync(join(dir, replayFixture(replayRoute)), "\n", { flag: "a" });
+  write("cli/internal/demo/a.go", "package demo\n\nconst A = 1\n");
   git("commit", "-qam", "edit");
+  writeFileSync(join(bin, "go"), `#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0] === "version") { console.log("go version go1.27.5 linux/amd64"); process.exit(0); }
+require("node:fs").appendFileSync(${JSON.stringify(join(dir, "go-calls.log"))}, process.env.GOTOOLCHAIN + " " + a[0] + "\\n");
+if (${fetchFails}) { console.error("go: download go1.24.13: golang.org/toolchain@v0.0.1: Forbidden"); process.exit(1); }
+`);
+  return repo;
+}
+
+test("preflight on a newer Go runs its Go checks with CI's toolchain", (t) => {
+  const { dir, preflight } = newerGoRepo(t);
   const r = preflight();
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const calls = readFileSync(join(dir, "go-calls.log"), "utf8").trim().split("\n").map((l) => l.split(" "));
-  for (const command of ["vet", "test", "run"]) assert.ok(calls.some(([, c]) => c === command), command);
+  assert.deepEqual(calls.map(([, command]) => command).sort(), ["run", "run", "test", "vet"]);
   assert.deepEqual([...new Set(calls.map(([toolchain]) => toolchain))], [CI_GO_TOOLCHAIN]);
+});
+
+test("preflight writes no stamp when CI's Go cannot be fetched", (t) => {
+  const { dir, git, preflight } = newerGoRepo(t, { fetchFails: true });
+  const r = preflight();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /UNAVAILABLE  go test \(changed packages\)/);
+  assert.equal(existsSync(join(dir, ".git/preflight", `${git("rev-parse", "HEAD").trim()}.ok`)), false);
 });
 
 test("unit tests use fixtures for GitHub and merge queue state (#2341)", () => {
