@@ -3,7 +3,6 @@ import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
 import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
-import { affectedFamilies, selectedScope } from "./scope-policy.mjs";
 export { stem };
 
 import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
@@ -101,12 +100,7 @@ async function main() {
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
   const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true });
-  const selection = selectedScope(jobs.items.find((job) => job.name === "plan"), run.head_sha);
-  const scope = selection?.scope ?? env.TRAIN_EXECUTION_SCOPE;
-  // A never-acquired shared runner projects onto every shared step, even intentionally skipped ones.
-  const families = selection?.families ?? affectedFamilies(env.TRAIN_EXECUTION_FAMILIES) ?? [];
-  const allowed = scope === "affected" ? families.map((key) => FALLBACK_LEGS[key]) : [];
-  const selected = !scope || scope === "full" ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
+  const selected = [...tasks];
   console.log(JSON.stringify({ run: id, attempt, fallback: selected }));
   appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nattempt=" + attempt + "\n");
 }
