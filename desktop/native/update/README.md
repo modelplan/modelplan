@@ -38,11 +38,11 @@ of the feeds it writes; the GitHub releases keep every build.
 
 1. Prepare `notes/<version>.en.md` and `notes/<version>.zh.md` (what changed, for someone deciding whether to install),
    the CLI version and native engine pin, review inventory and acceptance checklist continuously as changes land.
-2. Pause ordinary landing briefly to establish the full candidate SHA on `main` and dispatch
+2. Reserve or join the exact candidate train using the [main train reservation](../../../docs/mac-ci.md#main-train-d587-wp2). Wait for full green proof at that SHA. Pause ordinary landing briefly to establish the full candidate SHA on `main` and dispatch
    "macOS release signing" (`macos-release.yml`) from main with `expected_sha` set to that SHA, the version and
    channel (`updater` on). The hosted `candidate` job fails on any SHA mismatch before the Mac build is eligible.
    Once the dispatch exists and its recorded head SHA equals `expected_sha`, the candidate is immutable. Resume
-   ordinary landing immediately, even while the train, build, review or acceptance checks are running. If the
+   ordinary landing immediately, while the build, review or acceptance checks are running. If the
    dispatch selected another SHA, establish and dispatch the candidate again before treating it as valid. The
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip

@@ -3,7 +3,6 @@ import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
 import { HOSTED_RETRY, MAX_ATTEMPTS, retriedName, sharedMacJobs, stem } from "./shared-mac.mjs";
-import { affectedFamilies, selectedScope } from "./scope-policy.mjs";
 export { stem };
 
 import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
@@ -117,12 +116,7 @@ async function main() {
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
   const { tasks, notes } = await readCapacity(gh, run, jobs.items, { selecting: true });
-  const selection = selectedScope(jobs.items.find((job) => job.name === "plan"), run.head_sha);
-  const scope = selection?.scope ?? env.TRAIN_EXECUTION_SCOPE;
-  // A never-acquired shared runner projects onto every shared step, even intentionally skipped ones.
-  const families = selection?.families ?? affectedFamilies(env.TRAIN_EXECUTION_FAMILIES) ?? [];
-  const allowed = scope === "affected" ? families.map((key) => FALLBACK_LEGS[key]) : [];
-  const wanted = !scope || scope === "full" ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
+  const wanted = [...tasks];
   // #2430: an owner Mac takes a leg only while it is idle, one leg per idle Mac. Other misses stay with the hosted retry.
   // Imported here: other readers of this module check out scripts/train and scripts/merge-gates only.
   const { parseInventory, poolUnavailable } = await import("../ci-pool/select.mjs");
@@ -131,7 +125,7 @@ async function main() {
   const selected = wanted.slice(0, idle), kept = wanted.slice(idle);
   const history = attempt > 1 ? await gh.pages("/actions/runs/" + id + "/jobs?filter=all", "jobs", 10000) : { items: [], complete: true };
   if (!history.complete) throw new Error("incomplete train job history");
-  const retries = retryPlan({ run, jobs: jobs.items, notes, history: history.items }).filter((key) => !scope || scope === "full" || families.includes(key));
+  const retries = retryPlan({ run, jobs: jobs.items, notes, history: history.items });
   console.log(JSON.stringify({ run: id, attempt, fallback: selected, retries, ...(kept.length ? { kept, why: unavailable ?? `${idle} idle non-GUI owner Mac(s)` } : {}) }));
   appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nretries=" + JSON.stringify(retries) + "\nattempt=" + attempt + "\n");
 }

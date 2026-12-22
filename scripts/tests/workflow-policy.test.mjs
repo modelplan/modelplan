@@ -1918,7 +1918,8 @@ test("release dispatch rejects a mismatched candidate before the Mac build", { s
   assert.equal(candidate["runs-on"], "ubuntu-latest");
   assert.equal(candidate.if, build.if);
   assert.equal(build.needs, "candidate");
-  assert.equal(candidate.steps.length, 1);
+  assert.equal(candidate.steps.length, 4);
+  assert.match(candidate.steps.at(-1).run, /train\.mjs verify --sha/);
   const step = candidate.steps[0];
   assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
   const sha = "a".repeat(40);
@@ -2226,7 +2227,7 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const hostedResults = selector.needs.filter((job) => !["plan", "fallback-inventory"].includes(job))
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
-    "${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (" + hostedResults + ") }}");
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {

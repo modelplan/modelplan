@@ -88,14 +88,26 @@ const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs
   .filter((r) => r.path?.split("@")[0] === ".github/workflows/train.yml" && r.head_branch === "main"
     && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
 
+// GitHub sets run_started_at even on a queued run cancelled before producing any jobs. Read the exact cancelled attempt's
+// job count: such a train is no request to retain, no start evidence and no newer result. Cadence and the retry share this.
+export async function cancelledWithoutJobs(gh, run) {
+  if (run.status !== "completed" || run.conclusion !== "cancelled") return false;
+  const page = await gh.get(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=1`);
+  if (!Number.isSafeInteger(page?.total_count) || page.total_count < 0 || !Array.isArray(page.jobs)
+    || (page.total_count > 0 && !page.jobs.length)) throw new Error("cannot establish whether cancelled train started: " + run.id);
+  return !page.total_count;
+}
+
 export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
-  const done = { pending: false, capacityCancelled: "" };
+  const done = { pending: false };
   const runs = await trainRuns(gh);
-  // Select the newest completed train before inspecting its conclusion. Native
-  // queue: max lets first attempts wait alongside one outstanding rerun.
-  const latestFinished = (list) => list.find((r) => r.status === "completed");
+  // Select the newest completed train that produced a job before inspecting its
+  // conclusion. Native queue: max lets first attempts wait alongside one outstanding rerun.
+  const latestFinished = async (list) => {
+    for (const r of list) if (r.status === "completed" && !(await cancelledWithoutJobs(gh, r))) return r;
+  };
   const rerunOutstanding = (list) => list.some((r) => r.status !== "completed" && r.run_attempt !== 1);
-  const run = latestFinished(runs);
+  const run = await latestFinished(runs);
   if (!run || !canHaveCapacityMiss(run) || rerunOutstanding(runs)
       || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return done;
 
@@ -115,9 +127,6 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   const latest = [...byName.values()].map((history) => [...history.values()].at(-1));
   const notes = await capacityNotes(gh, attempts.flat(), trainUnstarted);
   const misses = latest.filter((j) => isCapacityMiss(j, notes, trainUnstarted));
-  // Suppress the ordinary cancelled-train full rerun after a capacity miss.
-  // The publisher still reports the final attempt using its normal verdict.
-  if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
   // The evaluator and GUI deferral use sparse checkouts without train code.
   const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
   const { replacementFor } = await import("../train/fallback.mjs");
@@ -146,7 +155,7 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
     if (comparison?.status !== "ahead" && comparison?.status !== "identical") return done;
   }
   const fresh = await trainRuns(gh);
-  const current = latestFinished(fresh);
+  const current = await latestFinished(fresh);
   if (current?.id !== run.id || current.head_sha !== run.head_sha || current.run_attempt !== run.run_attempt
       || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))) return done;
   const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
