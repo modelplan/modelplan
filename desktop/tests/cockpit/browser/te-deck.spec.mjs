@@ -531,14 +531,15 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   account.windows.push(
     { ...session, id: 'daily-cap', role: 'daily', durationSeconds: 86400, poolKey: 'pool-a', label: { en: 'Credit pool', zh: '积分池' }, remainingPercent: 25 },
     { ...week, id: 'opus-week', poolKey: 'opus', label: { en: 'Opus weekly', zh: 'Opus 周' }, remainingPercent: 90 },
-    { ...week, id: 'mcp-month', role: 'monthly', durationSeconds: 2592000, poolKey: 'mcp', label: { en: 'MCP', zh: 'MCP' }, remainingPercent: 35 },
+    { ...week, id: 'mcp-month', role: 'monthly', durationSeconds: 2592000, limitKey: 'mcp', poolKey: 'main', label: { en: 'MCP', zh: 'MCP' }, remainingPercent: 35 },
   );
   expect(await receive('display', { data })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Codex' });
   const quotas = row.locator('[data-role=quota-value]');
   await expect(quotas).toHaveCount(2);
   await expect(quotas.nth(0)).toContainText('Credit pool');
-  await expect(quotas.nth(1)).toContainText('MCP');
+  // #2607: the ZCode call count, as Go sends it, is tighter than the week and still never takes the column.
+  await expect(row).not.toContainText('MCP');
   await expect(quotas.nth(0)).not.toHaveClass(/te-secondary/);
   await expect(quotas.nth(1)).toHaveClass(/te-secondary/);
   await expect(row).not.toContainText('Opus weekly');
@@ -548,6 +549,7 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   const usage = page.locator('[data-role=quota-home-single-usage]');
   await expect(windows.getByRole('row')).toHaveCount(account.windows.length);
   await expect(windows).toContainText('Opus weekly');
+  await expect(windows).toContainText('MCP');
   await expect(usage).toContainText('3.9 B tokens');
   const cells = await Promise.all([windows.boundingBox(), usage.boundingBox()]);
   expect(cells[1].y - cells[0].y).toBe(144);
@@ -557,6 +559,99 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await windows.focus();
   await expect(windows).toHaveCSS('outline-style', 'solid');
 });
+
+// #2607, #2644: the monthly quota on the Deck Quota page.
+const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main',
+  poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
+
+for (const [locale, words] of Object.entries({
+  en: { both: 'Week / Month', month: 'Month', week: 'Week', small: 'mo · In 11d 20h', alone: 'In 11d 20h', unknown: 'mo · Time unknown' },
+  'zh-CN': { both: '周 / 月', month: '月', week: '周', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
+})) {
+  test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [codex, claude] = data.projection.rows;
+    const week = claude.accounts[0].windows[1];
+    claude.accounts[0].windows = [monthOf(week, 72, '2026-11-16T08:00:00Z')];
+    data.projection.rows = [codex, claude];
+    const header = page.locator('.te-quota-home-labels small').nth(1);
+    const cell = page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').nth(1);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(header).toHaveText(words.both);
+    await expect(cell.locator('[data-role=reading-number]')).toHaveText('72%');
+    await expect(cell.locator('small')).toHaveText(words.small);
+    expect(await cell.locator('small').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath(`deck-week-month-${locale}.png`) });
+
+    claude.accounts[0].windows = [monthOf(week, 72, null)];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(cell.locator('small')).toHaveText(words.unknown);
+
+    // The ZCode call count beside a week leaves the column to the week.
+    claude.accounts[0].windows = [week, { ...monthOf(week, 1, '2026-11-16T08:00:00Z'), limitKey: 'mcp', label: { en: 'MCP', zh: 'MCP' } }];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(header).toHaveText(words.week);
+    await expect(page.locator('.te-quota-home-row').nth(1)).not.toContainText('MCP');
+
+    // All monthly: the title says it, so the small text does not.
+    claude.accounts[0].windows = [monthOf(week, 72, '2026-11-16T08:00:00Z')];
+    data.projection.rows = [claude];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(header).toHaveText(words.month);
+    await expect(page.locator('.te-quota-home-row .te-home-quota-cell').nth(1).locator('small')).toHaveText(words.alone);
+    await page.screenshot({ path: testInfo.outputPath(`deck-all-month-${locale}.png`) });
+  });
+
+  test(`#2644: a monthly-only subscription takes the lever to 30 days and gives it back (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [codex, claude] = data.projection.rows;
+    claude.accounts[0].windows = [monthOf(claude.accounts[0].windows[1], 72, '2026-11-16T08:00:00Z')];
+    data.projection.rows = [codex, claude];
+    const range = page.locator('[data-role=te-range-key][aria-pressed=true]'), tape = page.locator('[data-role=quota-tape]');
+    const subscription = page.locator('[data-role=te-subscription]');
+    const stands = async value => { await expect(range).toHaveAttribute('data-act', value); await expect(tape).toHaveAttribute('data-range', value); };
+    const sent = () => page.evaluate(() => window.sent.filter(message => message.action === 'rangeSelect').map(message => message.key));
+    const at = scope => ({ ...shell, range: '7d', scope });
+    expect(await receive('shell', at('all'))).toBe(true);
+    expect(await receive('display', { data })).toBe(true);
+    await stands('7d');
+    const [week, month] = [codex, claude].map(row => row.accounts[0].subscriptionRef);
+
+    await subscription.nth(1).press('Enter');
+    await stands('30d');
+    await expect(page.locator('.te-home-single .te-home-line-one').first()).toHaveText(words.month);
+    await expect(tape.locator('[data-role=tape-lane]')).toHaveAttribute('aria-label', words.month);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath(`deck-month-only-${locale}.png`) });
+    // The host answers with the user's own range: no new choice, and it was never told of the 30 days.
+    expect(await receive('shell', at(month))).toBe(true);
+    await stands('30d');
+    expect(await sent()).toEqual([]);
+
+    await subscription.nth(0).press('Enter');
+    expect(await receive('shell', at(week))).toBe(true);
+    await stands('7d');
+
+    // Another page is not a page of monthly quotas.
+    await subscription.nth(1).press('Enter');
+    await stands('30d');
+    await page.locator('[data-role=te-page-key][data-act=page1]').press('Enter');
+    await expect(range).toHaveAttribute('data-act', '7d');
+    await page.locator('[data-role=te-page-key][data-act=page0]').press('Enter');
+    await stands('30d');
+
+    // The user's own choice there stays, and stays afterwards.
+    await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
+    await stands('today');
+    expect(await sent()).toEqual(['today']);
+    expect(await receive('shell', { ...at(month), range: 'today' })).toBe(true);
+    await subscription.nth(0).press('Enter');
+    await stands('today');
+  });
+}
 
 test('Deck Quota bounds a name and plan even when the 5-hour cell is empty', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });

@@ -3,14 +3,14 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
+import { teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
+import { displayedWindow, hasRetainedQuota, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -25,7 +25,7 @@ function labelReset(c: TE, label: string, time: string, reset: string, depleted:
   return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
 }
 
-export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = '', narrow = false): string {
+export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean | string, emphasized: boolean, compactWindow = '', narrow = false): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
   const stale = row.stale || window.stale;
   const keptWindow = window.stale && !row.stale;
@@ -42,7 +42,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const overage = window.full && remaining <= 0;
   const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset, narrow) :
     teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
-  const label = showLabel ? c.local(window.wire.label) : '';
+  const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
   const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;
@@ -299,6 +299,11 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     if (amount === null) return '<span class="te-missing"></span>';
     return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
   };
+  const long = longColumn(visible);
+  // The column title names a window that belongs there; any other one names itself. A month beside weeks is "月 · …".
+  const cellLabel = (window: QuotaWindow | undefined, index: number): boolean | string => !!window && (
+    planWide(window) && index === 1 && monthlyQuota(window.wire) ? long === 'both' && teLongColumn[c.appearance.locale].prefix :
+      !planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly'));
   return (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
@@ -326,8 +331,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
           ${consentLocationsHTML(c, row.row.id)}</button>` :
         payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
-        fields.map((window, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && neverRead(row) ? neverReadMark() : value(c, window, row, now, !!window &&
-          (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest, '', index === 1 || (!!fields[1] && fields[1].remaining !== null))}</div>`).join('') +
+        fields.map((window, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && neverRead(row) ? neverReadMark() : value(c, window, row, now, cellLabel(window, index), window === tightest, '', index === 1 || (!!fields[1] && fields[1].remaining !== null))}</div>`).join('') +
           (usage?.column(row) ?? '')}</div>`;
   }).join('');
 }
@@ -340,7 +344,7 @@ export function createQuotaPage(): TEPage {
       const plan = selected ? observe(c, selected, v.now) || (selected.account?.plan.name ? c.local(selected.account.plan.name) : '') : '';
       return {
         labels: !c.glance && v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
-          `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
+          `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
         header: plan ? () => nameHTML(plan, 'small', 'te-home-plan') : undefined,
         get top() { const counted = countedDay(v.model?.data.calculatedOn); return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted); },

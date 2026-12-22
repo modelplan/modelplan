@@ -1,0 +1,1 @@
+A monthly quota is called "month" and shares the second quota column with the week; ZCode's MCP call count is never the main number and no longer marks the subscription as used up. Pages with monthly quotas only show 30 days. The Glance conclusion names an early run-out first, then what comes back, then a published reset.

@@ -4,6 +4,7 @@ import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
 import { inputOwner } from './input.js';
 import { firstQuotaEvent, quotaEvents } from './glance.js';
+import { monthlyOnly } from './quota.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { HOUR, tapeSpan, tapeStep, type TapeView } from './tape.js';
@@ -131,12 +132,30 @@ export function keepTape(c: TE) {
 export function pickRange(c: TE, range: CockpitRange) {
   const { span } = tapeView(c), before = c.range, previewing = !!c.tapeOffset;
   c.gap = null;
+  if (c.monthRange) c.monthRange.home = undefined;
   choose(c, range);
   c.releaseTapeCapture?.();
   updateReadings(c);
   speak(c);
   if (previewing && before !== range) zoomFrom(c, span, before);
   keepTape(c);
+}
+
+/** #2607: a quota page with monthly quotas only stands on 30 days. The lever goes along and comes back when the page is left,
+ *  unless the user moved it there. The host is not told: its range is still the user's own. */
+export function followMonth(c: TE) {
+  if (c.glance || !c.model || c.root.dataset.tourStep !== undefined) return;
+  const selected = c.rows.find(row => row.id === c.scope);
+  const scope = c.screenPage !== 0 ? undefined : selected ? (monthlyOnly(selected) ? selected.id : undefined) :
+    c.scope === 'all' && c.rows.length && c.rows.every(monthlyOnly) ? 'all' : undefined;
+  if (scope === c.monthRange?.scope) return;
+  const home = c.monthRange?.home;
+  c.monthRange = undefined;
+  if (home) choose(c, home);
+  if (!scope) return;
+  const own = c.tapeHome ?? c.range;
+  c.monthRange = { scope, home: own === '30d' ? undefined : own };
+  choose(c, '30d');
 }
 
 function speak(c: TE) {

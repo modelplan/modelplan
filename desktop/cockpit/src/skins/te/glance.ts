@@ -4,12 +4,12 @@ import { effectiveAt } from '../../calendar-data.js';
 import { estCostText } from '../../prototype-cost.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
+import { teGlanceConclusion, teLongColumn, teQuotaWords, teShortWindow, teTapeWords, teWindowWord } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { icon, writeKey } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
-import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent, returnsWithinQuota } from './quota.js';
+import { displayedWindow, hasRetainedQuota, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, readingCurrent, returnsWithinQuota } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -17,6 +17,7 @@ import { usageNumber, type QuotaUsage } from './usage-data.js';
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
 export function shortWindow(c: TE, window: QuotaWindow): string {
+  if (monthlyQuota(window.wire) && planWide(window)) return teLongColumn[c.appearance.locale].prefix;
   return teShortWindow(c.appearance.locale, window.wire.durationSeconds) ?? c.local(window.wire.label);
 }
 
@@ -76,7 +77,8 @@ export function glanceResetDeadline(c: TE) {
   return Math.min(...times, Infinity);
 }
 
-const GLANCE_TAPE_RANGE = '7d';
+/** D887: seven days, whatever the Deck shows; 30 when there are only monthly quotas (#2607). */
+const glanceRange = (rows: readonly QuotaRow[]) => rows.length > 0 && rows.every(monthlyOnly) ? '30d' : '7d';
 
 export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
   const end = now + tapeSpan('30d');
@@ -128,9 +130,14 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
     const restore = ordered.find(event => event.kind === 'restore');
     return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
   }
-  const event = firstQuotaEvent(ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
-  if (!event) return html(words.none(teTapeWords[locale].sevenDays, false));
-  const time = stamp(event), window = event.window ? c.local(event.window.wire.label) : '';
+  // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and
+  // simply resets is no news.
+  const range = glanceRange(scope), upcoming = ordered.filter(item => item.at <= now + tapeSpan(range));
+  const event = upcoming.find(item => item.kind === 'forecast') ??
+    upcoming.find(item => item.kind === 'restore' || item.kind === 'overage') ??
+    firstQuotaEvent(upcoming.filter(item => item.kind === 'announced' || item.kind === 'confirmed'));
+  if (!event) return html(words.none(teTapeWords[locale][range === '30d' ? 'thirtyDays' : 'sevenDays'], false));
+  const time = stamp(event), window = event.window ? teWindowWord(locale, event.window.wire) : '';
   const page = Math.floor(rows.indexOf(event.row) / PAGE_SIZE);
   const pageNote = !selected && page !== c.page ? words.page(page + 1) : '';
   const kind = event.kind;
@@ -145,7 +152,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
 /** D757: the compact screen has one next event and a read-only strip for the open bank. */
 export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number) {
   const heading = `<h2 data-role="glance-conclusion" class="te-glance-conclusion">${nextEventLine(c, c.rows, selected, now)}</h2>`;
-  return heading + (c.model ? tapeHTML(c.model.data, visible, selected, now, GLANCE_TAPE_RANGE, c.appearance.locale,
+  return heading + (c.model ? tapeHTML(c.model.data, visible, selected, now, glanceRange(c.rows), c.appearance.locale,
     c.local, undefined, row => rowBrand(c, row)) : '');
 }
 

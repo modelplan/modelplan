@@ -15,7 +15,7 @@ import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
-import { paintTapeCursor, resetTape } from './tape-input.js';
+import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
@@ -32,6 +32,7 @@ export function refresh(c: TE, deliveredAt: number) {
     if (c.scope !== 'all') c.endKnobDrag?.();
     c.scope = 'all'; c.gap = null;
   }
+  followMonth(c);
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?

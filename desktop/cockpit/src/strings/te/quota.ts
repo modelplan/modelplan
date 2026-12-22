@@ -38,11 +38,19 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
   return locale === 'zh-CN' ? `${count} 小时` : `${count} ${count === 1 ? 'hour' : 'hours'}`;
 }
 
+/** A subscription's monthly quota has one name everywhere (#2607). "MCP" is only ZCode's call count. */
+export const teMonth = { en: 'Month', zh: '月' } as const;
+/** The second column: its title, and what a month's small text starts with while weeks stand in the same column. */
+export const teLongColumn = {
+  en: { week: 'Week', month: 'Month', both: 'Week / Month', prefix: 'mo' },
+  'zh-CN': { week: '周', month: '月', both: '周 / 月', prefix: '月' },
+} as const;
+
 /** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
   if (locale === 'zh-CN') return window.label.zh;
   if (window.durationSeconds === 18_000) return '5-hour';
-  return window.role === 'weekly' ? 'weekly' : window.label.en;
+  return window.role === 'weekly' ? 'weekly' : window.label.en === teMonth.en ? 'monthly' : window.label.en;
 }
 
 /** Q15: a trusted early run-out, written on the window's own line. The time is the same number as the conclusion line. */
