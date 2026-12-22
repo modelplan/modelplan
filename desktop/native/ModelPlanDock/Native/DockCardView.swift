@@ -267,7 +267,9 @@ import CryptoKit
     public override var isFlipped:Bool{true}
     public override func hitTest(_ point:NSPoint)->NSView?{
         guard let hit=super.hitTest(point) else{return nil}
-        return onPress == nil || hit is NSButton || hit is DockCardCockpitRow ? hit:self
+        // The footer row is hit through its own labels, so ask for the row the hit view belongs to.
+        let inFooter=cockpitRow.map{hit.isDescendant(of:$0)} ?? false
+        return onPress == nil || hit is NSButton || inFooter ? hit:self
     }
     public override func acceptsFirstMouse(for event:NSEvent?)->Bool{onPress != nil || super.acceptsFirstMouse(for:event)}
     public override func mouseDown(with event:NSEvent){if onPress == nil{super.mouseDown(with:event)}}
