@@ -6,6 +6,7 @@ import ModelPlanCore
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanShell
+import ModelPlanSettings
 
 struct AppLifecycleState: Equatable {
     enum Unavailability: Equatable { case engine, rows, consent }
@@ -16,6 +17,25 @@ struct AppLifecycleState: Equatable {
         case withdrawn, recovering, ready, unavailable(Unavailability)
     }
 
+    enum Reason: String, Equatable {
+        case preparation, systemGate, termination, enginePending, engineUnavailable
+        case consentPending, consentUnavailable, rowsPending, rowsUnavailable, currentFacts
+
+        var text: SettingsText {
+            switch self {
+            case .preparation: return .init("Waiting for launch preparation", "等待启动准备")
+            case .systemGate, .termination: return EngineRowsText.paused
+            case .enginePending: return .init("Waiting for the reading service", "等待读取服务")
+            case .engineUnavailable: return EngineRowsText.readingServiceUnavailable
+            case .consentPending: return .init("Waiting for current reading permissions", "等待当前读取权限")
+            case .consentUnavailable: return .init("Reading permissions unavailable. Refresh to retry.", "读取权限不可用，可刷新重试。")
+            case .rowsPending: return EngineRowsText.waitingForFresh
+            case .rowsUnavailable: return .init("Current readings unavailable. Refresh to retry.", "当前读数不可用，可刷新重试。")
+            case .currentFacts: return EngineRowsText.waiting
+            }
+        }
+    }
+    let reason: Reason
     let pauseReasons: Set<LifecycleCoordinator.PauseReason>
     let intentRevision: UInt64
     let connection: EngineConnectionState
@@ -51,7 +71,7 @@ struct AppLifecycleState: Equatable {
     private var startWait: Task<Void, Never>?
 
     private(set) var state = AppLifecycleState(
-        pauseReasons: [], intentRevision: 0, connection: .idle, delivery: nil,
+        reason: .preparation, pauseReasons: [], intentRevision: 0, connection: .idle, delivery: nil,
         acceptedRows: nil, consentReadiness: .awaiting, presentation: .withdrawn,
         osGateOpen: false, terminating: false
     )
@@ -61,6 +81,7 @@ struct AppLifecycleState: Equatable {
     init(store: EngineStore, client: any EngineClient) {
         self.store = store
         self.client = client
+        logPresentation(state)
         attachment = store.attach(self)
     }
 
@@ -233,15 +254,35 @@ struct AppLifecycleState: Equatable {
         } else {
             presentation = .recovering
         }
+        let reason: AppLifecycleState.Reason
+        switch presentation {
+        case .withdrawn: reason = terminating ? .termination : (!osGateOpen ? .systemGate : .preparation)
+        case .ready: reason = .currentFacts
+        case .unavailable(.engine): reason = .engineUnavailable
+        case .unavailable(.consent): reason = .consentUnavailable
+        case .unavailable(.rows): reason = .rowsUnavailable
+        case .recovering:
+            if !current || !engineRequested || retireEngine { reason = .enginePending }
+            else if consent == .awaiting { reason = .consentPending }
+            else { reason = .rowsPending }
+        }
         let next = AppLifecycleState(
-            pauseReasons: pauseReasons, intentRevision: intentRevision, connection: snapshot.connection,
+            reason: reason, pauseReasons: pauseReasons, intentRevision: intentRevision, connection: snapshot.connection,
             delivery: delivery, acceptedRows: snapshot.acceptedRows, consentReadiness: consent,
             presentation: presentation, osGateOpen: osGateOpen, terminating: terminating
         )
         guard state != next else { return }
         let previous = state
         state = next
+        if previous.presentation != next.presentation || previous.reason != next.reason || previous.pauseReasons != next.pauseReasons {
+            logPresentation(next)
+        }
         onStateChange?(previous, next)
+    }
+
+    private func logPresentation(_ state: AppLifecycleState) {
+        let reasons = state.pauseReasons.map { String(describing: $0) }.sorted().joined(separator: ",")
+        DiagnosticsLog.shared.info("lifecycle", "presentation=\(state.presentation) reason=\(state.reason.rawValue) osReasons=\(reasons)")
     }
 
     private func set(_ reason: LifecycleCoordinator.PauseReason, blocked: Bool) {

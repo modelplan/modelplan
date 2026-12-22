@@ -488,7 +488,14 @@ public actor ProcessEngineClient: EngineClient {
     func finishRequest(_ key: String, error: EngineClientError? = nil) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timeout?.cancel()
-        if let error, entry.method == "rows/subscribe" || entry.method == "consent/get",
+        // Consent facts are required for presentation even when rows are already current.
+        // A server cancellation/internal failure (or a failed credential probe that
+        // occupied the bootstrap slot) must not strand that delivery without facts.
+        if let error, entry.method == "consent/get", entry.purpose != .epochProbe,
+           deliveredConsentRevision != revision {
+            if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+        }
+        if let error, entry.method == "rows/subscribe",
            entry.purpose == .bootstrap || entry.purpose == .request {
             switch error {
             case .rpc(let code, _) where code == WireErrorCode.busy || code == WireErrorCode.consentChanged:

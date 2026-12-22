@@ -710,6 +710,7 @@ struct DockHelpInteraction: Equatable {
     var menuOpenForChecks: Bool { menuOpen }
     private var menuEndObserver: NSObjectProtocol?
     private var lifecycleSuspended = false
+    var lifecyclePauseText = EngineRowsText.paused
     private var sliverPrepared = false
     private var preparedSliverGeometrySize: CGSize?
     private var rebuildPending = false
@@ -2592,7 +2593,7 @@ struct DockHelpInteraction: Equatable {
         let closePlugin = ringID.flatMap(pluginCloseItem)
         if let closePlugin { items.append(closePlugin); items.append(.init(title: nil)) }
         if lifecycleSuspended {
-            items.append(.init(title: EngineRowsText.paused.value(preferences.language)))
+            items.append(.init(title: lifecyclePauseText.value(preferences.language)))
             items.append(.init(title: nil))
         } else if cockpitEntryEnabled {
             items.append(.init(title: english ? "Open Full Panel" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
@@ -2964,7 +2965,9 @@ struct DockHelpInteraction: Equatable {
     public var emptyStationReason: (() -> String?)?
     /// G3-136: the empty ring's card, one line saying why there is no data. Only while no subscription has a ring.
     public func emptyCardContent() throws -> DockCardContent? {
-        guard !retired, model?.inputs.isEmpty ?? true, let reason = emptyStationReason?(), !reason.isEmpty else { return nil }
+        guard !retired, model?.inputs.isEmpty ?? true else { return nil }
+        let reason = lifecycleSuspended ? lifecyclePauseText.value(preferences.language) : emptyStationReason?()
+        guard let reason, !reason.isEmpty else { return nil }
         // Master spec §3.4 (D474): with no good reading at all the card says what to do, and its button opens Subscriptions.
         let language = preferences.language
         let noReading = reason == WidgetCardText.noReadingYet.value(language)
