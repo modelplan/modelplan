@@ -53,7 +53,7 @@ test('D863: ids, references, legends, clipping, logos, errors and bad text', () 
   assert.deepEqual(judge(ring, ctx()), []);
   assert.deepEqual(ids(judge({ ...clean(), backgrounds: ['http://x/assets/te/logo/other.svg'] }, ctx())), ['logos-library-only']);
 });
-test('D863: a peak band needs a confirmed peak, and a confirmed one inside the range must be drawn', () => {
+test('D863: a peak band needs a published peak, and a published one inside the range must be drawn', () => {
   const lanes = [{ label: 'A', classes: ['te-tape-peak'] }];
   assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-published']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } })), []);

@@ -692,9 +692,16 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches all s
       assert.match(html, /Peak \(tentative\)/);
     }
   }
+  // Missing rules are said in the lane's name and tooltip; a lane with data carries no text of its own.
+  const spoken = /class="te-tape-lane"[^>]* aria-label="([^"]+) · Peak rules unavailable" title="\1 · Peak rules unavailable"/;
+  for (const compact of [undefined, () => 'GLM']) assert.doesNotMatch(render('7d', compact), spoken);
   for (const peaks of [[], undefined]) {
     data.details.peaks = peaks;
     assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
-    assert.match(render('7d'), /Peak rules unavailable/);
+    for (const compact of [undefined, () => 'GLM']) {
+      const html = render('7d', compact);
+      assert.match(html, spoken);
+      assert.doesNotMatch(html.replace(/<[^>]*>/g, ''), /Peak rules unavailable/);
+    }
   }
 });

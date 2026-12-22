@@ -231,8 +231,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
           .map(([from, to]) => item('peak', label + ' · ' + hint, from, to));
       }).join('');
     const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
-    const peakNotice = missingRules ? escapeHTML(teTapeLegend[locale].peakMissing) : '';
-    const notice = missingRules ? `<small class="te-tape-peak-notice" data-tip="${peakNotice}">${peakNotice}</small>` : '';
+    // A lane with data carries no text: missing rules are said by its accessible name and tooltip.
+    const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
     const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
@@ -264,8 +264,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
-    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${escapeHTML(label)}">${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets : monthBands + bands + peaks + gapBand + resets + marks}${notice}</div></div>`;
+    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" data-range="${range}"${view.strip ? ' data-strip' : ''} data-lanes="${lanes.length}" ${compactMark ? 'data-read-only' : 'tabindex="0"'} role="group" aria-label="${review("tapeLabel")}">
