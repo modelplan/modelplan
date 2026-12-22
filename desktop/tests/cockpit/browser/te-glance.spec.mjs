@@ -477,7 +477,16 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('[data-role=glance-conclusion]');
     await expect(conclusion.locator('[data-estimate=true]')).toContainText('周额约 四 04:00 用完');
+    // An ordinary reset, with quota left: the strip still marks it on its local day, and it is not the conclusion (D926).
     data.details.forecasts = [];
+    expect(week.remainingPercent).toBeGreaterThan(0);
+    expect(await receive('display', { data })).toBe(true);
+    const reset = page.locator('[data-role=tape-lane] .te-tape-reset');
+    await expect(reset).toHaveCount(1);
+    await expect(reset).toBeVisible();
+    await expect(reset).toHaveAttribute('data-tip', /周五 04:08$/);
+    await expect(conclusion).toHaveText('7天内没有已知变化');
+    // Used up, the same reset is what comes back.
     week.remainingPercent = 0;
     expect(await receive('display', { data })).toBe(true);
     await expect(conclusion).toHaveText('现在都用不了 · 最早 Codex 五 04:08 恢复');
