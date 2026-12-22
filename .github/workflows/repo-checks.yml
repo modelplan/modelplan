@@ -236,6 +236,10 @@ jobs:
       - name: "source-policy: no sound or haptics (MOT-2.3-12)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/no-sound-haptics.test.mjs
+      # #2150: the migration gate. Every reader in cli/internal has a row in docs/adapters/levels.json.
+      - name: "source-policy: adapter levels inventory (D540)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/adapter-levels.test.mjs
       - name: "source-policy: reader tests"
         if: ${{ !cancelled() }}
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix reader && npm test --prefix reader
