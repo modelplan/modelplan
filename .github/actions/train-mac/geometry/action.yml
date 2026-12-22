@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+name: geometry
+description: Run geometry at the main train commit on a shared hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - name: Prepare isolated temporary files
+      shell: bash
+      run: |
+        rm -rf "$RUNNER_TEMP/geometry"
+        mkdir -p "$TMPDIR"
+    - name: Synthetic T2 geometry tests
+      shell: bash
+      run: swift test --package-path desktop/official-visuals/dock --scratch-path .tmp/official-dock-tests --jobs 2
+    - name: Generic material seam (no GUI)
+      shell: bash
+      run: swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/official-dock-seam --filter '(T2MaterialSeamTests|OfficialDockEntryJourneyTests|S1GalleryTests|ZaiMarkSwitchTests|DockWorkingHostInjectionTests|DockContentProviderTests)' --skip DockWorkingHostInjectionTests --skip ZaiMarkSwitchTests/testNoticePulseIsFirstAppearanceOnlyAndHonoursReduceMotion --jobs 2
+    - name: Owner-accepted native Dock regression (no GUI)
+      env:
+        MODELPLAN_S1_REGRESSION_BASELINES: ${{ github.workspace }}/desktop/official-visuals/dock/RegressionBaselines
+        MODELPLAN_S1_REGRESSION_ACTUALS_DIR: ${{ runner.temp }}/geometry/s1-actuals
+      shell: bash
+      run: swift run --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/official-dock-seam --jobs 2 S1Gallery
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: s1-regression-actuals
+        path: ${{ runner.temp }}/geometry/s1-actuals/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Original vendor marks and native fonts (no GUI)
+      shell: bash
+      run: swift test --package-path desktop/third-party/dock-resources --scratch-path .tmp/official-dock-seam --jobs 2

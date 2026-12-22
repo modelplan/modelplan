@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: MIT
+name: app-smoke
+description: Run app-smoke at the main train commit on a shared hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - name: Prepare isolated temporary files
+      shell: bash
+      run: |
+        rm -rf "$RUNNER_TEMP/app-smoke"
+        mkdir -p "$TMPDIR"
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Pin Xcode 26.6 (17F113)
+      id: xcode
+      shell: bash
+      run: |
+        python3 - <<'PY'
+        import os, plistlib, subprocess
+        from pathlib import Path
+        WANT_VERSION, WANT_BUILD = '26.6', '17F113'
+        for app in sorted(Path('/Applications').glob('Xcode*.app')):
+            try:
+                info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+                build = plistlib.loads((app / 'Contents/version.plist').read_bytes())['ProductBuildVersion']
+            except (OSError, KeyError):
+                continue
+            if info['CFBundleShortVersionString'] == WANT_VERSION and build == WANT_BUILD:
+                developer_dir = f'{app}/Contents/Developer'
+                break
+        else:
+            raise SystemExit(f'Pinned Xcode {WANT_VERSION} ({WANT_BUILD}) is not installed on this runner')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'DEVELOPER_DIR={developer_dir}\n')
+        print(f'DEVELOPER_DIR={developer_dir}', flush=True)
+        subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
+        PY
+    - name: Check smoke assertions and release identity negative controls
+      shell: bash
+      run: python3 -m unittest discover -s desktop/native/tools/app-smoke -p 'test_*.py' -v
+    - name: Cache the approved credential helper archive
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/app-smoke/modelplan-fetch-cache
+        key: credential-helper-${{ hashFiles('desktop/native/credential-agent-artifact-pin.json') }}
+    - name: Fetch the approved prebuilt credential helper
+      id: helper
+      env:
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
+        GH_TOKEN: ${{ github.token }}
+        MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/app-smoke/modelplan-fetch-cache
+      shell: bash
+      run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/app-smoke/credential-agent-input" --github-env "$GITHUB_OUTPUT"
+    - name: Fetch the current plugin CLI pin for the unverified smoke build
+      env:
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
+      shell: bash
+      run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin codex/cli-pin.json --output "$RUNNER_TEMP/app-smoke/smoke-cli-archives"
+    - name: Package the actual Apple silicon app with unverified consent identity
+      env:
+        PACKAGE_MODE: --unverified
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
+        MODELPLAN_CREDENTIAL_AGENT_ARTIFACT: ${{ steps.helper.outputs.MODELPLAN_CREDENTIAL_AGENT_ARTIFACT }}
+        MODELPLAN_CREDENTIAL_AGENT_SHA256: ${{ steps.helper.outputs.MODELPLAN_CREDENTIAL_AGENT_SHA256 }}
+        # D57/D321: the project's own test builds carry the official visuals; a build from source is neutral.
+        MODELPLAN_EDITION: official
+      shell: bash
+      run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/app-smoke/smoke-cli-archives" "$RUNNER_TEMP/app-smoke/smoke-neutral-build" "$PACKAGE_MODE"
+    - name: Require the bundled helper to be the plugin pin it was packaged from
+      shell: bash
+      run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app" --pin codex/cli-pin.json
+    - name: Assert packaged production wiring (known baseline failures remain red)
+      shell: bash
+      run: python3 desktop/native/tools/app-smoke/check-app-smoke.py "$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app" "$RUNNER_TEMP/app-smoke/app-smoke-report" --expect-unverified
+    # Interim until the v1 candidate workflow lands: the on-device lanes need the native app this job
+    # packages. Unverified consent identity, cockpit off, ad-hoc signed.
+    - name: Zip the packaged native app for on-device checks
+      if: always()
+      env:
+        # The artifact and receipt are bound to this exact main train commit.
+        SOURCE_SHA: ${{ github.sha }}
+      shell: bash
+      run: |
+        app="$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app"
+        [ -d "$app" ] || { echo "no packaged native app"; exit 0; }
+        built=$(/usr/libexec/PlistBuddy -c 'Print :ModelPlanPublicSource' "$app/Contents/Info.plist")
+        head=$(git rev-parse HEAD)
+        if [ "$built" != "$SOURCE_SHA" ] || [ "$head" != "$SOURCE_SHA" ]; then
+          echo "built source $built / checkout $head differs from label $SOURCE_SHA; no artifact" >&2; exit 1
+        fi
+        mkdir -p "$RUNNER_TEMP/app-smoke/native-app"
+        ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app-smoke/native-app/ModelPlan-native.zip"
+        # The helper is the released CLI named by codex/cli-pin.json, not built from SOURCE_SHA's cli/.
+        cli_pin=$(python3 -c 'import json; print(json.load(open("codex/cli-pin.json"))["version"])')
+        printf '%s\n' "sourceSHA=$SOURCE_SHA" "runID=$GITHUB_RUN_ID" "runAttempt=$GITHUB_RUN_ATTEMPT" \
+          "cliHelper=released v$cli_pin from codex/cli-pin.json (not built from sourceSHA)" > "$RUNNER_TEMP/app-smoke/native-app/BUILD.txt"
+        (cd "$RUNNER_TEMP/app-smoke/native-app" && shasum -a 256 ModelPlan-native.zip >> BUILD.txt)
+    - uses: actions/upload-artifact@v4
+      # #1594 / D665: never for an owner test run. Its app (cockpit entry open) would be readable by any signed-in
+      # reader of this public repository; signed owner test builds come from macos-release.yml (private draft release).
+      if: always()
+      with:
+        name: native-app-unverified-${{ github.sha }}
+        path: ${{ runner.temp }}/app-smoke/native-app/
+        if-no-files-found: warn
+        retention-days: 3
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: packaged-app-smoke-report
+        path: ${{ runner.temp }}/app-smoke/app-smoke-report/
+        if-no-files-found: warn
+        retention-days: 3

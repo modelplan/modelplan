@@ -115,9 +115,9 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   // The publisher still reports the final attempt using its normal verdict.
   if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
   // The evaluator and GUI deferral use sparse checkouts without train code.
-  const { MAX_ATTEMPTS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } = await import("../train/shared-mac.mjs");
+  const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
   const eligible = misses.filter((j) => {
-    const limit = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].includes(j.name) ? MAX_ATTEMPTS : 2;
+    const limit = SHARED_MAC_GROUP_NAMES.includes(j.name) ? MAX_ATTEMPTS : 2;
     const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
     return confirmed.length < limit;
   });
