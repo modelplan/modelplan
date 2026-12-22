@@ -268,6 +268,101 @@ func TestClaudeExpiredFileReplacedDuringTheReadDiscardsTheReading(t *testing.T) 
 	}
 }
 
+// The read of an expired file's Keychain login shares the reader's deadline: no repeated refresh,
+// automatic or asked for by the user, reaches the Keychain before it.
+func TestClaudeExpiredFileRepeatedRefreshesReadKeychainOncePerDeadline(t *testing.T) {
+	for _, status := range []string{"", "login_expired", "denied", "timeout"} {
+		t.Run("keychain "+status, func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+			f.status = status
+			f.refresh(t, claudeTestNow)
+			s, err := loadReaderState(f.paths.Cache, "claude")
+			if err != nil || f.reads != 1 || !s.NextAttemptAt.After(claudeTestNow) {
+				t.Fatalf("the first read set no deadline: reads=%d %v %+v", f.reads, err, s)
+			}
+			sent, deadline := len(f.sent), s.NextAttemptAt
+			for _, at := range []time.Time{claudeTestNow, claudeTestNow.Add(time.Second), claudeTestNow.Add(4 * time.Minute), deadline.Add(-time.Second)} {
+				claudeClock = func() time.Time { return at }
+				for _, ctx := range []context.Context{context.Background(), WithManualRefresh(context.Background())} {
+					if err := RefreshNative(ctx, f.paths, at); err != nil {
+						t.Fatal(err)
+					}
+					if f.reads != 1 || len(f.sent) != sent {
+						t.Fatalf("a refresh at %s, before %s, read again: Keychain reads=%d requests=%d", at, deadline, f.reads, len(f.sent)-sent)
+					}
+				}
+			}
+			f.refresh(t, deadline)
+			if f.reads != 2 {
+				t.Fatalf("the due read did not reach the Keychain: reads=%d", f.reads)
+			}
+		})
+	}
+}
+
+// Claude Code caches model entitlements beside its own signed-in account, which need not be the
+// Keychain login's: they are shown only when both are known to be the same account.
+func TestClaudeKeychainReadingShowsOnlyItsOwnAccountsModels(t *testing.T) {
+	const models = `"modelAccessCache":[{"apiName":"claude-synthetic","entitled":true}]`
+	own := `"oauthAccount":{"accountUuid":"account-` + keychainFileToken + `"}`
+	for _, tt := range []struct {
+		name, config string
+		off, noFile  bool
+		want         string
+	}{
+		{"same account", "{" + own + "," + models + "}", false, false, "claude-synthetic"},
+		{"same account, models first", "{" + models + "," + own + "}", false, false, "claude-synthetic"},
+		{"same account, no credentials file", "{" + own + "," + models + "}", false, true, "claude-synthetic"},
+		{"another account", `{"oauthAccount":{"accountUuid":"account-` + expiredFileToken + `"},` + models + "}", false, false, ""},
+		{"another account, no credentials file", `{"oauthAccount":{"accountUuid":"account-` + expiredFileToken + `"},` + models + "}", false, true, ""},
+		{"another organization", `{"oauthAccount":{"accountUuid":"account-` + keychainFileToken + `","organizationUuid":"other"},` + models + "}", false, false, ""},
+		{"no account", "{" + models + "}", false, false, ""},
+		{"unreadable account", `{"oauthAccount":7,` + models + "}", false, false, ""},
+		{"identity off", "{" + own + "," + models + "}", true, false, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+			if tt.off {
+				t.Setenv("MODELPLAN_IDENTITY", "off")
+			}
+			if tt.noFile {
+				if err := os.Remove(filepath.Join(f.root, ".credentials.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := filepath.Join(filepath.Dir(f.root), ".claude.json")
+			f.grant(func(g *ReaderGrant) { g.Profiles = []ReaderProfile{{Root: f.root, AccountFile: file}} })
+			write := func(config string) {
+				t.Helper()
+				if err := os.WriteFile(file, []byte(config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shown := func(now time.Time) string {
+				t.Helper()
+				if e := f.refresh(t, now); e.Status != "ok" || usedPercent(e) != 70 {
+					t.Fatalf("the Keychain reading is affected: %+v", e)
+				}
+				var r Report
+				applyManaged(&r, f.paths, "claude", now)
+				if len(r.Accounts) != 1 {
+					t.Fatalf("accounts = %+v", r.Accounts)
+				}
+				return strings.Join(r.Accounts[0].ReportedModels, ",")
+			}
+			write(tt.config)
+			if got := shown(claudeTestNow); got != tt.want {
+				t.Fatalf("models = %q, want %q", got, tt.want)
+			}
+			// Claude Code signs in to another account; the Keychain login's next read is warm.
+			write(`{"oauthAccount":{"accountUuid":"someone-else"},` + models + "}")
+			if got := shown(claudeTestNow.Add(5 * time.Minute)); got != "" {
+				t.Fatalf("another account's models shown after a switch: %q", got)
+			}
+		})
+	}
+}
+
 // Allow after an expired file: the earlier failure sent no request, so the read does not wait.
 func TestKeychainGrantReadsAtOnceAfterExpiredFile(t *testing.T) {
 	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))

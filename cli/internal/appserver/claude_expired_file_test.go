@@ -75,6 +75,14 @@ func TestExpiredClaudeFileAsksTheAppOnlyWithPermission(t *testing.T) {
 			if asked != test.want {
 				t.Fatalf("app credential operations = %d, want %d", asked, test.want)
 			}
+			// Repeated refreshes before the next deadline ask the app for nothing more.
+			for _, wait := range []time.Duration{0, time.Second, 4 * time.Minute} {
+				_ = quota.ExecuteScopeRefresh(context.Background(), broker.Paths(consent.Capture()), scope, now.Add(wait))
+				_ = quota.ExecuteScopeRefresh(quota.WithManualRefresh(context.Background()), broker.Paths(consent.Capture()), scope, now.Add(wait))
+			}
+			if asked != test.want {
+				t.Fatalf("repeated refreshes asked the app again: %d operations, want %d", asked, test.want)
+			}
 			s := &RefreshScheduler{config: RefreshConfig{Now: func() time.Time { return now }, CredentialRequest: func(CredentialNeed) (string, error) { return "", nil }}}
 			if got := s.needsCredential(paths(consent.Capture()), scope); got != (test.want == 1) {
 				t.Fatalf("scheduler asks the app = %t, want %t", got, test.want == 1)

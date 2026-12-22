@@ -314,11 +314,28 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	}
 	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Subscription: binding}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.
-	entry := readerEntry{Status: "ok", Account: a, Metadata: meta, ReportedModels: claudeModelAccess(r.Profile.AccountFile)}
+	models := claudeModelAccess
+	if meta.FromKeychain {
+		models = func(file string) []string { return claudeKeychainModelAccess(r.Paths.Cache, file, meta) }
+	}
+	entry := readerEntry{Status: "ok", Account: a, Metadata: meta, ReportedModels: models(r.Profile.AccountFile)}
 	if len(reading.Windows) == 0 {
 		entry.Notice = "This plan does not publish quota windows"
 	}
 	return readerOutcome{Entry: entry, RetryAfter: retry}
+}
+
+// claudeKeychainModelAccess: the models Claude Code cached belong to the account it is signed in to,
+// which need not be the Keychain login's. They are kept only when the file names the verified account
+// and organization of this reading; another, unknown or unreadable account gives none.
+func claudeKeychainModelAccess(cache, file string, meta readerMetadata) []string {
+	if IdentityOff() || meta.AccountKey == "" {
+		return nil
+	}
+	return claudeModelAccessOf(file, func(account, org string) bool {
+		return readerHash(cache, "claude:account", account) == meta.AccountKey &&
+			(org == "") == (meta.OrganizationKey == "") && readerHash(cache, "claude:organization", org) == meta.OrganizationKey
+	})
 }
 
 // readClaudeKeychain reads the one Claude Code Keychain item, through the app's operation when it is
