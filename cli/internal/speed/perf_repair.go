@@ -22,19 +22,67 @@ type UsageRepairReport struct {
 	UnverifiedImportedRows int `json:"unverifiedImportedRows"`
 }
 
+// repairRequest is one request of the repair's own read. raw holds a ZCode request's
+// counters as the database has them, which is how releases up to v0.5.81 summed them;
+// it lives only as long as the repair.
+type repairRequest struct {
+	dbRow
+	raw TokenKinds
+}
+
 type repairSource struct {
 	name, anchor string
 	path         func(string) string
-	read         func(*sql.DB, int64, int64, int64) ([]dbRow, error)
+	read         func(*sql.DB, int64, int64, int64) ([]repairRequest, error)
 }
 
 var repairSources = []repairSource{
-	{"opencode", openCodeAnchor, OpenCodeDB, func(db *sql.DB, from, through, since int64) ([]dbRow, error) {
-		return queryOpenCodeRows(db, false, `m.rowid > ? AND m.rowid <= ? AND CAST(json_extract(m.data, '$.time.created') AS INTEGER) >= ?`, from, through, since)
+	{"opencode", openCodeAnchor, OpenCodeDB, func(db *sql.DB, from, through, since int64) ([]repairRequest, error) {
+		rows, err := queryOpenCodeRows(db, false, `m.rowid > ? AND m.rowid <= ? AND CAST(json_extract(m.data, '$.time.created') AS INTEGER) >= ?`, from, through, since)
+		requests := make([]repairRequest, len(rows))
+		for i, r := range rows {
+			requests[i].dbRow = r
+		}
+		return requests, err
 	}},
-	{"zcode", zcodeAnchor, ZCodeDB, func(db *sql.DB, from, through, since int64) ([]dbRow, error) {
-		return readZCodeRows(db, `mu.rowid > ? AND mu.rowid <= ? AND mu.started_at >= ?`, zcodeSessionID, from, through, since)
+	{"zcode", zcodeAnchor, ZCodeDB, func(db *sql.DB, from, through, since int64) ([]repairRequest, error) {
+		rows, err := readZCodeRows(db, `mu.rowid > ? AND mu.rowid <= ? AND mu.started_at >= ?`, zcodeSessionID, from, through, since)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := zcodeRawKinds(db, from, through)
+		requests := make([]repairRequest, len(rows))
+		for i, r := range rows {
+			requests[i] = repairRequest{r, raw[r.rowid]}
+		}
+		return requests, err
 	}},
+}
+
+// zcodeRawKinds reads the counters of the rows in (from, through] without splitting or clamping them.
+func zcodeRawKinds(db *sql.DB, from, through int64) (map[int64]TokenKinds, error) {
+	columns := []string{"rowid"}
+	for _, name := range []string{"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"} {
+		if !hasColumns(db, "model_usage", name) {
+			name = "NULL"
+		}
+		columns = append(columns, name)
+	}
+	rows, err := db.Query("SELECT "+strings.Join(columns, ", ")+" FROM model_usage WHERE rowid > ? AND rowid <= ?", from, through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	raw := map[int64]TokenKinds{}
+	for rows.Next() {
+		var rowid int64
+		var input, read, write sql.NullInt64
+		if rows.Scan(&rowid, &input, &read, &write) != nil {
+			continue // the usage read skips a row it cannot scan as well
+		}
+		raw[rowid] = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
+	}
+	return raw, rows.Err()
 }
 
 // DryRunUsageRepair checks retained database-backed performance rows. It does
@@ -175,7 +223,7 @@ func (l *PerfLedger) planUsageRepair(long *LongLedger, home string, source repai
 	}
 	requests, valid := l.repairRequests(home, source, live)
 	sessions := l.repairSessionCounts(source.name, epoch)
-	changes := map[repairCohort][]dbRow{}
+	changes := map[repairCohort][]repairRequest{}
 	var patches []func()
 	wrongRequests := 0
 	for key, rows := range saved {
@@ -244,7 +292,7 @@ func (l *PerfLedger) repairSessionCounts(source string, epoch *GrantEpoch) map[r
 	return counts
 }
 
-func sameRepairSessions(requests []dbRow, saved map[string]int) bool {
+func sameRepairSessions(requests []repairRequest, saved map[string]int) bool {
 	counts := map[string]int{}
 	for _, r := range requests {
 		if r.session == "" {
@@ -263,7 +311,7 @@ func sameRepairSessions(requests []dbRow, saved map[string]int) bool {
 	return true
 }
 
-func (l *PerfLedger) repairRequests(home string, source repairSource, live func() bool) (map[repairCohort][]dbRow, func() bool) {
+func (l *PerfLedger) repairRequests(home string, source repairSource, live func() bool) (map[repairCohort][]repairRequest, func() bool) {
 	if !live() || l.cleared.Newer {
 		return nil, nil
 	}
@@ -294,7 +342,7 @@ func (l *PerfLedger) repairRequests(home string, source repairSource, live func(
 	if start := l.start(source.name); start.After(floor) {
 		floor = start
 	}
-	byCohort := map[repairCohort][]dbRow{}
+	byCohort := map[repairCohort][]repairRequest{}
 	seen := map[string]bool{}
 	// Older cursor evidence is pruned. Bound work to the tail and require
 	// positive proof for every saved request, even if the database is sparse.
@@ -312,7 +360,7 @@ func (l *PerfLedger) repairRequests(home string, source repairSource, live func(
 			id, at := hashID(r.key), time.UnixMilli(r.start)
 			model := clip(r.model)
 			if r.start <= 0 || at.Before(floor) || r.end <= 0 || c.Seen[id] != r.start || model == "" ||
-				slices.Contains(c.Pending, r.rowid) || r.linked && l.claudeCounts(r) {
+				slices.Contains(c.Pending, r.rowid) || r.linked && l.claudeCounts(r.dbRow) {
 				continue
 			}
 			if seen[id] {
@@ -335,12 +383,14 @@ func (l *PerfLedger) repairRequests(home string, source repairSource, live func(
 
 type repairUsage struct {
 	kinds             TokenKinds
+	raw               TokenKinds // ZCode only: what releases up to v0.5.81 summed for the same requests
 	output, oldOutput int64
 }
 
-func sumRepairUsage(requests []dbRow) (u repairUsage) {
+func sumRepairUsage(requests []repairRequest) (u repairUsage) {
 	for i, r := range requests {
 		u.kinds.add(r.TokenKinds, i == 0)
+		u.raw.add(r.raw, i == 0)
 		u.output = sat(u.output, max(r.out, 0))
 		classified := max(r.out, 0)
 		for _, count := range []*int64{r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens} {
@@ -356,28 +406,49 @@ func sumRepairUsage(requests []dbRow) (u repairUsage) {
 	return u
 }
 
-func compareRepairUsage(saved PerfRow, requests []dbRow) (wrong, known bool) {
+func compareRepairUsage(saved PerfRow, requests []repairRequest) (wrong, known bool) {
 	u := sumRepairUsage(requests)
+	if !u.matches(saved.Source, saved.ObservedOutputTokens, &saved.TokenKinds) {
+		return false, false
+	}
 	switch saved.Source {
 	case "opencode":
 		if saved.Parser == ParserOpenCode {
-			return false, saved.ObservedOutputTokens == u.output
+			return false, saved.ObservedOutputTokens == u.output && sameCount(saved.TotalTokens, u.kinds.TotalTokens)
 		}
 		return true, saved.Parser == parserOpenCodeV1 && saved.ObservedOutputTokens == u.oldOutput
 	case "zcode":
-		if saved.Parser != ParserZCode || saved.InputTokens == nil || u.kinds.InputTokens == nil {
-			return false, false
-		}
-		return *saved.InputTokens != *u.kinds.InputTokens, u.matches(saved.Source, saved.ObservedOutputTokens, &saved.TokenKinds)
+		return !sameCount(saved.InputTokens, u.kinds.InputTokens), saved.Parser == ParserZCode
 	}
 	return false, false
 }
 
+// sameCount keeps an unknown count distinct from zero.
+func sameCount(a, b *int64) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+// matches reports whether a saved sum describes the same version of its requests as the
+// database does now. A nil k is a sum saved without token buckets: only its output can agree.
 func (u repairUsage) matches(source string, out int64, k *TokenKinds) bool {
-	if source == "opencode" {
-		return out == u.output || out == u.oldOutput
+	if out != u.output && (source != "opencode" || out != u.oldOutput) {
+		return false
 	}
-	if out != u.output || k == nil || k.InputTokens == nil || u.kinds.InputTokens == nil {
+	if k == nil {
+		return true
+	}
+	// Releases up to v0.5.81 kept no total.
+	if k.TotalTokens != nil && !sameCount(k.TotalTokens, u.kinds.TotalTokens) || !sameCount(k.ReasoningTokens, u.kinds.ReasoningTokens) {
+		return false
+	}
+	sameCache := func(want TokenKinds) bool {
+		return sameCount(k.CacheReadTokens, want.CacheReadTokens) && sameCount(k.CacheWriteTokens, want.CacheWriteTokens)
+	}
+	if source == "opencode" {
+		return sameCache(u.kinds) && sameCount(k.InputTokens, u.kinds.InputTokens)
+	}
+	// Those releases also summed ZCode's cache counters without clamping each request to its input.
+	if !sameCache(u.kinds) && !sameCache(u.raw) || k.InputTokens == nil || u.kinds.InputTokens == nil {
 		return false
 	}
 	stale := u.kinds
@@ -385,13 +456,14 @@ func (u repairUsage) matches(source string, out int64, k *TokenKinds) bool {
 	return *k.InputTokens == *u.kinds.InputTokens || *k.InputTokens == *stale.InputTokens
 }
 
+// apply corrects a sum that matches. One saved without buckets gains none.
 func (u repairUsage) apply(source string, out *int64, k *TokenKinds) {
 	if source == "opencode" {
 		*out = u.output
 		if k != nil {
 			k.TotalTokens = u.kinds.TotalTokens
 		}
-	} else {
+	} else if k != nil {
 		k.InputTokens = u.kinds.InputTokens
 	}
 }
