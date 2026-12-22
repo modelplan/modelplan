@@ -100,7 +100,7 @@ func agFolders(home string) (direct []string, layouts []agLayout) {
 	}
 	for _, p := range t3 {
 		for _, state := range []string{"userdata", "dev"} {
-			layouts = append(layouts, agLayout{root: filepath.Join(p, state, "providers", "antigravity"), suffix: filepath.Join("antigravity-acp", "conversations")})
+			layouts = append(layouts, agLayout{root: filepath.Join(p, state, "providers", antigravityTool), suffix: filepath.Join("antigravity-acp", "conversations")})
 		}
 	}
 	return direct, layouts
