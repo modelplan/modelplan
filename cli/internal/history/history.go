@@ -19,6 +19,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Ledger is the file's content.
@@ -201,9 +202,9 @@ func withdrawnHistory(ledger string) func(quota.LedgerFeed, []string) bool {
 			feeds = matched
 		}
 		switch row.Source {
-		case "codex":
+		case toolid.Codex:
 			return !codex && quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
-		case "claude-code":
+		case toolid.ClaudeCodeSource:
 			return !claude && quota.ClaudeHistoryMayContainLocal(feeds)
 		}
 		return false
