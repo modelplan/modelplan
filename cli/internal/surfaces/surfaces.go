@@ -37,11 +37,15 @@ func Build(in Input) wire.Surfaces {
 	b := &builder{in: in}
 	list := b.members()
 	state := stateOf(list)
-	sentence, note := b.conclusion(list, state)
+	expired := expiredNotice(list)
+	sentence, note := b.conclusion(list, state, expired)
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note}
 	glance.Days = b.days()
 	glance.Rows, glance.RestRows = b.views(list, min(max(in.Params.GlanceSlots, 4), MaxSlots), b.glanceRow, b.glanceRest)
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list), Days: []wire.SurfaceDay{}}
+	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list, expired), Days: []wire.SurfaceDay{}}
+	if expired != nil {
+		_, widget.Note = noticeText(expired)
+	}
 	widget.Rows, _ = b.views(list, MaxSlots, b.widgetRow, b.widgetRest)
 	widget.RestRows = []wire.SurfaceRow{} // the widget's "+N" opens the Glance at the rest
 	if len(list) == 0 {
@@ -55,7 +59,7 @@ func stateOf(list []member) wire.SurfaceState {
 	has := func(f func(member) bool) bool { return slices.ContainsFunc(list, f) }
 	consent := func(m member) bool { return m.State == rows.QuotaStateConsent }
 	switch {
-	case has(member.known):
+	case has(member.known), has(member.hasExpiredNotice):
 		return wire.SurfaceReady
 	case has(func(m member) bool { return m.tool == toolReading }):
 		return wire.SurfaceLoading
@@ -393,9 +397,25 @@ func (b *builder) spoken(m member) rows.Text {
 	return out
 }
 
-// conclusion is the one sentence (D26 8): the earliest projected run-out in the range, then the earliest return of
-// something used up, then no known change, then nothing usable. A fact each time, never advice (D757).
-func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, note rows.Text) {
+// expiredNotice is the engine's "Readings are out of date" when a listed subscription carries it, as the Deck says it
+// even while others are usable. It is the one availability notice these surfaces draw.
+func expiredNotice(list []member) *rows.QuotaAvailabilityNotice {
+	if i := slices.IndexFunc(list, member.hasExpiredNotice); i >= 0 {
+		return list[i].AvailabilityNotice
+	}
+	return nil
+}
+
+func noticeText(notice *rows.QuotaAvailabilityNotice) (heading, detail rows.Text) {
+	if notice.Detail != nil {
+		detail = *notice.Detail
+	}
+	return notice.Heading, detail
+}
+
+// conclusion is the one sentence (D26 8): the earliest projected run-out in the range, then the expiry notice, then the
+// earliest return of something used up, then no known change, then nothing usable. A fact each time, never advice (D757).
+func (b *builder) conclusion(list []member, state wire.SurfaceState, expired *rows.QuotaAvailabilityNotice) (sentence, note rows.Text) {
 	within := func(at *time.Time) bool {
 		if at == nil || !at.After(b.in.Now) {
 			return false
@@ -433,6 +453,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	switch {
 	case runOut != nil:
 		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut.forecast), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
+	case expired != nil:
+		return noticeText(expired)
 	case back != nil:
 		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back.blocker), b.back(back.returnsAt)), rows.Text{}
 	case spent && !room && len(metered) > 0:
@@ -454,9 +476,13 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	return sentence, rows.Text{}
 }
 
-// tucked is the strip the widget leaves at the edge, read as one line: only what its marks show (D26 14).
-func (b *builder) tucked(list []member) rows.Text {
+// tucked is the strip the widget leaves at the edge, read as one line: only what its marks show (D26 14). The expiry
+// notice takes the place of the marks; the unread records are still said after it.
+func (b *builder) tucked(list []member, expired *rows.QuotaAvailabilityNotice) rows.Text {
 	out := rows.Text{}
+	if expired != nil {
+		out, list = expired.Heading, nil
+	}
 	for _, m := range list {
 		say := rows.Text{}
 		switch {
