@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
+import { effectiveAt } from '../../../calendar-data.js';
 import { cautionItems, type CautionItem } from '../../../caution.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
-import { teQuotaWords } from '../../../strings/te/quota.js';
+import { teEventMonthDay, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import type { TE } from '../state.js';
-import { escapeHTML as html } from '../tape.js';
+import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
@@ -53,6 +54,9 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
   const firstUnread = items.find(item => item.unreadID);
   const lang = locale === 'en' ? 'en' : 'zh';
   const duration = (minutes: number) => teDuration(locale, Math.max(0, Math.floor(minutes)));
+  // A moment reads as on the tape: today the time alone, within six days its weekday, further out the date.
+  const moment = (at: number) => tapePlateTime(locale, at, now,
+    new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
   const day = new Date(now);
   const yesterday = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1);
   day.setHours(0, 0, 0, 0);
@@ -81,16 +85,19 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
       sentence = (count === 1 ? words.reserve : words.reserves).replace('{name}', item.reserve.name[lang])
         .replace('{n}', String(count)).replace('{time}', duration((expiresAt - now) / 60_000));
     } else if (item.announced) {
-      const on = new Date(item.announced.on);
-      sentence = words.announced.replace('{name}', item.announced.name[lang]).replace('{date}', `${on.getMonth() + 1}-${on.getDate()}`);
+      // The same time the tape and the calendar place the reset at; a date-only schedule has no time to show.
+      const { name: subscription, schedule } = item.announced;
+      const at = effectiveAt(schedule)!;
+      const when = schedule.precision === 'date' ? teEventMonthDay[locale](new Date(at)) : moment(at);
+      sentence = words.announced.replace('{name}', subscription[lang]).replace('{time}', when);
     } else if (name && item.quota) {
       const { window, remaining, resetMinutes, runOutMinutes } = item.quota;
-      const condition = runOutMinutes !== null ? words.runOut.replace('{time}', duration(runOutMinutes)) :
-        words.remaining.replace('{pct}', String(Math.round(remaining)));
-      // A forecast is only made for a run-out ahead of the reset, so a known reset is named as that, not timed.
-      const reset = resetMinutes === null ? '' : runOutMinutes !== null ? words.beforeReset :
-        words.separator + words.restore.replace('{time}', duration(resetMinutes));
-      sentence = name + ' ' + condition.replace('{window}', words.windows[window[lang]] ?? window[lang]) + reset;
+      // D759: a forecast is rounded down to the quarter hour, as the Quota page rounds the same run-out.
+      const condition = runOutMinutes !== null ?
+        words.runOut.replace('{time}', moment(Math.floor(Math.round(now + runOutMinutes * 60_000) / (HOUR / 4)) * (HOUR / 4))) :
+        words.remaining.replace('{pct}', String(Math.round(remaining))) +
+          (resetMinutes === null ? '' : words.restore.replace('{time}', duration(resetMinutes)));
+      sentence = name + ' ' + condition.replace('{window}', words.windows[window[lang]] ?? window[lang]);
     } else if (name && item.peak && item.at != null) {
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
       if (item.at > now && item.peak.endsAt !== null) {
@@ -105,8 +112,8 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
     const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
       `<small>${html(teQuotaWords[locale].lastSuccessful + c.shortTime(failure.lastSuccessfulAt))}</small>` : '';
-    const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') :
-      item.detail ? `<small>${html(c.local(item.detail))}</small>` : '';
+    // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
+    const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
     return `<li data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
       <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;

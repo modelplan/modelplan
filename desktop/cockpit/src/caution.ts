@@ -62,8 +62,8 @@ export interface CautionItem {
  readonly failure?:{name:Both;code:string;tool:string};
  /** #2068: banked resets expiring soon, only when the producer listed every card; `expiresAt` is the soonest. */
  readonly reserve?:{name:Both;count:number;expiresAt:number};
- /** #2068: an announced direct reset with a published day. */
- readonly announced?:{name:Both;on:number};
+ /** #2068: an announced direct reset with a published day or time. */
+ readonly announced?:{name:Both;schedule:{from:string;through:string;precision:string}};
  /** The reset moment of the window cycle. An amber forecast can pause within a cycle. */
  readonly cycle?:number;
  /** Plain facts allow each skin to format durations and occurrence times in its own layout. */
@@ -177,7 +177,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   const from=e.schedule?Date.parse(e.schedule.from):NaN,through=e.schedule?Date.parse(e.schedule.through):NaN;
   const mid=e.schedule&&e.schedule.precision!=='date'&&Number.isFinite(from)?Number.isFinite(through)?(from+through)/2:from:null;
   const at=mid===null?null:Math.round(mid/(30*60000))*30*60000;
-  const announced=!bank&&Number.isFinite(from)&&e.schedule!.precision!=='deadline'?{announced:{name:subscription(m.row),on:from}}:{};
+  const announced=!bank&&Number.isFinite(from)&&e.schedule!.precision!=='deadline'?{announced:{name:subscription(m.row),schedule:e.schedule!}}:{};
   list.push({...announced,id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:relativeMoment(at,{now,lang})}))});
  }
  // D474 §3.3 / §5.1 (C7, C41): banked resets that expire within 48 hours (the shared reserveSoon rule), one amber line

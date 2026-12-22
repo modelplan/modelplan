@@ -1,1 +1,1 @@
-The TE Alerts list now words a run-out, an expired sign-in, an expiring reserve and an announced reset as the design does, and no longer lists an old reading that has no cause to report.
+The TE Alerts list now words a run-out, an expired sign-in, an expiring reserve and an announced reset as the design does, no longer lists an old reading that has no cause to report, and no longer repeats the banked-reset count under a quota row.
