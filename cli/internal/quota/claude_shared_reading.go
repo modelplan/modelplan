@@ -295,9 +295,12 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	for i, w := range own {
 		usage[i] = reportedUsage(w)
 	}
-	endpoint, ref := snap.Harness.Endpoint, ""
-	if snap.Identity != nil && endpoint == "" {
-		ref = snap.Identity.Ref // the signed-in Claude account pays for nothing on another endpoint
+	endpoint, account, ref := snap.Harness.Endpoint, "", ""
+	if snap.Identity != nil {
+		account = snap.Identity.Ref
+	}
+	if endpoint == "" {
+		ref = account // the signed-in Claude account pays for nothing on another endpoint
 	}
 	base := ccPool{}
 	var readings []ccSessionReading
@@ -305,16 +308,15 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		readings = prev.Readings
 		for _, p := range prev.pools() {
 			switch {
+			case p.Endpoint == "" && p.Ref != "" && account != "" && p.Ref != account:
+				// Another subscription, also when a session elsewhere is the first to render under it:
+				// its predecessor's numbers and history say nothing about it.
 			case p.Endpoint == endpoint:
 				base = p
 			case len(p.Windows) > 0 && now.Sub(p.ObservedAt) < ccSessionAge && len(snap.Pools) < ccPoolsKept:
 				snap.Pools = append(snap.Pools, p.stored())
 			}
 		}
-	}
-	if base.Ref != "" && ref != "" && base.Ref != ref {
-		// Another subscription: its predecessor's numbers and history say nothing about it.
-		base = ccPool{}
 	}
 	snap.WindowsRef = ref
 	if ref == "" && endpoint == "" {

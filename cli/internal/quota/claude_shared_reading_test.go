@@ -780,3 +780,40 @@ func TestSnapshotTrimsHistoryOnlyAsALastResort(t *testing.T) {
 		t.Fatalf("kept %d samples, %d windows", n, len(got.Windows))
 	}
 }
+
+// The account can change while only a session on another endpoint renders. The old account's windows
+// must not be read under the new account's binding.
+func TestSubscriptionChangeSeenFromAnotherEndpointDropsTheOldWindows(t *testing.T) {
+	s := newSharedReading(t)
+	home, _ := os.UserHomeDir()
+	login := func(id string) {
+		t.Helper()
+		if err := os.WriteFile(ClaudeConfigFile(home), []byte(`{"oauthAccount":{"accountUuid":"`+id+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login("synthetic-one")
+	s.render("claude", 92, 75)
+	s.render("claude", 93, 76)
+	s.endpoint, s.spend = "https://gateway.example/v1", 5
+	s.render("gateway", -1, -1)
+	if w := s.windowFor("claude", "weekly"); w == nil || *w.UsedPercent != 93 {
+		t.Fatalf("same account: %+v", w)
+	}
+	login("synthetic-number-two")
+	s.render("gateway", -1, -1)
+	if w := s.windowFor("claude", "weekly"); w != nil {
+		t.Fatalf("the first account's reading under the second: %+v", w)
+	}
+	if w := s.windowFor("gateway", "spend"); w == nil || *w.UsedPercent != 5 {
+		t.Fatalf("gateway: %+v", w)
+	}
+	s.endpoint, s.spend = "", 0
+	s.render("claude", 93, 76)
+	s.want("the first account's numbers repeated", -1, -1)
+	s.render("claude", 4, 2)
+	s.want("the second account", 4, 2)
+	if w := s.window("weekly"); len(w.recent) != 0 {
+		t.Fatalf("history of the first account: %+v", w.recent)
+	}
+}
