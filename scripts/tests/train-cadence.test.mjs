@@ -51,7 +51,7 @@ test("missed tick is a finding at four hours even if a train is waiting", async 
 test("changed main dispatches even while previous train is running", async () => {
   const { gh, posts } = world({ runs: [run(A, "in_progress")] });
   assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true);
-  assert.deepEqual(posts, [dispatchOf(B)]);
+  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
 });
 test("on-demand reservation dispatches current main while another train runs", async () => {
   const { gh, posts } = world({ runs: [run(A, "in_progress")] });
@@ -127,7 +127,7 @@ test("#2613 item 3: a skipped plan neither retains the request nor satisfies the
   const disabled = { ...run(B), id: 2, run_started_at: new Date(now - 60_000).toISOString() };
   const { gh, posts } = world({ runs: [disabled, run(A)], jobsByRun: { 2: [{ name: "plan", conclusion: "skipped" }] } });
   assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: true, missed: true, dispatched: true });
-  assert.deepEqual(posts, [dispatchOf(B)]);
+  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: B } }]]);
 });
 
 // Successive reads of main answer with the next head; the last one stays.
