@@ -111,7 +111,8 @@ function jobsOf(r, mode, over = {}) {
   for (const l of hostedLegs()) out.push({ ...base, id: id++, name: l.caller + " / " + l.name.source.replace(/^\^|\$/g, "").replace(/\\(.)/g, "$1"), ...HOSTED });
   return out;
 }
-const judge = (r, jobs, carried = []) => trainVerdict({ run: r, jobs, sha: r.head_sha, carried });
+process.env.INVENTORY_SWITCH = "on"; // what judgeTrain reads; the switch-off cases say so
+const judge = (r, jobs, carried = []) => trainVerdict({ run: r, jobs, sha: r.head_sha, carried, switchOn: true });
 
 test("#2507: a hosted fallback is a deferred result with named deferrals, never a full pass", () => {
   const r = trainRun(A);
@@ -352,11 +353,51 @@ test("#2507: a replacement record counts in every later attempt, also when the h
   const smoke = { ...HOSTED, conclusion: "success" };
   const verdict = (names) => { const t = laterAttempt({ smoke });
     t.two.push(...names.map((name) => ({ ...t.one.find((j) => j.name === name), id: id++, run_attempt: 2 })));
-    const v = trainVerdict({ run: t.run, jobs: t.two, carried: t.one, sha: A, capacity: { notes: new Set(t.two.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set() } });
+    const v = trainVerdict({ run: t.run, jobs: t.two, carried: t.one, sha: A, switchOn: true, capacity: { notes: new Set(t.two.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set() } });
     return [v.state, v.failed.map((f) => [f.key, f.cls])]; };
   assert.deepEqual(verdict([]), ["pass", []]);
   assert.deepEqual(verdict([U11]), ["pass", []], "u11-native missed again: the owner result of attempt 1 stands");
-  assert.deepEqual(verdict([NEUTRAL]), ["pass", []], "neutral-build missed again: its second start of attempt 1 stands");
+  assert.deepEqual(verdict([NEUTRAL]), ["unverified", [["macos-distribution:neutral-build", "not-acquired"]]], "no owner task: a missed leg stays not acquired");
+});
+
+// One leg over several attempts; every other leg passed in attempt 1. steps: per attempt "pass", "fail", "miss", "owner" (a miss
+// that its owner fallback ran and passed), "owner-fail" or "absent". Judged through judgeTrain, like the publisher and the red path.
+async function legHistory(name, steps, switchOn) {
+  const { judgeTrain } = await import("../train/train.mjs");
+  const first = trainRun(A, { conclusion: "failure" }), base = jobsOf(first, "owner"), leg = base.find((j) => j.name === name);
+  const attempts = steps.map((step, i) => {
+    const own = { ...leg, ...HOSTED, id: id++, run_attempt: i + 1 }, rest = i ? [] : base.filter((j) => j !== leg);
+    if (step === "absent") return rest;
+    if (step === "pass") return [...rest, own];
+    if (step === "fail") return [...rest, { ...own, conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] }];
+    return [...rest, missed(own), ...(step.startsWith("owner") ? [{ ...own, ...NONGUI, id: id++, name: OWNER_U11, steps: [], conclusion: step === "owner" ? "success" : "failure" }] : [])];
+  });
+  const run = { ...first, run_attempt: steps.length }, now = attempts.at(-1);
+  const gh = { get: async () => [{ message: NOT_ACQUIRED }], pages: async (path) => ({ items: path.includes("/workflows/") ? [run] : attempts.flat(), complete: true }) };
+  const v = await judgeTrain(gh, { run, jobs: now, sha: A, policy: POLICY, carried: attempts.slice(0, -1).flat(), ...(switchOn === undefined ? {} : { switchOn }) });
+  return [v.state, v.failed.map((f) => f.cls)];
+}
+
+test("#2507: a real failure between a pass and later misses never turns green, with the switch off or on", async () => {
+  for (const name of [U11, NEUTRAL]) for (const switchOn of [false, true]) for (const steps of [["pass", "fail", "miss"], ["pass", "fail", "miss", "miss"]]) {
+    assert.deepEqual(await legHistory(name, steps, switchOn), ["unverified", ["not-acquired"]], name + " " + steps + " " + switchOn);
+  }
+  for (const steps of [["owner", "fail", "miss"], ["owner", "fail", "miss", "absent"], ["owner", "pass", "fail", "miss"], ["owner", "owner-fail"], ["owner", "owner-fail", "miss"]]) for (const switchOn of [false, true]) {
+    assert.notEqual((await legHistory(U11, steps, switchOn))[0], "pass", steps + " " + switchOn);
+  }
+  assert.deepEqual(await legHistory(U11, ["owner", "miss"], true), ["pass", []], "nothing ran after the owner fallback");
+});
+
+test("#2507: with the switch off an owner fallback of an earlier attempt counts as little as on main", async () => {
+  // The expected values are the verdicts of main's train.mjs at cc8dcfb926 for these records.
+  for (const [steps, want] of [[["owner", "miss"], ["unverified", ["not-acquired"]]], [["owner", "absent"], ["fail", ["missing"]]]]) {
+    assert.deepEqual(await legHistory(U11, steps, false), want, steps + "");
+    assert.deepEqual(await legHistory(U11, steps, true), ["pass", []], steps + " with the switch on");
+    process.env.INVENTORY_SWITCH = "";
+    try { assert.deepEqual(await legHistory(U11, steps), want, "the switch comes from the workflow"); } finally { process.env.INVENTORY_SWITCH = "on"; }
+  }
+  // Same attempt: main accepts the owner fallback only after two misses.
+  assert.deepEqual([await legHistory(U11, ["owner"], false), await legHistory(U11, ["miss", "owner"], false)], [["unverified", ["not-acquired"]], ["pass", []]]);
 });
 
 test("#2507: a train passes only when the replacement of its missed leg passed", () => {
@@ -466,7 +507,7 @@ test("#2507: with the switch off a train recovers from hosted misses exactly as 
   };
   assert.deepEqual([await retried(false), await retried(true)], [1, 0]);
   const ok = parseWorkflowYaml(read(".github/workflows/train-ok.yml")).doc.jobs;
-  for (const script of ["requeue.mjs", "red.mjs"]) {
+  for (const script of ["requeue.mjs", "red.mjs", "train.mjs publish"]) {
     const step = Object.values(ok).flatMap((j) => j.steps ?? []).find((s) => s.run === "node scripts/train/" + script);
     assert.equal(step.env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}", script);
   }

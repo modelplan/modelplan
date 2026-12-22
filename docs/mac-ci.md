@@ -428,6 +428,8 @@ back until its last hosted attempt. With the switch on (#2507):
 - One confirmed miss is enough, but the live runner inventory must show an idle non-GUI owner Mac, one leg per idle Mac.
   Otherwise the miss stays with the hosted retry, and the selector logs why.
 - A shared job still waits for its last hosted attempt, because some of its checks have no owner task. Other legs do not wait for it.
+- The owner result still counts in a later attempt of the same train that leaves the leg out or misses it again, but only
+  while nothing ran that leg afterwards. An earlier hosted pass never covers a later miss.
 - `neutral-build` packages the app and has no owner task, so one confirmed miss starts it once more on a hosted Mac
   (`select-hosted-retry`, `hosted-macos-distribution-retry`).
 

@@ -101,6 +101,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GREEN_TOKEN: ${{ steps.gates_app.outputs.token }}
           TRAIN_EVIDENCE: ${{ runner.temp }}/train-evidence.json
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
         run: node scripts/train/train.mjs publish
       - name: Keep the evidence
         if: ${{ always() }}
