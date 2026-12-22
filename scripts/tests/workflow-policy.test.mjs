@@ -717,7 +717,7 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     assert.ok(text.includes(from), from);
     assert.ok(workflowProblems(text.replace(from, to), MAC_COMPILE_PATH).length > 0, `accepted: ${from} -> ${to}`);
   }
-  assert.ok(macCompileProblems(text.replace("    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
+  assert.ok(macCompileProblems(text.replace("    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
 });
 
 // compile-report-403: the report job reads and posts with the modelplan-gates App token (pattern of merge-gates.yml, #1501).
@@ -831,9 +831,9 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(hosted, /SEED_WRITE: "0"/);
   assert.match(hosted, /export SEED_ROOT=\n/);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
-  // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
-  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
-  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
+  // The pool input, validated in the plan job; a seed is owner-only; a dispatch selects automatically unless it names a pool.
+  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[auto, owner, hosted\]\n        default: auto\n/);
+  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'auto' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
   // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
   assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
@@ -1002,6 +1002,8 @@ esac
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
+    assert.match(go({ POOL: "auto" }).out, /^pool=auto$/m, "#2430: the selector step decides");
+    assert.match(go({ POOL: "auto", SEED: "true", PR: "" }).out, /^pool=owner\npr=0/m, "a seed stays on the owner pool");
     assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
     assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
     const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };
@@ -2018,7 +2020,8 @@ test("D655 step 0: a main train runs native-headless once, not again through des
   const desktop = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   assert.equal(trainNativeHeadlessRuns(train, desktop), 1);
   // Dropping the exclusion brings the duplicate back, and so does a second direct leg.
-  assert.equal(trainNativeHeadlessRuns(train, desktop.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", "")), 2);
+  const headless = jobBlock(desktop, "native-headless");
+  assert.equal(trainNativeHeadlessRuns(train, desktop.replace(headless, headless.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", ""))), 2);
   assert.equal(trainNativeHeadlessRuns(train + "\n  again:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff\n    with:\n      task: native-headless\n", desktop), 2);
   // PR, merge group and dispatch keep their native-headless job. #1477: a push leaves it to the train, only while the train is on.
   assert.ok(/^    if: (.*)$/m.exec(jobBlock(desktop, "native-headless"))[1].endsWith(" && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}"));
