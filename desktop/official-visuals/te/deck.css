@@ -373,7 +373,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* TE-D26-128: the fallback borrows the lower heading's left side without reflowing the screen. */
 .te-deck .te-lower h2:has(> [data-role=te-knob-hint]) { position:relative; color:transparent }
 .te-deck .te-lower h2:has(> [data-role=te-knob-hint]) > :not(small, [data-role=te-knob-hint]),
-.te-deck .te-lower .te-run-out-conclusion:has(> [data-role=te-knob-hint]) > small { opacity:0 }
+.te-deck .te-lower .te-run-out-conclusion:has(> [data-role=te-knob-hint]) > small,
+.te-deck .te-lower h2:has(> [data-role=te-knob-hint]) > .te-conclusion-more { opacity:0 }
 .te-deck .te-lower [data-role=te-knob-hint] {
   position:absolute; left:0; top:0; color:#f0f0ec; font:500 11px/14px var(--te-font);
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none;
@@ -556,7 +557,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-event-controls .te-tape-back { width:auto; min-width:56px; padding-inline:6px; font-weight:500; white-space:nowrap }
 .te-deck:lang(zh-CN) .te-tape-event-controls .te-tape-back { padding-inline:5px }
 .te-deck .te-lower:has(.te-time[data-strip]) .te-quota-conclusion { margin-top:4px }
-.te-deck .te-lower > .te-tape-note { position:absolute; top:21px; left:30px; right:6px; margin:0; height:11px; line-height:11px }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2.te-notice-conclusion { display:flex; align-items:baseline; gap:0; white-space:nowrap; overflow:hidden }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2.te-notice-conclusion .te-conclusion-more { min-width:0; margin-left:0; overflow:hidden; text-overflow:ellipsis; white-space:pre }
 .te-deck .te-tape-preview { display:inline-flex; align-items:center; gap:7px; vertical-align:baseline }
 .te-deck .te-tape-plate {
   display:inline-block; height:13px; padding:0 6px; border-radius:2px;

@@ -34,10 +34,12 @@ export const REPORT_ONLY_WORKFLOWS = Object.freeze([
   ".github/workflows/rocket-widget-report.yml",
   ".github/workflows/design-captures.yml",
 ]);
-// Report-only workflows and the retired CI shadow are never gate evidence.
+// Report-only workflows, the retired CI shadow and the auto-merge lander, which acts on gate results (#2541), are never
+// gate evidence.
 const IGNORED_WORKFLOWS = new Set([
   ...SELF_WORKFLOWS,
   ".github/workflows/ci-ok.yml",
+  ".github/workflows/auto-merge-on-approval.yml",
   ...REPORT_ONLY_WORKFLOWS,
 ]);
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created

@@ -8,6 +8,68 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 @MainActor final class NativeDeckInputTests: XCTestCase {
+    private func withFocusDeck(_ run: (NativeDeckMount, NSWindow) throws -> Void) throws {
+        _ = NSApplication.shared
+        for dark in [false, true] {
+            let deck = try NativeDeckMount(appearance: .init(theme: dark ? .night : .day,
+                locale: .en, profile: .full, skin: dark ? .teBlack : .teSilver))
+            let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+            deck.place(in: deck.surfaceBounds, scale: 1)
+            try run(deck, window)
+        }
+    }
+
+    private func focusFrame(_ focus: String? = nil, lock: HardwareInputLock? = nil) -> HardwareFrame {
+        .init(context: "synthetic", viewRevision: 1, lamps: [], disabled: [],
+              legends: [.init(partId: "key-all", text: "All"), .init(partId: "key-alert", text: "Alerts")],
+              currentTier: .h, sliderPosition: 1, a11ySummary: "Summary",
+              focus: focus.map { .focusRequest(.init(partId: $0)) }, inputLock: lock)
+    }
+
+    func testCloseAndReopenRestoresLastDeckPart() throws {
+        try withFocusDeck { deck, window in
+            deck.apply(focusFrame())
+            let all = try XCTUnwrap(deck.input.parts["key-all"])
+            XCTAssertTrue(window.makeFirstResponder(all))
+            deck.setInputSuspended(true)
+            XCTAssertTrue(window.makeFirstResponder(nil))
+            deck.setInputSuspended(false)
+            XCTAssertTrue(window.firstResponder === all)
+            XCTAssertEqual(all.accessibilityLabel(), "All")
+            XCTAssertTrue(all.isAccessibilityEnabled())
+        }
+    }
+
+    func testOverlayDismissalWithoutDirectiveRestoresPreviousPart() throws {
+        try withFocusDeck { deck, window in
+            deck.apply(focusFrame())
+            let all = try XCTUnwrap(deck.input.parts["key-all"])
+            XCTAssertTrue(window.makeFirstResponder(all))
+            deck.apply(focusFrame("lcd-main", lock: .init(reason: "Help")))
+            XCTAssertFalse(all.isAccessibilityEnabled())
+            deck.apply(focusFrame())
+            XCTAssertTrue(window.firstResponder === all)
+            XCTAssertTrue(all.isAccessibilityEnabled())
+            deck.input.advance(from: all.id, backwards: true)
+            XCTAssertTrue(window.firstResponder === deck.input.parts["key-close"])
+        }
+    }
+
+    func testFocusReturnSurvivesLaterRepaintDuringClose() throws {
+        try withFocusDeck { deck, window in
+            deck.apply(focusFrame("key-all"))
+            deck.setInputSuspended(true)
+            // The page's focus request arrives during suspension. A later repaint has no directive.
+            deck.apply(focusFrame("key-alert"))
+            deck.apply(focusFrame())
+            deck.setInputSuspended(false)
+            XCTAssertTrue(window.firstResponder === deck.input.parts["key-alert"])
+        }
+    }
+
     func testCommitRequiresReleaseAndStaysCancelledAfterSlidingBack() throws {
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
         var events = [HardwareInputEvent]()

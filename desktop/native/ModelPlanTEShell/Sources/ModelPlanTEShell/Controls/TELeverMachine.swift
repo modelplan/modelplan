@@ -131,7 +131,7 @@ public final class TELeverMachine {
     return events
   }
 
-  /// Release: a drag lands in its catch, a press without a drag picks the third it hit.
+  /// Release: a drag lands in its catch, a press without a drag picks the third it hit, the seated one included.
   @discardableResult
   public func pointerUp(pointerId: Int) -> [TELeverEvent] {
     guard let d = drag, d.pointerId == pointerId else { return [] }
@@ -139,7 +139,8 @@ public final class TELeverMachine {
     let target = d.moved ? d.near : d.pressIndex
     var events: [TELeverEvent] = []
     if d.moved { events.append(.haptic) }
-    if target != selected {
+    // A press on the seated cell is a choice too: the handle also follows a widened preview, which this keeps.
+    if target != selected || !d.moved {
       selected = target
       events.append(.select(target))
     }
