@@ -6088,7 +6088,7 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
   assert.equal(coalesce["cancel-in-progress"], false);
   assert.notEqual(coalesce.queue, "max", "only the latest pending CI wake per head is needed");
   const group = new Function("github", "format", `return (${coalesce.group.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
-  const format = (pattern, id) => pattern.replace("{0}", id);
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
   const context = (id, overrides = {}) => ({ event_name: "workflow_run", run_id: id, repository: R.REPO,
     event: { action: "completed", workflow_run: { event: "pull_request", name: "ci", status: "completed", conclusion: "success",
       head_repository: { full_name: R.REPO }, head_sha: H, ...overrides } } });
@@ -6100,11 +6100,15 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
     assert.equal(slot(2, { name }), ci, name);
   }
   assert.notEqual(slot(3, { head_sha: OLD }), ci);
+  const fork = { head_repository: { full_name: "fork/modelplan" } };
+  assert.notEqual(slot(3, fork), ci, "a fork completion cannot replace a same-repository queue refresh");
+  assert.equal(slot(3, fork), slot(4, { ...fork, name: "repo checks" }), "redundant fork CI coalesces too");
+  assert.notEqual(slot(3, fork), slot(4, { head_repository: { full_name: "another/modelplan" } }));
   const independent = [
     { name: "merge-gates probe" }, { name: "merge-gates probe", conclusion: "skipped" },
     { conclusion: "skipped", display_title: "Ready-only CI deferred: draft PR (no ready proof)" },
     { event: "pull_request_review" }, { event: "merge_group" }, { event: "workflow_dispatch" },
-    { head_repository: { full_name: "fork/modelplan" } },
+    { head_repository: {} },
   ];
   for (const [i, overrides] of independent.entries()) {
     assert.notEqual(slot(10 + i, overrides), ci);

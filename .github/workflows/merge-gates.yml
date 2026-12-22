@@ -108,8 +108,8 @@ on:
         description: "Nonce that names a runner probe's run (run-name); unused otherwise"
         type: string
         default: ""
-# Ordinary same-head PR CI completions all read the live evidence and refresh the
-# same queue groups. Coalesce their pending workflows before they compete for the
+# Ordinary PR CI completions for the same head repository and SHA read the same
+# live evidence and refresh the same queue groups. Coalesce their pending workflows before they compete for the
 # publisher job. The running workflow is never cancelled. Lifecycle probes,
 # reviews, groups, recovery and skipped draft-only events have unique keys.
 concurrency:
@@ -117,9 +117,9 @@ concurrency:
     ${{ github.event_name == 'workflow_run' && github.event.action == 'completed'
     && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.status == 'completed'
     && github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.head_sha
-    && github.event.workflow_run.head_repository.full_name == github.repository
+    && github.event.workflow_run.head_repository.full_name
     && !(github.event.workflow_run.conclusion == 'skipped' && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)')
-    && format('merge-gates-ci-{0}', github.event.workflow_run.head_sha) || format('merge-gates-run-{0}', github.run_id) }}
+    && format('merge-gates-ci-{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_sha) || format('merge-gates-run-{0}', github.run_id) }}
   cancel-in-progress: false
 permissions:
   contents: read
