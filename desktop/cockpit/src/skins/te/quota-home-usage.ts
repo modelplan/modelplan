@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { shortModelName } from '../../../shared/runtime/model-display.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import { unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
 import { teCopy, tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -11,6 +12,8 @@ import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { quotaUsageView, usageNumber } from './usage-data.js';
+
+const zcodeProvider = providerCatalogue.scopes.find(scope => scope.id === 'zai.account_usage.api_key')?.owner;
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const locale = c.appearance.locale;
@@ -40,7 +43,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
     if (!usage) {
       const failure = row.account?.lastFailure;
-      const cannotRead = row.row.id === 'zai' && (row.failed || (failure && failure.code !== 'ok'));
+      const cannotRead = row.row.id === zcodeProvider && (row.failed || (failure && failure.code !== 'ok'));
       return '<small class="te-home-line-one">' + usageWords.noRecord +
         '</small><small class="te-home-line-two">' + (cannotRead ? teCopy[locale].cannotRead : words.noUsageSource) + '</small>';
     }
