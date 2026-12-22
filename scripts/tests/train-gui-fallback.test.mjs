@@ -234,6 +234,57 @@ test("#2507: a shared Mac waits for its last hosted attempt without holding back
   assert.ok(fallbackPlan({ run: r, jobs: [job], history: [], notes: new Set([job.id]) }).includes("dock-contracts"));
 });
 
+const NEUTRAL = "hosted-macos-distribution / neutral-build", AGAIN = "hosted-macos-distribution-retry / neutral-build";
+// Both misses of one attempt, recovered inside it. capacity: what readCapacity confirms.
+function sameAttempt({ again = {}, owner = {} } = {}) {
+  const r = trainRun(A, { conclusion: "failure" });
+  const jobs = jobsOf(r, "owner").map((j) => ([GEOMETRY, NEUTRAL].includes(j.name) ? missed(j) : j));
+  const first = (name) => jobs.find((j) => j.name === name);
+  jobs.push({ ...first(GEOMETRY), ...NONGUI, id: id++, name: OWNER_GEOMETRY, conclusion: "success", ...owner }, { ...first(NEUTRAL), ...HOSTED, id: id++, name: AGAIN, conclusion: "success", ...again });
+  return { r, jobs };
+}
+
+test("#2507: with other trains waiting, misses are recovered inside the first attempt and green moves", async () => {
+  const { r, jobs } = sameAttempt(), waiting = trainRun(B, { status: "pending", conclusion: null });
+  const gh = github({ trains: [waiting, r], jobs: { [r.id]: jobs, [waiting.id]: [] } }), get = gh.get;
+  gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
+  gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : jobs, complete: true });
+  const { retryTrainAcquisition: retry } = await import("../merge-gates/hosted-retry.mjs");
+  assert.equal((await retry({ gh })).pending, false, "the train retry never runs behind a waiting train");
+  const out = await publish({ gh, app: null, git: line(B, A, G), now: NOW });
+  const mine = out.records.find((e) => e.sha === A);
+  assert.deepEqual([mine.state, mine.train.failed, mine.train.attempt], ["pass", [], 1]);
+  assert.deepEqual(gh.writes.filter(([, c]) => c.head_sha === A).map(([, c]) => [c.name, c.conclusion]), [["train-ok", "success"]]);
+});
+
+test("#2507: neutral-build gets one more hosted start after one confirmed miss, and its result counts either way", async () => {
+  const { retryPlan } = await import("../train/fallback.mjs");
+  const { r, jobs } = sameAttempt(), miss = jobs.find((j) => j.name === NEUTRAL), before = jobs.filter((j) => j.name !== AGAIN);
+  assert.deepEqual(retryPlan({ run: r, jobs: before, notes: new Set([miss.id]) }), ["macos-distribution:neutral-build"]);
+  assert.deepEqual(retryPlan({ run: r, jobs: before, notes: new Set() }), [], "not confirmed by GitHub");
+  assert.deepEqual(retryPlan({ run: r, jobs, notes: new Set([miss.id]) }), [], "once per attempt");
+  const verdict = (again) => {
+    const t = sameAttempt({ again });
+    const v = trainVerdict({ run: t.r, jobs: t.jobs, sha: A, capacity: { notes: new Set(t.jobs.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["geometry"]) } });
+    return [v.state, v.failed.map((f) => [f.key, f.cls])];
+  };
+  const key = "macos-distribution:neutral-build";
+  assert.deepEqual(verdict(), ["pass", []]);
+  assert.deepEqual(verdict({ conclusion: "failure" }), ["fail", [[key, "product"]]]);
+  assert.deepEqual(verdict(missed({})), ["unverified", [[key, "not-acquired"]]], "missed twice: neutral, never green");
+  assert.deepEqual(verdict({ conclusion: "skipped" }), ["unverified", [[key, "not-acquired"]]]);
+  const real = jobs.map((j) => (j.name === NEUTRAL ? { ...j, ...HOSTED, conclusion: "failure", steps: [{ name: "Build", conclusion: "failure" }] } : j));
+  assert.deepEqual(judge(r, real).failed.map((f) => [f.key, f.cls]).filter(([k]) => k === key), [[key, "product"]], "a job that ran and failed is never replaced");
+});
+
+test("#2507: the hosted retry calls the same workflow, only for a leg the selector named", () => {
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  const again = jobs["hosted-macos-distribution-retry"], first = jobs["hosted-macos-distribution"];
+  assert.deepEqual([again.uses, again.permissions, again.name], [first.uses, first.permissions, "hosted-macos-distribution-retry"]);
+  assert.match(again.if, /outputs\.attempt == github\.run_attempt && contains\(needs\.select-fallback\.outputs\.retries, '"macos-distribution:neutral-build"'\)/);
+  assert.ok(jobs["select-fallback"].needs.includes("hosted-macos-distribution"));
+});
+
 test("#2507: the owner pool is read after the miss, on the same condition as the selector", () => {
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
   assert.equal(jobs["fallback-inventory"].uses, "./.github/workflows/runner-inventory.yml");

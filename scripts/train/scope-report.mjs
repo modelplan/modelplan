@@ -10,6 +10,7 @@ const legs = allLegs(undefined, true);
 const sharedNames = new Set(Object.values(SHARED_MAC_LEGS).map((leg) => leg.job));
 const calledFamilies = new Map([
   ['hosted-macos-distribution', 'macos-distribution:neutral-build'],
+  ['hosted-macos-distribution-retry', 'macos-distribution:neutral-build'],
   ['hosted-official-dock', 'official-dock:geometry'],
   ['hosted-u10-candidate', 'u10-candidate:candidate'],
   ['hosted-u11-native', 'u11-native:native'],

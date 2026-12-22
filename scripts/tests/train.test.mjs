@@ -264,7 +264,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
-  assert.equal(calls.length + hostedCalls.length + 4, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector and two inventory reads");
+  assert.equal(calls.length + hostedCalls.length + 5, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, two inventory reads and one hosted retry");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
@@ -932,12 +932,12 @@ test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preser
   const initial = replayTrain(first);
   const firstSelection = select(first, initial.routes);
   assert.equal(firstSelection.status, 0, firstSelection.stderr);
-  assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=1\n', "#2507: the first confirmed miss, on an online pool");
+  assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nretries=[]\nattempt=1\n', "#2507: the first confirmed miss, on an online pool");
   // Without a pool that is known to be online the miss stays with the hosted retry.
   for (const inventory of ["", JSON.stringify({ at: Date.now(), error: "HTTP 401" }), JSON.stringify({ at: Date.now(), pools: { "modelplan-mac-nongui": { online: 0, idle: 0 } } })]) {
     const kept = select(first, initial.routes, inventory);
     assert.equal(kept.status, 0, kept.stderr);
-    assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=1\n");
+    assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nretries=[]\nattempt=1\n");
     assert.match(kept.stdout, /"kept":\["geometry"\],"why":".+"/, "the reason is logged");
   }
   t.mock.method(globalThis, "fetch", replayTrainHttp(initial.routes));
@@ -949,13 +949,13 @@ test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preser
   const { routes } = replayTrain(second, first);
   const secondSelection = select(second, routes);
   assert.equal(secondSelection.status, 0, secondSelection.stderr);
-  assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=2\n');
+  assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nretries=[]\nattempt=2\n');
 
   const priorJobs = routes[`GET /actions/runs/${first.id}/jobs?filter=all&per_page=100`][0].jobs;
   priorJobs.push({ ...priorJobs[0], id: nextId++, name: "train-fallback (geometry) / geometry", conclusion: "failure" });
   const afterFallback = select(second, routes);
   assert.equal(afterFallback.status, 0, afterFallback.stderr);
-  assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=2\n");
+  assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nretries=[]\nattempt=2\n");
   priorJobs.pop();
 
   // The history read reaches its 1,000-record cap while GitHub still advertises a next page.

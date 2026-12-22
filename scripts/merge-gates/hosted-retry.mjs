@@ -117,8 +117,12 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   // The evaluator and GUI deferral use sparse checkouts without train code.
   const { MAX_ATTEMPTS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } = await import("../train/shared-mac.mjs");
   const { fallbackName, fallbackTask } = await import("../train/fallback.mjs");
+  const { retriedName } = await import("../train/shared-mac.mjs");
+  const current = attempts.at(-1);
   const eligible = misses.filter((j) => {
     // The owner pool already ran this leg for this commit: its result stands, so the hosted miss needs no retry.
+    // The same holds for a leg that got a hosted Mac on its second start. Two misses in one attempt rerun the first job only.
+    if (retriedName(j.name) || current.some((job) => retriedName(job.name) === j.name && job.runner_name)) return false;
     const task = fallbackTask(j.name);
     if (task && [...(byName.get(fallbackName(task))?.values() ?? [])].some((job) => job.conclusion !== "skipped" && job.runner_name)) return false;
     const limit = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].includes(j.name) ? MAX_ATTEMPTS : 2;
@@ -127,7 +131,6 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   });
   if (!eligible.length) return done;
 
-  const current = attempts.at(-1);
   const bad = retryJobs(current);
   const ids = new Set(eligible.map((j) => j.id));
   // A single failed-jobs request is safe only if its entire failed set consists

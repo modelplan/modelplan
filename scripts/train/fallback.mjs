@@ -2,7 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
-import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
+import { HOSTED_RETRY, MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 import { affectedFamilies, selectedScope } from "./scope-policy.mjs";
 export { stem };
 
@@ -30,6 +30,7 @@ export const fallbackName = (leg) => "train-fallback (" + leg + ") / "
 
 const hosted = [
   ...HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
+    key: stem(workflow) + ":" + key,
     match: (job) => hostedMatch(job, "hosted-" + stem(workflow), name),
     task: FALLBACK_LEGS[stem(workflow) + ":" + key],
   })),
@@ -55,6 +56,15 @@ export function fallbackPlan({ run, jobs, history, notes }) {
       && !(mine[0].shared && run.run_attempt < MAX_ATTEMPTS)
       && !prior.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped");
   }).map((leg) => leg.task);
+}
+
+// Legs whose artifact or signing rules keep them on GitHub-hosted Macs: one confirmed miss starts them once more, hosted.
+export function retryPlan({ run, jobs, notes }) {
+  const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
+  return hosted.filter((leg) => HOSTED_RETRY[leg.key]).filter((leg) => {
+    const mine = matching(current, leg);
+    return mine.length === 1 && isCapacityMiss(mine[0], notes);
+  }).map((leg) => leg.key);
 }
 
 const workflow = ".github/workflows/train.yml";
@@ -98,7 +108,7 @@ async function main() {
   if (!trainFor(run, env.GITHUB_SHA) || run.run_attempt !== attempt) throw new Error("train commit or attempt changed");
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
-  const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true });
+  const { tasks, notes } = await readCapacity(gh, run, jobs.items, { selecting: true });
   const selection = selectedScope(jobs.items.find((job) => job.name === "plan"), run.head_sha);
   const scope = selection?.scope ?? env.TRAIN_EXECUTION_SCOPE;
   // A never-acquired shared runner projects onto every shared step, even intentionally skipped ones.
@@ -110,8 +120,9 @@ async function main() {
   const { parseInventory, poolUnavailable } = await import("../ci-pool/select.mjs");
   const unavailable = poolUnavailable({ label: "modelplan-mac-nongui", inventory: parseInventory(env.RUNNER_INVENTORY) });
   const selected = unavailable ? [] : wanted;
-  console.log(JSON.stringify({ run: id, attempt, fallback: selected, ...(unavailable && wanted.length ? { kept: wanted, why: unavailable } : {}) }));
-  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nattempt=" + attempt + "\n");
+  const retries = retryPlan({ run, jobs: jobs.items, notes }).filter((key) => !scope || scope === "full" || families.includes(key));
+  console.log(JSON.stringify({ run: id, attempt, fallback: selected, retries, ...(unavailable && wanted.length ? { kept: wanted, why: unavailable } : {}) }));
+  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nretries=" + JSON.stringify(retries) + "\nattempt=" + attempt + "\n");
 }
 
 if (import.meta.url === "file://" + process.argv[1]) await main();

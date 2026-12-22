@@ -385,6 +385,10 @@ The fallback runs only while the live runner inventory shows a non-GUI owner Mac
 the hosted retry, and the selector logs why. A shared job waits for its last hosted attempt, because some of its checks
 have no owner task.
 
+Both recoveries run inside the same attempt, because the retry of a whole train waits until no other train is open.
+`neutral-build` packages the app and has no owner task, so one confirmed miss starts it once more on a hosted Mac
+(`hosted-macos-distribution-retry`). Non-GUI legs always start hosted.
+
 If D648 defers the retry while a newer train waits, a capacity-only train publishes a neutral `train-ok` and stays
 unverified. An owner result can substitute for the missed hosted result only in the judged run, from the
 attempt that recorded the miss, with proof of the miss and the owner runner. Every other required leg still has to pass before the train advances

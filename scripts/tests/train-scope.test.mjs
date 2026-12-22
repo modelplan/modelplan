@@ -194,7 +194,7 @@ test('workflow gates retain the full job inventory off and choose the expected j
     const local = /^\.\/(\.github\/.*)$/.exec(uses ?? '')?.[1];
     if (local) assert.ok(TRAIN_GITHUB_PATHS.has(local.endsWith('.yml') ? local : local + '/action.yml'), local);
   }
-  const ordinary = Object.keys(jobs).filter((key) => !['fallback-inventory', 'select-fallback', 'fallback'].includes(key));
+  const ordinary = Object.keys(jobs).filter((key) => !['fallback-inventory', 'hosted-macos-distribution-retry', 'select-fallback', 'fallback'].includes(key));
   const allows = (condition = '', scope, families = []) => {
     if (scope === 'inert') return !condition.includes("scope != 'inert'");
     if (scope !== 'affected') return true;

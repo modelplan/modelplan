@@ -39,6 +39,7 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
   "train.yml:hosted-macos-distribution": TRAIN_WHY,
+  "train.yml:hosted-macos-distribution-retry": TRAIN_WHY,
   "train.yml:hosted-official-dock": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
