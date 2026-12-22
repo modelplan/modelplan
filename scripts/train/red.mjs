@@ -32,6 +32,7 @@ import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_LEGS } from "./shared-mac.mjs";
+import { replacementFor } from "./fallback.mjs";
 import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
 export const LABEL = "train-red";
@@ -348,13 +349,20 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, capacity
     if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
     else if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else {
-      if (dryRun) {
+      // Rerunning every failed job would also start hosted misses that a replacement already covered. Then rerun one failed leg
+      // only; the others are not reproduced, so the attribution goes to the fixer.
+      const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
+      const covered = all.some((j) => replacementFor(all, j));
+      const train = records.find((e) => e.sha === p.rerunSha).train;
+      const target = covered ? train.legs.find((l) => l.id != null && train.failed.some((f) => f.key === l.key))?.id : null;
+      if (covered && !target) say({ deferred: p.rerun, why: "every failed job is a hosted miss that its replacement covers" });
+      else if (dryRun) {
         const jobs = cache.get(p.rerun + "#" + p.rerunAttempt);
         say({ wouldRerun: p.rerun, jobs: jobs.filter((j) => ["failure", "cancelled", "timed_out"].includes(j.conclusion)).map((j) => j.name),
           kept: jobs.filter((j) => j.conclusion === "success").map((j) => j.name) });
-      } else await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
-      reran = true;
-      if (!dryRun) say({ reran: p.rerun });
+      } else await gh.post(target ? "/actions/jobs/" + target + "/rerun" : "/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
+      reran = !(covered && !target);
+      if (reran && !dryRun) say({ reran: p.rerun, ...(target ? { job: target } : {}) });
     }
   }
   let out = null;

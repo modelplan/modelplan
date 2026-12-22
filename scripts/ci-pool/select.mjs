@@ -250,9 +250,10 @@ export async function main(env) {
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
     }
     out.push(`deferred=${deferred}`);
-    // #2507: a required owner leg must not queue without a limit on Macs that the live inventory shows to be gone. Without
-    // an inventory (switch off, merge queue) nothing is known, and the leg waits as before.
-    const gone = needed && !deferred && result.pool === "hosted" && opts.inventory ? poolUnavailable({ ...opts, now: Date.now() }) : null;
+    // #2507: a required owner leg must not queue without a limit on Macs that the live inventory shows to be gone. The
+    // nightly run also needs that proof: no inventory at all (failed read, switch off) means not measured. The merge queue
+    // never reads one and waits as before.
+    const gone = needed && !deferred && result.pool === "hosted" && (opts.inventory || env.EVENT_NAME === "schedule") ? poolUnavailable({ ...opts, now: Date.now() }) : null;
     out.push(`owner_gone=${!!gone}`);
     if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-owner-unavailable fails this run.");
     if (needed && result.pool === "hosted" && result.down && !deferred && !gone) {

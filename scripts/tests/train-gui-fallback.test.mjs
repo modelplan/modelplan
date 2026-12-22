@@ -10,6 +10,8 @@ import { decide, main as selectPool } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence } from "../train/owner-evidence.mjs";
 import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome } from "../train/outcomes.mjs";
+import { runRed } from "../train/red.mjs";
+import { familyTokens, NATIVE_SMOKE } from "../train/scope-policy.mjs";
 import { reservationPlan } from "../train/requeue.mjs";
 import { deferredEvidence, describe, gitTools, hostedLegs, POLICY, publish, runnerOk, statusFor, trainVerdict } from "../train/train.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
@@ -79,7 +81,8 @@ test("#2507: a required owner GUI leg never queues on Macs that the inventory sh
   assert.deepEqual(await nightly({ at: Date.now(), error: "runner group 3: HTTP 401" }), ["hosted", "true", "true"], "the read failed: not known to be online");
   assert.deepEqual(await nightly(stock(1, 0, Date.now())), ["hosted", "true", "false"], "online but busy: the leg waits for its turn");
   assert.deepEqual(await nightly(stock(1, 1, Date.now())), ["owner-mac", "true", "false"]);
-  assert.deepEqual(await nightly(null), ["hosted", "true", "false"], "switch off or merge queue: as before");
+  for (const nothing of [null, undefined]) assert.deepEqual(await nightly(nothing), ["hosted", "true", "true"], "nightly without an inventory: failed read or switch off");
+  assert.deepEqual(await nightly(null, { EVENT_NAME: "merge_group", RUNNER_INVENTORY: "" }), ["hosted", "true", "false"], "the merge queue never reads one: as before");
   assert.deepEqual(await nightly(stock(0, 0, Date.now()), { GUI_CLASSES: "none" }), ["hosted", "false", "false"], "nothing required");
   const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
   assert.equal(jobs["gui-pool"].outputs.owner_gone, "${{ steps.pick.outputs.owner_gone }}");
@@ -299,6 +302,72 @@ test("#2507: neutral-build gets one more hosted start after one confirmed miss, 
   assert.deepEqual(verdict({ conclusion: "skipped" }), ["unverified", [[key, "not-acquired"]]]);
   const real = jobs.map((j) => (j.name === NEUTRAL ? { ...j, ...HOSTED, conclusion: "failure", steps: [{ name: "Build", conclusion: "failure" }] } : j));
   assert.deepEqual(judge(r, real).failed.map((f) => [f.key, f.cls]).filter(([k]) => k === key), [[key, "product"]], "a job that ran and failed is never replaced");
+});
+
+// Attempt 1: geometry and neutral-build missed and their replacements ran; app-smoke missed too. Attempt 2 reran app-smoke.
+function laterAttempt({ smoke }) {
+  const { r, jobs } = sameAttempt(), other = "hosted-desktop / app-smoke";
+  const one = jobs.map((j) => (j.name === other ? missed(j) : j));
+  const run = { ...r, run_attempt: 2 };
+  return { run, one, two: [{ ...one.find((j) => j.name === other), id: id++, run_attempt: 2, ...smoke }] };
+}
+
+test("#2507: a leg that its replacement completed never runs again in a later attempt", async () => {
+  const { retryPlan } = await import("../train/fallback.mjs");
+  for (const smoke of [{ ...HOSTED, conclusion: "failure", steps: [{ name: "Smoke", conclusion: "failure" }] }, {}]) {
+    const { run, one, two } = laterAttempt({ smoke }), posts = [];
+    const gh = { all: async () => [run], runJobs: async (r) => (r.run_attempt === 1 ? one : two), post: async (path) => { posts.push(path); },
+      get: async (path) => (path === "/git/ref/heads/main" ? { object: { sha: A } } : [{ message: NOT_ACQUIRED }]) };
+    await retryTrainAcquisition({ gh });
+    assert.deepEqual(posts, [], "attempt 2 holds no replacement record, attempt 1 does");
+  }
+  const { run, one } = laterAttempt({ smoke: {} }), again = { ...missed(one.find((j) => j.name === NEUTRAL)), id: id++, run_attempt: 2 };
+  assert.deepEqual(retryPlan({ run, jobs: [again], notes: new Set([again.id]), history: one }), [], "the selector does not start it a third time");
+  assert.deepEqual(retryPlan({ run, jobs: [again], notes: new Set([again.id]), history: [] }), ["macos-distribution:neutral-build"]);
+});
+
+test("#2507: a replacement record counts in every later attempt, also when the hosted leg was started again", () => {
+  const smoke = { ...HOSTED, conclusion: "success" };
+  const verdict = (names) => { const t = laterAttempt({ smoke });
+    t.two.push(...names.map((name) => ({ ...t.one.find((j) => j.name === name), id: id++, run_attempt: 2 })));
+    const v = trainVerdict({ run: t.run, jobs: t.two, carried: t.one, sha: A, capacity: { notes: new Set(t.two.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set() } });
+    return [v.state, v.failed.map((f) => [f.key, f.cls])]; };
+  assert.deepEqual(verdict([]), ["pass", []]);
+  assert.deepEqual(verdict([GEOMETRY]), ["pass", []], "geometry missed again: the owner result of attempt 1 stands");
+  assert.deepEqual(verdict([NEUTRAL]), ["pass", []], "neutral-build missed again: its second start of attempt 1 stands");
+});
+
+test("#2507: an affected train passes when the replacement of its missed leg passed", () => {
+  const step = (name) => ({ name, status: "completed", conclusion: "success" });
+  const families = [...NATIVE_SMOKE, "official-dock:geometry", "macos-distribution:neutral-build"].sort();
+  const state = ({ again, owner, extra = [] } = {}) => {
+    const { r, jobs } = sameAttempt({ again, owner });
+    const cheap = ["hosted-repo-checks / result", "hosted-ci / result"].map((name) => ({ id: id++, name, run_id: r.id, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", runner_name: "x", labels: ["ubuntu-latest"] }));
+    const items = [...jobs.map((j) => (j.name === "plan" ? { ...j, steps: [step("Scope selection: affected"), step("Scope families: " + familyTokens(families))] } : j)), ...cheap, ...extra];
+    return trainVerdict({ run: r, jobs: items, sha: A, capacity: { notes: new Set(items.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["geometry"]) } }).state;
+  };
+  assert.equal(state(), "scoped-pass");
+  assert.equal(state({ owner: { conclusion: "failure" } }), "scoped-fail", "the replacement failed");
+  assert.equal(state({ again: missed({}) }), "scoped-fail", "the second start missed too");
+  assert.equal(state({ extra: [{ id: id++, name: "hosted-ci / cli", head_sha: A, run_attempt: 1, status: "completed", conclusion: "failure", runner_name: "x", labels: ["ubuntu-latest"] }] }), "scoped-fail", "any other failed job");
+});
+
+test("#2507: the red rerun starts one failed leg, never a miss that its replacement covered", async () => {
+  const rerun = async (withMiss) => {
+    const { r, jobs } = sameAttempt(), failing = jobs.find((j) => j.name === POLICY.legs[0].job);
+    const items = (withMiss ? jobs : jobs.filter((j) => ![AGAIN, OWNER_GEOMETRY].includes(j.name)).map((j) => ([GEOMETRY, NEUTRAL].includes(j.name) ? { ...j, ...HOSTED, conclusion: "success" } : j)))
+      .map((j) => (j === failing ? { ...j, conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] } : j));
+    const gh = github({ trains: [r], jobs: { [r.id]: items } }), all = gh.all;
+    gh.all = async (path, ...rest) => (path.startsWith("/issues?") ? [] : all(path, ...rest));
+    const get = gh.get; gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
+    gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : items, complete: true });
+    await runRed({ gh, tools: line(A, G), incidentOn: true, revertOn: false });
+    return [gh.writes.map(([path]) => path), failing.id, r.id];
+  };
+  const [covered, job] = await rerun(true);
+  assert.deepEqual(covered, [`/actions/jobs/${job}/rerun`]);
+  const [plain, , run] = await rerun(false);
+  assert.deepEqual(plain, [`/actions/runs/${run}/rerun-failed-jobs`], "without a covered miss: as before");
 });
 
 test("#2507: the hosted retry calls the same workflow, only for a leg the selector named", () => {

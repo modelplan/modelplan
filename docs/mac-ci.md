@@ -129,7 +129,8 @@ without jobs is not evidence of anything.
 
 - **Required owner GUI leg.** When a run read the inventory and no GUI Mac is online, `native-owner-gui` is not queued.
   `gui-owner-unavailable` fails the run ("not measured on owner hardware"), and the nightly alert reports it. A busy Mac is
-  waited for. A run without an inventory (switch off, merge queue) waits as before.
+  waited for. A nightly run without any inventory (failed read, switch off) also ends as not measured. The merge queue
+  never reads an inventory and waits as before.
 - **Credential.** The secret `RUNNER_INVENTORY_TOKEN` (fine-grained, organization permission "Self-hosted runners: read")
   lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
   `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull

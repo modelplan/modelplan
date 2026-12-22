@@ -26,7 +26,7 @@ import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
-import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
+import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem, replacementFor } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "./shared-mac.mjs";
 import { trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { selectedScope } from "./scope-policy.mjs";
@@ -96,7 +96,9 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     return v;
   }
   if (run.status !== "completed") { v.state = "pending"; v.reasons.push("train run " + run.id + " is " + run.status); return v; }
-  jobs = sharedMacJobs(jobs ?? []);
+  const rawJobs = jobs ?? [];
+  jobs = sharedMacJobs(rawJobs);
+  const raw = { now: rawJobs.filter((j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt), all: [...rawJobs, ...carried] };
   carried = sharedMacJobs(carried);
   let legs = allLegs(policy, [...jobs, ...carried].some((j) => j.shared));
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
@@ -138,9 +140,11 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
         v.failed.push({ key: name, cls: "missing", why: "no successful exact-SHA cheap check" });
       }
     }
-    // A failed selector makes the run fail too, but it is no evidence about the commit.
-    const bad = current.filter((j) => !OK.has(j.conclusion));
-    if (run.conclusion !== "success" && !(bad.length && bad.every((j) => SELECTOR_JOB.test(j.name)))) v.reasons.push("scoped workflow " + run.conclusion);
+    // A failed selector, and a hosted miss whose replacement passed, make the run fail too. Neither is evidence against
+    // the commit; the legs below judge the replacement itself.
+    const bad = raw.now.filter((j) => !OK.has(j.conclusion));
+    const explained = (j) => SELECTOR_JOB.test(j.name) || replacementFor(raw.all, j)?.conclusion === "success";
+    if (run.conclusion !== "success" && !(bad.length && bad.every(explained))) v.reasons.push("scoped workflow " + run.conclusion);
   }
   if (!plan || plan.conclusion !== "success") {
     if (!started) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
@@ -190,7 +194,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       const substitutes = leg.fallback && capacity.tasks.has(leg.fallback)
         ? current.filter((job) => job.run_attempt === run.run_attempt && job.name === fallbackName(leg.fallback) && job.conclusion !== "skipped")
         : [];
-      if (!substitutes.length) {
+      // The leg was started again although a replacement had run it in an earlier attempt: that record still counts.
+      const kept = substitutes.length ? null : replacementFor(carried.filter((x) => x.run_attempt < run.run_attempt), j)
+        ?? carried.find((x) => match(x) && x.head_sha === sha && x.run_attempt < run.run_attempt && x.conclusion === "success");
+      if (kept) {
+        row.hostedMiss = j.id; row.attempt = kept.run_attempt; row.job = kept.name;
+        runner = match(kept) ? leg.runner : "owner-nongui";
+        j = kept;
+      } else if (!substitutes.length) {
         v.failed.push({ key: leg.key, cls: "not-acquired", why: "GitHub did not assign a hosted Mac" });
       } else if (substitutes.length !== 1 || substitutes[0].head_sha !== sha) {
         v.failed.push({ key: leg.key, cls: "infrastructure", why: "ambiguous owner fallback evidence" });

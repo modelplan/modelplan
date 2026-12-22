@@ -116,15 +116,13 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   if (run.conclusion === "cancelled" && misses.length) done.capacityCancelled = run.id + "#" + run.run_attempt;
   // The evaluator and GUI deferral use sparse checkouts without train code.
   const { MAX_ATTEMPTS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } = await import("../train/shared-mac.mjs");
-  const { fallbackName, fallbackTask } = await import("../train/fallback.mjs");
+  const { replacementFor } = await import("../train/fallback.mjs");
   const { retriedName } = await import("../train/shared-mac.mjs");
   const current = attempts.at(-1);
   const eligible = misses.filter((j) => {
-    // The owner pool already ran this leg for this commit: its result stands, so the hosted miss needs no retry.
-    // The same holds for a leg that got a hosted Mac on its second start. Two misses in one attempt rerun the first job only.
-    if (retriedName(j.name) || current.some((job) => retriedName(job.name) === j.name && job.runner_name)) return false;
-    const task = fallbackTask(j.name);
-    if (task && [...(byName.get(fallbackName(task))?.values() ?? [])].some((job) => job.conclusion !== "skipped" && job.runner_name)) return false;
+    // A replacement already ran this leg, in any attempt of this run: its result stands and the leg never runs again. A leg
+    // that missed twice in one attempt reruns its first job only.
+    if (retriedName(j.name) || replacementFor(attempts.flat(), j)) return false;
     const limit = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].includes(j.name) ? MAX_ATTEMPTS : 2;
     const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
     return confirmed.length < limit;
