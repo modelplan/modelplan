@@ -159,14 +159,15 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
-  // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop.
-  c.root.querySelector<HTMLElement>('.te-range')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.tapeHome ?? c.range)));
+  // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop. D875: it follows the scale the strip shows,
+  // also while an edge push has widened it; back to now restores the user's own range.
+  c.root.querySelector<HTMLElement>('.te-range')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
     writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
-    button.setAttribute('aria-pressed', String(value === (c.tapeHome ?? c.range)));
+    button.setAttribute('aria-pressed', String(value === c.range));
   });
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];
