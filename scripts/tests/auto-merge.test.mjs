@@ -1164,6 +1164,19 @@ test("#2521 a higher priority held again before the final read withdraws no othe
   assert.deepEqual(pressed.acted.filter(a => a.action === "disarm"), []);
 });
 
+test("#2521 a withdrawal needs a higher priority that was itself read again, not another one from the collection", async () => {
+  const low = pr({ number: 7, id: "PR_7", labels: ["priority:P2"], ...armed });
+  const high = (number, over = {}) => pr({ number, headRefOid: sha(number), ...over });
+  const held = { labels: ["priority:P1", "hold"] };
+  for (const more of [{ GITHUB_EVENT_NAME: "schedule" }, { GITHUB_EVENT_NAME: "workflow_dispatch", PR: "7" }]) {
+    // Both P1s are ready at the collection. After it, both are held again, or only one of them, in either order.
+    for (const [eight, nine, withdrawn] of [[held, held, []], [held, {}, ["PR_7"]], [{}, held, ["PR_7"]]]) {
+      const { gh, lines } = await lander([low, high(8), high(9)], "on", more, { fresh: [low, high(8, eight), high(9, nine)] });
+      assert.deepEqual(disarms(gh), withdrawn, `${JSON.stringify([more, eight, nine])} ${lines.join("\n")}`);
+    }
+  }
+});
+
 test("#2521 a delayed approval wakes only the reviewed PR, never another open PR of its branch and head", async () => {
   // The review was of #7. By the time the probe completes, #8 was opened from the same branch at the same head.
   const twins = [pr({ number: 7, headRefName: "one" }), pr({ number: 8, headRefName: "one", baseRefName: "release" })];

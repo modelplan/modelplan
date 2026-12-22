@@ -634,10 +634,13 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       const stale = candidates.filter(x => x.unit.key === c.unit.key);
       for (const x of stale) collected.delete(x.pr.number);
       const before = evaluations;
+      const from = candidates.length;
       await collect(c.pr.number, c.rank);
       refreshLeft -= evaluations - before;
+      // Only what this read returned counts: another presser may still be an entry from the collection.
+      const fresh = new Set(candidates.slice(from));
       candidates.splice(0, candidates.length, ...candidates.filter(x => !stale.includes(x)));
-      if (pressers().length) return true;
+      if (pressers().some(x => fresh.has(x))) return true;
     }
     return false;
   }
