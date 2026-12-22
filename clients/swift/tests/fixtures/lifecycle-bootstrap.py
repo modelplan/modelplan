@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Simulate unchanged sequences and a consent change during bootstrap."""
+"""Simulate bootstrap failures and an interrupted epoch confirmation."""
 import copy
 from datetime import datetime, timedelta, timezone
 import json
@@ -15,6 +15,11 @@ change_during_bootstrap = (home / "change-during-bootstrap").exists()
 rows_requests = 0
 cancel_consent = (home / "cancel-startup-consent").exists()
 consent_requests = 0
+hold_epoch_confirmation = (home / "hold-epoch-confirmation").exists()
+probe_in_flight = home / "epoch-confirmation-in-flight"
+replacement = hold_epoch_confirmation and probe_in_flight.exists()
+if replacement:
+    stamp["storeEpoch"] = "replacement"
 
 
 def mixed_rows():
@@ -70,6 +75,10 @@ for line in sys.stdin:
         data = {"protocolVersion": "1.0", "serverVersion": "0.6.0", "capabilities": ["rows", "consent", "diagnostics"]}
     elif method == "consent/get":
         consent_requests += 1
+        if hold_epoch_confirmation and not replacement and stamp["storeEpoch"] == "replacement":
+            # Leave the confirmation unanswered, but keep processing shutdown.
+            probe_in_flight.touch()
+            continue
         if cancel_consent:
             if consent_requests == 1:
                 send({"id": request["id"], "error": {"code": -32800, "message": "canceled", "data": stamp}})
@@ -92,7 +101,10 @@ for line in sys.stdin:
             continue
         data = mixed_rows() if cancel_consent else json.loads((captures / "WireRowsSnapshot.json").read_text())
     elif method == "diagnostics/get":
-        stamp["consentGeneration"] = 2
+        if hold_epoch_confirmation and not replacement:
+            stamp["storeEpoch"] = "replacement"
+        else:
+            stamp["consentGeneration"] = 2
         data = json.loads((captures / "WireDiagnostics.json").read_text())
     else:
         raise RuntimeError(f"unexpected method: {method}")

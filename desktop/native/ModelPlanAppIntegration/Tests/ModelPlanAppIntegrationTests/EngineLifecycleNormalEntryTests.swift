@@ -317,8 +317,6 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(app.lifecycleState?.consentReadiness, .awaiting)
         XCTAssertTrue(app.composition.presentedContent.snapshot.inputs.isEmpty)
         XCTAssertTrue(app.composition.dock.dockView.interactionTargets(edge: .right).isEmpty)
-        XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Waiting for current reading permissions" })
-        XCTAssertEqual(try app.composition.dock.emptyCardContent()?.rows.first?.value, "Waiting for current reading permissions")
 
         // No user refresh, grant, or restart. The old client never makes this retry.
         let retry = root.appendingPathComponent("consent-retried")
@@ -326,7 +324,13 @@ private actor LifecycleEngine: EngineClient {
         while !FileManager.default.fileExists(atPath: retry.path), ContinuousClock.now < retryDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: retry.path))
+        // The baseline proof must fail at recovery, before checking the new wording.
+        guard FileManager.default.fileExists(atPath: retry.path) else {
+            XCTFail("Current consent was never retried after cancellation")
+            return
+        }
+        XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Waiting for current reading permissions" })
+        XCTAssertEqual(try app.composition.dock.emptyCardContent()?.rows.first?.value, "Waiting for current reading permissions")
         try Data().write(to: release)
         let readyDeadline = ContinuousClock.now + .seconds(10)
         while app.lifecyclePaused, ContinuousClock.now < readyDeadline { try await Task.sleep(for: .milliseconds(10)) }

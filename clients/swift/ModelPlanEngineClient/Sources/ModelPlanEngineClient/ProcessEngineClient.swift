@@ -206,6 +206,8 @@ public actor ProcessEngineClient: EngineClient {
         let wasWriting = writerRunning
         child = nil; handshaken = false
         writes.removeAll(); controlWrites.removeAll(); writerRunning = false
+        // The retired child's confirmation can never reply. The replacement handshake must confirm its own epoch.
+        epochProbe = nil
         failRequests(EngineClientError.interrupted(.cancelled))
         failStarts(EngineClientError.interrupted(.cancelled))
         invalidate(.stopped, next: floor)
