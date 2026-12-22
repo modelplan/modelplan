@@ -6612,6 +6612,36 @@ test("#2652: the head group is served again only for CI newer than the evaluatio
   });
 });
 
+test("#2696: a run whose gates job is skipped serves no head group and does not look like one that did", async () => {
+  await headGroupReplay(async ({ go, headRun, first, pulls, unrelated, refs, setRefs, state, posts, statuses }) => {
+    setRefs([refs[2]]);
+    const batch = uniqueKeyRuns({ headRun, first })["manual dispatch"];
+    state.evidenceAt = 1;
+    // Filtered: no evaluator starts, so no status names the run, and the next run in the slot serves the group.
+    assert.equal(gateSlot("workflow_run", headRun, [{ ...pulls[0], draft: true }]).gates, false);
+    assert.equal(statuses.has(unrelated), false);
+    assert.equal((await go(1011, 3, batch)).code, 0);
+    assert.equal(posts.get(unrelated), R.SUCCESS);
+    assert.match(statuses.get(unrelated).target_url, /\/actions\/runs\/1011(?:#|$)/);
+    // The group's CI finished while that run evaluated. A rerun of it is filtered, so its latest gates job is a skipped one
+    // that "started" after the CI: the group still waits.
+    const at = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+    state.evidenceAt = 4;
+    statuses.get(unrelated).created_at = at(5);
+    state.override = (path) => (path === "/actions/runs/1011/jobs" ? { jobs: [
+      { name: "decide", conclusion: "success", started_at: at(8) }, { name: "gates", conclusion: "skipped", started_at: at(9) }] } : undefined);
+    const next = await go(1012, 10, batch);
+    assert.equal(next.code, 0, next.out);
+    assert.equal(posts.get(unrelated), R.SUCCESS, next.out);
+    assert.match(statuses.get(unrelated).target_url, /\/actions\/runs\/1012(?:#|$)/);
+    // The decide job of a run that did serve changes nothing.
+    state.override = (path) => (path === "/actions/runs/1012/jobs" ? { jobs: [
+      { name: "decide", conclusion: "success", started_at: at(2) }, { name: "gates (event)", conclusion: "success", started_at: at(10) }] } : undefined);
+    assert.equal((await go(1013, 11, batch)).code, 0);
+    assert.equal(posts.has(unrelated), false, "already served");
+  });
+});
+
 test("#2652: only the head of the queue is served, from the refs, and after the run's own head", async () => {
   await headGroupReplay(async ({ go, dir, headRun, other, base, group, descendant, refs, setRefs, state, posts }) => {
     const probe = { ...headRun, head_sha: other, path: ".github/workflows/merge-gates-probe.yml" };
