@@ -134,9 +134,6 @@ func (w ProjectWindow) withImported(cache, from string, ps []ImportProject, rows
 	}
 	w.TotalObservedOutputTokens += imported
 	w.UnattributedOutputTokens += imported - named
-	if len(names) == 0 {
-		return w
-	}
 	sort.Strings(names)
 	top := append([]RankedProject{}, w.Top...)
 	for _, name := range names {

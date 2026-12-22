@@ -511,3 +511,19 @@ func TestImportedNamesFollowTheLiveNamingRules(t *testing.T) {
 		t.Fatalf("the rescan kept an old name: %s (version %d)", b, l.Coverage["claude-code"].ProjectsVersion)
 	}
 }
+
+// Unnamed imported usage lowers the shares of the live projects too.
+func TestUnnamedImportedUsageRecomputesLiveShares(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
+	label := "widgets"
+	live := ProjectRanking{Recent7d: ProjectWindow{TotalObservedOutputTokens: 100,
+		Top: []RankedProject{{Ref: "r", Label: &label, ObservedOutputTokens: 100, Share: 1}}}}
+	rows := []PerfRow{{Day: "2026-11-18", Source: "claude-code", ObservedOutputTokens: 900}}
+	w := live.WithImportedProjects(t.TempDir(), now, nil, rows).Recent7d
+	if w.TotalObservedOutputTokens != 1000 || len(w.Top) != 1 || w.Top[0].Share != 0.1 {
+		t.Fatalf("total %d, top %+v; want 1000 and a 10%% share", w.TotalObservedOutputTokens, w.Top)
+	}
+	if live.Recent7d.Top[0].Share != 1 {
+		t.Fatal("the live ranking passed in was changed")
+	}
+}
