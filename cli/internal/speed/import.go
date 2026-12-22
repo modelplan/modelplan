@@ -1218,7 +1218,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		c.ProjectsVersion = projectsVersion
 	}
 	c.Archived = j.source == "codex"
-	c.Background = j.source == "codex" && !j.backgroundUnread
+	c.Background = j.source == toolid.Codex && !j.backgroundUnread
 	c.Complete = true
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
 	// again (and new failures) are in j.failed.

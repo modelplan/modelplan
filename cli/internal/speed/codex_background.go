@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // A thread Codex runs by itself (a subagent, a guardian, an automatic review) spends tokens like any
@@ -16,7 +18,7 @@ import (
 // are read once more inside that span; its own rows stay as they are. Usage older than the
 // accounting window is not kept, so it is not read.
 func (j *importJob) planBackgroundRescan(c Span, cutoff time.Time) {
-	if j.source != "codex" || j.root.Background == nil || c.Background || c.From.IsZero() {
+	if j.source != toolid.Codex || j.root.Background == nil || c.Background || c.From.IsZero() {
 		return
 	}
 	s := span{c.From, c.Through}
