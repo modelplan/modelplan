@@ -4,6 +4,8 @@ import test from "node:test";
 import { cadence, MISSED_MS } from "../train/cadence.mjs";
 import { reserveCandidate } from "../train/requeue.mjs";
 const A = "a".repeat(40), B = "b".repeat(40);
+const C = "c".repeat(40), D = "d".repeat(40), E = "e".repeat(40), F = "f".repeat(40);
+const dispatchOf = (sha) => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha } }];
 const now = Date.parse("2026-12-22T08:00:00Z");
 const run = (sha, status = "completed") => ({
   id: 1, head_sha: sha, path: ".github/workflows/train.yml", head_branch: "main",
@@ -49,7 +51,7 @@ test("missed tick is a finding at four hours even if a train is waiting", async 
 test("changed main dispatches even while previous train is running", async () => {
   const { gh, posts } = world({ runs: [run(A, "in_progress")] });
   assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true);
-  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main" }]]);
+  assert.deepEqual(posts, [dispatchOf(B)]);
 });
 test("on-demand reservation dispatches current main while another train runs", async () => {
   const { gh, posts } = world({ runs: [run(A, "in_progress")] });
@@ -125,5 +127,147 @@ test("#2613 item 3: a skipped plan neither retains the request nor satisfies the
   const disabled = { ...run(B), id: 2, run_started_at: new Date(now - 60_000).toISOString() };
   const { gh, posts } = world({ runs: [disabled, run(A)], jobsByRun: { 2: [{ name: "plan", conclusion: "skipped" }] } });
   assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: true, missed: true, dispatched: true });
-  assert.deepEqual(posts, [["/actions/workflows/train.yml/dispatches", { ref: "main" }]]);
+  assert.deepEqual(posts, [dispatchOf(B)]);
+});
+
+// Successive reads of main answer with the next head; the last one stays.
+function moving(gh, heads) {
+  const get = gh.get;
+  let reads = 0;
+  gh.get = async (path) => path === "/git/ref/heads/main" ? { object: { sha: heads[Math.min(reads++, heads.length - 1)] } } : get(path);
+}
+
+test("#2722: main moving up to three times during the selection starts exactly one train, for the last head", async () => {
+  for (const heads of [[B, C], [B, C, D], [B, C, D, E]]) {
+    const { gh, posts } = world({ runs: [run(A)] });
+    moving(gh, heads);
+    const last = heads.at(-1);
+    const result = await cadence({ gh, now, dispatch: true });
+    assert.equal(result.sha, last);
+    assert.equal(result.dispatched, true);
+    assert.deepEqual(posts, [dispatchOf(last)]);
+  }
+});
+
+test("#2722: a new head is selected from a fresh run listing before it is dispatched", async () => {
+  const { gh, posts } = world({ runs: [] });
+  const events = [];
+  const { all, post } = gh;
+  moving(gh, [B, C]);
+  const get = gh.get;
+  gh.get = async (path) => {
+    const value = await get(path);
+    if (path === "/git/ref/heads/main") events.push("main " + value.object.sha[0]);
+    return value;
+  };
+  gh.all = async (path, ...rest) => {
+    if (path === "/actions/workflows/train.yml/runs?branch=main") events.push("list");
+    return all(path, ...rest);
+  };
+  gh.post = async (...args) => {
+    events.push("dispatch");
+    return post(...args);
+  };
+  await cadence({ gh, now, dispatch: true });
+  assert.deepEqual(events, ["main b", "list", "main c", "list", "main c", "dispatch"]);
+  assert.deepEqual(posts, [dispatchOf(C)]);
+});
+
+test("#2722: main moving on every selection starts no train and names the heads it saw", async () => {
+  const { gh, posts } = world({ runs: [run(A)] });
+  moving(gh, [B, C, D, E, F]);
+  await assert.rejects(cadence({ gh, now, dispatch: true }), (error) => {
+    assert.equal(error.message, `main changed during cadence selection 4 times, no train dispatched; heads seen: ${[B, C, D, E, F].join(", ")}`);
+    return true;
+  });
+  assert.deepEqual(posts, []);
+});
+
+test("#2722: main moving after a selection that found nothing to do is selected again", async () => {
+  const { gh, posts } = world({ runs: [run(B)] });
+  moving(gh, [B, C]);
+  assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true);
+  assert.deepEqual(posts, [dispatchOf(C)]);
+});
+
+test("#2722: a head that got its own train while main moved gets no second one", async () => {
+  const runs = [run(A)];
+  const { gh, posts } = world({ runs });
+  moving(gh, [B, C]);
+  const get = gh.get;
+  gh.get = async (path) => {
+    const value = await get(path);
+    if (value.object?.sha === C && runs.length === 1) runs.push({ ...run(C, "queued"), id: 2 });
+    return value;
+  };
+  assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: C, changed: false, missed: true, dispatched: false });
+  assert.deepEqual(posts, []);
+});
+
+test("#2722: a train requested for this head during the selection is not doubled", async () => {
+  // A candidate reservation dispatches the same head after the runs were listed. One cancelled before
+  // any job is no request, so it does not hold the dispatch back.
+  for (const [late, dispatched] of [[run(B, "queued"), false], [{ ...run(B), conclusion: "cancelled" }, true]]) {
+    const runs = [run(A)];
+    const { gh, posts } = world({ runs });
+    const get = gh.get;
+    gh.get = async (path) => {
+      if (path.startsWith("/commits/") && runs.length === 1) runs.push({ ...late, id: 2 });
+      return get(path);
+    };
+    const result = await cadence({ gh, now, dispatch: true });
+    assert.equal(result.dispatched, dispatched);
+    assert.equal(result.changed, dispatched);
+    assert.deepEqual(posts, dispatched ? [dispatchOf(B)] : []);
+  }
+});
+
+// Records every job read; the runs in `broken` answer it with a server error.
+function jobReads(gh, broken = []) {
+  const reads = [];
+  for (const method of ["get", "all"]) {
+    const read = gh[method];
+    gh[method] = async (path, ...rest) => {
+      const id = /^\/actions\/runs\/(\d+)\/attempts\//.exec(path)?.[1];
+      if (id) reads.push(Number(id));
+      if (broken.includes(Number(id))) throw new Error("GET " + path + ": HTTP 502");
+      return read(path, ...rest);
+    };
+  }
+  return reads;
+}
+
+test("#2619: a failed job-list read on an old run still dispatches", async () => {
+  for (const conclusion of ["success", "cancelled"]) {
+    const { gh, posts } = world({ runs: [{ ...run(A), id: 2 }, { ...run(A), conclusion }] });
+    jobReads(gh, [1]);
+    assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true);
+    assert.deepEqual(posts, [dispatchOf(B)]);
+  }
+});
+
+test("#2619: job lists are read only until the newest request and the newest started train are known", async () => {
+  const runs = [{ ...run(B, "queued"), id: 4 }, { ...run(A, "queued"), id: 3 }, { ...run(A), id: 2 }, run(A)];
+  const { gh } = world({ runs });
+  const reads = jobReads(gh);
+  await cadence({ gh, now, dispatch: true });
+  assert.deepEqual(reads, [2]);
+});
+
+test("#2619: an older train rerun within four hours still satisfies the watchdog", async () => {
+  const rerun = { ...run(A), run_attempt: 2, run_started_at: new Date(now - 60_000).toISOString() };
+  const newest = { ...run(A), id: 2 };
+  assert.equal((await cadence({ gh: world({ runs: [newest, rerun] }).gh, now })).missed, false);
+  const off = world({ runs: [newest, rerun], jobsByRun: { 1: [{ name: "plan", conclusion: "skipped" }] } });
+  assert.equal((await cadence({ gh: off.gh, now })).missed, true);
+});
+
+test("#2619: an unreadable older rerun keeps the finding and does not stop the dispatch", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const rerun = { ...run(A), run_attempt: 2, run_started_at: new Date(now - 60_000).toISOString() };
+  const { gh, posts } = world({ runs: [{ ...run(A), id: 2 }, rerun] });
+  jobReads(gh, [1]);
+  assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: true, missed: true, dispatched: true });
+  assert.deepEqual(posts, [dispatchOf(B)]);
+  assert.match(warn.mock.calls[0].arguments[0], /^::warning::cannot read train 1: .*HTTP 502/);
 });
