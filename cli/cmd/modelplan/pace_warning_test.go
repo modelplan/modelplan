@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/contracttest"
 	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -277,15 +278,15 @@ func TestPaceWarningConcurrentHookStatuslineClaim(t *testing.T) {
 	style := render.Style{T: render.EN}
 	d := mustEffortDigest(t)
 	lock := filepath.Join(st.Dir, "observed", "pace-warning.lock")
-	if err := os.WriteFile(lock, nil, 0600); err != nil {
-		t.Fatal(err)
+	unlock, ok := consent.TryCacheLock(lock)
+	if !ok {
+		t.Fatal("could not hold the cache lock")
 	}
-	t.Cleanup(func() { _ = os.Remove(lock) })
+	release := sync.OnceFunc(unlock)
+	t.Cleanup(release)
 	for _, busy := range []bool{true, false} {
 		if !busy {
-			if err := os.Remove(lock); err != nil {
-				t.Fatal(err)
-			}
+			release()
 		}
 		var hook bytes.Buffer
 		var hint string
