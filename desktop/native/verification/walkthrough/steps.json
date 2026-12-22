@@ -424,7 +424,9 @@
       ],
       "actions": [
         {
-          "op": "openWidgetMenu"
+          "op": "click",
+          "target": "ax:dock.ignition",
+          "button": "right"
         },
         {
           "op": "await",
@@ -1141,7 +1143,8 @@
       "expected": "The Deck selects Today and shows its time strip.",
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 0,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:Today"
@@ -1166,10 +1169,23 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:Today"
-          }
+          "anyOf": [
+            {
+              "valueIs": {
+                "target": {
+                  "within": "window:ModelPlan",
+                  "match": "ax:range-lever"
+                },
+                "value": "Today"
+              }
+            },
+            {
+              "on": {
+                "within": "window:ModelPlan",
+                "match": "label:Today"
+              }
+            }
+          ]
         },
         {
           "opened": "label^:Quota · "
@@ -1185,7 +1201,8 @@
       "expected": "The Deck selects 7 days and shows its time strip.",
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 1,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:7 days"
@@ -1210,10 +1227,23 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:7 days"
-          }
+          "anyOf": [
+            {
+              "valueIs": {
+                "target": {
+                  "within": "window:ModelPlan",
+                  "match": "ax:range-lever"
+                },
+                "value": "7d"
+              }
+            },
+            {
+              "on": {
+                "within": "window:ModelPlan",
+                "match": "label:7 days"
+              }
+            }
+          ]
         },
         {
           "opened": "label^:Quota · "
@@ -1229,7 +1259,8 @@
       "expected": "The Deck selects 30 days and shows its time strip.",
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 2,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:30 days"
@@ -1254,10 +1285,23 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:30 days"
-          }
+          "anyOf": [
+            {
+              "valueIs": {
+                "target": {
+                  "within": "window:ModelPlan",
+                  "match": "ax:range-lever"
+                },
+                "value": "30d"
+              }
+            },
+            {
+              "on": {
+                "within": "window:ModelPlan",
+                "match": "label:30 days"
+              }
+            }
+          ]
         },
         {
           "opened": "label^:Quota · "
@@ -1278,7 +1322,13 @@
       "actions": [
         {
           "op": "click",
-          "target": "label^:1 · "
+          "target": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-sub-1",
+              "label^:1 · "
+            ]
+          }
         },
         {
           "op": "wait",
@@ -1294,7 +1344,13 @@
       },
       "checks": [
         {
-          "on": "label^:1 · "
+          "on": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-sub-1",
+              "label^:1 · "
+            ]
+          }
         },
         {
           "opened": "label^:Quota · "
@@ -1353,7 +1409,8 @@
       ],
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 1,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:7 days"
@@ -1485,7 +1542,10 @@
           "op": "turnKnob",
           "target": {
             "within": "window:ModelPlan",
-            "match": "label:Effort preview"
+            "match": [
+              "ax:knob",
+              "label:Effort preview"
+            ]
           },
           "direction": "down"
         },
@@ -1596,7 +1656,14 @@
       "actions": [
         {
           "op": "click",
-          "target": "label^:Alerts"
+          "target": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-alert",
+              "label:Alerts",
+              "label^:Alerts · "
+            ]
+          }
         },
         {
           "op": "wait",
@@ -1612,10 +1679,23 @@
       },
       "checks": [
         {
-          "on": "label^:Alerts"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-alert",
+              "label:Alerts",
+              "label^:Alerts · "
+            ]
+          }
         },
         {
-          "opened": "value~:unread"
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": [
+              "value~:unread",
+              "label~:unread"
+            ]
+          }
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1626,6 +1706,50 @@
       "title": "Open Settings with Command-comma",
       "expected": "Command-comma opens Settings and its subscription management control has rendered.",
       "actions": [
+        {
+          "op": "when",
+          "present": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": [
+                "ax:key-alert",
+                "label:Alerts",
+                "label^:Alerts · "
+              ]
+            },
+            "match": "value:1"
+          },
+          "then": [
+            {
+              "op": "click",
+              "target": {
+                "within": {
+                  "within": "window:ModelPlan",
+                  "match": [
+                    "ax:key-alert",
+                    "label:Alerts",
+                    "label^:Alerts · "
+                  ]
+                },
+                "match": "value:1"
+              }
+            },
+            {
+              "op": "awaitAbsent",
+              "target": {
+                "within": {
+                  "within": "window:ModelPlan",
+                  "match": [
+                    "ax:key-alert",
+                    "label:Alerts",
+                    "label^:Alerts · "
+                  ]
+                },
+                "match": "value:1"
+              }
+            }
+          ]
+        },
         {
           "op": "key",
           "name": "cmd-comma"

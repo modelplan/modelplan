@@ -23,7 +23,7 @@ import time
 import zlib
 
 import dogfood_seed
-from silhouette_gaps import check_window
+from silhouette_gaps import check_window, plate_luma
 
 APP_EXECUTABLE = "ModelPlan"
 # D57: a ref from before the rename packages "ModelPlan Community.app" with this executable; the walkthrough
@@ -489,12 +489,6 @@ class Walkthrough:
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, *centre(self.need(action["target"])["frame"]))
 
-    def op_openWidgetMenu(self, _):
-        # Pointer movement can change the revealed widget's geometry. Use its current
-        # ignition frame for the right-click so a stale frame cannot open Finder's menu.
-        self.op_hover({"target": WIDGET_KEY, "seconds": 0})
-        self.op_click({"target": WIDGET_KEY, "button": "right"})
-
     def op_clickAlong(self, action):
         """Click the target's row `dx` points right of its left edge, on its vertical centre. A sidebar row's accessibility
         frame is only as wide as its label, so a short label (Chinese) has its centre under the always-on-top Widget."""
@@ -603,6 +597,14 @@ class Walkthrough:
         frame = self.need(action["target"])["frame"]
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, frame[0] + frame[2] * action["at"][0], frame[1] + frame[3] * action["at"][1])
+
+    def op_chooseDeckRange(self, action):
+        slider = {"within": DECK_WINDOW, "match": "ax:range-lever"}
+        if resolve(self.full_tree(), slider) is None:
+            self.op_click({"target": action["target"]})
+            return
+        # The native lever maps a click in each third of its track to that detent.
+        self.op_clickIn({"target": slider, "at": [(action["index"] + 0.5) / 3, 0.5]})
 
     def op_chooseWidgetSize(self, action):
         """Select the exposed submenu item without crossing another item on the way there."""
@@ -751,7 +753,10 @@ class Walkthrough:
             shot = (record.get("window") or {}).get("file")
             if not shot:
                 raise WalkthroughError("no window capture for finish check")
-            luma = self.host.helper("stats", shot_dir / shot)["plateLuma"]
+            try:
+                luma = plate_luma(shot_dir / shot)
+            except ValueError as error:
+                raise WalkthroughError(str(error)) from error
             record.setdefault("measures", {})["plateLuma"] = luma
             if (self.finish == "silver" and luma < 150) or (self.finish == "black" and luma > 100):
                 raise WalkthroughError("captured plate does not look %s (luma %.1f)" % (self.finish, luma))
