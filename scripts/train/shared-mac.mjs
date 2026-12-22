@@ -2,7 +2,7 @@
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, HOSTED_RUNNER_GROUP, onHostedMac } from "../merge-gates/hosted.mjs";
 
 export const SHARED_MAC_CHECKS = "hosted-mac-checks-v2";
-export const SHARED_MAC_EVIDENCE = "hosted-mac-evidence-v2";
+export const SHARED_MAC_EVIDENCE = "hosted-mac-evidence-v3";
 export const MAX_ATTEMPTS = 3;
 export const stem = (path) => path.split("/").pop().replace(/\.ya?ml$/, "");
 
@@ -32,8 +32,13 @@ const groups = {
     "official-dock:geometry": "geometry",
     ...legacyGroups["hosted-mac-checks"],
   },
+  "hosted-mac-evidence-v2": {
+    "desktop:app-smoke": "app-smoke",
+    ...legacyGroups["hosted-mac-evidence"],
+  },
   [SHARED_MAC_EVIDENCE]: {
     "desktop:app-smoke": "app-smoke",
+    "macos-distribution:neutral-build": "neutral-build",
     ...legacyGroups["hosted-mac-evidence"],
   },
 };
