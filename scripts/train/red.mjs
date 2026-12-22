@@ -31,7 +31,7 @@ import { spawnSync } from "node:child_process";
 import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
-import { SHARED_MAC_LEGS } from "./shared-mac.mjs";
+import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
 export const LABEL = "train-red";
@@ -43,7 +43,7 @@ export const REVERT_BRANCH = (pr, sha) => "train-revert/pr-" + pr + "-" + sha.sl
 export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false, sharedMain: true });
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const trainLegs = allLegs(POLICY, true);
-const sharedJobs = new Set(Object.values(SHARED_MAC_LEGS).map((leg) => leg.job));
+const sharedJobs = new Set(SHARED_MAC_GROUP_NAMES);
 
 export const inert = (path) => INERT.some((re) => re.test(path));
 export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-revert/");

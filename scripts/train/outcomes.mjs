@@ -6,7 +6,7 @@ import { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
 import { judgeTrain, earlierAttemptJobs, POLICY, runnerOk } from "./train.mjs";
 import { failingStep, SETUP_STEPS } from "./red.mjs";
 import { onHostedMac, HOSTED_RUNNER_GROUP } from "../merge-gates/hosted.mjs";
-import { SHARED_MAC_LEGS } from "./shared-mac.mjs";
+import { SHARED_MAC_LEGS, sharedMacMembers } from "./shared-mac.mjs";
 import { trainRuns } from "./requeue.mjs";
 import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 
@@ -23,7 +23,7 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
     if (f.cls === "not-acquired") outcome = "acquisition miss";
     else if (f.cls === "infrastructure" && (
       job?.runner_name && POLICY.legs.some((l) => l.key === f.key && !runnerOk(job, l.runner)) ||
-      job?.runner_name && SHARED_MAC_LEGS[f.key]?.job === job.name && (!onHostedMac(job) || job.runner_group_name !== HOSTED_RUNNER_GROUP) ||
+      job?.runner_name && sharedMacMembers(job.name).some(([key]) => key === f.key) && (!onHostedMac(job) || job.runner_group_name !== HOSTED_RUNNER_GROUP) ||
       /^Infrastructure admission\b|owner Macs only/i.test(stage ?? "")
     )) outcome = "runner admission failure";
     else if (f.cls === "product" && stage && !SETUP_STEPS.some((re) => re.test(stage)) && (!f.shared || tests.length)) outcome = "test failure";

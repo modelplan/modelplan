@@ -2018,7 +2018,8 @@ test("D655 step 0: a main train runs native-headless once, not again through des
   const desktop = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   assert.equal(trainNativeHeadlessRuns(train, desktop), 1);
   // Dropping the exclusion brings the duplicate back, and so does a second direct leg.
-  assert.equal(trainNativeHeadlessRuns(train, desktop.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", "")), 2);
+  const headless = jobBlock(desktop, "native-headless");
+  assert.equal(trainNativeHeadlessRuns(train, desktop.replace(headless, headless.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", ""))), 2);
   assert.equal(trainNativeHeadlessRuns(train + "\n  again:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff\n    with:\n      task: native-headless\n", desktop), 2);
   // PR, merge group and dispatch keep their native-headless job. #1477: a push leaves it to the train, only while the train is on.
   assert.ok(/^    if: (.*)$/m.exec(jobBlock(desktop, "native-headless"))[1].endsWith(" && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}"));
