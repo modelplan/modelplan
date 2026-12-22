@@ -498,3 +498,113 @@ func TestQwenNativeSourceLostMidReplay(t *testing.T) {
 	}
 	wantQwen(t, "source gone", qwenPass(root, cache, a, 3), "not_detected", map[string]int64{"qwen-model": 10})
 }
+
+// qwenMidReplay writes the source and stops the replay that publishing starts after its first batch.
+func qwenMidReplay(t *testing.T, body string) (string, string, NativeAccess) {
+	t.Helper()
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(root, "usage_record.jsonl"), []byte(body))
+	qwenPass(root, cache, a, 0)
+	qwenPass(root, cache, a, 1)
+	installModelPublication(t, cache)
+	if r := qwenPass(root, cache, a, 2); r.BytesRead >= int64(len(body)) {
+		t.Fatal("fixture read in one batch", r.BytesRead)
+	}
+	return root, cache, a
+}
+
+// A rotated, truncated or replaced source restarts the replay. What it had recovered is in no
+// earlier view, and may be in no later file.
+func TestQwenNativeSourceChangesMidReplay(t *testing.T) {
+	recovered := qwenSummary("recovered", qwenPublishedOnly, 15, now)
+	added := qwenSummary("added", "qwen-model", 5, now)
+	body := recovered + qwenPadding() + qwenSummary("kept", "qwen-model", 10, now)
+	rotate := func(t *testing.T, path, next string) {
+		if err := os.Rename(path, path+".old"); err != nil {
+			t.Fatal(err)
+		}
+		put(t, path, []byte(next))
+	}
+	for _, c := range []struct {
+		name         string
+		change       func(t *testing.T, path string)
+		availability string
+		plain        int64
+	}{
+		{"rotated", func(t *testing.T, path string) { rotate(t, path, added) }, "ok", 15},
+		{"rotated with the same session", func(t *testing.T, path string) { rotate(t, path, recovered+added) }, "ok", 15},
+		{"truncated", func(t *testing.T, path string) {
+			if err := os.Truncate(path, 0); err != nil {
+				t.Fatal(err)
+			}
+		}, "ok", 10},
+		{"replaced in place", func(t *testing.T, path string) { put(t, path, []byte(added)) }, "ok", 15},
+		{"removed", func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}, "not_detected", 10},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, cache, a := qwenMidReplay(t, body)
+			c.change(t, filepath.Join(root, "usage_record.jsonl"))
+			want := map[string]int64{"qwen-model": c.plain, qwenPublishedOnly: 15}
+			wantQwen(t, "changed", qwenPass(root, cache, a, 3), c.availability, want)
+			wantQwen(t, "next", qwenPass(root, cache, a, 4), c.availability, want)
+		})
+	}
+	t.Run("rotated to a source of several batches, twice", func(t *testing.T) {
+		root, cache, a := qwenMidReplay(t, body)
+		path := filepath.Join(root, "usage_record.jsonl")
+		rotate(t, path, qwenPadding()+added)
+		both := map[string]int64{"qwen-model": 10, qwenPublishedOnly: 15}
+		wantQwen(t, "first rotation", qwenPass(root, cache, a, 3), "partial", both)
+		rotate(t, path, qwenSummary("last", "qwen-model", 2, now))
+		wantQwen(t, "second rotation", qwenPass(root, cache, a, 4), "ok", map[string]int64{"qwen-model": 12, qwenPublishedOnly: 15})
+	})
+}
+
+// A session in both the last view and the abandoned replay counts once, at its latest snapshot.
+func TestQwenNativeMidReplayRotationKeepsTheLatestSnapshot(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		want       map[string]int64
+	}{
+		{"the last view is later", qwenSummary("s", "qwen-model", 10, now) + qwenPadding() + qwenSummary("s", "qwen-model", 20, now),
+			map[string]int64{"qwen-model": 25}},
+		{"the replay is later", qwenSummary("s", "qwen-model", 10, now) + qwenSummary("s", qwenPublishedOnly, 20, now) + qwenPadding(),
+			map[string]int64{"qwen-model": 5, qwenPublishedOnly: 20}},
+		{"a later time wins over a larger total", qwenSummary("s", "qwen-model", 30, now.Add(-time.Hour)) + qwenSummary("s", qwenPublishedOnly, 20, now) + qwenPadding(),
+			map[string]int64{"qwen-model": 5, qwenPublishedOnly: 20}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, cache, a := qwenMidReplay(t, c.body)
+			path := filepath.Join(root, "usage_record.jsonl")
+			if err := os.Rename(path, path+".old"); err != nil {
+				t.Fatal(err)
+			}
+			put(t, path, []byte(qwenSummary("added", "qwen-model", 5, now)))
+			wantQwen(t, "rotated", qwenPass(root, cache, a, 3), "ok", c.want)
+		})
+	}
+}
+
+// Keeping a recovered session must not push the stored set past the cap, which would discard it all.
+func TestQwenNativeMidReplayRotationAtTheSessionCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(qwenSummary("recovered", qwenPublishedOnly, 15, now))
+	for i := 0; i < 20000; i++ {
+		b.WriteString(qwenSummary(fmt.Sprintf("session-%05d", i), "qwen-model", 1, now))
+	}
+	root, cache, a := qwenMidReplay(t, b.String())
+	path := filepath.Join(root, "usage_record.jsonl")
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, path, []byte(qwenPadding()))
+	full := map[string]int64{"qwen-model": 20000}
+	wantQwen(t, "rotated", qwenPass(root, cache, a, 3), "partial", full)
+	// The recovered session did not fit, so the finished replay cannot say ok.
+	wantQwen(t, "finished", qwenPass(root, cache, a, 4), "partial", full)
+}

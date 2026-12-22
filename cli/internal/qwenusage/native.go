@@ -314,6 +314,52 @@ func nativeAccepted(id string, published map[string]bool) bool {
 	return published[id] || (len(id) <= 96 && !strings.ContainsAny(id, "/:@") && modelID.MatchString(id))
 }
 
+// nativeCurrent: today's rules accept every model of a stored session.
+func nativeCurrent(summary nativeSummary, published map[string]bool) bool {
+	for id := range summary.Models {
+		if !nativeAccepted(id, published) {
+			return false
+		}
+	}
+	return true
+}
+
+// nativeLater: a is a later snapshot of a session than b. Snapshots are cumulative, so at
+// one timestamp the larger total is the later one.
+func nativeLater(a, b nativeSummary) bool {
+	if !a.At.Equal(b.At) {
+		return a.At.After(b.At)
+	}
+	total := func(s nativeSummary) (n int64) {
+		for _, t := range s.Models {
+			if t.TotalTokens != nil {
+				n += *t.TotalTokens
+			}
+		}
+		return n
+	}
+	return total(a) > total(b)
+}
+
+// nativeKeep folds the sessions of a replay that is being abandoned into the stored view: after
+// a rotation, truncation or replacement, a session it recovered may be in no other place.
+func nativeKeep(into, staged map[string]nativeSummary, published map[string]bool) (full bool) {
+	for ref, summary := range staged {
+		if !nativeCurrent(summary, published) {
+			continue
+		}
+		old, ok := into[ref]
+		switch {
+		case ok && nativeCurrent(old, published) && nativeLater(old, summary):
+		case !ok && len(into) >= 20000:
+			full = true
+		default:
+			into[ref] = summary
+		}
+	}
+	return full
+}
+
 // nativeRetain copies into a re-read the stored sessions it did not meet, where today's rules
 // still accept them: a rotated source no longer holds every session that counts.
 func nativeRetain(into, from map[string]nativeSummary, published map[string]bool) (rejected, full bool) {
@@ -321,12 +367,8 @@ func nativeRetain(into, from map[string]nativeSummary, published map[string]bool
 		if _, ok := into[ref]; ok {
 			continue
 		}
-		accepted := true
-		for id := range summary.Models {
-			accepted = accepted && nativeAccepted(id, published)
-		}
 		switch {
-		case !accepted:
+		case !nativeCurrent(summary, published):
 			rejected = true
 		case len(into) >= 20000:
 			full = true
@@ -422,7 +464,8 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 				s.PrefixLength = 0
 				s.Prefix = ""
 				s.Tail = ""
-				s.Replaying, s.Staged, s.Rejected = len(s.Summaries) > 0, nil, false
+				full := nativeKeep(s.Summaries, s.Staged, published)
+				s.Replaying, s.Staged, s.Rejected = len(s.Summaries) > 0, nil, full
 			}
 			target := s.Summaries
 			if s.Replaying {
@@ -504,6 +547,8 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 		if rejected, _ := nativeRetain(kept, s.Summaries, published); rejected {
 			s.Summaries, s.ModelValidationRevision = kept, ""
 		}
+		// Nor may what an interrupted replay recovered wait for a source that may not return.
+		s.Rejected = nativeKeep(s.Summaries, s.Staged, published) || s.Rejected
 	}
 	nativeExpire(s.Summaries, now)
 	nativeExpire(s.Staged, now)
