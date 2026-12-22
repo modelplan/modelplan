@@ -203,6 +203,19 @@ test("a shared harness failure suspends dispatch and reports once; closing the i
   assert.equal(w.dispatched.length, 1, "failures from before the close no longer count");
 });
 
+test("only trusted capture runs are evidence: forks and edited workflows neither suspend nor clear a fault", async () => {
+  const failed = (id, pr, over = {}) => run({ id, pr, sha: A, conclusion: "failure", failedAt: "capture", event: "pull_request", ...over });
+  const fork = (r) => ({ ...r, head_repository: { full_name: "someone/modelplan" } });
+  const prs = [visual({ number: 9, sha: C }), visual({ number: 5, sha: B, body: "", files: [WORKFLOW] }), visual({ number: 6, sha: sha("d"), body: "", files: [WORKFLOW] })];
+  for (const runs of [[fork(failed(1, 7)), fork(failed(2, 8))], [failed(1, 5), failed(2, 6)], [failed(1, 7, { event: "workflow_dispatch", branch: "claude/x" }), failed(2, 8, { event: "workflow_dispatch", branch: "claude/y" })]]) {
+    const w = world({ prs, runs });
+    assert.equal((await w.tick()).suspended, false);
+    assert.equal(w.issues.length, 0);
+  }
+  const masked = world({ prs, runs: [failed(1, 7, { event: "workflow_dispatch" }), failed(2, 8, { event: "workflow_dispatch" }), fork(run({ id: 3, pr: 4, sha: B, ids: ["settings-general"], event: "pull_request" }))] });
+  assert.equal((await masked.tick()).suspended, true);
+});
+
 test("a success between failures, or an issue opened by someone else, does not suspend", async () => {
   const failed = (id, pr) => run({ id, pr, sha: A, conclusion: "failure", failedAt: "capture" });
   const w = world({

@@ -110,12 +110,22 @@ async function attempts(gh, recent, pr, sha, ids) {
   return failed.size;
 }
 
+// A run is evidence about the harness only when trustedDefinition accepts it. The repository is checked before the
+// PR's files are read, so a fork costs no request.
+async function trustedEvidence(gh, repo, run) {
+  if (run.head_repository?.full_name !== repo) return false;
+  const pr = TITLE.exec(run.display_title ?? "")?.[1];
+  if (run.event !== "pull_request") return trustedDefinition(run, repo, []);
+  return !!pr && trustedDefinition(run, repo, await prFiles(gh, Number(pr)));
+}
+
 // The failed runs that show a shared harness fault (newest first), or null. since: ignore runs created up to then.
-async function sharedFault(gh, recent, since) {
+async function sharedFault(gh, repo, recent, since) {
   const prs = new Set(), evidence = [];
   for (const run of recent) {
     if (run.status !== "completed" || Date.parse(run.created_at) <= since) continue;
     if (run.conclusion !== "success" && !FAILED.has(run.conclusion)) continue;
+    if (!await trustedEvidence(gh, repo, run)) continue;
     const steps = await stepsOf(gh, run);
     if (run.conclusion === "success") {
       if (conclusionOf(steps, CAPTURE_STEP) === "skipped") continue;
@@ -135,7 +145,7 @@ async function suspension(gh, repo, recent, dryRun) {
   const issues = (await gh.all(`/issues?state=all&creator=${encodeURIComponent(BOT.login)}`))
     .filter((i) => i.user?.id === BOT.id && i.body?.includes(SUSPENDED));
   if (issues.some((i) => i.state === "open")) return { suspended: true, newFault: false };
-  const evidence = await sharedFault(gh, recent, Math.max(0, ...issues.map((i) => Date.parse(i.closed_at))));
+  const evidence = await sharedFault(gh, repo, recent, Math.max(0, ...issues.map((i) => Date.parse(i.closed_at))));
   if (!evidence) return { suspended: false, newFault: false };
   const list = evidence.map((r) => `- https://github.com/${repo}/actions/runs/${r.id} (${r.display_title})`).join("\n");
   if (!dryRun) {
