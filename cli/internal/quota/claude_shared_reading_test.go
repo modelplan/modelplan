@@ -4,6 +4,7 @@ package quota
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -234,7 +235,7 @@ func TestMoreOpenSessionsThanKeptStillSeeAnEarlyReset(t *testing.T) {
 	s := newSharedReading(t)
 	step := func(used float64) {
 		for i := 0; i < ccReadingsKept+4; i++ {
-			s.at = s.at.Add(-45 * time.Second) // all of them render within a few minutes
+			s.at = s.at.Add(-50 * time.Second) // all of them render within a few minutes
 			s.render(fmt.Sprint("session", i), used, used)
 		}
 	}
@@ -429,6 +430,14 @@ print(len(accounts[0]["windows"]))
 	s.endpoint = "https://gateway.example/anthropic" // a gateway that passes Claude's limits on
 	s.render("gateway", 92, 75)
 	check("gateway with limits", map[string]int{"gateway": 2, "claude": 2, "vendor": 0})
+	s.endpoint = "https://api.z.ai/api/anthropic" // the Claude session resumed under its own id
+	s.render("claude", -1, -1)
+	check("same id, another vendor", map[string]int{"claude": 0, "gateway": 2, "": 0})
+	s.render("claude", -1, -1)
+	check("and again", map[string]int{"claude": 0})
+	s.endpoint = ""
+	s.render("claude", -1, -1)
+	check("resumed on Claude", map[string]int{"claude": 2, "": 2})
 }
 
 // Claude Code reports each window apart. A response that omits one says it is not running.
@@ -480,4 +489,117 @@ func TestOmittedWindowIsRemovedWithoutTrustingAnIdleSession(t *testing.T) {
 		s.render("a", -1, -1)
 		s.want("restarted", 92, 75)
 	})
+}
+
+func TestNewcomerAmongMoreOpenSessionsThanKeptIsTrustedAtItsNextResponse(t *testing.T) {
+	for _, distinct := range []bool{false, true} {
+		t.Run(fmt.Sprint("distinct ", distinct), func(t *testing.T) {
+			s := newSharedReading(t)
+			idle := func() {
+				open := ccReadingsKept + 2
+				if distinct {
+					open = 40
+				}
+				for i := 0; i < open; i++ {
+					used := 92.0
+					if distinct {
+						used -= float64(i)
+					}
+					s.at = s.at.Add(-50 * time.Second)
+					s.render(fmt.Sprint("idle", i), used, used-20)
+				}
+			}
+			idle()
+			idle()
+			s.render("newcomer", 3, 2)
+			s.want("first seen", 92, 72)
+			idle()
+			s.want("idle sessions", 92, 72)
+			s.render("newcomer", 4, 3)
+			s.want("next response", 4, 3)
+			idle()
+			idle()
+			s.want("idle sessions repeat", 4, 3)
+		})
+	}
+}
+
+// The meter moves, resets early, starts new windows; sessions respond, idle, restart and change
+// id in random order. After every render the shared reading is the last response's.
+func TestSharedReadingFollowsTheLastResponseInRandomOrder(t *testing.T) {
+	t.Setenv("MODELPLAN_HISTORY", "")
+	for seed := int64(1); seed <= 15; seed++ {
+		s := newSharedReading(t)
+		r := rand.New(rand.NewSource(seed))
+		type numbers struct {
+			week, five           float64
+			weekReset, fiveReset time.Time
+		}
+		meter := numbers{40, 30, s.weekly, s.five}
+		held := map[int]*numbers{} // what each open session last received
+		ids := map[int]string{}
+		var last *numbers
+		names := 0
+		for step := 0; step < 250; step++ {
+			i := r.Intn(10)
+			if ids[i] == "" {
+				names++
+				ids[i] = fmt.Sprint("s", names)
+			}
+			what := "idle"
+			switch k := r.Intn(20); {
+			case k < 7 && held[i] != nil || held[i] == nil && k < 14:
+				if held[i] == nil { // a new process renders before its first response
+					s.render(ids[i], -1, -1)
+				}
+				what = "response"
+				if !meter.fiveReset.After(s.at.Add(2 * time.Minute)) {
+					meter.five, meter.fiveReset = 0, s.at.Add(5*time.Hour).Truncate(time.Second)
+				}
+				if !meter.weekReset.After(s.at.Add(2 * time.Minute)) {
+					meter.week, meter.weekReset = 0, meter.weekReset.Add(7*24*time.Hour)
+				}
+				if r.Intn(25) == 0 {
+					what = "early reset"
+					meter.week, meter.five = 0, 0
+				}
+				meter.week = min(99, meter.week+r.Float64()*3)
+				meter.five = min(99, meter.five+r.Float64()*5)
+				got := meter
+				held[i], last = &got, &got
+			case k == 18:
+				what, held[i] = "restart", nil
+			case k == 19 && held[i] != nil:
+				what = "new id"
+				names++
+				ids[i] = fmt.Sprint("s", names)
+			}
+			s.at = s.at.Add(time.Duration(r.Intn(4)) * time.Minute)
+			week, five := -1.0, -1.0
+			if h := held[i]; h != nil {
+				week, five = h.week, h.five
+				s.weekly, s.five = h.weekReset, h.fiveReset
+				if !h.fiveReset.After(s.at.Add(time.Minute)) && r.Intn(2) == 0 {
+					five = -1 // Claude Code may leave out an expired window
+				}
+			}
+			s.render(ids[i], week, five)
+			if last == nil {
+				continue
+			}
+			for kind, x := range map[string]struct {
+				used  float64
+				reset time.Time
+			}{"weekly": {last.week, last.weekReset}, "five_hour": {last.five, last.fiveReset}} {
+				w := s.window(kind)
+				if !x.reset.After(s.at) {
+					if w != nil && w.UsedPercent != nil {
+						t.Fatalf("seed %d step %d (%s): %s shows %v after its reset", seed, step, what, kind, *w.UsedPercent)
+					}
+				} else if w == nil || w.UsedPercent == nil || *w.UsedPercent != x.used {
+					t.Fatalf("seed %d step %d (%s by %s): %s = %+v, want %v", seed, step, what, ids[i], kind, w, x.used)
+				}
+			}
+		}
+	}
 }

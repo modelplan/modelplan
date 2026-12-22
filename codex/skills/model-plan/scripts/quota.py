@@ -231,8 +231,9 @@ def read_claude_code(cache, session="", now=None):
         # Another vendor pays for a session on a custom endpoint that reported no windows of its
         # own: the shared ones are Claude's. A snapshot without evidence holds its writer's only.
         if h.get("endpoint") and s.get("evidence"):
-            mine = [r for r in s.get("readings") or [] if r.get("sessionKey") == key_used]
-            if not mine or not mine[0].get("windows"):
+            # key|since|observed|subscription|endpoint|flags|windows; flag n: none on this endpoint
+            mine = [f for f in (r.split("|") for r in s.get("readings") or [] if isinstance(r, str)) if len(f) == 7 and f[0] == key_used]
+            if not mine or not mine[0][6] or "n" in mine[0][5]:
                 windows = []
     except (ValueError, AssertionError, AttributeError, TypeError):
         st["status"] = "invalid"

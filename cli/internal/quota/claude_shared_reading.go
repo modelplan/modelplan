@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,22 +21,98 @@ import (
 //   - a session seen for the first time is adopted when its numbers can only be newer (a later
 //     reset, or more used in the same cycle), and otherwise waits, unproven, for its next response.
 
-// ccSessionReading is what one session last reported. Key is the snapshot's one-way session key.
+// ccSessionReading is what one session last reported. It is saved as one compact line (MarshalText),
+// so that many open sessions fit in the snapshot.
 type ccSessionReading struct {
-	Key        string    `json:"sessionKey"`
-	ObservedAt time.Time `json:"observedAt"` // its latest render
+	Key        string    // the snapshot's one-way session key
+	ObservedAt time.Time // its latest render
 	// Since: when these numbers were first seen, the only evidence of their age.
-	Since time.Time `json:"since"`
+	Since time.Time
 	// Unproven: first seen with numbers that could not be ordered against the shared reading.
-	Unproven bool              `json:"unproven,omitempty"`
-	Ref      string            `json:"subscriptionRef,omitempty"`
-	Windows  []ccReportedUsage `json:"windows"`
+	Unproven bool
+	Ref      string // the subscription they were reported under
+	Windows  []ccReportedUsage
+	// Endpoint is a one-way key of the custom endpoint of its latest render. NoLimits: the session
+	// has reported no window on it; Windows may still hold what it reported on another one.
+	Endpoint string
+	NoLimits bool
 }
 
 type ccReportedUsage struct {
-	Kind     string     `json:"kind"`
-	Used     *float64   `json:"used"`
-	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+	Kind     string
+	Used     *float64
+	ResetsAt *time.Time
+}
+
+// MarshalText: key|since|observed|subscription|endpoint|flags|kind=used@reset,... with times in Unix
+// milliseconds and resets in seconds; the flags are u (Unproven) and n (NoLimits). The Python skill
+// reader uses the first, sixth and seventh fields.
+func (r ccSessionReading) MarshalText() ([]byte, error) {
+	flags := ""
+	if r.Unproven {
+		flags += "u"
+	}
+	if r.NoLimits {
+		flags += "n"
+	}
+	ws := make([]string, len(r.Windows))
+	for i, w := range r.Windows {
+		used, reset := "", ""
+		if w.Used != nil {
+			used = strconv.FormatFloat(*w.Used, 'g', -1, 64)
+		}
+		if w.ResetsAt != nil {
+			reset = strconv.FormatInt(w.ResetsAt.Unix(), 10)
+		}
+		ws[i] = w.Kind + "=" + used + "@" + reset
+	}
+	return []byte(strings.Join([]string{r.Key, strconv.FormatInt(r.Since.UnixMilli(), 10), strconv.FormatInt(r.ObservedAt.UnixMilli(), 10),
+		r.Ref, r.Endpoint, flags, strings.Join(ws, ",")}, "|")), nil
+}
+
+// UnmarshalText leaves the reading empty, and so forgotten, when a line cannot be read: one bad line
+// must not cost the snapshot.
+func (r *ccSessionReading) UnmarshalText(b []byte) error {
+	*r = ccSessionReading{}
+	f := strings.Split(string(b), "|")
+	if len(f) != 7 {
+		return nil
+	}
+	since, err1 := strconv.ParseInt(f[1], 10, 64)
+	observed, err2 := strconv.ParseInt(f[2], 10, 64)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	x := ccSessionReading{Key: f[0], Since: time.UnixMilli(since).UTC(), ObservedAt: time.UnixMilli(observed).UTC(), Ref: f[3], Endpoint: f[4],
+		Unproven: strings.Contains(f[5], "u"), NoLimits: strings.Contains(f[5], "n")}
+	for _, w := range strings.Split(f[6], ",") {
+		if w == "" {
+			continue
+		}
+		kind, rest, ok := strings.Cut(w, "=")
+		used, reset, ok2 := strings.Cut(rest, "@")
+		if !ok || !ok2 {
+			return nil
+		}
+		u := ccReportedUsage{Kind: kind}
+		if used != "" {
+			v, err := strconv.ParseFloat(used, 64)
+			if err != nil {
+				return nil
+			}
+			u.Used = &v
+		}
+		if reset != "" {
+			v, err := strconv.ParseInt(reset, 10, 64)
+			if err != nil {
+				return nil
+			}
+			u.ResetsAt = unixTime(&v)
+		}
+		x.Windows = append(x.Windows, u)
+	}
+	*r = x
+	return nil
 }
 
 // ccEvidence is what backs a shared window.
@@ -57,7 +135,7 @@ type ccEvidence struct {
 const (
 	// More open sessions than ccSessionsKept are common under an orchestrator, and forgetting one
 	// loses the evidence of how old its numbers are. The snapshot must stay under its readers' 64 KB.
-	ccReadingsKept = 16
+	ccReadingsKept = 48
 	// A session that has not rendered for this long is closed and disputes nothing.
 	ccSessionLive = 10 * time.Minute
 )
@@ -95,9 +173,13 @@ func (r ccSessionReading) window(kind string) (ccReportedUsage, bool) {
 	return ccReportedUsage{}, false
 }
 
-// repeats: every window in us is what r already reported.
-func (r ccSessionReading) repeats(us []ccReportedUsage) bool {
+// repeats: every window in us is what r already reported. An expired window is no part of a new
+// response, and Claude Code may leave it out or not, so it is not compared.
+func (r ccSessionReading) repeats(us []ccReportedUsage, now time.Time) bool {
 	for _, u := range us {
+		if expired(u.ResetsAt, now) {
+			continue
+		}
 		if old, ok := r.window(u.Kind); !ok || !old.same(u) {
 			return false
 		}
@@ -128,6 +210,7 @@ func expired(reset *time.Time, now time.Time) bool { return reset != nil && !now
 // windows; on return it carries the subscription's, with their history and evidence.
 func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	own := snap.Windows
+	seen := now.UTC().Truncate(time.Millisecond) // the precision a reading is saved with
 	usage := make([]ccReportedUsage, len(own))
 	for i, w := range own {
 		usage[i] = reportedUsage(w)
@@ -155,8 +238,9 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			others = append(others, r)
 		}
 	}
-	reading := ccSessionReading{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Since: now.UTC(), Ref: ref, Windows: usage}
-	repeat := mine != nil && mine.repeats(usage)
+	reading := ccSessionReading{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Since: seen, Ref: ref, Windows: usage, Endpoint: SessionKey(snap.Harness.Endpoint)}
+	reading.NoLimits = len(usage) == 0 && (mine == nil || mine.NoLimits || mine.Endpoint != reading.Endpoint)
+	repeat := mine != nil && mine.repeats(usage, now)
 	if repeat && mine.omits(usage, now) && !slices.ContainsFunc(own, func(w Window) bool {
 		cur := windowOf(base.Windows, w.Kind)
 		return cur == nil || !reportedUsage(w).same(reportedUsage(*cur))
@@ -168,14 +252,15 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	fresh := mine != nil && !repeat
 	if repeat { // also a render without windows: what the session reported before still stands
 		reading.Since, reading.Unproven, reading.Ref, reading.Windows = mine.Since, mine.Unproven, mine.Ref, mine.Windows
-	} else if len(usage) > 0 && slices.ContainsFunc(own, func(w Window) bool {
+	} else if slices.ContainsFunc(usage, func(u ccReportedUsage) bool { return !expired(u.ResetsAt, now) }) && slices.ContainsFunc(own, func(w Window) bool {
 		cur := windowOf(base.Windows, w.Kind)
-		return cur != nil && reportedUsage(w).below(reportedUsage(*cur))
+		return mine == nil || cur != nil && reportedUsage(w).below(reportedUsage(*cur))
 	}) {
 		// One process can change its session id (/clear, /resume) and carry old numbers along.
-		// Exactly another session's older report is that report again, not a new response.
+		// Exactly another session's older report is that report again, not a new response. The same
+		// holds for a session not seen before, or no longer remembered.
 		for _, r := range others {
-			if r.repeats(usage) {
+			if r.repeats(usage, now) {
 				reading.Since, reading.Unproven, reading.Ref = r.Since, r.Unproven, r.Ref
 				repeat, fresh = true, false
 				break
@@ -199,7 +284,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 					ev = ccEvidence{Dropped: true, DroppedReset: cur.ResetsAt}
 				}
 				if ev.Dropped {
-					ev.Since = now.UTC()
+					ev.Since = seen
 				}
 			}
 			if ev.Dropped {
@@ -262,7 +347,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			}
 		}
 		if fresh {
-			ev.Since, ev.FirstSeen = now.UTC(), false // a new response vouches for the numbers it leaves unchanged too
+			ev.Since, ev.FirstSeen = seen, false // a new response vouches for the numbers it leaves unchanged too
 		}
 		out.recent = nil
 		out.recent = trueSamples(withHistory(out, older))
@@ -275,17 +360,14 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			others[i].Unproven = false
 		}
 	}
-	// Among more open sessions than fit, replacing the least recent would forget each one before its
-	// next render, and no response would ever be recognised: a newcomer waits for one to close.
-	full := mine == nil && len(others) >= ccReadingsKept && now.Sub(others[len(others)-1].ObservedAt) <= ccSessionLive
-	if reading.Key != "" && !full {
+	if reading.Key != "" {
+		others, reading.Key = makeRoom(others, reading, mine != nil, now)
+	}
+	if reading.Key != "" {
 		snap.Readings = append(snap.Readings, reading)
 	}
-	for _, r := range others {
-		if len(snap.Readings) < ccReadingsKept {
-			snap.Readings = append(snap.Readings, r)
-		}
-	}
+	snap.Readings = append(snap.Readings, others...)
+	reading.Key = snap.SessionKey
 	snap.Conflict = disputes(reading, shared, ref, now) || slices.ContainsFunc(others, func(r ccSessionReading) bool {
 		return disputes(r, shared, ref, now)
 	})
@@ -298,6 +380,37 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			snap.Recent[shared[i].Kind] = shared[i].recent
 		}
 	}
+}
+
+// makeRoom keeps at most ccReadingsKept readings, r's included; an empty key means r is not kept.
+// Among more open sessions than fit, replacing the least recent would forget each one before its
+// next render, and no response would ever be recognised. So a closed session makes room first, and
+// otherwise only an unproven newcomer, whose next response is what is waited for, displaces one: a
+// session whose numbers another one also holds, else the one unchanged for longest.
+func makeRoom(others []ccSessionReading, r ccSessionReading, known bool, now time.Time) ([]ccSessionReading, string) {
+	if len(others) < ccReadingsKept {
+		return others, r.Key
+	}
+	if last := len(others) - 1; known || now.Sub(others[last].ObservedAt) > ccSessionLive {
+		return others[:ccReadingsKept-1], r.Key
+	}
+	if !r.Unproven {
+		return others[:ccReadingsKept], ""
+	}
+	out, copied := -1, false
+	for i, x := range others {
+		if x.Unproven {
+			continue
+		}
+		dup := slices.ContainsFunc(others, func(y ccSessionReading) bool { return y.Key != x.Key && !y.Unproven && y.repeats(x.Windows, now) })
+		if out < 0 || dup && !copied || dup == copied && x.Since.Before(others[out].Since) {
+			out, copied = i, dup
+		}
+	}
+	if out < 0 {
+		return others[:ccReadingsKept], ""
+	}
+	return slices.Delete(slices.Clone(others), out, out+1)[:ccReadingsKept-1], r.Key
 }
 
 // withoutValue is w without the readings, its own included, that repeat old's value in old's cycle.

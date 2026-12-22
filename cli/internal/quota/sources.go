@@ -267,12 +267,12 @@ func content(s ccSnapshot) []byte {
 	return marshal(s)
 }
 
-// reported: the session has passed usage windows of its own. A snapshot saved before readings were
+// reported: the session has passed usage windows of its own on its present endpoint. A snapshot saved before readings were
 // kept holds only its writer's.
 func (s ccSnapshot) reported(key string) bool {
 	for _, r := range s.Readings {
 		if r.Key == key {
-			return len(r.Windows) > 0
+			return len(r.Windows) > 0 && !r.NoLimits
 		}
 	}
 	return s.Evidence == nil

@@ -61,23 +61,7 @@
     }
   ],
   "readings": [
-    {
-      "sessionKey": "81f50290a3af0a79",
-      "observedAt": "2026-10-14T09:58:00Z",
-      "since": "2026-10-14T09:58:00Z",
-      "windows": [
-        {
-          "kind": "five_hour",
-          "used": 39,
-          "resetsAt": "2026-10-14T10:42:00Z"
-        },
-        {
-          "kind": "weekly",
-          "used": 41,
-          "resetsAt": "2026-10-17T14:00:00Z"
-        }
-      ]
-    }
+    "81f50290a3af0a79|1791971880000|1791971880000||||five_hour=39@1791974520,weekly=41@1792245600"
   ],
   "evidence": {
     "five_hour": {
