@@ -189,6 +189,7 @@ actor WP15Engine: EngineClient {
     init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        try await publishLifecycleConsent(store, for: context)
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 1, data: rows), delivery: context)
         await store.consume(.rowsChanged(reply, invalidRowCount: rows.projection.invalidRowCount))

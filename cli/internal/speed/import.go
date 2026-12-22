@@ -29,7 +29,7 @@ var CodexImportDirs = []string{"sessions", "archived_sessions"}
 // The history importer reads the Claude Code and Codex logs written before the live observers
 // started, so a later slice can fill charts and the effort suggestion from day one (the cockpit's 7- and 30-day views read it back through speed.PerfView.ImportedRows). It reads what the live
 // parsers read (timestamps, token counts, model, effort, speed mode) and nothing else: never a
-// prompt, reply, tool input or output, path, project or id. Its ledger is <cache>/observed/
+// prompt, reply, tool input or output, full path or id. Only the project folder name is kept when labels are on. Its ledger is <cache>/observed/
 // imported.json; every row in it carries origin "import" and a per-source coverage span. It is
 // local only, read-only on the logs and stopped by MODELPLAN_HISTORY=off.
 //
@@ -70,6 +70,9 @@ type Span struct {
 	// Complete: an import of the source finished under Epoch, also when the eligible interval was
 	// empty (the live ledger or a clear already reaches back past it), so there is no From.
 	Complete bool `json:"complete,omitempty"`
+	// ProjectsVersion: projectsVersion once the span was read with project names under the live naming rules (HIST-IMP-10, D168). A span
+	// without it is read once more in the background, within the range already granted.
+	ProjectsVersion int `json:"projectsVersion,omitempty"`
 }
 
 // RetryFile is one log whose read failed and the turn spans it still owes.
@@ -128,6 +131,8 @@ type ImportLedger struct {
 	Cancelled map[string]*GrantMark `json:"cancelled,omitempty"`
 	Coverage  map[string]Span       `json:"coverage,omitempty"`
 	Rows      []PerfRow             `json:"rows"`
+	// Projects: per local day and project folder name, nothing finer (HIST-IMP-10, D168).
+	Projects []ImportProject `json:"projects,omitempty"`
 }
 
 // ImportPath is the ledger file.
@@ -282,7 +287,7 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived) {
+	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived) {
 		return time.Time{}, false // imported
 	}
 	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
@@ -383,6 +388,10 @@ type ImportOptions struct {
 	// Guard runs a source's write under the caller's consent fence (consent.LocalWrite); nil runs
 	// it directly.
 	Guard func(source string, write func() error) error
+	// NoProjectNames: keep no project folder names (the user turned project labels off).
+	NoProjectNames bool
+	// ProjectLabelsFile is the live preference rechecked under perf.lock before saving names.
+	ProjectLabelsFile string
 }
 
 // SourceResult reports one source without any path or id.
@@ -437,6 +446,15 @@ type importJob struct {
 	// cleared: the source's clear boundary (cleared.go) when the run started; nothing before it
 	// is read, and a clear during the run withdraws the source as a grant change does.
 	cleared time.Time
+	// projects: this run's per-day, per-folder sums; noProjects keeps none.
+	projects          map[importProjectKey]*ImportProject
+	noProjects        bool
+	projectLabelsFile string
+	projectRescan     span // covered time read solely for folder names
+	namer             func(source, cwd string, np nativeProject) projectInfo
+	namerReady        bool
+	names             map[string]string // cwd -> label, so a folder is resolved once per run
+	namesUnread       bool              // a log could not be read while names were owed: the migration is not done
 }
 
 var errGrantWithdrawn = errors.New("history grant withdrawn during the import")
@@ -518,11 +536,23 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			}
 			c, j.reread = Span{}, true
 		}
+		j.noProjects, j.projectLabelsFile = o.NoProjectNames, o.ProjectLabelsFile
 		j.cleared = clr.tool(j.source)
 		if j.cleared.After(jfrom) {
 			jfrom = j.cleared // a cleared history is not imported again
 		}
 		j.ranges = missing(c, jfrom, cutoff)
+		if c.ProjectsVersion < projectsVersion && !j.noProjects && !j.db && !c.From.IsZero() {
+			// The existing span already owns its usage totals. Read it for names only, so
+			// vanished or rotated logs cannot erase or duplicate established usage.
+			j.projectRescan = span{c.From, c.Through}
+		}
+		if j.projectRescan.lo.Before(j.cleared) {
+			j.projectRescan.lo = j.cleared
+		}
+		if j.projectRescan.hi.After(cutoff) {
+			j.projectRescan.hi = cutoff
+		}
 		j.pend = c.Retry
 		j.cache = cache
 		j.now = now
@@ -534,8 +564,12 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	for _, j := range active {
 		if len(j.ranges) > 0 && j.db {
 			prog.total++
-		} else if len(j.ranges) > 0 {
-			j.list = j.files(ctx, j.earliest())
+		} else if len(j.ranges) > 0 || j.projectRescan.lo.Before(j.projectRescan.hi) {
+			var complete bool
+			j.list, complete = j.walk(ctx, j.earliest())
+			if !complete && j.projectRescan.lo.Before(j.projectRescan.hi) {
+				j.namesUnread = true // part of the logs were not listed: the names are not all read
+			}
 			prog.total += len(j.list)
 		}
 		if len(j.pend) > 0 { // find the unreadable logs again by their hash (no path is stored)
@@ -559,7 +593,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	}
 	prog.report()
 	for _, j := range active {
-		if len(j.ranges) == 0 && len(j.pend) == 0 {
+		if len(j.ranges) == 0 && len(j.pend) == 0 && !j.projectRescan.lo.Before(j.projectRescan.hi) {
 			j.status = StatusImported
 			continue
 		}
@@ -689,7 +723,10 @@ func (p *importProgress) report() {
 }
 
 func (j *importJob) earliest() time.Time {
-	e := j.ranges[0].lo
+	e := j.projectRescan.lo
+	if !j.projectRescan.lo.Before(j.projectRescan.hi) {
+		e = j.ranges[0].lo
+	}
 	for _, r := range j.ranges {
 		if r.lo.Before(e) {
 			e = r.lo
@@ -797,18 +834,23 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 				return withdraw(i)
 			}
 			// Unreadable: its span stays covered but the file is retried on the next import.
+			if j.projectRescan.lo.Before(j.projectRescan.hi) {
+				j.namesUnread = true // a names-only read has no retry record: leave the migration owed
+			}
 			rf := RetryFile{Key: RetryKey(p), Path: p}
 			for _, r := range it.ranges {
 				rf.Spans = append(rf.Spans, Span{From: r.lo, Through: r.hi})
 			}
-			j.failed = append(j.failed, rf)
+			if len(rf.Spans) > 0 {
+				j.failed = append(j.failed, rf)
+			}
 			continue
 		}
 		if j.usage == nil {
 			j.usage = map[string]usageFile{}
 			j.usageRanges = map[string][]span{}
 		}
-		if fi := infoBefore; statErr == nil {
+		if fi := infoBefore; statErr == nil && len(it.ranges) > 0 {
 			records := []usageRecord{}
 			for _, r := range usage.records {
 				if inRange(it.ranges, r.At) && day(r.At) >= windowFrom(j.now, 35) && !r.At.Before(j.cleared) && !r.At.After(j.now) {
@@ -825,11 +867,16 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			}
 		}
 		for _, t := range turns {
-			if t.at.IsZero() || !inRange(it.ranges, t.at) || t.at.Before(j.cleared) {
+			if t.at.IsZero() || t.at.Before(j.cleared) {
 				continue
 			}
-			tmp.addTurn(j.source, j.parser, t, false)
-			j.turns++
+			if inRange(it.ranges, t.at) {
+				tmp.addTurn(j.source, j.parser, t, false)
+				j.addProject(t)
+				j.turns++
+			} else if j.projectRescan.has(t.at) {
+				j.addProject(t)
+			}
 		}
 	}
 	for _, r := range tmp.Rows {
@@ -1101,10 +1148,34 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 			}
 		}
 		led.Rows, c = kept, Span{}
+		keptProjects := led.Projects[:0]
+		for _, p := range led.Projects {
+			if p.Source != j.source {
+				keptProjects = append(keptProjects, p)
+			}
+		}
+		led.Projects = keptProjects
 	}
 	for _, r := range j.rows {
 		r.GrantEpoch = epoch
 		led.merge(r)
+	}
+	if !j.noProjects && (j.projectLabelsFile == "" || ProjectLabels(j.projectLabelsFile)) {
+		if c.ProjectsVersion < projectsVersion {
+			// The names are read again for the whole span: what is stored was named under older rules, or by
+			// an earlier rescan that failed in part. Keeping it would keep a wrong name or count a log twice.
+			kept := led.Projects[:0]
+			for _, p := range led.Projects {
+				if p.Source != j.source {
+					kept = append(kept, p)
+				}
+			}
+			led.Projects = kept
+		}
+		for _, p := range j.projectRows() {
+			p.GrantEpoch = epoch
+			led.mergeProject(p)
+		}
 	}
 	for _, r := range j.ranges {
 		if c.From.IsZero() {
@@ -1120,6 +1191,9 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	}
 	c.Epoch = epoch
 	c.AccountingVersion = 1
+	if !j.namesUnread {
+		c.ProjectsVersion = projectsVersion
+	}
 	c.Archived = j.source == "codex"
 	c.Complete = true
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
@@ -1219,7 +1293,7 @@ func RemoveImportedUnder(cache string, a consent.Admission) error {
 	if !ok {
 		return os.Remove(ImportPath(cache))
 	}
-	if len(led.Rows) == 0 && len(led.Coverage) == 0 && led.AutoRan == nil && led.AutoRequested == nil {
+	if len(led.Rows) == 0 && len(led.Projects) == 0 && len(led.Coverage) == 0 && led.AutoRan == nil && led.AutoRequested == nil {
 		return nil
 	}
 	if led.AutoRan == nil && led.AutoRequested == nil {
@@ -1298,10 +1372,23 @@ func (l *ImportLedger) prune(now time.Time) {
 		kept = kept[len(kept)-maxRows:]
 	}
 	l.Rows = kept
+	l.pruneProjects(from)
+	// The file must stay readable: shrink whichever of the rows and the project entries takes more bytes,
+	// oldest first, until it fits. Names alone cannot make the usage rows unreadable.
 	for {
 		b, _ := json.Marshal(l)
-		if len(b) < maxFile || len(l.Rows) == 0 {
+		if len(b) < maxFile || len(l.Rows) == 0 && len(l.Projects) == 0 {
 			break
+		}
+		rows, _ := json.Marshal(l.Rows)
+		projects, _ := json.Marshal(l.Projects)
+		if len(l.Projects) > 0 && (len(l.Rows) == 0 || len(projects) >= len(rows)) {
+			n := len(l.Projects) / 10
+			if n == 0 {
+				n = 1
+			}
+			l.Projects = l.Projects[n:]
+			continue
 		}
 		n := len(l.Rows) / 10
 		if n == 0 {
@@ -1326,6 +1413,15 @@ func (l *ImportLedger) prune(now time.Time) {
 		}
 		l.Coverage[s] = c
 	}
+	// A day that is no longer covered is read again by the next import, which adds its names again:
+	// the project entries leave with the usage rows of their days.
+	covered := l.Projects[:0]
+	for _, p := range l.Projects {
+		if c, ok := l.Coverage[p.Source]; ok && p.Day >= day(c.From) {
+			covered = append(covered, p)
+		}
+	}
+	l.Projects = covered
 }
 
 func mustDay(d string) time.Time {
@@ -1437,13 +1533,13 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 		}
 	}
 	switch source {
-	case "claude-code", "codex":
+	case toolid.ClaudeCodeSource, toolid.Codex:
 		root := os.Getenv("CLAUDE_CONFIG_DIR")
 		if root == "" {
 			root = filepath.Join(home, ".claude")
 		}
 		job := importJob{source: source, root: &ImportRoot{Dir: root}, dirs: []string{"projects"}, walkAdmission: admitted}
-		if source == "codex" {
+		if source == toolid.Codex {
 			job.root.Dir, job.dirs, job.prefix = codexHome, CodexImportDirs, "rollout-"
 		}
 		files, complete := job.walk(ctx, cutoff)
@@ -1477,17 +1573,17 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			}
 			for i, record := range p.records {
 				recorded := session
-				if source == "claude-code" {
+				if source == toolid.ClaudeCodeSource {
 					recorded = p.diagnostic.claudeSessions[i]
 				}
 				add(recorded, record.Model, record.At)
 			}
 		}
-	case "opencode", "zcode":
+	case toolid.OpenCodeSource, toolid.ZCodeSource:
 		path := ZCodeDB(home)
 		read := readZCode(zcodeSessionID)
 		lastRowQuery := "SELECT COALESCE(MAX(rowid), 0) FROM model_usage"
-		if source == "opencode" {
+		if source == toolid.OpenCodeSource {
 			path, read = OpenCodeDB(home), readOpenCode
 			lastRowQuery = "SELECT COALESCE(MAX(rowid), 0) FROM session_message WHERE type IN ('assistant', 'compaction')"
 		}

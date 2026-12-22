@@ -220,12 +220,7 @@ func TestReview1284NoUnkeyedGeneration(t *testing.T) {
 	caches := []string{t.TempDir(), t.TempDir()}
 	for _, cache := range caches {
 		lock := filepath.Join(cache, "observed", "subscriptions.lock")
-		if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(lock, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		release := holdCacheLock(t, lock)
 		if s := zcodeLoginStamp(cache, dir); s != "" {
 			t.Fatalf("stamp without the installation key: %q", s)
 		}
@@ -235,7 +230,7 @@ func TestReview1284NoUnkeyedGeneration(t *testing.T) {
 		if _, err := os.Stat(zcodeStampPath(cache)); !os.IsNotExist(err) {
 			t.Fatal("something was remembered without the key")
 		}
-		_ = os.Remove(lock)
+		release()
 	}
 	a, b := zcodeLoginStamp(caches[0], dir), zcodeLoginStamp(caches[1], dir)
 	if a == "" || b == "" || a == b {

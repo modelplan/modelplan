@@ -25,8 +25,10 @@ func TestP206DoctorRefreshDeferredNamesCause(t *testing.T) {
 		}
 	}
 	cases := map[string]func(t *testing.T, cache string, now time.Time){
-		"shared native lock": func(t *testing.T, cache string, _ time.Time) { hold(t, cache, "native.lock") },
-		"provider lock":      func(t *testing.T, cache string, _ time.Time) { hold(t, cache, "zai.lock") },
+		"shared native lock": func(t *testing.T, cache string, _ time.Time) {
+			holdCacheLock(t, filepath.Join(cache, "observed", "native.lock"))
+		},
+		"provider lock": func(t *testing.T, cache string, _ time.Time) { hold(t, cache, "zai.lock") },
 		"attempt reservation": func(t *testing.T, cache string, now time.Time) {
 			if _, err := startReaderAttempt(context.Background(), cache, "zai", zaiProviderFile, now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
 				t.Fatal(err)
@@ -60,12 +62,7 @@ func TestP206FreshDeferralBeatsUnfinishedCheckpoint(t *testing.T) {
 		t.Fatal("save")
 	}
 	lock := filepath.Join(cache, "observed", "native.lock")
-	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	holdCacheLock(t, lock)
 	_ = RefreshReaderDiagnostics(context.Background(), p, now)
 	r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
 	if r.State != refreshDeferredState || r.Cause != "refresh_deferred" || r.NextRetry == "" {

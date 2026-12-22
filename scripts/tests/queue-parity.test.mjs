@@ -23,18 +23,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
-  "train.yml:shadow-scope": "Observational scope logging for the post-merge train; no test or queue gate depends on this job",
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
+  "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:hosted-mac-checks": TRAIN_WHY,
-  "train.yml:hosted-mac-evidence": TRAIN_WHY,
+  "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence-v2": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
   "train.yml:hosted-macos-distribution": TRAIN_WHY,
-  "train.yml:hosted-official-dock": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -380,6 +379,29 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
+test("#2540: the full main train graph requests five hosted Macs with no headless owner slot", () => {
+  const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
+  const starts = [];
+  const visit = (graph, prefix = "") => {
+    for (const [key, job] of graph) {
+      const name = prefix + key;
+      if (key === "fallback") continue; // only after a confirmed acquisition miss
+      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
+      if (evalIf(condition, "push") === false) continue;
+      if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
+      const called = /^    uses: \.\/(\.github\/workflows\/[^\n]+)$/m.exec(job.text);
+      if (called) visit(jobs(readFileSync(join(root, called[1]), "utf8")), name + " / ");
+      // The pinned trusted Mac selector uses hosted macos-15 for U11 and hosted
+      // macos-latest for native-headless when its owner reservation is absent.
+      if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
+          /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
+    }
+  };
+  visit(train);
+  assert.deepEqual(starts.sort(), ["hosted-mac-checks-v2", "hosted-mac-evidence-v2", "hosted-macos-distribution / neutral-build",
+    "hosted-u11-native / native", "native-headless"].sort());
+});
+
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
   assert.deepEqual(HOSTED_MAC_LEGS.filter((l) => l.keepsPush).map((l) => l.key), ["universal-helper"]);
   const leg = HOSTED_MAC_LEGS.find((l) => l.key === "universal-helper");

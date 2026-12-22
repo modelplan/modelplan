@@ -43,7 +43,7 @@ must not select these runners directly. The path-scoped canonical expression in
 `scripts/workflow-policy.mjs` checks the actual owner and rerun actor, same
 repository and PR author, event type, draft status, OS and switches. The gate
 continues to reject `pull_request_target` and private publishing labels, including
-YAML-escaped spellings. It is defence in depth, not a substitute for the runner
+YAML-escaped spellings, in every workflow without exception. It is defence in depth, not a substitute for the runner
 group's enforced reusable-workflow identity. See [the admission and graphical
 session contract](mac-ci.md).
 
