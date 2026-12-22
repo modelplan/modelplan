@@ -136,11 +136,11 @@ jobs:
       && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
       && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
-      || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
+      || contains(github.event.comment.body, 'Design-conformance review') || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'REVIEW-TIER:')
       || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
       || contains(github.event.comment.body, 'MAC-PIN-ALLOWED:') || contains(github.event.changes.body.from, 'MAC-PIN-ALLOWED:')
       || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
-      || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
+      || contains(github.event.changes.body.from, 'Design-conformance review') || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
       || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed' && contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
       && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped')
@@ -244,7 +244,9 @@ jobs:
           GATE_TOKEN_SOURCE: ${{ steps.gates_app.outcome == 'success' && 'app' || 'fallback' }}
           GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
-          # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
+          # Shadow records designer decisions; enforce requires exact-head approval. Manual holds remain active.
+          DESIGN_VERDICT_MODE: ${{ vars.DESIGN_VERDICT_MODE }}
+          # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
           # WP4b: "on" lets the official Codex review decide routine (NORMAL) heads (scripts/merge-gates/codex.mjs).

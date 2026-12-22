@@ -25,7 +25,7 @@ import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDi
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, designCommentSnapshot, designTouch, isTrusted, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -47,6 +47,7 @@ const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 // D587 WP1: repository variable QUEUE_MAC_MODE (merge-gates.yml passes it; unset, unknown or "legacy" = today's contract).
 const queueMac = queueMacMode(env.QUEUE_MAC_MODE);
+const designMode = env.DESIGN_VERDICT_MODE === "enforce" ? "enforce" : "shadow";
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${repo}/actions/runs/${env.GITHUB_RUN_ID}` : undefined;
 
 function log(obj) {
@@ -100,10 +101,14 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
   const stale = async () => {
     try {
       if (!snapshots?.length) return true;
-      for (const { pr, release: before } of snapshots) {
+      for (const { pr, release: before, designComments } of snapshots) {
         const current = await batchGh.get(`/pulls/${pr.number}`);
         if (!ready(current) || !sameEvidencePr(pr, current) ||
             before === null || await readRelease(pr.number, { retry: false }) !== before) return true;
+        if (designComments !== undefined) {
+          const fresh = await batchGh.pages(`/issues/${pr.number}/comments`, null, 3000);
+          if (!fresh.complete || designCommentSnapshot(fresh.items) !== designComments) return true;
+        }
       }
       return false;
     } catch (e) {
@@ -150,7 +155,7 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
     }
   }
   if (result.state === SUCCESS && await stale()) {
-    result = { ...result, state: PENDING, why: "PR eligibility or release changed before publication" };
+    result = { ...result, state: PENDING, why: "PR eligibility, release or design evidence changed before publication" };
     unchanged = false;
     invalidateEvidence?.();
   }
@@ -166,7 +171,7 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
       if (result.state === SUCCESS && await stale()) {
         invalidateEvidence?.();
         result.state = PENDING;
-        await gh.post(path, { state: PENDING, context: CONTEXT, description: "PR eligibility or release changed during publication", target_url: runUrl });
+        await gh.post(path, { state: PENDING, context: CONTEXT, description: "PR eligibility, release or design evidence changed during publication", target_url: runUrl });
       }
     }
   }
@@ -441,7 +446,7 @@ async function filesAtPrHead(pr) {
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
   if (files.length < 300) {
     // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff.
-    const missing = files.filter((f) => touchesWorkflows(prPaths([f])) && typeof f.patch !== "string");
+    const missing = files.filter((f) => (touchesWorkflows(prPaths([f])) && typeof f.patch !== "string") || conf.pinonly.some(({ re }) => re.test(f.filename)));
     if (missing.length) {
       if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
       for (const f of missing) f.patch = G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", `${base}...${head}`, "--", ...prPaths([f])]);
@@ -517,12 +522,13 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     return proof;
   };
   const explicitCarry = trackProof(proveCarry);
-  let result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
   }
-  return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
+  log({ pr: number, head, designMode, designDecision: result.designDecision, design: result.design });
+  return { pr, designComments: designMode === "enforce" && result.design?.length ? designCommentSnapshot(comments) : undefined, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
 // D576 (Astra 02:24Z): a green verdict only on job lists of attempts their runs still name (group-pass.mjs greenOnCurrentAttempts).
@@ -562,7 +568,7 @@ async function evaluateOnce(number, expectedHead) {
       verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
-  return { ...verdict, snapshots: [{ pr: evaluated.pr }] };
+  return { ...verdict, snapshots: [{ pr: evaluated.pr, designComments: evaluated.designComments }] };
 }
 
 const EVALUATIONS = 3;
@@ -813,7 +819,7 @@ async function groupResult(groupSha, reads) {
       }
     }
   }
-  return steps ? { ...verdict, release: groupRelease(steps), snapshots: steps.map((s) => ({ pr: s.snapshot, release: s.release })) } : verdict;
+  return steps ? { ...verdict, release: groupRelease(steps), snapshots: steps.map((s) => ({ pr: s.snapshot, release: s.release, designComments: s.designComments })) } : verdict;
 }
 async function groupResultOnce(groupSha, reads) {
   refreshMain();
@@ -839,13 +845,13 @@ async function groupResultOnce(groupSha, reads) {
     const pulls = associated.filter((x) => x?.state === "open" && x.head?.sha === p[1]);
     if (pulls.length !== 1) return { state: PENDING, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
-    const { result, pr, release } = await reads.once(prKey(pulls[0].number, p[1]), async () => {
+    const { result, pr, release, designComments } = await reads.once(prKey(pulls[0].number, p[1]), async () => {
       const release = await readRelease(pulls[0].number);
       return { ...await prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }), release };
     });
     if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
-    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release });
+    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release, designComments });
     c = p[0];
   }
   if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
@@ -985,6 +991,22 @@ async function fromEvent() {
     return refreshGroupsForPrHead(ev.inputs.queue_head);
   }
 
+  if (name === "issue_comment" && ev.issue?.pull_request && isTrusted(ev.comment?.user) &&
+      [ev.comment?.body, ev.changes?.body?.from].some((body) => typeof body === "string" && body.includes("Design-conformance review"))) {
+    const pr = await gh.get(`/pulls/${ev.issue.number}`);
+    wake = [{ queue_head: pr.head.sha }, { batch: true }];
+    if (designMode === "enforce" && ready(pr)) {
+      const files = await filesAtPrHead(pr).catch(() => null);
+      if (designTouch(files, conf, files?.length === pr.changed_files).touching) {
+        await voidHeadAndGroups(pr, "designer evidence changed; re-evaluation required");
+      }
+    }
+    await admit();
+    await evaluatePrAndPost(pr.number, pr.head.sha);
+    await refreshGroupsForPrHead(pr.head.sha);
+    wake = [];
+    return;
+  }
   const path = String(wr?.path ?? "").split("@")[0];
   // A producer or review completion identifies its subject even without a linked PR list.
   // Read live PRs matching the exact head; reconciliation covers events replaced in the shared slot.
@@ -1041,7 +1063,7 @@ async function evaluatePrHeads(record, prHead, name, probePulls = null) {
   }
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
-      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS]) : null;
+      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, designMode]) : null;
   const candidates = [];
   let invalidated = false;
   const last = {};

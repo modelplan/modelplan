@@ -46,16 +46,16 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs, designMode, filesComplete });
 };
 const evalPrBase = (o) => evalPr(o);
-// D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV, DESIGN and non-GPT verdict blocks are
+// D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
 // advisory. They never change the PR state; the status description names them after "info:". advisory() reads the
 // evidence part back out of a result: PENDING when the description reports missing or unreadable evidence.
 const advisory = (r) => /info: .*(evidence pending|Scenarios line|train Scenarios)/.test(r.why) ? R.PENDING : R.SUCCESS;
-// The advisory GLMREV or DESIGN result the description reports: SUCCESS for ok/pass, FAILURE for issues/fail,
+// The advisory GLMREV result the description reports: SUCCESS for ok/pass, FAILURE for issues/fail,
 // PENDING when the marker is absent. The PR itself must pass regardless.
 const marker = (r, kind) => {
   assert.equal(r.state, R.SUCCESS, `${kind} never decides the PR (D243)`);
@@ -420,7 +420,7 @@ test("auto-carry: tier rules apply to the carried verdict; tier 2 needs a Sol la
   }
 });
 
-test("design marker: paths, pin-only bundle updates, DESIGN lines only in design-conformance reviews (advisory, D243)", () => {
+test("design marker: paths, pin-only bundle updates, exact-head approval in enforce mode", () => {
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Sources/View.swift")], conf).touching, true);
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Tests/ViewTests.swift")], conf).touching, false);
   assert.equal(R.designTouch([file("docs/x.md"), file("desktop/cockpit/src/ui.md")], conf).touching, false);
@@ -433,13 +433,44 @@ test("design marker: paths, pin-only bundle updates, DESIGN lines only in design
   assert.equal(R.designTouch([file("docs/a.md", { previous_filename: "desktop/native/ModelPlanSettings/A.swift" })], conf).touching, true);
   assert.equal(R.designTouch(Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`docs/${i}.md`)), conf).touching, true);
 
-  const files = [file("desktop/native/ModelPlanSettings/Pane.swift")];
-  const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
-  assert.equal(marker(evalPr({ files, comments: [merge, glm] }), "DESIGN"), R.PENDING);
-  assert.equal(marker(evalPr({ files, comments: [merge, glm, comment(`Tier review\nDESIGN: pass @ ${H}`)] }), "DESIGN"), R.PENDING, "stray DESIGN line");
-  assert.equal(marker(evalPr({ files, comments: [merge, glm], reviews: [review(`Design-conformance review (GLM)\nDESIGN: pass @ ${H}`)] }), "DESIGN"), R.SUCCESS);
-  assert.equal(marker(evalPr({ files, comments: [merge, glm, comment(`Design-conformance review\nDESIGN: pass @ ${H}`), comment(`Design-conformance review\nDESIGN: fail @ ${H}`)] }), "DESIGN"), R.FAILURE);
-  assert.equal(evalPr({ files: [file("desktop/official-visuals/dock/a.svg")], comments: [] }).state, R.SUCCESS, "tier 0 design-touching no longer waits for DESIGN");
+  const files = [file("desktop/official-visuals/dock/a.svg")];
+  const verdict = (decision, sha = H, user = ME) => comment(`Design-conformance review\nDESIGN: ${decision} @ ${sha}\nEVIDENCE: capture/123`, user);
+  const pass = verdict("pass"), fail = verdict("fail");
+  const evaluate = (options = {}) => evalPr({ files, designMode: "enforce", ...options });
+  assert.equal(evaluate().state, R.FAILURE);
+  assert.equal(evaluate({ comments: [pass] }).state, R.SUCCESS);
+  assert.equal(evaluate({ comments: [pass, fail] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [verdict("pass", OLD)], verified: () => true, prove: proved() }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [verdict("pass", H, { login: ME.login, id: 1 })] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [verdict("pass", H, { login: "other", id: ME.id })] }).state, R.FAILURE);
+  assert.equal(evaluate({ reviews: [review(pass.body)] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [pass, comment(pass.body + `\nDESIGN: fail @ ${H}`)] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [comment(pass.body.replace("EVIDENCE: capture/123", ""))] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [comment(`DESIGN-ACCEPTED @ ${H}`)] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [comment(pass.body.replace("DESIGN:", "DESIGN (sonnet):"))] }).state, R.FAILURE);
+  assert.equal(evaluate({ files: [file("docs/a.md")], filesComplete: false }).state, R.FAILURE);
+  assert.equal(evaluate({ files: [file("docs/a.md", { previous_filename: files[0].filename })] }).state, R.FAILURE);
+  const nonvisual = evaluate({ files: [file("docs/a.md")] });
+  assert.equal(nonvisual.state, R.SUCCESS);
+  assert.equal(nonvisual.designDecision, "not-required");
+  const shadow = evaluate({ designMode: "shadow" });
+  assert.equal(shadow.state, R.SUCCESS);
+  assert.equal(shadow.designDecision, "missing");
+  assert.notEqual(R.designCommentSnapshot([pass]), R.designCommentSnapshot([]));
+  assert.notEqual(R.designCommentSnapshot([pass]), R.designCommentSnapshot([{ ...pass, body: fail.body }]));
+  const queued = (prResult) => R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue });
+  assert.equal(queued(evaluate({ comments: [pass, fail] })).state, R.FAILURE);
+  assert.equal(queued(evaluate({ comments: [] })).state, R.FAILURE);
+  // Recorded final heads of #2377 and #2402, both visual PRs lacking a pass at the final head.
+  for (const [number, head, comments] of [
+    [2377, "cd89cdbc12764885b159264d8fc460d9ebc0dbb4", [verdict("pass", "055cb9b30916817a2d3a1ef341c0c2e1a7bc1f4d")]],
+    [2402, "a042cb80bf09fbe077676d05f144c70304f11d93", []],
+  ]) {
+    const p = pr({ number, head: { ...pr().head, sha: head } });
+    const result = evaluate({ p, comments, files: [file("desktop/official-visuals/te/deck.css")] });
+    assert.equal(result.state, R.FAILURE, `#${number}`);
+    assert.equal(result.designDecision, "missing");
+  }
 });
 
 test("design gate: only the pinned CLI identity file is excluded by name; other generated-looking files are reviewed", () => {
@@ -462,7 +493,7 @@ test("GLMREV marker: seams only, exact head, comment must start with the line, l
   assert.equal(evalPr({ files, comments: [comment(`GLMREV: OK @ ${H}`)] }).state, R.PENDING, "GLMREV OK is not a review verdict");
 });
 
-test("GLM-out fallback: (sonnet) DESIGN/GLMREV pass only inside the window, exact head, posted before expiry; fail/ISSUES always count", () => {
+test("GLM-out fallback: (sonnet) GLMREV pass only inside the window, exact head, posted before expiry; fail/ISSUES always count", () => {
   const UNTIL = "2026-11-14T12:17:50Z", until = Date.parse(UNTIL);
   const inside = Date.parse("2026-11-09T12:00:00Z"), after = until + 1000;
   const evalFb = ({ comments, files, now = inside, u = until }) => {
@@ -493,14 +524,7 @@ test("GLM-out fallback: (sonnet) DESIGN/GLMREV pass only inside the window, exac
   const late = { user: ME, body: `GLMREV (sonnet): OK @ ${H}`, created_at: "2026-11-15T00:00:00Z" };
   assert.equal(evalFb({ comments: [merge, late], files: seam, now: inside, u: Date.parse("2026-11-14T00:00:00Z") }).state, R.PENDING);
 
-  const ui = [file("desktop/native/ModelPlanSettings/Pane.swift")], glm = comment(`GLMREV: OK @ ${H}`);
-  const dOk = comment(`Design-conformance review (sonnet) @ ${H}\n\nDESIGN (sonnet): pass @ ${H}`);
-  const d = evalFb({ comments: [merge, glm, dOk], files: ui });
-  assert.equal(d.state, R.SUCCESS);
-  assert.deepEqual(d.glmFallback, ["DESIGN (sonnet)"]);
-  assert.equal(evalFb({ comments: [merge, glm, dOk], files: ui, now: after }).state, R.PENDING, "expired window");
-  assert.equal(evalFb({ comments: [merge, glm, comment(`Tier review\nDESIGN (sonnet): pass @ ${H}`)], files: ui }).state, R.PENDING, "needs the design-conformance header");
-  assert.equal(evalFb({ comments: [merge, glm, comment(`Design-conformance review (sonnet) @ ${H}\nDESIGN (sonnet): fail @ ${H}`)], files: ui, now: after }).state, R.FAILURE, "fail always counts");
+
 });
 
 test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and never over a fail/ISSUES; fail/ISSUES from either reviewer stays blocking", () => {
@@ -511,17 +535,6 @@ test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and nev
     return { ...r, state: marker(r, files === seam ? "GLMREV" : "DESIGN") };
   };
   const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
-  const dsn = (r, sha = H) => comment(`Design-conformance review (sonnet) @ ${sha}\n\nDESIGN (sonnet): ${r} @ ${sha}`);
-  const dglm = (r, sha = H) => comment(`Design-conformance review (GLM) @ ${sha}\n\nDESIGN: ${r} @ ${sha}`);
-  const carry = comment(`VERDICT-CARRY: ${OLD} -> ${H}`);
-  // exact head only: a (sonnet) pass at a carried head does not count; a GLM pass there still carries
-  assert.equal(evalFb({ comments: [merge, glm, dsn("pass", OLD), carry], files: ui, verified: () => true }).state, R.PENDING, "sonnet pass over a carry edge");
-  assert.equal(evalFb({ comments: [merge, glm, dglm("pass", OLD), carry], files: ui, verified: () => true }).state, R.SUCCESS, "GLM pass still carries");
-  // DESIGN: no overriding across reviewers
-  assert.equal(evalFb({ comments: [merge, glm, dglm("fail"), dsn("pass")], files: ui }).state, R.FAILURE, "sonnet pass over GLM fail");
-  assert.equal(evalFb({ comments: [merge, glm, dsn("fail"), dglm("pass")], files: ui }).state, R.FAILURE, "GLM pass over sonnet fail");
-  assert.equal(evalFb({ comments: [merge, glm, dsn("fail"), dsn("pass")], files: ui }).state, R.FAILURE, "sonnet pass over sonnet fail");
-  assert.equal(evalFb({ comments: [merge, glm, dglm("fail"), dglm("pass")], files: ui }).state, R.SUCCESS, "GLM-only: latest wins");
   // GLMREV: same, with GLMREV-ACCEPTED as the only lift
   const g = (b) => comment(`${b} @ ${H}`);
   assert.equal(evalFb({ comments: [merge, g("GLMREV: ISSUES"), g("GLMREV (sonnet): OK")], files: seam }).state, R.FAILURE, "sonnet OK over GLM ISSUES");
@@ -529,32 +542,6 @@ test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and nev
   assert.equal(evalFb({ comments: [merge, g("GLMREV (sonnet): ISSUES"), g("GLMREV-ACCEPTED")], files: seam }).state, R.SUCCESS, "ACCEPTED lifts");
   assert.equal(evalFb({ comments: [merge, g("GLMREV: ISSUES"), g("GLMREV: OK")], files: seam }).state, R.SUCCESS, "GLM-only: latest wins");
   assert.equal(evalFb({ comments: [merge, g("GLMREV (sonnet): OK"), g("GLMREV: ISSUES")], files: seam }).state, R.FAILURE, "a later ISSUES wins");
-});
-
-test("DESIGN-ACCEPTED: coordinator lift of a GLM or (sonnet) DESIGN fail, exact head, trusted comment first line only", () => {
-  const until = Date.parse("2026-11-14T12:17:50Z"), now = Date.parse("2026-11-09T12:00:00Z");
-  const evalD = ({ comments, reviews = [], verified = () => false, u = until }) => {
-    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments, reviews), files: [file("desktop/native/ModelPlanSettings/Pane.swift")], runs: greenCi, statuses: [compileOk], verifiedEdge: verified, conf, glmFallbackUntil: u, now });
-    return { ...r, state: marker(r, "DESIGN") };
-  };
-  const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
-  const gFail = comment(`Design-conformance review (GLM) @ ${H}\nDESIGN: fail @ ${H}`);
-  const sFail = comment(`Design-conformance review (sonnet) @ ${H}\nDESIGN (sonnet): fail @ ${H}`);
-  const ok = evalD({ comments: [merge, glm, gFail, comment(`DESIGN-ACCEPTED @ ${H}\n\nCoordinator: out of scope.`)] });
-  assert.equal(ok.state, R.SUCCESS);
-  assert.equal(evalD({ comments: [merge, glm, sFail, comment(`DESIGN-ACCEPTED @ ${H}`)], u: null }).state, R.SUCCESS, "lifts a sonnet fail, window not needed");
-  const lift = comment(`DESIGN-ACCEPTED @ ${H}`), laterFail = comment(`Design-conformance review (GLM) @ ${H}\nDESIGN: fail @ ${H}`);
-  assert.equal(evalD({ comments: [merge, glm, lift, laterFail] }).state, R.FAILURE, "a later fail wins again");
-  assert.equal(evalD({ comments: [merge, glm] }).state, R.PENDING);
-  assert.equal(evalD({ comments: [merge, glm, comment(`DESIGN-ACCEPTED @ ${H}`)] }).state, R.SUCCESS, "also stands in for a missing pass");
-  for (const [why, c, rv] of [
-    ["carried head", [comment(`DESIGN-ACCEPTED @ ${OLD}`), comment(`VERDICT-CARRY: ${OLD} -> ${H}`)], []],
-    ["short sha", [comment(`DESIGN-ACCEPTED @ ${H.slice(0, 12)}`)], []],
-    ["not the first line", [comment(`note\nDESIGN-ACCEPTED @ ${H}`)], []],
-    ["untrusted", [comment(`DESIGN-ACCEPTED @ ${H}`, { login: "guanbear", id: 1 })], []],
-    ["inside a design review", [comment(`Design-conformance review (sonnet) @ ${H}\nDESIGN-ACCEPTED @ ${H}`)], []],
-    ["a review, not a comment", [], [review(`DESIGN-ACCEPTED @ ${H}`)]],
-  ]) assert.equal(evalD({ comments: [merge, glm, gFail, ...c], reviews: rv, verified: () => true }).state, R.FAILURE, why);
 });
 
 test("CI at the head: newest run per workflow, parse-time failures, statuses, anchor workflow", () => {
@@ -1158,7 +1145,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       conditional.length = 0;
       const ev = join(dir, "event.json");
       writeFileSync(ev, JSON.stringify(name === "workflow_dispatch" ? { inputs }
-        : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: 7 } }));
+        : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: 7 }, ...(name === "issue_comment" ? inputs : {}) }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
           cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
@@ -5843,6 +5830,61 @@ test("#2564: hold/overlap removal, ready and reopen require a fresh evaluation o
       assert.ok(requests.some((path) => path.startsWith("/compare/")));
       assert.match(statuses.get(first).target_url, /#release-REL_1$/);
       assert.equal(posts.get(first), R.SUCCESS);
+    });
+  }
+});
+
+test("#2526: designer comment creation, edit and deletion refresh the PR and its live queue group", async () => {
+  await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun }) => {
+    setRefs(refs.slice(0, 1));
+    pulls[0].changed_files = 1;
+    const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
+    const veto = { ...approval, body: approval.body.replace("pass", "fail") };
+    let evidence = [];
+    intercept((path) => {
+      if (path === "/issues/7/comments") return evidence;
+      if (path.startsWith("/compare/")) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+    });
+    for (const [action, current, previous, expected] of [
+      ["created", approval, null, R.SUCCESS],
+      ["edited", veto, approval, R.FAILURE],
+      ["edited", approval, veto, R.SUCCESS],
+      ["deleted", null, approval, R.FAILURE],
+    ]) {
+      evidence = current ? [current] : [];
+      const result = await replay(headRun, "issue_comment", { action, comment: current ?? previous, changes: previous ? { body: { from: previous.body } } : undefined }, undefined, { DESIGN_VERDICT_MODE: "enforce" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), expected, action);
+      assert.equal(posts.get(group), expected, action);
+    }
+  });
+});
+
+test("#2526: a designer comment edit or deletion during publication voids the head and queue group", async () => {
+  for (const queued of [false, true]) {
+    await gateReplay(async ({ replay, pulls, statuses, posts, first, group, refs, setRefs, intercept, headRun }) => {
+      setRefs(queued ? refs.slice(0, 1) : []);
+      pulls[0].changed_files = 1;
+      const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
+      let evidence = [approval];
+      intercept((path) => {
+        if (path === "/issues/7/comments") return evidence;
+        if (path.startsWith("/compare/")) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+      });
+      const sha = queued ? group : first;
+      const published = [];
+      const set = statuses.set.bind(statuses);
+      statuses.set = (key, value) => {
+        if (key === sha) {
+          published.push(value.state);
+          if (value.state === R.SUCCESS) evidence = queued ? [] : [{ ...approval, body: approval.body.replace("pass", "fail") }];
+        }
+        return set(key, value);
+      };
+      const result = await replay(headRun, queued ? "workflow_dispatch" : "workflow_run", queued ? { group_sha: group } : undefined, undefined, { DESIGN_VERDICT_MODE: "enforce" });
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual(published.slice(0, 2), [R.SUCCESS, R.PENDING]);
+      assert.notEqual(posts.get(sha), R.SUCCESS);
     });
   }
 });

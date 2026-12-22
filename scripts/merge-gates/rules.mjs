@@ -211,7 +211,8 @@ function changedLines(patch) {
 // GitHub lists at most 3000 files for a PR; a list that long may be cut, so it counts as design-touching.
 export const FILE_LIST_LIMIT = 3000;
 
-export function designTouch(files, conf) {
+export function designTouch(files, conf, complete = true) {
+  if (!complete || !Array.isArray(files) || files.some((f) => typeof f?.filename !== "string" || !f.filename || (f.status === "renamed" && !f.previous_filename)) || new Set(files.map((f) => f.filename)).size !== files.length) return { touching: true, surfaces: ["file-list-incomplete"] };
   if (files.length >= FILE_LIST_LIMIT) return { touching: true, surfaces: ["file-list-truncated"] };
   const surfaces = new Set();
   const consider = (path, patch) => {
@@ -628,7 +629,7 @@ export const gptLabelled = (pr) => (pr?.labels ?? []).some((l) => l?.name === GP
 // ---- GLM-out fallback (owner 2026-11-09: "GLM fails -> there must be a fallback; mix them") ----
 // D243: GLMREV and DESIGN no longer gate. The rules below still decide which marker the description reports.
 // While the GLM quota is out, a Claude Sonnet reviewer stands in for GLM under its own label:
-// "DESIGN (sonnet): pass|fail @ <sha>" and "GLMREV (sonnet): OK|ISSUES @ <sha>". A (sonnet) pass/OK counts only
+// "GLMREV (sonnet): OK|ISSUES @ <sha>". A (sonnet) pass/OK counts only
 // inside a time-boxed window (the repository variable GLM_FALLBACK_UNTIL, the GLM reset time) and only when it was
 // posted before the window closed; a (sonnet) fail/ISSUES always counts. Outside the window, only GLM markers count.
 export const GLM_FALLBACK_MAX_MS = 8 * 24 * 3600 * 1000;
@@ -647,30 +648,27 @@ const fallbackCounts = (fb, x) => !!fb && fb.until != null && fb.now < fb.until 
 // fail/ISSUES always counts and stays blocking against a later GLM pass/OK; only GLMREV-ACCEPTED (the coordinator's
 // explicit lift) clears an ISSUES. GLM-only sequences keep "latest wins".
 
-// "DESIGN: pass|fail @ <40 hex>" counts only in a trusted comment or review whose body starts with
-// "Design-conformance review"; latest wins; carries over the same verified edges as verdicts.
-// "DESIGN (sonnet): ..." is the GLM-out fallback form (see above).
-export function designVerdict(items, head, carried, fb = null) {
-  const at = new Set([head, ...carried]);
-  let r = null, src = null, failSeen = false, sonnetFail = false;
-  const lift = new RegExp(`^DESIGN-ACCEPTED @ ${head}(\\s|$)`);
+// Only the configured trusted account's issue comments can supply design evidence.
+export function designVerdict(items, head) {
+  let pass = false;
   for (const x of items) {
-    // Coordinator lift (owner decision 2026-11-09): a trusted comment that starts with "DESIGN-ACCEPTED @ <head>"
-    // clears every earlier GLM or (sonnet) fail at that exact head (never carried); a later fail wins again.
-    if (x.kind === "comment" && lift.test(x.body)) { r = "pass"; src = "accepted"; failSeen = sonnetFail = false; continue; }
-    if (!x.body.startsWith("Design-conformance review")) continue;
-    for (const l of lines(x.body)) {
-      const m = /^DESIGN( \(sonnet\))?: (pass|fail) @ ([0-9a-f]{40})\b/.exec(l);
-      if (!m || !at.has(m[3])) continue;
-      const sonnet = !!m[1];
-      if (m[2] === "fail") { r = "fail"; src = sonnet ? "sonnet" : "glm"; failSeen = true; sonnetFail ||= sonnet; continue; }
-      if (sonnet ? m[3] !== head || failSeen || !fallbackCounts(fb, x) : sonnetFail) continue;
-      r = "pass"; src = sonnet ? "sonnet" : "glm";
-    }
+    if (x.kind !== "comment" || !isTrusted(x.user)) continue;
+    const body = lines(x.body);
+    if (body[0] !== "Design-conformance review") continue;
+    const markers = body.filter((line) => line.trimStart().startsWith("DESIGN:"));
+    const evidence = body.filter((line) => line.trimStart().startsWith("EVIDENCE:"));
+    const verdict = markers.length === 1 && /^DESIGN: (pass|fail) @ ([0-9a-f]{40})$/.exec(markers[0]);
+    if (!verdict || evidence.length !== 1 || !/^EVIDENCE: \S.*$/.test(evidence[0])) return "ambiguous";
+    if (verdict[2] !== head) continue;
+    if (verdict[1] === "fail") return "fail";
+    pass = true;
   }
-  if (r === "pass" && src === "sonnet") fb?.used?.push("DESIGN (sonnet)");
-  if (r === "pass" && src === "accepted") fb?.used?.push("DESIGN-ACCEPTED");
-  return r;
+  return pass ? "pass" : "missing";
+}
+
+export function designCommentSnapshot(comments) {
+  return JSON.stringify(comments.filter((c) => isTrusted(c.user) && lines(c.body ?? "")[0] === "Design-conformance review")
+    .map(({ id, body, updated_at }) => ({ id, body, updated_at })));
 }
 
 // GLM cross-review (merge-when.sh): a trusted comment that starts with "GLMREV: OK|ISSUES @ <head>" or
@@ -1344,7 +1342,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1366,7 +1364,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
     dataSync = true;
   }
-  const design = designTouch(files, conf);
+  const design = designTouch(files, conf, filesComplete);
+  const designDecision = design.touching ? designVerdict(items, head) : "not-required";
   const paths = prPaths(files);
   const override = tierOverride(items);
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
@@ -1419,10 +1418,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const g = glmVerdict(items, head, fb);
     if (g) notes.push(`GLMREV ${g}`);
   }
-  if (design.touching) {
-    const d = designVerdict(items, head, stack ? [] : carried, fb);
-    if (d) notes.push(`DESIGN ${d}`);
-  }
   // D243 step 2 (amends D2/D3/D97 at PR level): device evidence moved to the build gate; a missing or unreadable
   // Scenarios line or evidence line is reported only.
   const evidence = evidenceState(pr, items, head, tiers, { designTouching: design.touching });
@@ -1431,7 +1426,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (gap) notes.push(gap);
   const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
-  const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
+  const extra = { designMode, designDecision, tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
@@ -1440,6 +1435,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
+  if (designMode === "enforce" && design.touching && designDecision !== "pass") return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
