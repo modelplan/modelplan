@@ -5621,9 +5621,9 @@ test("D547: runner_probe is a boolean dispatch input that only widens the dispat
   assert.ok(MERGE_GATES_EXPR.endsWith("|| 'ubuntu-latest' }}"));
   // Run name, runner route, concurrency key, guard step and the PR evaluation-times restore condition.
   const body = text.replace(/^\s*#.*$/gm, "");
-  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 5);
+  assert.equal((body.match(/inputs\.runner_probe/g) ?? []).length, 6);
   const probeLines = body.replace(probeRunName, "\n").split("\n").filter((line) => /inputs\.runner_probe/.test(line));
-  assert.deepEqual(probeLines.filter((line) => !/^(?:    runs-on:|      group: merge-gates-|        if: )/.test(line)), []);
+  assert.deepEqual(probeLines.filter((line) => !/^(?:    runs-on:|      group: merge-gates-|        if: |    && !inputs\.runner_probe && !inputs\.wake && )/.test(line)), []);
   // a variant that routes any run to the owner runner, or drops the main-ref check, is refused
   assert.ok(workflowProblems(text.replace("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')", "true"), ".github/workflows/merge-gates.yml").length > 0);
   assert.ok(workflowProblems(text.replace("github.ref == 'refs/heads/main' && (inputs", "(inputs"), ".github/workflows/merge-gates.yml").length > 0);
@@ -6087,7 +6087,7 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
   assert.ok(coalesce, "CI completions need workflow-level coalescing before the job lock");
   assert.equal(coalesce["cancel-in-progress"], false);
   assert.notEqual(coalesce.queue, "max", "only the latest pending CI wake per head is needed");
-  const group = new Function("github", "format", `return (${coalesce.group.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const group = new Function("github", "format", "inputs", `return (${coalesce.group.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
   const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
   const context = (id, overrides = {}) => ({ event_name: "workflow_run", run_id: id, repository: R.REPO,
     event: { action: "completed", workflow_run: { event: "pull_request", name: "ci", status: "completed", conclusion: "success",
@@ -6107,7 +6107,7 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
   const independent = [
     { name: "merge-gates probe" }, { name: "merge-gates probe", conclusion: "skipped" },
     { conclusion: "skipped", display_title: "Ready-only CI deferred: draft PR (no ready proof)" },
-    { event: "pull_request_review" }, { event: "merge_group" }, { event: "workflow_dispatch" },
+    { event: "pull_request_review" }, { event: "workflow_dispatch" },
     { head_repository: {} },
   ];
   for (const [i, overrides] of independent.entries()) {
@@ -6115,7 +6115,7 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
     assert.notEqual(slot(10 + i, overrides), slot(30 + i, overrides), "independent triggers cannot replace others");
   }
   for (const event_name of ["schedule", "issue_comment", "workflow_dispatch"]) {
-    assert.notEqual(group({ ...context(60), event_name }, format), ci);
+    assert.notEqual(group({ ...context(60), ref: "refs/heads/main", event_name, event: { issue: {} } }, format, {}), ci);
   }
   const pending = new Map(), running = new Set();
   for (let update = 1; update <= 8; update++) {
@@ -6128,6 +6128,60 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
   }
   assert.equal(running.size + pending.size, 16, "112 CI completions need at most sixteen publisher evaluations in this burst");
   assert.equal(doc.jobs.gates.concurrency.queue, "max", "publishers remain serialized with queued lifecycle events");
+});
+
+test("#2638: group and admitted batch wakes coalesce without replacing independent work", () => {
+  const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
+  const unwrap = (expr) => expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").trim();
+  const compile = (expr) => new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON", `return (${unwrap(expr)});`);
+  const key = compile(doc.concurrency.group), admitted = compile(doc.jobs.gates.if);
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
+  const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(b.toLowerCase());
+  const startsWith = (a, b) => String(a ?? "").startsWith(b);
+  const evaluate = (fn, github, inputs = {}) => fn(github, inputs, format, contains, startsWith, JSON.parse);
+  const context = (event_name, event, run_id = 1) => ({ event_name, run_id, repository: R.REPO, ref: "refs/heads/main", event });
+  const slot = (github, inputs) => evaluate(key, github, inputs);
+  const unique = (github, inputs) => {
+    assert.equal(slot(github, inputs), `merge-gates-run-${github.run_id}`);
+    assert.notEqual(slot(github, inputs), slot({ ...github, run_id: github.run_id + 1 }, inputs));
+  };
+  const run = (overrides = {}, id = 1) => context("workflow_run", { action: "completed", workflow_run: {
+    event: "merge_group", status: "completed", conclusion: "success", name: "ci", head_sha: H,
+    head_repository: { full_name: R.REPO }, head_branch: "gh-readonly-queue/main/pr-7-fixture", ...overrides,
+  } }, id);
+  assert.equal(slot(run()), `merge-gates-group-${H}`);
+  assert.equal(slot(run({ name: "repo checks" }, 2)), slot(run()));
+  assert.notEqual(slot(run({ head_sha: OLD })), slot(run()));
+  for (const overrides of [{ head_repository: { full_name: "fork/modelplan" } }, { head_repository: {} },
+    { head_sha: "" }, { head_branch: "main" }, { name: "merge-gates probe", conclusion: "skipped" },
+    { event: "pull_request", name: "merge-gates probe" }, { event: "pull_request_review", name: "merge-gates probe" },
+    { event: "workflow_dispatch", head_branch: "feature", path: ".github/workflows/repo-checks.yml" }]) unique(run(overrides));
+  const dispatch = context("workflow_dispatch", {});
+  for (const inputs of [{ pr: "7" }, { sha: H }, { pr: "7", sha: H }]) assert.equal(slot(dispatch, inputs), "merge-gates-batch");
+  for (const inputs of [{ queue_head: H, pr: "7" }, { group_sha: H, sha: H }, { queue_recovery: "start", pr: "7" },
+    { runner_probe: true, pr: "7" }, { wake: "1" }]) unique(dispatch, inputs);
+  unique({ ...dispatch, ref: "refs/heads/feature" }, { pr: "7" });
+  unique(context("schedule", {}));
+  const markers = ["VERDICT", "REVIEWER:", "GLMREV", "DESIGN:", "DESIGN (sonnet):", "DESIGN-ACCEPTED", "REVIEW-TIER:",
+    "VERIFIED:", "EVIDENCE-DEFERRED:", "VISUAL-ACCEPT", "MAC-PIN-ALLOWED:", "codex-review-state", "ordinary text"];
+  for (const login of ["guanbear", "chatgpt-codex-connector[bot]", "someone-else"]) {
+    for (const pull_request of [true, false]) for (const marker of markers) for (const action of ["created", "edited", "deleted"]) {
+      const github = context("issue_comment", { action, issue: { pull_request }, comment: { user: { login }, body: action === "edited" ? "removed" : marker },
+        changes: { body: { from: action === "edited" ? marker : "" } } });
+      const expected = pull_request && (login === "guanbear" && !["codex-review-state", "ordinary text"].includes(marker)
+        || login === "chatgpt-codex-connector[bot]" && marker === "codex-review-state");
+      assert.equal(Boolean(evaluate(admitted, github)), expected, `${login} ${marker} ${action}`);
+      if (expected) assert.equal(slot(github), "merge-gates-batch");
+      else unique(github);
+    }
+  }
+  // Compare the actual predicates as well as the event matrix, so adding a new marker to just one fails.
+  const commentPredicate = unwrap(doc.jobs.gates.if).split(" || (github.event_name == 'workflow_run'")[0];
+  assert.ok(unwrap(doc.concurrency.group).includes(`(${commentPredicate}) && 'merge-gates-batch'`));
+  assert.equal(doc.concurrency["cancel-in-progress"], false);
+  assert.notEqual(doc.concurrency.queue, "max");
+  assert.equal(doc.jobs.gates.concurrency.queue, "max");
+  assert.equal(doc.jobs.gates.concurrency["cancel-in-progress"], false);
 });
 
 for (const competingPublisher of [false, true, "success"]) {
