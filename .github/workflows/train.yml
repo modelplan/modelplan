@@ -118,19 +118,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/scope.mjs
+  # vars.MAC_POOL_INVENTORY not 'on': both GUI legs go straight to the owner GUI Mac, as before #2507. The rest applies with it on.
   # #2507: decide where both GUI legs run before either asks for a runner (GitHub keeps a job for an owner Mac queued for up to 24
   # hours). The live runner inventory (#2430) selects hosted at once for an
   # unavailable pool and after five minutes for an occupied one. The choice counts only for the
   # attempt that made it: a failed-jobs rerun does not run this job again, so its GUI legs go hosted.
   gui-inventory:
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,') || contains(needs.plan.outputs.families, ',perf,')) }}
+    if: ${{ vars.MAC_POOL_INVENTORY == 'on' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,') || contains(needs.plan.outputs.families, ',perf,')) }}
     uses: ./.github/workflows/runner-inventory.yml
     with:
       wait_label: modelplan-mac-gui
   gui-pool:
     needs: [plan, gui-inventory]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,') || contains(needs.plan.outputs.families, ',perf,')) }}
+    if: ${{ !cancelled() && vars.MAC_POOL_INVENTORY == 'on' && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,') || contains(needs.plan.outputs.families, ',perf,')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -167,8 +168,8 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,')) }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
-      task: ${{ needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt && 'native' || 'native-hosted-gui' }}
-      os: ${{ needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt && 'macos-latest' || 'macos-15' }}
+      task: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'native' || 'native-hosted-gui' }}
+      os: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'macos-latest' || 'macos-15' }}
       gui_classes: full
 
   nongui-pool:
@@ -193,7 +194,7 @@ jobs:
   perf:
     name: train-perf
     needs: [plan, gui-pool]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',perf,')) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',perf,')) }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: perf
@@ -204,7 +205,7 @@ jobs:
   perf-hosted:
     name: train-perf-hosted
     needs: [plan, gui-pool, perf]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && !(needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt) && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',perf,')) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && vars.MAC_POOL_INVENTORY == 'on' && !(needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt) && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',perf,')) }}
     runs-on: macos-15
     timeout-minutes: 45
     env:

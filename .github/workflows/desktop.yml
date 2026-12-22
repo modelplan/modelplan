@@ -760,6 +760,7 @@ jobs:
           OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           LABEL: modelplan-mac-gui
           RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           OWNER_VALUE: owner-mac
           CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}

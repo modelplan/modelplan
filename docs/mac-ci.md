@@ -129,13 +129,14 @@ without jobs is not evidence of anything.
 
 - **Required owner GUI leg.** When a run read the inventory and no GUI Mac is online, `native-owner-gui` is not queued.
   `gui-owner-unavailable` fails the run ("not measured on owner hardware"), and the nightly alert reports it. A busy Mac is
-  waited for. A nightly run without any inventory (failed read, switch off) also ends as not measured. The merge queue
-  never reads an inventory and waits as before.
+  waited for. With the switch on, a nightly run without any inventory also ends as not measured. With the
+  switch off, and in the merge queue, no inventory is read and the leg waits as before.
 - **Credential.** The secret `RUNNER_INVENTORY_TOKEN` (fine-grained, organization permission "Self-hosted runners: read")
   lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
   `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
   requests, merge groups and other branches skip the read, so their selectors pick hosted.
-- **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted.
+- **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted, except
+  that the main train's two GUI legs go straight to the owner GUI Mac (#2507).
 - **Proof before the switch.** Dispatch `runner inventory proof` on `main`. It reads the live list and prints what each selector
   would pick, and routes nothing. `credential=invalid` proves the credential-failure fallback. Record one run each for
   owner selection, busy fallback, offline fallback and credential failure.
@@ -285,7 +286,10 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 the live runner inventory and selector above. An unavailable pool selects hosted at once. For an online but busy pool the
 inventory job reads the list again for up to five minutes, then the train goes hosted. Hosted jobs wait for hosted
 capacity and never move to the owner pool. The choice is valid only for the attempt that made it, so a failed-jobs rerun
-runs its GUI legs hosted. While `MAC_POOL_INVENTORY` is off, every train takes the hosted fallback.
+runs its GUI legs hosted.
+
+All of this needs `MAC_POOL_INVENTORY=on`. Otherwise both GUI legs go straight to the owner GUI Mac, as before #2507: no
+selection, no hosted fallback, and `train-ok` and `green` work as they did.
 
 | Leg | On a hosted Mac | Deferred owner evidence |
 | --- | --- | --- |
