@@ -1179,6 +1179,7 @@ struct StatusNoticePresentation {
     func allowDockPresentation() {
         // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
         guard settingsAvailable, !onboardingUnresolved, !setupActive, !lifecycleEverReady || !lifecyclePaused else { return }
+        if let lifecycleState, lifecyclePaused { composition.dock.lifecyclePauseText = lifecycleState.reason.text }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
     }
@@ -1223,6 +1224,7 @@ struct StatusNoticePresentation {
 
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
         guard !terminating else { return }
+        composition.dock.lifecyclePauseText = current.reason.text
         if current.presentation == .ready, previous.presentation != .ready {
             lifecycleEverReady = true
             if setupActive { scopeConsentEntry.controller.setFirstRunEngineFailed(false) }

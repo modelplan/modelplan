@@ -272,6 +272,80 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(stops, 0)
     }
 
+    /// #2587: the engine starts before preparation completes; rows succeed while
+    /// the server cancels the first consent read. The same delivery must recover.
+    func testCompletedProfileEarlyLaunchRecoversCanceledConsentWithMixedReaders() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mixed-launch-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update {
+            $0.showDock = true; $0.autoHide = false; $0.dockEdge = .right
+            $0.onboarding = .finished()
+        }
+        try Data().write(to: root.appendingPathComponent("cancel-startup-consent"))
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../clients/swift/tests/fixtures/lifecycle-bootstrap.py").standardizedFileURL
+        let configuration = EngineClientConfiguration(executableURL: script, applicationVersion: "synthetic",
+            allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
+        let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900),
+                                      visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
+        let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: .zero) },
+            activateSettings: {})
+        let release = root.appendingPathComponent("consent-release")
+        addTeardownBlock { @MainActor in
+            try? Data().write(to: release)
+            await app.stopLifecycle(); app.composition.dock.close()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, preparing: true)
+        await app.startEngineAlongsidePreparation()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while app.composition.store.snapshot.acceptedRows == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let rows = try XCTUnwrap(app.composition.store.snapshot.rows)
+        XCTAssertEqual(rows.projection.invalidRowCount, 0)
+        XCTAssertEqual(Set(rows.projection.rows.filter { $0.state == .fresh }.map(\.id)), ["codex", "grok", "zai", "antigravity"])
+        XCTAssertEqual(rows.projection.rows.first { $0.id == "claude" }?.state, .needsKeychain)
+        let delivery = try XCTUnwrap(app.composition.store.snapshot.delivery)
+        XCTAssertNil(app.composition.store.snapshot.acceptedConsent)
+        await app.prepare(); await app.beginSetupAtLaunch(); app.startLifecycle()
+        XCTAssertFalse(app.setupActive)
+        XCTAssertTrue(app.lifecyclePaused)
+        XCTAssertEqual(app.lifecycleState?.consentReadiness, .awaiting)
+        XCTAssertTrue(app.composition.presentedContent.snapshot.inputs.isEmpty)
+        XCTAssertTrue(app.composition.dock.dockView.interactionTargets(edge: .right).isEmpty)
+
+        // No user refresh, grant, or restart. The old client never makes this retry.
+        let retry = root.appendingPathComponent("consent-retried")
+        let retryDeadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: retry.path), ContinuousClock.now < retryDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // The baseline proof must fail at recovery, before checking the new wording.
+        guard FileManager.default.fileExists(atPath: retry.path) else {
+            XCTFail("Current consent was never retried after cancellation")
+            return
+        }
+        XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Waiting for current reading permissions" })
+        XCTAssertEqual(try app.composition.dock.emptyCardContent()?.rows.first?.value, "Waiting for current reading permissions")
+        try Data().write(to: release)
+        let readyDeadline = ContinuousClock.now + .seconds(10)
+        while app.lifecyclePaused, ContinuousClock.now < readyDeadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(app.lifecyclePaused)
+        XCTAssertEqual(app.composition.store.snapshot.acceptedConsent?.delivery, delivery)
+        XCTAssertEqual(app.composition.store.snapshot.acceptedRows?.delivery, delivery)
+        let expected = Set((1...4).map { String(format: "%016x", $0) })
+        let displayDeadline = ContinuousClock.now + .seconds(5)
+        while Set(app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id)) != expected,
+              ContinuousClock.now < displayDeadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(Set(app.composition.presentedContent.snapshot.inputs.map(\.id)), expected)
+        XCTAssertEqual(Set(app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id)), expected)
+        XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Waiting for current reading permissions" || $0.title == "Readings paused" })
+    }
+
     func testStartupRowsTimeoutThenBusyRecoversAtNormalEntry() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-rows-timeout-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

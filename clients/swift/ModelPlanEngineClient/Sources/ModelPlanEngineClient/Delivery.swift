@@ -336,10 +336,6 @@ extension ProcessEngineClient {
                     }
                     finishRequest(key); return
                 }
-                if entry.purpose == .credentialProbe {
-                    facts = try decodeEnvelope(envelope, as: WireConsentFacts.self).value
-                    finishRequest(key); attemptCredentials(); bootstrap(); return
-                }
                 try response(entry, key: key, envelope: envelope, context: current, bytes: bytes.count)
             case .failure(let failure):
                 guard failure.error.data.sessionId == sessionID else { return }

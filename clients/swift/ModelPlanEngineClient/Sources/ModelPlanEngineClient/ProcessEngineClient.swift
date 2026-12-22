@@ -206,6 +206,8 @@ public actor ProcessEngineClient: EngineClient {
         let wasWriting = writerRunning
         child = nil; handshaken = false
         writes.removeAll(); controlWrites.removeAll(); writerRunning = false
+        // The retired child's confirmation can never reply. The replacement handshake must confirm its own epoch.
+        epochProbe = nil
         failRequests(EngineClientError.interrupted(.cancelled))
         failStarts(EngineClientError.interrupted(.cancelled))
         invalidate(.stopped, next: floor)
@@ -488,6 +490,13 @@ public actor ProcessEngineClient: EngineClient {
     func finishRequest(_ key: String, error: EngineClientError? = nil) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timeout?.cancel()
+        // Consent facts are required for presentation even when rows are already current.
+        // A server cancellation/internal failure (or a failed credential probe that
+        // occupied the bootstrap slot) must not strand that delivery without facts.
+        if let error, entry.method == "consent/get", entry.purpose != .epochProbe,
+           deliveredConsentRevision != revision {
+            if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+        }
         if let error, entry.method == "rows/subscribe" || entry.method == "consent/get",
            entry.purpose == .bootstrap || entry.purpose == .request {
             switch error {
