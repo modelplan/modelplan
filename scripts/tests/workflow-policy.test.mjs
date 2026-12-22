@@ -76,6 +76,16 @@ test("accepts hosted runners and ordinary pull_request triggers", () => {
   assert.ok(workflowProblems(`runs-on: \${{ (${GUARD}) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac"]') || 'macos-latest' }}`).length > 0);
 });
 
+test("#2499: the lander's exact pull_request_target is the only exception", () => {
+  const path = ".github/workflows/auto-merge-on-approval.yml";
+  const text = fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const rejected = "non-canonical self-hosted route or pull_request_target";
+  assert.deepEqual(workflowProblems(text, path), []);
+  assert.ok(workflowProblems(text, ".github/workflows/copy.yml").includes(rejected), "the same text at another path");
+  assert.ok(workflowProblems(text.replace("  pull_request_target:\n", "  pull_request_target: # any\n"), path).includes(rejected));
+  assert.ok(workflowProblems(text.replace("          WAKE_PR:", "          X: ${{ github.event_name == 'pull_request_target' }}\n          WAKE_PR:"), path).includes(rejected));
+});
+
 test("rejects pull_request_target in every YAML form", () => {
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:", "on: { pull_request_target: {} }",
     "on: [push, pull_request_target]", "on:\n  - pull_request_target"]) {
