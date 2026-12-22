@@ -13,7 +13,7 @@ import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/resu
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
-import { RELEASES, gateCovers, lastRelease, releaseUrl } from "./release.mjs";
+import { RELEASES, NEVER_RELEASED, gateCovers, groupRelease, lastRelease, releaseUrl } from "./release.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
@@ -37,6 +37,8 @@ const evaluatorCounts = new Map();
 const issuesCounts = new Map();
 const githubOptions = { token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts };
 const issuesOptions = { ...githubOptions, token: env.GATE_ISSUES_TOKEN || githubOptions.token, requestCounts: issuesCounts };
+const appUnavailable = env.GATE_TOKEN_SOURCE === "fallback" ||
+  (env.GATE_TOKEN_SOURCE === "app" && (!githubOptions.token || githubOptions.token === env.GATE_ISSUES_TOKEN));
 const batchGh = client(githubOptions);
 let gh = batchGh;
 let invalidateEvidence;
@@ -75,7 +77,8 @@ async function reportApiUsage() {
 if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs evidence` });
 
 // Repeated full batches must not fill GitHub's per-SHA status history with identical writes.
-const sameGate = ({ previousGate, state, why }) => runUrl && previousGate?.state === state && previousGate.description === description(why)
+const sameGate = ({ previousGate, state, why }) => runUrl && previousGate?.creator?.login === "modelplan-gates[bot]"
+  && previousGate.creator.id === 364911924 && previousGate.state === state && previousGate.description === description(why)
   && previousGate.target_url?.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1));
 
 // #2545: the PR's last release (release.mjs), or null when it cannot be read. The read before a publication is not retried: a
@@ -91,13 +94,68 @@ async function readRelease(number, options) {
   }
 }
 
-async function post(sha, { previousGate, release, ...result }) {
+async function post(sha, { previousGate, release, snapshots, ...result }) {
+  if (appUnavailable) throw new Error("gate App token unavailable");
+  // A successful status must name the release read before its evidence, and still
+  // refer to eligible PRs. Check again after a write in case GitHub delayed it.
+  const stale = async () => {
+    try {
+      if (!snapshots?.length) return true;
+      for (const { pr, release: before } of snapshots) {
+        const current = await batchGh.get(`/pulls/${pr.number}`);
+        if (!ready(current) || !sameEvidencePr(pr, current) ||
+            before === null || await readRelease(pr.number, { retry: false }) !== before) return true;
+      }
+      return false;
+    } catch (e) {
+      log({ sha, publicationEvidence: String(e).slice(0, 120) });
+      return true;
+    }
+  };
+  if (previousGate === undefined) {
+    try {
+      const combined = await gh.get(`/commits/${sha}/status`);
+      if (!Array.isArray(combined?.statuses)) throw new Error("gate status evidence unreadable");
+      previousGate = gateStatus(combined.statuses);
+    } catch (e) {
+      if (result.state === SUCCESS) throw e;
+      log({ sha, previousGate: "unreadable; publishing non-success" });
+      previousGate = null;
+    }
+  }
+  if (result.state === SUCCESS) {
+    const live = await batchGh.get(`/commits/${sha}/status`);
+    if (!Array.isArray(live?.statuses)) throw new Error("gate status evidence unreadable");
+    const currentGate = gateStatus(live.statuses);
+    if (JSON.stringify(currentGate) !== JSON.stringify(previousGate)) {
+      invalidateEvidence?.();
+      log({ sha, skipped: "gate status changed before publication" });
+      return { unchanged: true, state: currentGate?.state ?? PENDING };
+    }
+  }
+  if (result.state === SUCCESS && await stale()) {
+    result = { ...result, state: PENDING, why: "PR eligibility or release changed before publication" };
+    invalidateEvidence?.();
+  }
   const text = description(result.why);
   // A green from before the last release is published again, naming the release: the lander waits for that.
   const unchanged = sameGate({ previousGate, ...result }) && (!release || gateCovers(previousGate, release));
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
-  if (!dryRun && !unchanged) await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: text, target_url: releaseUrl(runUrl, release) });
-  return Boolean(unchanged);
+  if (!dryRun && !unchanged) {
+    const path = `/statuses/${sha}`;
+    // Never retry a green write with an old snapshot.
+    try {
+      await gh.post(path, { state: result.state, context: CONTEXT, description: text, target_url: releaseUrl(runUrl, release) }, { retry: result.state !== SUCCESS });
+    } finally {
+      // A failed HTTP response also can follow an applied write.
+      if (result.state === SUCCESS && await stale()) {
+        invalidateEvidence?.();
+        result.state = PENDING;
+        await gh.post(path, { state: PENDING, context: CONTEXT, description: "PR eligibility or release changed during publication", target_url: runUrl });
+      }
+    }
+  }
+  return { unchanged: Boolean(unchanged), state: result.state };
 }
 
 const carryCache = new Map();
@@ -356,7 +414,9 @@ const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D870: product (default) | sensitive | minimal | off
 const readCodexHere = (number, comments, head, requireReadable = false) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, loopMode: env.CODEX_LOOP_MODE, log });
 
-const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
+const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => ["hold", "overlap"].includes(label.name));
+const sameEvidencePr = (a, b) => samePr(a, b) && a.body === b.body && a.title === b.title &&
+  a.base.sha === b.base.sha && JSON.stringify(a.labels) === JSON.stringify(b.labels);
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
 
 async function filesAtPrHead(pr) {
@@ -487,20 +547,39 @@ async function evaluateOnce(number, expectedHead) {
       verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
-  return verdict;
+  return { ...verdict, snapshots: [{ pr: evaluated.pr }] };
 }
 
 const EVALUATIONS = 3;
-async function evaluatePrAndPost(number, expectedHead) {
+async function evaluatePrAndPost(number, expectedHead, reserveAfterInvalidation = false) {
+  const current = await gh.get(`/pulls/${number}`);
+  if (!ready(current)) {
+    await voidApproval(current);
+    return { head: current.head.sha, state: PENDING, unchanged: false };
+  }
   let verdict;
   for (let i = 1; ; i++) {
     // Read before any evidence: a release after this read is not covered, however late the status is written.
     const release = await readRelease(number);
+    if (release !== NEVER_RELEASED) {
+      const active = await gh.get(`/commits/${current.head.sha}/status`);
+      if (!Array.isArray(active?.statuses)) throw new Error("PR status evidence unreadable");
+      const previousGate = gateStatus(active.statuses);
+      if (previousGate?.state === SUCCESS && !gateCovers(previousGate, release)) {
+        await voidHeadAndGroups(current, "fresh evaluation required after PR release", previousGate);
+        invalidateEvidence?.();
+      }
+    }
+    if (reserveAfterInvalidation) await admit();
     verdict = await evaluateOnce(number, expectedHead);
-    if (!verdict) return;
-    if (verdict.state !== SUCCESS) break;
+    if (!verdict) {
+      const latest = await gh.get(`/pulls/${number}`);
+      if (!ready(latest)) await voidApproval(latest);
+      return;
+    }
+    if (verdict.state !== SUCCESS) { verdict = { ...verdict, release }; break; }
     const latest = release && await readRelease(number, { retry: false });
-    if (latest && latest === release) { verdict = { ...verdict, release }; break; }
+    if (latest && latest === release) { verdict = { ...verdict, release, snapshots: verdict.snapshots.map((snapshot) => ({ ...snapshot, release })) }; break; }
     const why = latest ? "PR released during the evaluation" : "release history unreadable";
     log({ pr: number, evaluation: i, why });
     if (latest && i < EVALUATIONS) continue;
@@ -508,8 +587,8 @@ async function evaluatePrAndPost(number, expectedHead) {
     verdict = { ...verdict, state: PENDING, why };
     break;
   }
-  const unchanged = await post(verdict.head, { pr: number, ...verdict });
-  return { head: verdict.head, state: verdict.state, unchanged, autoCarried: verdict.autoCarried };
+  const published = await post(verdict.head, { pr: number, ...verdict });
+  return { head: verdict.head, ...published, release: verdict.release, autoCarried: verdict.autoCarried };
 }
 
 // The train fast path reads scope and job evidence without fetching check runs or Mac covers.
@@ -574,7 +653,7 @@ async function readQueueVisual(sha, queueRuns) {
 // macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing. group-pass.mjs settleStack
 // keeps that contract for a stack of commits: the first pass shares one read set, every settling round reads everything again.
 async function evaluateStack(shas, onGroupStart) {
-  await settleStack(shas, (sha, reads) => groupResult(sha, reads), (sha, r) => post(sha, r), undefined,
+  await settleStack(shas, (sha, reads) => groupResult(sha, reads), async (sha, r) => { Object.assign(r, await post(sha, r)); }, undefined,
     (pass, stats) => log({ groupReads: pass, loads: stats.loads, reused: stats.reused }),
     (sha) => log({ groupRecheck: sha, why: "green on a reused read: evaluated again on its own reads (macrevb-1510-1)" }), onGroupStart);
 }
@@ -599,11 +678,17 @@ async function refreshGroupAndLater(groupSha) {
 
 // Match the exact PR head as the second parent of a queue step. Walk the first-parent
 // chain so a stacked head is found even after the lower step's queue ref disappears.
-async function refreshGroupsForPrHead(head) {
+async function groupsForPrHead(head) {
   const matches = new Map();
-  for (const ref of await queueRefs()) {
+  for (const ref of await completeList(gh, `/git/matching-refs/heads/${QUEUE_BRANCH}`)) {
     const sha = ref.object?.sha;
-    if (!sha || matches.has(sha) || !G.ensure(cwd, sha)) continue;
+    if (!SHA.test(sha ?? "")) throw new Error("live queue ref has no commit");
+    if (matches.has(sha)) continue;
+    if (!G.ensure(cwd, sha)) {
+      // A group whose ancestry is unavailable cannot establish eligibility.
+      matches.set(sha, 10);
+      continue;
+    }
     let step = sha;
     for (let depth = 0; depth < 10 && !G.isAncestor(cwd, step, MAIN); depth++) {
       const parents = G.parents(cwd, step);
@@ -615,9 +700,36 @@ async function refreshGroupsForPrHead(head) {
       step = parents[0];
     }
   }
-  if (matches.size) {
-    const shas = [...matches.keys()].sort((a, b) => matches.get(a) - matches.get(b));
-    await evaluateStack(shas);
+  return [...matches.keys()].sort((a, b) => matches.get(a) - matches.get(b));
+}
+
+async function refreshGroupsForPrHead(head) {
+  await evaluateStack(await groupsForPrHead(head));
+}
+
+async function voidHeadAndGroups(pr, why, previousGate) {
+  // Use the current head and every live queue commit that merged it.
+  let failure;
+  try { await post(pr.head.sha, { state: PENDING, why, previousGate }); }
+  catch (e) { failure = e; }
+  for (const sha of await groupsForPrHead(pr.head.sha)) {
+    try { await post(sha, { state: PENDING, why }); }
+    catch (e) { failure ??= e; }
+  }
+  if (failure) throw failure;
+}
+
+async function voidApproval(pr) {
+  invalidateEvidence?.();
+  try {
+    await voidHeadAndGroups(pr, `#${pr.number} is draft, held, overlapping or closed`);
+  } finally {
+    if (!dryRun) {
+      const current = await batchGh.get(`/pulls/${pr.number}`);
+      if (!ready(current) && current.auto_merge) await issuesGh.graphql(
+        "mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { pullRequest { number } } }",
+        { id: current.node_id });
+    }
   }
 }
 
@@ -631,7 +743,7 @@ async function groupResult(groupSha, reads) {
   const { steps, ...verdict } = result;
   if (verdict.state === SUCCESS) {
     const current = await Promise.all(steps.map((s) => gh.get(`/pulls/${s.pr}`)));
-    const changed = current.find((pr, i) => !ready(pr) || !samePr(pr, steps[i].snapshot));
+    const changed = current.find((pr, i) => !ready(pr) || !sameEvidencePr(pr, steps[i].snapshot));
     if (changed) return { ...verdict, state: PENDING, why: `#${changed.number} readiness, head or base changed during evaluation` };
     let latestOpen;
     const pulls = () => (latestOpen ??= openPulls(gh));
@@ -653,7 +765,7 @@ async function groupResult(groupSha, reads) {
       }
     }
   }
-  return verdict;
+  return steps ? { ...verdict, release: groupRelease(steps), snapshots: steps.map((s) => ({ pr: s.snapshot, release: s.release })) } : verdict;
 }
 async function groupResultOnce(groupSha, reads) {
   refreshMain();
@@ -679,10 +791,13 @@ async function groupResultOnce(groupSha, reads) {
     const pulls = associated.filter((x) => x?.state === "open" && x.head?.sha === p[1]);
     if (pulls.length !== 1) return { state: PENDING, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
-    const { result, pr } = await reads.once(prKey(pulls[0].number, p[1]), () => prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }));
+    const { result, pr, release } = await reads.once(prKey(pulls[0].number, p[1]), async () => {
+      const release = await readRelease(pulls[0].number);
+      return { ...await prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }), release };
+    });
     if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
-    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr });
+    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release });
     c = p[0];
   }
   if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
@@ -751,7 +866,7 @@ async function sweepQueue(recovery, preferred, retryPr = []) {
 // Ordinary (event) evaluations keep EVENT_RESERVE requests of the shared hourly budget free for the sweep: below it they
 // stop with the named rate-limit notice instead of spending the recovery headroom (GET /rate_limit is free).
 async function admit() {
-  const b = await gh.rateLimit().catch(() => null);
+  const b = await batchGh.rateLimit().catch(() => null);
   if (b && b.remaining < EVENT_RESERVE) throw new RateLimitError(`only ${b.remaining} requests left of the shared budget (reserve ${EVENT_RESERVE} kept for the queue sweep)`, new Date(b.reset * 1000).toISOString());
 }
 
@@ -787,6 +902,7 @@ async function fromEvent() {
   probe = name === "workflow_dispatch" && String(ev.inputs?.runner_probe) === "true";
   if (probe) return runnerProbe();
   wakeHops = wakeHop(name, ev);
+  if (appUnavailable) throw new Error("gate App token unavailable; retry gate evaluation");
   let error;
   function record(e) {
     if (e instanceof RateLimitError) throw e;
@@ -837,20 +953,32 @@ async function fromEvent() {
   wake = [...batchWake];
   const queueHead = queueHeadOfRun(wr);
   if (queueHead) wake.push({ queue_head: queueHead });
-  if (name !== "schedule") await admit();
+  if (name !== "schedule" && path !== ".github/workflows/merge-gates-probe.yml") await admit();
   // Keep the original bounded queue sweep and targeted PR-CI refresh ahead of PR work.
   try {
     if (name === "schedule" && env.GATE_SCHEDULE_MODE !== "pr") await sweepQueue();
     else if (queueHead) await refreshGroupsForPrHead(queueHead);
     wake = batchWake;
   } catch (e) { record(e); }
-  await evaluatePrHeads(record, prHead, name);
+  const probePulls = path === ".github/workflows/merge-gates-probe.yml"
+    ? (wr.event === "pull_request" ? wr.pull_requests ?? [] : []) : null;
+  await evaluatePrHeads(record, prHead, name, probePulls);
   if (error) throw error;
 }
 
-async function evaluatePrHeads(record, prHead, name) {
-  const pulls = prHead ? (await gh.all(`/commits/${prHead}/pulls`)).filter((pr) => pr.head.sha === prHead)
-    : await gh.all("/pulls?state=open");
+async function evaluatePrHeads(record, prHead, name, probePulls = null) {
+  const associated = prHead ? await gh.all(`/commits/${prHead}/pulls`) : await gh.all("/pulls?state=open");
+  // A closed/merged probe can name the merge commit. A linked PR is only
+  // eligible for this wake if its live head or merged commit matches the run.
+  let pulls;
+  if (probePulls) {
+    const numbers = new Set([...associated, ...probePulls].map((pr) => pr.number)
+      .filter((n) => Number.isSafeInteger(n) && n > 0));
+    const live = await Promise.all([...numbers].map((number) => gh.get(`/pulls/${number}`)));
+    pulls = live.filter((pr) => pr.head.sha === prHead || (pr.merged_at && pr.merge_commit_sha === prHead));
+  } else {
+    pulls = associated.filter((pr) => !prHead || pr.head.sha === prHead);
+  }
   const file = env.GATE_PR_EVALUATIONS_FILE;
   let saved;
   if (file) {
@@ -889,6 +1017,7 @@ async function evaluatePrHeads(record, prHead, name) {
         current[sha] = { number, at };
         invalidated = true;
       }
+      candidates.unshift(pr);
       continue;
     }
     candidates.push(pr);
@@ -903,12 +1032,13 @@ async function evaluatePrHeads(record, prHead, name) {
     renameSync(`${file}.tmp`, file);
   };
   if (invalidated) save();
-  for (const pr of orderPrBatch(candidates, last)) {
+  for (const pr of [...candidates.filter((p) => !ready(p)), ...orderPrBatch(candidates.filter(ready), last)]) {
     const head = pr.head.sha;
     const prior = current[head];
     try {
-      if (policy && withinEventWindow(name, prior?.at) && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
+      if (ready(pr) && policy && prior?.release != null && withinEventWindow(name, prior?.at) && await readRelease(pr.number) === prior.release && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
         log({ pr: pr.number, head, skipped: "validated unchanged PR evidence inside event window" });
+        if (probePulls) await refreshGroupsForPrHead(head);
         continue;
       }
       // Invalidate before evaluating so errors and interruptions cannot bless a prior entry.
@@ -916,13 +1046,14 @@ async function evaluatePrHeads(record, prHead, name) {
         current[head] = { number: pr.number, at: prior.at };
         save();
       }
-      await admit();
+      if (ready(pr) && !probePulls) await admit();
       const evidence = policy && batchEvidence(githubOptions, pr);
       if (evidence) {
         gh = client({ ...githubOptions, observe: evidence.observe });
         invalidateEvidence = evidence.invalidate;
       }
-      const result = await evaluatePrAndPost(pr.number, head);
+      const result = await evaluatePrAndPost(pr.number, head, Boolean(probePulls));
+      if (probePulls && ready(pr)) await refreshGroupsForPrHead(head);
       if (!result || !file) continue;
       let reads;
       if (evidence && !result.autoCarried) {
@@ -931,7 +1062,7 @@ async function evaluatePrHeads(record, prHead, name) {
         await gh.pages(`/commits/${head}/check-runs`, "check_runs", 100).catch(() => null);
         reads = evidence.reads();
       }
-      current[head] = { number: pr.number, at: Date.now(), reads };
+      current[head] = { number: pr.number, at: Date.now(), release: result.release, reads };
       save();
     } catch (e) { record(e); }
     finally {
