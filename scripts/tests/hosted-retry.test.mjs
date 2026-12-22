@@ -349,6 +349,11 @@ function trainRetryFixture(jobs, { attempt = 1, newer = [], prior = [], head, co
     async get(path) {
       if (path === "/git/ref/heads/main") return { object: { sha: head ?? run.head_sha } };
       if (path === `/compare/${run.head_sha}...${head ?? run.head_sha}`) return { status: comparison };
+      const attempts = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?per_page=1$/.exec(path);
+      if (attempts) {
+        const mine = records.filter((job) => job.run_id === Number(attempts[1]) && job.run_attempt === Number(attempts[2]));
+        return { total_count: mine.length, jobs: mine.slice(0, 1) };
+      }
       const job = records.find((j) => path === `/check-runs/${j.id}/annotations`);
       assert.ok(job, path);
       return job.annotations ?? fixtures.desktop.annotations;
@@ -501,6 +506,30 @@ test("a changed attempt, commit, finished train, competing rerun or unrelated ma
   const w = trainRetryFixture([trainMiss()], { head: "b".repeat(40), comparison: "diverged" });
   assert.equal((await retryTrainAcquisition(w)).pending, false);
   assert.deepEqual(w.posts, []);
+});
+
+test("#2566: a newer train cancelled before any job never hides an older retry; any newer train that ran does", async () => {
+  const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
+  const run = trainRetryFixture([trainMiss()]).run, newer = (over) => ({ ...run, id: run.id + 1, head_sha: "b".repeat(40), run_attempt: 1, ...over });
+  const attempt = async (first, second = first) => {
+    // The listing is newest first in GitHub's own order. The final read may differ from the selection.
+    const w = trainRetryFixture([trainMiss(), ...first.jobs, ...second.jobs.filter((j) => !first.jobs.includes(j))]), read = w.gh.all;
+    let reads = 0;
+    w.gh.all = async (path) => [...await read(path), ...(++reads === 1 ? first : second).runs];
+    const { pending } = await retryTrainAcquisition(w);
+    return [pending, w.posts, reads];
+  };
+  const none = { runs: [], jobs: [] }, retried = [true, [`/actions/runs/${run.id}/rerun-failed-jobs`], 2];
+  const empty = { runs: [newer({ conclusion: "cancelled" })], jobs: [] };
+  assert.deepEqual(await attempt(empty), retried, "cancelled with zero jobs, in both reads");
+  assert.deepEqual(await attempt(none, empty), retried, "and when it appears only at the final read");
+  assert.deepEqual(await attempt(empty, none), retried);
+
+  const ran = (conclusion, job) => ({ runs: [newer({ conclusion })], jobs: [trainMiss({ id: 8700, run_id: run.id + 1, head_sha: "b".repeat(40), runner_id: 7, runner_name: "GitHub Actions 7", steps: fixtures.ran.job.steps, conclusion: job })] });
+  for (const [name, barrier] of [["success", ran("success", "success")], ["product failure", ran("failure", "failure")], ["cancelled after a job ran", ran("cancelled", "cancelled")]]) {
+    assert.deepEqual((await attempt(barrier)).slice(0, 2), [false, []], name);
+    assert.deepEqual(await attempt(none, barrier), [false, [], 2], name + " at the final read");
+  }
 });
 
 test("two train acquisition misses are both retried once", async () => {

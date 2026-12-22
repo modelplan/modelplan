@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { client } from "../merge-gates/github.mjs";
+import { cancelledWithoutJobs } from "../merge-gates/hosted-retry.mjs";
 import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
 import { matchesRequestedSha } from "./train.mjs";
 
@@ -10,19 +11,9 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("main SHA unavailable");
   const runs = trainRuns(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100))
     .filter(matchesRequestedSha);
-  // GitHub sets run_started_at even on a queued run cancelled before producing
-  // any jobs. Read the exact cancelled attempt's job count before treating it
-  // as a request to retain or as start evidence for either watchdog.
+  // A train cancelled before it produced any job is neither a request to retain nor start evidence for either watchdog.
   const requested = [];
-  for (const run of runs) {
-    if (run.status === "completed" && run.conclusion === "cancelled") {
-      const page = await gh.get(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=1`);
-      if (!Number.isSafeInteger(page?.total_count) || page.total_count < 0 || !Array.isArray(page.jobs)
-        || (page.total_count > 0 && !page.jobs.length)) throw new Error("cannot establish whether cancelled train started: " + run.id);
-      if (!page.total_count) continue;
-    }
-    requested.push(run);
-  }
+  for (const run of runs) if (!(await cancelledWithoutJobs(gh, run))) requested.push(run);
   const latest = requested[0];
   const changed = latest?.head_sha !== sha;
   const startedRuns = requested.filter((run) => run.run_started_at && !["queued", "pending", "waiting", "requested"].includes(run.status));
