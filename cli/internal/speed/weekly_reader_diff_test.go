@@ -68,7 +68,7 @@ func weeklyLogFixture(t *testing.T, source string, paths []string) weeklyLogUsag
 			t.Fatal(err)
 		}
 		p.finish()
-		ledger.Files[path] = usageFile{Source: source, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Records: p.records}
+		ledger.Files[path] = usageFile{Source: source, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Ownership: ownershipRead, Records: p.records}
 	}
 	cache := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(accountingPath(cache)), 0700); err != nil {

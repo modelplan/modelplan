@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 type Entry struct {
@@ -106,9 +108,12 @@ func Generate(root, helper string) (map[string][]byte, error) {
 					Accounts []any `json:"accounts"`
 				}
 				_ = json.Unmarshal(raw, &snap)
-				_, lockErr := os.Stat(filepath.Join(s.home, "cache", "observed", "native.lock"))
-				if len(snap.Accounts) > 0 && os.IsNotExist(lockErr) {
-					break
+				if len(snap.Accounts) > 0 {
+					// The worker is done once its cache lock can be taken.
+					if unlock, idle := consent.TryCacheLock(filepath.Join(s.home, "cache", "observed", "native.lock")); idle {
+						unlock()
+						break
+					}
 				}
 				if time.Now().After(deadline) {
 					return nil, fmt.Errorf("%s: real desktop worker never filled native cache", state)
@@ -124,11 +129,15 @@ func Generate(root, helper string) (map[string][]byte, error) {
 				return nil, fmt.Errorf("unreadable refresh: %w (%d)", err, code)
 			}
 		}
+		releaseHeld := func() {}
 		if state == "revoked" || state == "cleanup-pending" {
 			if state == "cleanup-pending" {
-				if err := os.WriteFile(filepath.Join(s.home, "cache", "observed", "native.lock"), nil, 0600); err != nil {
-					return nil, err
+				// Another writer holds the cache for every command below, so the erase stays owed.
+				unlock, ok := consent.TryCacheLock(filepath.Join(s.home, "cache", "observed", "native.lock"))
+				if !ok {
+					return nil, fmt.Errorf("%s: could not hold the native cache lock", state)
 				}
+				releaseHeld = unlock
 			}
 			if _, err := s.grant("revoke", 1, []string{}, []string{"copilot", "codex"}); err != nil {
 				return nil, err
@@ -169,6 +178,7 @@ func Generate(root, helper string) (map[string][]byte, error) {
 				return nil, err
 			}
 		}
+		releaseHeld()
 		callsAfter, _ := os.ReadFile(filepath.Join(s.home, "calls"))
 		if !bytes.Equal(callsBefore, callsAfter) {
 			return nil, fmt.Errorf("%s: cached/read-only/not-due commands started a provider request", state)

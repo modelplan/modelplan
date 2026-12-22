@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { decide, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
-import { errorCode, run } from "../auto-merge/arm.mjs";
-import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark } from "../auto-merge/evidence.mjs";
+import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
+import { GATE_CREATOR } from "../auto-merge/shadow.mjs";
+import { errorCode, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
+import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence } from "../auto-merge/evidence.mjs";
 import os from "node:os";
 import path from "node:path";
 import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
@@ -151,6 +152,7 @@ const RULES = [{ type: "required_status_checks", parameters: { required_status_c
 const MAIN_SHA = "e".repeat(40);
 const branch = p => p.headRefName ?? `branch-${p.number}`;
 const stackNumber = p => Number(p.stack.id.split("_")[1]);
+const ordinaryFiles = [{ filename: "scripts/route-selectors.mjs", status: "modified", additions: 1, deletions: 0, patch: "+ordinary" }];
 // The REST shape the native-stack resolver reads, derived from the same GraphQL fixtures.
 function restPull(p, list) {
   return {
@@ -166,7 +168,7 @@ function restPull(p, list) {
 // prs: the PRs as the first reads see them. fresh: what every read sees from the first fresh read on (a push or a
 // label in between). afterPut: what GitHub reports once a merge request was accepted. statuses: REST statuses by head.
 function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup, rollupOid, statuses = {}, commits = {}, runs = {},
-  stacks = null, reviews = {}, atCandidate = null, putError = null, response = { status: "enqueued" }, before = null, compare = {}, listing = p => p } = {}) {
+  stacks = null, reviews = {}, atCandidate = null, putError = null, response = { status: "enqueued" }, before = null, compare = {}, listing = p => p, trialFiles = {} } = {}) {
   const calls = [];
   let world = prs;
   const find = (list, number) => list.find(p => p.number === number) ?? null;
@@ -178,7 +180,11 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       if (path === "/rules/branches/main") return rules;
       if (commits[path]) return commits[path];
       const pull = /^\/pulls\/(\d+)$/.exec(path);
-      if (pull) return restPull(find(world, Number(pull[1])), world);
+      if (pull) {
+        const p = find(world, Number(pull[1]));
+        const files = trialFiles[p.headRefOid] ?? ordinaryFiles;
+        return { ...restPull(p, world), changed_files: files instanceof Error ? 1 : files.items?.length ?? files.length };
+      }
       // compare: GitHub's verdict by "parent...child"; by default the child contains the parent.
       const cmp = /^\/compare\/([0-9a-f]{40}\.\.\.[0-9a-f]{40})\?per_page=1$/.exec(path);
       if (cmp) return compare[cmp[1]] ?? { status: "ahead", ahead_by: 1, behind_by: 0 };
@@ -186,6 +192,13 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
     },
     async pages(path) {
       calls.push(["PAGES", path]);
+      const files = /^\/pulls\/(\d+)\/files$/.exec(path);
+      if (files) {
+        const p = find(world, Number(files[1]));
+        const list = trialFiles[p.headRefOid] ?? ordinaryFiles;
+        if (list instanceof Error) throw list;
+        return Array.isArray(list) ? { items: list, complete: true } : list;
+      }
       const status = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path);
       if (status) return { complete: true, items: statuses[status[1]] ?? [TRUSTED_GATE] };
       if (runs[path]) return { complete: true, items: runs[path] };
@@ -494,6 +507,64 @@ test("a rejected submission is logged without its secrets and the next PR is sti
   assert.doesNotMatch(lines.join("\n"), /secret-test-token|private-value|Headers:/);
   assert.equal(lines.at(-1), "::error::auto-merge failed for #7");
 });
+
+const EXPECTED_CHECK = 'Pull request could not be added to the merge queue: Required status check "repo-checks result" is expected.';
+const MERGE_UUID = "12345678-1234-1234-1234-123456789abc";
+function refusedMerge(prs, path, message = EXPECTED_CHECK) {
+  const gh = fakeGh(prs);
+  const put = gh.put;
+  const get = gh.get;
+  gh.put = async (...args) => {
+    const response = await put(...args);
+    if (args[0] === "/pulls/7/merge-async") {
+      if (path === "submit") throw new Error(`HTTP 405 ${message}`);
+      return { status: "pending", details: { uuid: MERGE_UUID } };
+    }
+    throw new Error("HTTP 405 Merge conflict");
+  };
+  gh.get = async path => path === `/pulls/7/merge-async/${MERGE_UUID}`
+    ? { status: "failed", details: { type: "FAILED", message } } : get(path);
+  return gh;
+}
+
+for (const path of ["submit", "async"]) {
+  test(`#2625 ${path}: an expected required check ends the sweep green`, async () => {
+    const gh = refusedMerge([pr()], path);
+    const { result, lines } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.deepEqual(result, { acted: [], failed: 0 });
+    assert.ok(lines.some(line => line.startsWith("::warning::#7:")));
+    assert.ok(!lines.some(line => line.startsWith("::error::")));
+    assert.equal(lines.at(-1), "LANDER_SWEEP completed");
+  });
+
+  test(`#2625 ${path}: the same head is submitted on the next event`, async () => {
+    const gh = refusedMerge([pr()], path);
+    const first = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    const next = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H], ["/pulls/7/merge-async", H]]);
+    assert.deepEqual([first.result, next.result], [{ acted: [], failed: 0 }, { acted: [], failed: 0 }]);
+  });
+
+  test(`#2625 ${path}: an expected check beside a real failure stays red`, async () => {
+    const gh = refusedMerge([pr(), pr({ number: 8, headRefOid: H2 })], path);
+    const { result, lines } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+    assert.equal(result.failed, 1);
+    assert.ok(lines.includes("::error::auto-merge failed for #8"));
+    assert.ok(!lines.includes("LANDER_SWEEP completed"));
+
+    // The expected-check exception must not also suppress other required-check refusals.
+    for (const message of [
+      EXPECTED_CHECK.replace("is expected", "has failed"),
+      EXPECTED_CHECK.replace("is expected", "was cancelled"),
+      EXPECTED_CHECK + " Merge conflict.",
+      "Merge conflict. " + EXPECTED_CHECK,
+    ]) {
+      const gh = refusedMerge([pr()], path, message);
+      const { result } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
+      assert.equal(result.failed, 1, message);
+    }
+  });
+}
 
 test("gate status transitions reconcile live eligibility without any scheduled delivery", async () => {
   const text = fs.readFileSync(new URL(`../../${AUTO_MERGE_PATH}`, import.meta.url), "utf8");
@@ -1580,12 +1651,12 @@ test("#2480 a delayed queue retry is not carried past its end", async () => {
 
 test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
   const entry = { number: 8, mark: "a".repeat(64), by: 8, stack: null, gate: null, at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
-  const parse = over => parseEvidence(JSON.stringify({ version: 2, entries: [{ ...entry, ...over }] }), NOW).size;
+  const parse = over => parseEvidence(JSON.stringify({ version: 3, entries: [{ ...entry, ...over }] }), NOW).size;
   assert.equal(parse({}), 1);
   for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 },
     { by: undefined }, { by: 0 }, { by: 7 }, { stack: "x" }, { stack: undefined }, { gate: "x" }, { gate: undefined }])
     assert.equal(parse(over), 0, JSON.stringify(over));
-  for (const raw of ["", "null", "[]", JSON.stringify({ version: 1, entries: [entry] }), '{"version":2}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
+  for (const raw of ["", "null", "[]", JSON.stringify({ version: 2, entries: [entry] }), '{"version":3}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
   try {
     const file = path.join(dir, "evidence.json");
@@ -1926,7 +1997,7 @@ test("the author-token workflow keeps its trust boundary", () => {
     assert.ok(text.includes(s), s);
 });
 
-test("a required check bound to an integration is met only by that app's check run", () => {
+test("a required check bound to an integration without a status publisher is met only by that app's check run", () => {
   const rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "linux-ok", integration_id: 15368 }, { context: "modelplan-gates" }] } }];
   assert.deepEqual(requiredChecks(rules), [{ context: "linux-ok", integrationId: 15368 }, { context: "modelplan-gates", integrationId: null }]);
   const req = requiredChecks(rules);
@@ -1935,6 +2006,69 @@ test("a required check bound to an integration is met only by that app's check r
   assert.match(requiredNotGreen([gate(), run(999)], req), /has not reported/);
   assert.match(requiredNotGreen([gate(), { __typename: "StatusContext", context: "linux-ok", state: "SUCCESS" }], req), /has not reported/);
   assert.match(requiredNotGreen([gate(), run(999), run(15368, "FAILURE")], req), /failure/);
+});
+
+// Main's ruleset as GET /rules/branches/main returned it on 2026-12-22, with modelplan-gates bound to the gate App as it
+// was while the queue stalled (#2598). Every other check is bound to GitHub Actions.
+const ACTIONS_CHECKS = ["ci result", "repo-checks result", "official-visuals result", "transport-fuzz result", "u11-cockpit result", "u11a-aggregate result",
+  "u14-harness result", "desktop result", "u10-candidate result", "u14-engine-drive result", "u4-swift-wire result", "u4b-engine-client result", "u6-engine-store-core result"];
+const boundRules = (gateApp = 6060975) => [{ type: "merge_queue", parameters: { merge_method: "MERGE" } }, { type: "required_status_checks", ruleset_id: 26672630, parameters: {
+  strict_required_status_checks_policy: false, do_not_enforce_on_create: false, required_status_checks: [{ context: "modelplan-gates", ...(gateApp ? { integration_id: gateApp } : {}) },
+    ...ACTIONS_CHECKS.map(context => ({ context, integration_id: 15368 }))] } }];
+const actionsRuns = (over = {}) => ACTIONS_CHECKS.map(name => ({ ...checkRun(name, "SUCCESS"), ...over[name] }));
+// The creator as GraphQL reports it: the App's bot user, whose login has no [bot] suffix there.
+const appGate = (state = "SUCCESS", creator = { login: "modelplan-gates", databaseId: 364911924 }) => ({ ...gate(state), creator });
+
+test("#2598 a gate requirement bound to its App is met by that App's commit status, on the whole submission path", async () => {
+  assert.equal(GATE_APP.botId, GATE_CREATOR.id);
+  const green = [appGate(), ...actionsRuns()];
+  for (const rules of [boundRules(), boundRules(null)]) {
+    const landed = await lander([pr({ contexts: green })], "on", {}, { rules });
+    assert.deepEqual(submissions(landed.gh), [["/pulls/7/merge-async", H]], landed.lines.join("\n"));
+  }
+  const pair = await lander([parent({ contexts: green }), child({ contexts: green })], "on", stacked(), { rules: boundRules() });
+  assert.deepEqual(submissions(pair.gh), [["/pulls/21/merge-async", C]]);
+  // The query must ask for the numeric id that this decision needs.
+  assert.match(HEAD_ROLLUP, /creator \{ login \.\.\. on Bot \{ databaseId \} \}/);
+});
+
+test("#2598 an app-bound requirement fails closed for every other status and keeps its check runs", async () => {
+  const none = "#7: none (modelplan-gates has not reported at the head)";
+  const cases = [
+    [[appGate("PENDING"), ...actionsRuns()], "#7: none (modelplan-gates is pending)"], [[appGate("FAILURE"), ...actionsRuns()], "#7: none (modelplan-gates is failure)"],
+    [actionsRuns(), none],
+    // Another bot, a person, the right name with another or no id, and no creator at all.
+    ...[{ login: "github-actions", databaseId: 41898282 }, { login: "guanbear" }, { login: "modelplan-gates", databaseId: 1 }, { login: "modelplan-gates" }, { login: "modelplan-gates[bot]" }, null]
+      .map(creator => [[appGate("SUCCESS", creator), ...actionsRuns()], none]),
+    [[gate(), ...actionsRuns()], none],
+    // The gate App's status meets only a requirement bound to that App.
+    [[appGate(), ...actionsRuns().slice(1), { ...appGate(), context: "ci result" }], "#7: none (ci result has not reported at the head)"],
+    [[appGate(), ...actionsRuns({ "ci result": { conclusion: "FAILURE" } })], "#7: none (ci result is failure)"],
+    [[appGate(), ...actionsRuns({ "ci result": { checkSuite: { app: { databaseId: 6060975 } } } })], "#7: none (ci result has not reported at the head)"],
+  ];
+  for (const [contexts, line] of cases) {
+    const { gh, lines } = await lander([pr({ contexts })], "on", {}, { rules: boundRules() });
+    assert.deepEqual(writes(gh), [], line);
+    assert.ok(lines.includes(line), `${line}\n${lines.join("\n")}`);
+  }
+  const other = await lander([pr({ contexts: [appGate(), ...actionsRuns()] })], "on", {}, { rules: boundRules(15368) });
+  assert.deepEqual(writes(other.gh), []);
+});
+
+test("#2598 the proof before a write covers the bound gate status and its publisher", async () => {
+  const rules = boundRules();
+  const required = requiredChecks(rules);
+  const proof = status => JSON.parse(requiredEvidence([status, ...actionsRuns()], required)).find(([name, app]) => name === "modelplan-gates" && app === 6060975)[2];
+  assert.equal(proof(appGate()).length, 1);
+  assert.notDeepEqual(proof(appGate()), proof(appGate("PENDING")));
+  assert.deepEqual(proof(appGate("SUCCESS", { login: "modelplan-gates", databaseId: 1 })), []);
+  // On a later check page the status is republished by someone else, or turns pending, after the PR was judged.
+  for (const later of [appGate("SUCCESS", { login: "modelplan-gates", databaseId: 1 }), appGate("PENDING")]) {
+    const nextRollup = (_, calls) => lastRollup([calls.some(([kind]) => kind === "PRIORITIES") ? later : appGate(), ...actionsRuns()]);
+    const { gh, lines } = await lander([pr({ contexts: filler(100), pageInfo: firstRollup })], "on", {}, { rules, nextRollup });
+    assert.deepEqual(submissions(gh), []);
+    assert.ok(lines.includes("#7: submission dropped on final read (required checks changed)"), lines.join("\n"));
+  }
 });
 
 test("a queue removal holds only the head it removed (keyed by SHA, not by date)", () => {
@@ -2020,4 +2154,193 @@ test("upstream workflow commands and tokens cannot enter diagnostics", async () 
   const out2 = [];
   await run(env("on", { PR: "7" }), { gh: odd, out: (l) => out2.push(l), now: NOW });
   assert.ok(out2.every((l) => !l.startsWith("::error::pwn")));
+});
+
+for (const number of [2224, 2308, 2548, 2228, 1908]) {
+  test(`#2565 excludes #${number} from standalone submissions and withdrawals`, async () => {
+    const candidate = over => pr({ number, id: `PR_${number}`, ...over });
+    const removed = [{ reason: "manual", createdAt: new Date(NOW - 60_000).toISOString(), beforeCommit: { oid: H } }];
+    const retry = [{ ...removed[0], reason: "unknown", createdAt: new Date(NOW - RETRY_AFTER_MS - 1000).toISOString() }];
+    for (const [sw, more] of [["on", {}], [`canary:${number}`, {}], ["on", { PR: String(number), GITHUB_EVENT_NAME: "workflow_dispatch" }]]) {
+      for (const over of [{}, { removals: retry }, { ...armed, removals: removed }, { ...armed, labels: ["hold"] },
+        { ...armed, isDraft: true }, { ...armed, contexts: [gate("PENDING")] }, { ...armed, isInMergeQueue: true }]) {
+        const { gh, result } = await lander([candidate(over)], sw, more);
+        assert.deepEqual(writes(gh), [], JSON.stringify({ sw, more, over }));
+        assert.deepEqual(result, { acted: [], failed: 0 });
+      }
+      const frozen = await lander([candidate(armed)], sw, { ...more, RELEASE_FREEZE: "on" });
+      assert.deepEqual(disarms(frozen.gh), [`PR_${number}`]);
+      assert.deepEqual(submissions(frozen.gh), []);
+      assert.equal(frozen.result.failed, 0);
+      for (const over of [{}, { ...armed, isInMergeQueue: true }]) {
+        const held = await lander([candidate(over)], sw, { ...more, RELEASE_FREEZE: "on" });
+        assert.deepEqual(writes(held.gh), []);
+        assert.equal(held.result.failed, 0);
+      }
+      const higher = pr({ number: 8, id: "PR_8", headRefOid: H2 });
+      const low = candidate({ ...armed, labels: ["priority:P2"] });
+      const { gh } = await lander([low, higher], sw, more);
+      assert.deepEqual(gh.calls.filter(([kind, v]) => kind === "DISARM" && v.id === low.id), []);
+    }
+    assert.deepEqual(writes((await lander([candidate({ removals: removed })], "on",
+      { PR: String(number), FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" })).gh), []);
+  });
+
+  test(`#2565 excludes #${number} from stack submissions and withdrawals`, async () => {
+    const bottom = parent({ number, id: `PR_${number}` });
+    const top = child({ number: 3000, id: "PR_3000" });
+    const trialTop = child({ number, id: `PR_${number}` });
+    for (const [sw, more] of [["on", stacked()], [`canary:${number},3000`, stacked()],
+      ["on", stacked({ PR: "3000", GITHUB_EVENT_NAME: "workflow_dispatch" })]]) {
+      assert.deepEqual(writes((await lander([bottom, top], sw, more)).gh), []);
+    }
+    for (const [sw, more] of [["on", stacked()], [`canary:20,${number}`, stacked()]]) {
+      assert.deepEqual(submissions((await lander([parent(), trialTop], sw, more)).gh), [["/pulls/20/merge-async", P]]);
+      for (const over of [{ ...armed, labels: ["hold"] }, { ...armed, contexts: [gate("PENDING")] },
+        { ...armed, isDraft: true }, { ...armed, labels: ["priority:P2"] },
+        { ...armed, removals: [{ reason: "manual", createdAt: new Date(NOW - 60_000).toISOString() }] }]) {
+        const higher = pr({ number: 8, id: "PR_8", headRefOid: H2 });
+        for (const prs of [[parent({ number, id: bottom.id, ...over }), top, higher],
+          [parent(), child({ number, id: trialTop.id, ...over }), higher]]) {
+          const scope = sw === "on" ? sw : `canary:${prs.map(p => p.number).join(",")}`;
+          const { gh, result, lines } = await lander(prs, scope, more);
+          assert.equal(result.failed, 0, lines.join("\n"));
+          assert.deepEqual(gh.calls.filter(([kind, v]) => kind === "DISARM" && v.id === `PR_${number}`), []);
+          const dispatch = await lander(prs, "on", stacked({ PR: String(number), GITHUB_EVENT_NAME: "workflow_dispatch" }));
+          assert.deepEqual(writes(dispatch.gh), []);
+          assert.equal(dispatch.result.failed, 0);
+        }
+      }
+    }
+    assert.deepEqual(writes((await lander([parent(), trialTop], "on",
+      stacked({ PR: String(number), FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" }))).gh), []);
+  });
+}
+
+test("#2565 ordinary PRs still submit and withdraw beside excluded PRs", async () => {
+  const { gh, result } = await lander([pr(), pr({ number: 8, id: "PR_8", headRefOid: H2, ...armed, labels: ["hold"] }),
+    pr({ number: 2224, id: "PR_2224", labels: ["priority:P0"] })], "on");
+  assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]]);
+  assert.deepEqual(disarms(gh), ["PR_8"]);
+  assert.equal(result.failed, 0);
+});
+
+test("#2565 a later sensitive head takes a trial PR back and withdraws native auto-merge", async () => {
+  const old = pr({ number: 2224, id: "PR_2224", ...armed });
+  const next = pr({ number: 2224, id: "PR_2224", headRefOid: H2, ...armed });
+  const trialFiles = { [H]: ordinaryFiles, [H2]: [{ filename: "cli/internal/consent/consent.go", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  const first = await lander([old], "on", {}, { trialFiles });
+  assert.deepEqual(writes(first.gh), []);
+  for (const more of [{}, { PR: "2224", FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" }]) {
+    const result = await lander([next], "on", more, { trialFiles });
+    assert.deepEqual(disarms(result.gh), ["PR_2224"]);
+    assert.deepEqual(submissions(result.gh), []);
+    assert.equal(result.result.failed, 0);
+  }
+  const ordinary = await lander([{ ...next, autoMergeRequest: null }], "on", {}, { trialFiles });
+  assert.deepEqual(submissions(ordinary.gh), [["/pulls/2224/merge-async", H2]]);
+});
+
+test("#2603 leaves a queued, ineligible trial PR alone", async () => {
+  const p = pr({ number: 2224, id: "PR_2224", ...armed, isInMergeQueue: true });
+  const trialFiles = { [H]: [{ filename: "cli/internal/consent/consent.go", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  for (const more of [{}, { RELEASE_FREEZE: "on" }, { PR: "2224", FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" }]) {
+    const { gh, result } = await lander([p], "on", more, { trialFiles });
+    assert.deepEqual(writes(gh), []);
+    assert.equal(result.failed, 0);
+  }
+});
+
+test("#2565 visual renames and incomplete or unreadable trial file lists withdraw native auto-merge", async () => {
+  const p = pr({ number: 2224, id: "PR_2224", ...armed });
+  for (const files of [
+    [{ filename: "scripts/new.mjs", previous_filename: "schema/app-cli/app-server.json", status: "renamed", additions: 0, deletions: 0 }],
+    { items: ordinaryFiles, complete: false },
+    [{ filename: ".github/workflows/ci.yml", status: "modified", additions: 2, deletions: 0, patch: "+ordinary: true" }],
+    new Error("file read failed"),
+    [],
+    [{ filename: "scripts/new.mjs", status: "renamed", additions: 0, deletions: 0 }],
+  ]) {
+    const { gh, result } = await lander([p], "on", {}, { trialFiles: { [H]: files } });
+    assert.deepEqual(disarms(gh), ["PR_2224"]);
+    assert.deepEqual(submissions(gh), []);
+    assert.equal(result.failed, 0);
+  }
+});
+
+test("#2565 revoked stack member withdraws its own request even if stack landing is disabled", async () => {
+  const trial = child({ number: 2224, id: "PR_2224", ...armed });
+  const trialFiles = { [C]: [{ filename: "schema/app-cli/app-server.json", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  for (const more of [stacked(), stacked({ AUTO_MERGE_STACKS: "off" }), stacked({ PR: "2224" }), stacked({ PR: "2224", FORCE: "true" })]) {
+    const { gh, result } = await lander([parent(), trial], "on", more, { trialFiles });
+    assert.deepEqual(disarms(gh), ["PR_2224"]);
+    assert.deepEqual(submissions(gh), []);
+    assert.equal(result.failed, 0);
+  }
+});
+
+// The operator's freeze command uses the live repository and PR state, independent of the lander switch.
+function freezeFixture(over = {}) {
+  const candidates = [2224, 2308, 2548, 2228, 1908].map(number => pr({ number, id: `PR_${number}`, ...armed, ...over[number] }));
+  const calls = [], lines = [];
+  let allowAutoMerge = true;
+  const gh = {
+    async get(path) {
+      assert.equal(path, "");
+      calls.push(["settings read", allowAutoMerge]);
+      return { allow_auto_merge: allowAutoMerge };
+    },
+    async patch(path, body) {
+      calls.push(["patch", path, body]);
+      if (path === "") allowAutoMerge = body.allow_auto_merge;
+    },
+    async graphql(query, vars) {
+      if (query.includes("disablePullRequestAutoMerge")) {
+        calls.push(["withdraw", vars.id]);
+        const p = candidates.find(p => p.id === vars.id);
+        if (!over.keepArmed) p.autoMergeRequest = null;
+        return {};
+      }
+      const p = candidates.find(p => p.number === vars.number);
+      calls.push(["read", p.number, !!p.autoMergeRequest]);
+      return { repository: { pullRequest: structuredClone(p) } };
+    },
+  };
+  const activate = sw => run(env(sw), { gh, activateFreeze: true, out: line => lines.push(line) });
+  return { activate, calls, lines };
+}
+
+test("#2603 freeze activation withdraws and reads back every trial before setting the variable", async () => {
+  for (const sw of ["off", "canary:7"]) {
+    const { activate, calls } = freezeFixture();
+    assert.equal((await activate(sw)).failed, 0);
+    assert.deepEqual(calls.filter(([kind]) => kind === "withdraw").map(([, id]) => id), [2224, 2308, 2548, 2228, 1908].map(n => `PR_${n}`));
+    assert.deepEqual(calls.filter(([kind, , armed]) => kind === "read" && !armed).map(([, n]) => n), [2224, 2308, 2548, 2228, 1908]);
+    assert.deepEqual(calls.at(-1), ["patch", "/actions/variables/RELEASE_FREEZE", { name: "RELEASE_FREEZE", value: "on" }]);
+  }
+  const { activate, calls } = freezeFixture({ keepArmed: true });
+  assert.notEqual((await activate("off")).failed, 0);
+  assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
+});
+
+test("#2603 freeze activation reports queued trial numbers and waits for the queue", async () => {
+  const { activate, calls, lines } = freezeFixture({ 2224: { isInMergeQueue: true }, 2308: { isInMergeQueue: true } });
+  assert.notEqual((await activate("off")).failed, 0);
+  for (const n of [2224, 2308]) {
+    assert.ok(lines.some(line => line.includes(`#${n}`) && line.includes("queue")));
+    assert.ok(!calls.some(([kind, id]) => kind === "withdraw" && id === `PR_${n}`));
+  }
+  assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
+});
+
+test("#2603 freeze activation disables native arming before draining trial requests", async () => {
+  const { activate, calls } = freezeFixture();
+  assert.equal((await activate("off")).failed, 0);
+  assert.deepEqual(calls.slice(0, 2), [["patch", "", { allow_auto_merge: false }], ["settings read", false]]);
+});
+
+test("#2565 removed #2511 is an ordinary lander candidate again", async () => {
+  const original = pr({ number: 2511, id: "PR_2511" });
+  assert.deepEqual(submissions((await lander([original], "on")).gh), [["/pulls/2511/merge-async", H]]);
+  assert.deepEqual(disarms((await lander([pr({ number: 2511, id: "PR_2511", ...armed, labels: ["hold"] })], "on")).gh), ["PR_2511"]);
 });
