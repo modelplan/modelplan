@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
-import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
+import { sharedMacMembers } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
@@ -784,7 +784,7 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
 for (const [fixture, kind, keys] of [
   ["perf-build", "culprit", ["perf"]],
   ["shared-engine-drive", "infrastructure", ["u14-engine-drive:engine-drive"]],
-  ["shared-interrupted", "infrastructure", Object.keys(SHARED_MAC_LEGS)],
+  ["shared-interrupted", "infrastructure", [...sharedMacMembers("hosted-mac-checks"), ...sharedMacMembers("hosted-mac-evidence")].map(([key]) => key)],
 ]) {
   test(`first unattended red replay: ${fixture}`, async (t) => {
     const { run, failedJobs } = JSON.parse(fs.readFileSync(new URL(`./fixtures/train-red-${fixture}.json`, import.meta.url)));
@@ -796,8 +796,7 @@ for (const [fixture, kind, keys] of [
         const f = failures.get(name);
         result.push({ id: ++jobId, name, run_attempt: attempt, head_sha: R1, status: "completed",
           conclusion: f?.conclusion ?? "success", labels: ["macos-15"], runner_name: f?.unstarted ? null : "synthetic-hosted",
-          runner_group_name: f?.unstarted ? null : "GitHub Actions", steps: f?.unstarted ? [] : Object.values(SHARED_MAC_LEGS)
-            .filter((l) => l.job === name).map(({ step }) => ({ name: step, status: f?.unfinished ? "queued" : "completed",
+          runner_group_name: f?.unstarted ? null : "GitHub Actions", steps: f?.unstarted ? [] : sharedMacMembers(name).map(([, leg]) => leg).map(({ step }) => ({ name: step, status: f?.unfinished ? "queued" : "completed",
               conclusion: f?.unfinished ? null : f?.steps.includes(step) ? "failure" : "success" })) });
       }
       for (const j of result) {
