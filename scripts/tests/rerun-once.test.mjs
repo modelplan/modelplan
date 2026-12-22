@@ -30,24 +30,22 @@ test("workflow: workflow names match retry producers and the worker uses main on
   assert.doesNotMatch(text, /pull_request/);
 });
 
-test("2311: a burst of 20 batch completions occupies at most two gate slots and replaced gates never rerun", async () => {
+test("2311: a burst of batch completions is queued without parallel publishers and cancelled gates never rerun", async () => {
   const gate = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   const retry = readFileSync(new URL("../../.github/workflows/rerun-once.yml", import.meta.url), "utf8");
-  assert.match(gate, /^    concurrency:\n      group: merge-gates-.*\|\| github\.ref \}\}\n      cancel-in-progress: false$/m);
+  assert.match(gate, /^    concurrency:\n      group: merge-gates-.*\|\| 'publish' \}\}\n      queue: max\n      cancel-in-progress: false$/m);
   assert.match(retry, /workflow_run.name != 'merge-gates'/);
   assert.doesNotMatch(/workflows: \[([^\]]+)\]/.exec(retry)[1], /merge-gates/);
-  // GitHub job concurrency retains the running job and only the newest pending job.
-  const cancelled = [];
-  let active, pending;
-  for (let id = 1; id <= 20; id++) {
-    if (!active) active = id;
-    else {
-      if (pending) cancelled.push(pending);
-      pending = id;
-    }
+  // GitHub's queue: max retains the running job and up to 100 pending jobs.
+  const cancelled = [], pending = [];
+  const active = 1;
+  for (let id = 2; id <= 103; id++) {
+    if (pending.length < 100) pending.push(id);
+    else cancelled.push(id);
   }
-  assert.deepEqual([active, pending], [1, 20]);
-  assert.equal(cancelled.length, 18);
+  assert.deepEqual(pending.slice(0, 19), Array.from({ length: 19 }, (_, i) => i + 2));
+  assert.equal(pending.length, 100);
+  assert.deepEqual(cancelled, [102, 103]);
   const gh = {
     get: async () => assert.fail("gate events must be ignored before an API read"),
     post: async () => assert.fail("gate events must never be rerun"),

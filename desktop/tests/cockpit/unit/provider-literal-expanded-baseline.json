@@ -17,7 +17,7 @@
  "cli/internal/detect/detect.go": 3,
  "cli/internal/detect/opencodego.go": 4,
  "cli/internal/history/effort_suggestion.go": 3,
- "cli/internal/history/history.go": 3,
+ "cli/internal/history/history.go": 2,
  "cli/internal/history/pace.go": 4,
  "cli/internal/localusage/accounting.go": 3,
  "cli/internal/localusage/antigravity_usage.go": 2,
