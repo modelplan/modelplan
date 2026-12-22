@@ -80,12 +80,10 @@ func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 // Load returns quota history admitted for the current reader scopes.
 func Load(cache string) Ledger {
 	l, _ := load(cache)
-	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
-		side, _ := loadFeeds(Path(cache))
-		l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
-			return withdrawnCodexHistory(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
-		})
-	}
+	withdrawn := withdrawnHistory(Path(cache))
+	l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
+		return withdrawn(feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
+	})
 	return l
 }
 
@@ -191,14 +189,25 @@ func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
 	return entries, status == "" || status == "missing"
 }
 
-func withdrawnCodexHistory(side []quota.LedgerFeed, row quota.LedgerFeed, feeds []string) bool {
-	if row.Source != "codex" {
+// withdrawnHistory reports whether a row of this ledger may hold readings of a scope that is not
+// allowed now. It applies from the committed decision on, before any owed erase has run.
+func withdrawnHistory(ledger string) func(quota.LedgerFeed, []string) bool {
+	admission := consent.Capture()
+	codex, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin)
+	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
+	side, _ := loadFeeds(ledger)
+	return func(row quota.LedgerFeed, feeds []string) bool {
+		if matched := quota.MatchLedgerFeed(side, row); matched != nil {
+			feeds = matched
+		}
+		switch row.Source {
+		case "codex":
+			return !codex && quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
+		case "claude-code":
+			return !claude && quota.ClaudeHistoryMayContainLocal(feeds)
+		}
 		return false
 	}
-	if matched := quota.MatchLedgerFeed(side, row); matched != nil {
-		feeds = matched
-	}
-	return quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
 }
 
 func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time, used float64, readings int) quota.LedgerFeed {

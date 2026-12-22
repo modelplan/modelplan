@@ -24,19 +24,14 @@ func TestCleanupLocksWaitForShortHolder(t *testing.T) {
 			t.Fatal(err)
 		}
 		held := filepath.Join(observed, "cycles.lock")
-		if err := os.WriteFile(held, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		time.AfterFunc(200*time.Millisecond, func() { os.Remove(held) })
+		time.AfterFunc(200*time.Millisecond, holdCacheLock(t, held))
 		release, ok := acquireCleanupLocks(cache, observed, names, 5*time.Second)
 		if !ok {
 			t.Fatal("erase gave up on a lock file released after 200 ms")
 		}
 		release()
 		for _, n := range names {
-			if _, err := os.Stat(filepath.Join(observed, n)); !os.IsNotExist(err) {
-				t.Fatal("lock file left behind", n)
-			}
+			holdCacheLock(t, filepath.Join(observed, n))()
 		}
 	})
 	t.Run("ledger lock", func(t *testing.T) {
@@ -62,24 +57,12 @@ func TestCleanupLocksWaitForShortHolder(t *testing.T) {
 		if err := os.MkdirAll(observed, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		marker := filepath.Join(observed, "pace.lock")
-		if err := os.WriteFile(marker, []byte("unknown owner"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		old := time.Now().Add(-time.Hour)
-		if err := os.Chtimes(marker, old, old); err != nil {
-			t.Fatal(err)
-		}
+		holdCacheLock(t, filepath.Join(observed, "pace.lock"))
 		if _, ok := acquireCleanupLocks(cache, observed, names, 100*time.Millisecond); ok {
-			t.Fatal("age alone cannot prove a legacy marker was abandoned")
-		}
-		if _, err := os.Stat(marker); err != nil {
-			t.Fatalf("cleanup removed the legacy marker: %v", err)
+			t.Fatal("cleanup took a held lock")
 		}
 		for _, n := range names[:3] {
-			if _, err := os.Stat(filepath.Join(observed, n)); !os.IsNotExist(err) {
-				t.Fatal("partial locks kept while waiting", n)
-			}
+			holdCacheLock(t, filepath.Join(observed, n))() // no partial locks are kept
 		}
 	})
 }
@@ -106,10 +89,7 @@ func TestReview1905ResetDuringCleanupLockWait(t *testing.T) {
 			if err := os.WriteFile(capture, original, 0600); err != nil {
 				t.Fatal(err)
 			}
-			marker := filepath.Join(observed, "pace.lock")
-			if err := os.WriteFile(marker, nil, 0600); err != nil {
-				t.Fatal(err)
-			}
+			release := holdCacheLock(t, filepath.Join(observed, "pace.lock"))
 			file := consent.Path()
 			state, err := consent.EnsureStore(file)
 			if err != nil {
@@ -142,7 +122,7 @@ func TestReview1905ResetDuringCleanupLockWait(t *testing.T) {
 				})
 			}()
 			defer func() {
-				_ = os.Remove(marker)
+				release()
 				if err := <-done; err != nil {
 					t.Error(err)
 				}
@@ -157,9 +137,7 @@ func TestReview1905ResetDuringCleanupLockWait(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.Remove(marker); err != nil {
-				t.Fatal(err)
-			}
+			release()
 			err = <-result
 			got, readErr := os.ReadFile(capture)
 			if readErr != nil {
@@ -188,13 +166,13 @@ func TestReview1905SavedLoginCleanupLocksBeforeErase(t *testing.T) {
 	files := map[string]string{
 		"codex-account.json": `{"schemaVersion":1,"route":"oauth"}`,
 		"cycles.json":        `{"schemaVersion":1,"cycles":[{"source":"codex"}]}`,
-		"pace.lock":          "",
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(observed, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	holdCacheLock(t, filepath.Join(observed, "pace.lock"))
 	err := EraseScope(Paths{Cache: cache}, consent.ScopeCodexAccountUsageSavedLogin, true)
 	if err == nil {
 		t.Fatal("persistent lock must leave the erase owed")
