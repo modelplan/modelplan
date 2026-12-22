@@ -353,12 +353,23 @@ func (r ccSessionReading) repeats(us []ccReportedUsage, now time.Time) bool {
 	return true
 }
 
-// omits: us, not empty, lacks a window r reported that was still running. Claude Code can leave out
-// an expired window by itself; leaving out a running one takes a response.
-func (r ccSessionReading) omits(us []ccReportedUsage, now time.Time) bool {
-	return len(us) > 0 && slices.ContainsFunc(r.Windows, func(old ccReportedUsage) bool {
-		return !expired(old.ResetsAt, now) && !slices.ContainsFunc(us, func(u ccReportedUsage) bool { return u.Kind == old.Kind })
-	})
+// omits detects a response that drops a running window. Each omitted window must still
+// match this session's last report or already be absent from the shared reading.
+func (r ccSessionReading) omits(us []ccReportedUsage, shared []Window, now time.Time) bool {
+	if len(us) == 0 {
+		return false
+	}
+	omitted := false
+	for _, old := range r.Windows {
+		if expired(old.ResetsAt, now) || slices.ContainsFunc(us, func(u ccReportedUsage) bool { return u.Kind == old.Kind }) {
+			continue
+		}
+		if cur := windowOf(shared, old.Kind); cur != nil && !old.same(reportedUsage(*cur)) {
+			return false
+		}
+		omitted = true
+	}
+	return omitted
 }
 
 func windowOf(ws []Window, kind string) *Window {
@@ -421,7 +432,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		}
 	}
 	repeat := mine != nil && mine.repeats(usage, now)
-	if repeat && mine.omits(usage, now) && !slices.ContainsFunc(own, func(w Window) bool {
+	if repeat && mine.omits(usage, base.Windows, now) && !slices.ContainsFunc(own, func(w Window) bool {
 		cur := windowOf(base.Windows, w.Kind)
 		return cur == nil || !reportedUsage(w).same(reportedUsage(*cur))
 	}) {

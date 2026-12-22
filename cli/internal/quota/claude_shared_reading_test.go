@@ -513,6 +513,13 @@ func TestOmittedWindowIsRemovedWithoutTrustingAnIdleSession(t *testing.T) {
 		s.render("idle", 55, -1)
 		s.want("its other numbers are old", 92, 75)
 	})
+	t.Run("an idle session omits a newer shared window with the same weekly usage", func(t *testing.T) {
+		s := newSharedReading(t)
+		s.render("idle", 55, 20)
+		s.render("current", 55, 75)
+		s.render("idle", 55, -1)
+		s.want("the newer five-hour reading survives", 55, 75)
+	})
 	t.Run("no windows at all", func(t *testing.T) {
 		s := newSharedReading(t)
 		s.render("a", 92, 75)
