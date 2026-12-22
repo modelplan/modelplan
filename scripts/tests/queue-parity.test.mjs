@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
 
 import { SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
@@ -22,18 +23,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
-  "train.yml:shadow-scope": "Observational scope logging for the post-merge train; no test or queue gate depends on this job",
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
+  "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:hosted-mac-checks": TRAIN_WHY,
-  "train.yml:hosted-mac-evidence": TRAIN_WHY,
+  "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence-v2": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
   "train.yml:hosted-macos-distribution": TRAIN_WHY,
-  "train.yml:hosted-official-dock": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -258,7 +258,8 @@ function scopeScript(text) {
   return body.join("\n");
 }
 const sh = (cwd, ...args) => spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8" });
-test("scope steps: watched diff runs, unwatched diff skips, an unreadable base fails the job (never a silent skip)", () => {
+test("scope steps: watched and producer policy diffs run, unwatched diffs skip, and an unreadable base fails", () => {
+  const scopedProducers = new Set(Object.keys(resultNames).filter((path) => ![".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"].includes(path)));
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
     const text = readFileSync(join(dir, f), "utf8");
     const qp = queuePaths(text), paths = pushPaths(text);
@@ -274,7 +275,7 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     const run = (b, event = "merge_group") => {
       const out = join(repo, "out.txt");
       writeFileSync(out, "");
-      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
+      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
         MAC_PATHS: /^  MAC_PATHS: (.+)$/m.exec(text)?.[1], VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp };
       const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env });
       return { status: r.status, out: readFileSync(out, "utf8") };
@@ -292,6 +293,18 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     const bad = run("deadbeef".repeat(5));
     assert.notEqual(bad.status, 0, `${f}: an unreadable base fails the step`);
     assert.doesNotMatch(bad.out, /=false/, `${f}: an unreadable base never reports false`);
+    if (scopedProducers.delete(`.github/workflows/${f}`)) {
+      sh(repo, "git", "reset", "--hard", base);
+      commit("scripts/merge-gates/rules.mjs");
+      const policy = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+      const onlyPolicy = run(base);
+      commit("docs/unwatched-tail.txt");
+      for (const scoped of [onlyPolicy, run(policy)]) {
+        assert.equal(scoped.status, 0, `${f}: policy change succeeds`);
+        assert.match(scoped.out, /run=true/, `${f}: policy change forces work`);
+        if (f === "u11-cockpit.yml") assert.match(scoped.out, /visual=true/, "policy change forces visual work");
+      }
+    }
     if (!/case "\$\{EVENT:-\}" in/.test(script)) continue;
     // WP3.1: the same scope on a pull request (the checkout is the merge commit; its first parent is the base). A PR that touches
     // only a shared script the workflow imports runs it; an unrelated PR skips it; an unknown event fails closed.
@@ -317,6 +330,7 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     assert.notEqual(run(base, "schedule").status, 0, `${f}: an unexpected event fails the step`);
     assert.match(run(base, "push").out, /run=true/, `${f}: push (path-filtered by its trigger) runs`);
   }
+  assert.deepEqual([...scopedProducers], [], "every scoped producer was exercised");
 });
 
 test("watched paths run on the group commit even when its tree matches the PR head", () => {
@@ -326,6 +340,7 @@ test("watched paths run on the group commit even when its tree matches the PR he
   sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
   writeFileSync(join(repo, "a.txt"), "a"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "main");
   const main = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
+  sh(repo, "git", "update-ref", "refs/remotes/origin/main", main);
   sh(repo, "git", "checkout", "-q", "-b", "pr");
   mkdirSync(join(repo, "tools/u14"), { recursive: true }); writeFileSync(join(repo, "tools/u14/x.py"), "x"); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", "pr");
   const head = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
@@ -333,7 +348,7 @@ test("watched paths run on the group commit even when its tree matches the PR he
   const group = sh(repo, "git", "commit-tree", head + "^{tree}", "-p", main, "-p", head, "-m", "group").stdout.trim();
   sh(repo, "git", "checkout", "-q", group);
   const out = join(repo, "out.txt");
-  const go = () => { writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: main, EVENT: "merge_group", GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+  const go = () => { writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: main, EVENT: "merge_group", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
   const r = go();
   assert.equal(r.status, 0);
   assert.match(r.out, /run=true/);
@@ -364,6 +379,29 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
+test("#2540: the full main train graph requests five hosted Macs with no headless owner slot", () => {
+  const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
+  const starts = [];
+  const visit = (graph, prefix = "") => {
+    for (const [key, job] of graph) {
+      const name = prefix + key;
+      if (key === "fallback") continue; // only after a confirmed acquisition miss
+      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
+      if (evalIf(condition, "push") === false) continue;
+      if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
+      const called = /^    uses: \.\/(\.github\/workflows\/[^\n]+)$/m.exec(job.text);
+      if (called) visit(jobs(readFileSync(join(root, called[1]), "utf8")), name + " / ");
+      // The pinned trusted Mac selector uses hosted macos-15 for U11 and hosted
+      // macos-latest for native-headless when its owner reservation is absent.
+      if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
+          /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
+    }
+  };
+  visit(train);
+  assert.deepEqual(starts.sort(), ["hosted-mac-checks-v2", "hosted-mac-evidence-v2", "hosted-macos-distribution / neutral-build",
+    "hosted-u11-native / native", "native-headless"].sort());
+});
+
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
   assert.deepEqual(HOSTED_MAC_LEGS.filter((l) => l.keepsPush).map((l) => l.key), ["universal-helper"]);
   const leg = HOSTED_MAC_LEGS.find((l) => l.key === "universal-helper");

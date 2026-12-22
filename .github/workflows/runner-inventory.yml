@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+# #2430: reads GitHub's live runner inventory for the Mac pool selectors.
+#
+# Trust boundary: RUNNER_INVENTORY_TOKEN exists only in the environment runner-inventory (deployments from main only) and
+# reaches one step, which runs main's scripts/ci-pool/inventory.mjs. Callers get sanitized counts as an output, never the
+# token. A pull request, a merge group or another branch skips the read, and its selector then picks a hosted Mac.
+#
+# Switch: vars.MAC_POOL_INVENTORY == 'on'. Unset: no caller reads the inventory and automatic routing stays hosted. Only
+# runner-inventory-proof.yml works without the switch; it routes nothing.
+#
+# Keep every job here at contents: read. GitHub refuses to start a caller that grants less than any nested job asks for.
+name: runner inventory
+on:
+  workflow_call:
+    inputs:
+      credential:
+        description: "invalid: prove the fallback when GitHub rejects the credential"
+        type: string
+    outputs:
+      inventory:
+        value: ${{ jobs.read.outputs.inventory }}
+permissions:
+  contents: read
+jobs:
+  read:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'workflow_run') && (vars.MAC_POOL_INVENTORY == 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/runner-inventory-proof.yml@')) }}
+    runs-on: ubuntu-latest
+    environment: runner-inventory
+    timeout-minutes: 3
+    # Inventory only routes work. A failed read must not invalidate a successful downstream proof (#2585).
+    continue-on-error: true
+    outputs:
+      inventory: ${{ steps.read.outputs.inventory }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts/ci-pool
+          persist-credentials: false
+      - id: read
+        env:
+          RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}
+          CREDENTIAL: ${{ inputs.credential }}
+        run: node scripts/ci-pool/inventory.mjs

@@ -66,8 +66,15 @@ async function fixture(t) {
     const requirements = TRAIN_REQUIRED.filter((e) => e.workflow === path);
     const outputs = requirements.filter((e) => e.gate.out).map((e) => e.gate.out);
     const steps = [...new Set(["run", ...outputs])].map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" }));
-    const jobs = requirements.map((e, i) => ({ id: id * 100 + i, name: e.label, status: "completed", conclusion: "success",
-      run_attempt: 1, labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions", steps }));
+    const jobNames = requirements.flatMap(({ key, label }) => {
+      if (key === "webkit-shard") return [1, 2, 3, 4].map((shard) => `${label} / ${shard}`);
+      if (key === "transport-linux") return [`${label} / transport`];
+      if (key === "sequences-linux") return [`${label} / sequences`];
+      return [label];
+    });
+    const jobs = jobNames.map((name, i) => ({ id: id * 100 + i, name, status: "completed", conclusion: "success",
+      head_sha: sha, run_id: id, run_attempt: 1, labels: [name === "native-smoke" ? "macos-latest" : "ubuntu-latest"],
+      runner_group_name: "GitHub Actions", steps: ["queue-scope", "queue-reuse"].includes(name) ? steps : [] }));
     const a = { record, jobs };
     actions.set(id, a);
     return a;
@@ -75,17 +82,22 @@ async function fixture(t) {
   const bySha = new Map(prs.map((pr) => [pr.head.sha, [action(ANCHOR_WORKFLOW, pr.head.sha, pr, false)]]));
   for (const [sha, pr] of groups) bySha.set(sha, QUEUE_WORKFLOWS.map((path) => action(path, sha, pr, true)));
 
-  const state = { membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null };
+  // GitHub reports the stack of a member on the PR itself and omits the field on any other PR.
+  const departed = new Set();
+  const live = (pr) => (stacks.some((p) => p.number === pr?.number) && !departed.has(pr.number) ? { ...pr, stack: { number: 1 } } : pr);
+  const state = { departed, membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(`/repos/${repo}`, "");
     requests.push(path);
     const send = (data, code = 200) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
+    // The release history (#2545): these PRs were never held or drafts.
+    if (path === "/graphql") return send({ data: { repository: { pullRequest: { releases: { nodes: [], pageInfo: { hasPreviousPage: false } } } } } });
     if (path === "/pulls") {
       if (state.listIncomplete) {
         res.setHeader("Link", `<http://127.0.0.1:${server.address().port}/repos/${repo}/unreadable>; rel="next"`);
       }
-      return send(prs.filter((pr) => pr.state === "open"));
+      return send(prs.filter((pr) => pr.state === "open").map(live));
     }
     if (path === "/unreadable") return send({}, 404);
     if (path === "/stacks") {
@@ -98,7 +110,7 @@ async function fixture(t) {
     if (path === "/git/matching-refs/heads/" + queue) return send([...groups].filter(([sha]) => !ejected.has(sha))
       .map(([sha, pr]) => ({ ref: `refs/heads/${queue}pr-${pr.number}-${main}`, object: { sha } })));
     const m = /^\/pulls\/(\d+)$/.exec(path);
-    if (m) return send(prs.find((p) => p.number === Number(m[1])));
+    if (m) return send(live(prs.find((p) => p.number === Number(m[1]))));
     if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) {
       if (path.endsWith("/reviews")) state.onPrReviews?.(path);
       return send([]);
@@ -150,9 +162,10 @@ test("verified native stack passes per-head admission and joint queue landing wi
   const f = await fixture(t);
   assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
   assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"]);
-  assert.ok(f.requests.includes(`/commits/${f.lowerGroup}/check-runs`));
+  assert.ok(!f.requests.includes(`/commits/${f.lowerGroup}/check-runs`), "ALLGREEN checks the earlier entry on its own SHA");
   f.green.set(f.lowerGroup, false);
-  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["pending"], "a green final commit is insufficient without predecessor CI");
+  assert.deepEqual(states(await f.evaluate("--group", f.lowerGroup)), ["pending"], "the predecessor publishes its policy result on its own SHA");
+  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"], "GitHub enforces the predecessor separately");
 });
 
 test("bottom-only queue landing is independent of a failed child and supports GitHub retargeting the survivor", async (t) => {
@@ -277,6 +290,10 @@ test("a parent branch alone grants no admission, and three native layers exceed 
   const tooDeep = await f.evaluate("--pr", 12);
   assert.deepEqual(states(tooDeep), ["failure"]);
   assert.match(tooDeep[0].description, /exceeds 2 open layers/);
+  // The third PR leaves with the same head and base while the stack read is older: contradictory, not a violation.
+  f.state.departed.add(12);
+  const departed = await f.evaluate("--pr", 11);
+  assert.deepEqual(states(departed), ["pending"]);
 });
 
 test("native stack design evidence stays bound to its own head across a verified code-review carry", () => {

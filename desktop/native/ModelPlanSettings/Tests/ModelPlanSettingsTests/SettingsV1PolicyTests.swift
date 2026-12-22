@@ -70,7 +70,8 @@ final class SettingsV1PolicyTests: XCTestCase {
     func testV1NoEffectControlsAreDisabledWithVisibleReasons() throws {
         var context = SettingsPageContext(); context.configureV1NormalEntry()
         let rows = try SettingsCatalogue.rows(preferences: .init(), context: context)
-        XCTAssertFalse(rows.contains { $0.key == .automaticUpdates || $0.key == .updateStatus })
+        XCTAssertFalse(rows.contains { $0.key == .automaticUpdates })
+        XCTAssertEqual(rows.first { $0.key == .updateStatus }?.availability, .serviceUnavailable)
         let keys: [SettingKey] = [.login, .menuDisplay, .openShortcut, .dockShortcut,
             .resetHints, .magnification, .sliverAlert, .percentagePin, .order,
             .visible, .alias, .notificationConsent, .reset, .official,

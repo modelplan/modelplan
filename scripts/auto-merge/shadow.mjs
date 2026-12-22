@@ -1,27 +1,31 @@
 // SPDX-License-Identifier: MIT
-// Read-only admission proposal. The active lander's mutation path is deliberately independent.
-import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+// Admission decision: the lander (async.mjs) submits on it, and the read-only shadow report compares it with the queue.
+import { decide, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { trialDecision, trialEligibility } from './trial.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
-import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
+import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
-import { all, bindQueueRemoval } from './queue-removals.mjs';
+import { gateCovers, lastRelease } from '../merge-gates/release.mjs';
+import { all, bindQueueRemoval, removalHistory } from './queue-removals.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SHA = /^[0-9a-f]{40}$/;
-// The active lander queries main only; comparison also includes other open PRs.
+// arm.mjs's main-only listing; the comparison also includes other open PRs.
 const LIST = MAIN_LIST.replace('baseRefName: "main", ', '');
 const OBSERVE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { headRefOid state isInMergeQueue autoMergeRequest { enabledAt } } } }`;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 export const fix = pr => labels(pr).includes('queue-unblock');
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
-const gateGreen = statuses => {
+// The only trusted publisher of the modelplan-gates status.
+export const GATE_CREATOR = Object.freeze({ login: 'modelplan-gates[bot]', id: 364911924 });
+const greenGate = statuses => {
   // REST status history is newest first. Never fall back to an older success or to another publisher.
   const gate = statuses?.find(s => s.context === 'modelplan-gates');
-  return gate?.state === 'success' && gate.creator?.login === 'modelplan-gates[bot]' && gate.creator?.id === 364911924;
+  return gate?.state === 'success' && gate.creator?.login === GATE_CREATOR.login && gate.creator?.id === GATE_CREATOR.id ? gate : null;
 };
 
 export function repeatedFailure(failures, head) {
@@ -38,20 +42,26 @@ export function repeatedFailure(failures, head) {
 }
 
 export function admission(pr, ctx) {
-  // Reuse the legacy readiness and trust decision with the scope enabled for observation only.
+  const trial = trialDecision(pr, ctx);
+  if (trial) return trial;
+  // Reuse decide.mjs's readiness and trust decision with the scope enabled; async.mjs applies the switch scope.
   const readiness = { ...ctx, sw: parseSwitch('on') };
   const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, readiness);
   const trusted = pr.state === 'OPEN' && pr.baseRefName === 'main' && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === ctx.repo
     && pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
   const block = (why, extra = {}) => ({ action: trusted && pr.autoMergeRequest && !pr.isInMergeQueue ? 'disarm' : 'none', why, ...extra });
-  // The legacy function also checks identity, head, review, conflict, hold and required rules.
+  // decide() also checks identity, head, review, conflict, hold and required rules.
   // Never propose withdrawal for an untrusted PR or an already queued entry.
   const existing = decide(pr, readiness);
   const failure = repeatedFailure(ctx.failures, pr.headRefOid);
   if (!ctx.force && failure && trusted) return block('repeated queue failure; changed head required', { failure });
   if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
-  if (!gateGreen(ctx.statuses)) return block('modelplan-gates missing trusted success');
-  if (labels(pr).includes('overlap')) return block('overlap label');
+  const gate = greenGate(ctx.statuses);
+  if (!gate) return block('modelplan-gates missing trusted success');
+  // #2545: not ready until the gate was evaluated after the last release, which publishes a status and so wakes the lander. That
+  // is a wait, not a refusal: it withdraws no earlier request, and async.mjs keeps no evidence of it.
+  if (!gateCovers(gate, lastRelease(pr.releases))) return { action: 'none', why: 'modelplan-gates was not evaluated after the last release', awaitsGate: true };
+  if (labels(pr).includes(OVERLAP_LABEL)) return block('overlap label');
   if (priority(pr) <= 1) {
     if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
     if (ctx.higherPriority !== false) return block('higher priority eligible head first');
@@ -97,17 +107,17 @@ export function report(records) {
 export async function queueEvidence(gh, pr, repo) {
   const failures = [];
   const nodes = [];
-  for (const removal of pr.timelineItems?.nodes ?? []) {
+  for (const removal of await removalHistory(gh, pr, repo)) {
     const { event, runs } = await bindQueueRemoval(gh, pr, removal, repo);
     nodes.push(event);
     const group = removal.beforeCommit?.oid;
     if (removal.reason !== 'failed_checks') continue;
     for (const r of runs) {
       if (r.status !== 'completed' || r.conclusion !== 'failure' || !QUEUE_WORKFLOWS.includes(r.path)) continue;
-      const producer = producerSpec(r.path);
+      const resultName = resultNames[r.path];
       for (const job of await gh.runJobs(r)) {
         // A producer's final job reports upstream status without independent product-failure evidence.
-        if (job.conclusion !== 'failure' || (producer && job.name === FINAL_JOB)) continue;
+        if (job.conclusion !== 'failure' || (resultName && (job.name === resultName || job.name === 'result'))) continue;
         const step = failingStep(job);
         if (step && !SETUP_STEPS.some(re => re.test(step))) failures.push({ head: pr.headRefOid, group, workflow: r.path, job: job.name, step });
       }
@@ -146,7 +156,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
       candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
     }
     const evidence = await queueEvidence(gh, candidate, repo);
-    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
+    const ctx = { repo, required, trialEligible: await trialEligibility(gh, pr), statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);
