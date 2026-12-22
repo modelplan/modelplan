@@ -253,6 +253,26 @@ test("#2598: cancelled lifecycle evaluations retry their original event at most 
   assert.equal(condition({ ...context, event: { workflow_run: { ...event, run_attempt: 3 } } }, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), false);
 });
 
+test("#2598: lifecycle rerun accepts GitHub's empty 201 response", async () => {
+  const event = { ...WR, event: "workflow_run", conclusion: "cancelled", display_title: `merge-gates PR head ${SHA} lifecycle`, run_attempt: 1 };
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url]);
+    if (req.method === "GET") {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(event));
+    } else {
+      res.writeHead(201);
+      res.end();
+    }
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  try {
+    await main({ ...env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}` }, { event, wait: async () => {} });
+    assert.deepEqual(requests, [["GET", "/repos/modelplan/modelplan/actions/runs/9"], ["POST", "/repos/modelplan/modelplan/actions/runs/9/rerun"]]);
+  } finally { server.close(); }
+});
+
 test("cancelled and timed-out groups do not trigger wake API calls", async () => {
   for (const conclusion of ["cancelled", "timed_out"]) {
     const event = { ...WR, conclusion, display_title: `merge-gates group ${SHA} (wake 1)` };
