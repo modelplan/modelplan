@@ -69,6 +69,44 @@ test("#2540: legacy shared groups and standalone jobs still prove a complete old
   }
 });
 
+test("#2568: a v2 train still proves neutral-build via its original standalone job", () => {
+  const r = run(A);
+  const names = ["hosted-mac-checks-v2", "hosted-mac-evidence-v2"];
+  const members = names.flatMap(sharedMacMembers).map(([, leg]) => leg);
+  const records = jobs(r).filter((job) => !members.some((leg) => leg.original === job.name));
+  for (const name of names) records.push({ ...HOSTED, name, id: nextId++, head_sha: A, run_attempt: 1,
+    status: "completed", conclusion: "success", steps: sharedMacMembers(name).map(([, { step }]) => ({ name: step, status: "completed", conclusion: "success" })) });
+  assert.equal(records.find((job) => job.name === "hosted-mac-evidence-v2").steps.length, 3);
+  const neutral = records.find((job) => job.name === "hosted-macos-distribution / neutral-build");
+  assert.ok(neutral);
+  assert.equal(trainVerdict({ run: r, jobs: records, sha: A }).state, "pass");
+  assert.equal(trainVerdict({ run: r, jobs: records, sha: A, policy: RED_POLICY }).state, "pass");
+  assert.deepEqual(trainVerdict({ run: r, jobs: records.filter((job) => job !== neutral), sha: A }).failed.map((f) => f.key),
+    ["macos-distribution:neutral-build"]);
+});
+
+test("#2568: neutral-build is independently judged and a successful retry replaces its failed attempt", () => {
+  const key = "macos-distribution:neutral-build";
+  const first = run(A, { conclusion: "failure" });
+  const records = sharedJobs(first, { fail: key });
+  const shared = records.find((job) => job.name === "hosted-mac-evidence-v3");
+  assert.ok(shared);
+  const verdict = trainVerdict({ run: first, jobs: records, sha: A });
+  assert.deepEqual(verdict.failed.map((f) => [f.key, f.step]), [[key, "neutral-build"]]);
+  const retry = { ...first, run_attempt: 2, conclusion: "success" };
+  const retryJob = sharedJobs(retry).find((job) => job.name === shared.name);
+  const judge = (job) => trainVerdict({ run: retry, jobs: [job], carried: records, sha: A });
+  assert.equal(judge(retryJob).state, "pass");
+  const step = retryJob.steps.find((step) => step.name === "neutral-build");
+  assert.ok(step);
+  for (const invalid of [
+    { ...retryJob, steps: retryJob.steps.filter((s) => s !== step) },
+    { ...retryJob, steps: [...retryJob.steps, step] },
+    { ...retryJob, head_sha: B },
+    { ...retryJob, run_attempt: 1 },
+  ]) assert.equal(judge(invalid).state, "fail");
+});
+
 test("#1952: the train requires every check in the pre-consolidation inventory", () => {
   // The three owner checks and 17 hosted checks in origin/main before #1952.
   // Keep this inventory independent of policy so removing a check from both the
@@ -124,7 +162,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   const standalone = HOSTED_MAC_LEGS.filter((l) => !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]);
   assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), ["perf-hosted", ...groups]);
   for (const { workflow } of standalone) assert.equal(plan["hosted-" + stem(workflow)].uses, "./" + workflow);
-  assert.equal(groups.length + standalone.length, 4);
+  assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
   for (const job of groups) {
     const checks = plan[job].steps.slice(1);
@@ -142,7 +180,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
       assert.equal(step["continue-on-error"], undefined);
       assert.equal(actionDoc(step).runs.using, "composite");
     }
-    for (const [first, member] of members.slice(0, job === SHARED_MAC_CHECKS ? 2 : 1)) {
+    for (const [first, member] of job === SHARED_MAC_EVIDENCE ? members : members.slice(0, 2)) {
       const r = run(A, { conclusion: "failure" });
       const records = sharedJobs(r, { fail: first });
       const mac = records.find((j) => j.name === job);
@@ -158,7 +196,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   }
   assert.deepEqual(plan[SHARED_MAC_EVIDENCE].needs, ["plan", "hosted-u10-candidate"]);
   assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
-  for (const [key, limit] of [["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
+  for (const [key, limit] of [["neutral-build", 25], ["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
     const step = plan[SHARED_MAC_EVIDENCE].steps.find((s) => s.name === key);
     assert.equal(step["timeout-minutes"], limit);
   }
@@ -171,13 +209,15 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     return parsed.doc;
   };
   const train = yaml(".github/workflows/train.yml");
-  const scripts = (steps) => steps.filter((s) => s.run && ![
+  const scripts = (steps, composite = false) => steps.filter((s) => s.run && ![
     "Refuse the GUI Mac", "Acknowledge preserved evidence", "Reject a manual producer run outside main", "Prepare isolated temporary files",
   ].includes(s.name)).map((s) => s.run
     .replace(/^ *echo "TMPDIR=.+GITHUB_ENV"\n/m, "")
     .replace("os.environ['GITHUB_ENV']", "os.environ['GITHUB_OUTPUT']")
     .replace('--github-env "$GITHUB_ENV"', '--github-env "$GITHUB_OUTPUT"')
-    .replace(/\$RUNNER_TEMP\/(?:app-smoke|cockpit-spi-tests|geometry)\//g, "$RUNNER_TEMP/"));
+    .replace(/\$RUNNER_TEMP\/(?:app-smoke|cockpit-spi-tests|geometry)\//g, "$RUNNER_TEMP/")
+    .replace(/\$RUNNER_TEMP\/neutral-build\//g, (path) => composite ? "$RUNNER_TEMP/" : path)
+    .replace(" / 'neutral-build' / 'neutral-artifact'", " / 'neutral-artifact'"));
   // Reporting tees are permitted only after the unchanged test command, with an explicit
   // Bash shell (Actions invokes it with -e -o pipefail) and the exact composite stage.
   const withoutReporting = (steps, stage) => steps.map((s) => {
@@ -201,7 +241,7 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
   const artifacts = (steps) => steps.filter((s) => s.uses?.startsWith("actions/upload-artifact@")).map((s) => ({
     ...s, if: s.if?.replace("${{ always() && !inputs.owner_test }}", "always()"), with: {
       ...s.with, overwrite: undefined,
-      path: s.with.path.replace(/\$\{\{ runner.temp \}\}\/(?:app-smoke|geometry)\//g, "${{ runner.temp }}/"),
+      path: s.with.path.replace(/\$\{\{ runner.temp \}\}\/(?:app-smoke|geometry|neutral-build)\//g, "${{ runner.temp }}/"),
       name: s.with.name.replace("${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}", "${{ github.sha }}").replace("${{ inputs.os }}", "macos-15")
         .replace("engine-drive-L1-macos-latest-", "engine-drive-L1-macos-15-")
         .split("${{ github.run_attempt != 1")[0],
@@ -214,16 +254,16 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     const action = yaml(stepConfig.uses.slice(2) + "/action.yml").runs.steps;
     assert.equal(action[0].uses, "./.github/actions/train-mac/reset-checkout", key);
     assert.equal(stepConfig["timeout-minutes"], original["timeout-minutes"] ?? 15, key);
-    assert.deepEqual(scripts(withoutReporting(action, step)), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build")), key);
+    assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build")), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
   }
 });
 
-test("#2540: the three added checks keep their environment and files to themselves and can upload again on a rerun", () => {
+test("#2540: the four added checks keep their environment and files to themselves and can upload again on a rerun", () => {
   const read = (path) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8")).doc;
   const train = read(".github/workflows/train.yml");
   const uploads = [];
-  for (const key of ["desktop:cockpit-spi-tests", "official-dock:geometry", "desktop:app-smoke"]) {
+  for (const key of ["desktop:cockpit-spi-tests", "official-dock:geometry", "desktop:app-smoke", "macos-distribution:neutral-build"]) {
     const { job, step } = SHARED_MAC_LEGS[key];
     const { steps } = read(".github/actions/train-mac/" + step + "/action.yml").runs;
     const text = JSON.stringify(steps);
@@ -232,15 +272,15 @@ test("#2540: the three added checks keep their environment and files to themselv
     // Everything in the runner's temp directory is below the check's own folder.
     for (const [, path] of text.matchAll(/(?:\$RUNNER_TEMP|\$\{\{ runner\.temp \}\})\/([a-z0-9-]+)/g)) assert.equal(path, step);
     uploads.push(...steps.filter((s) => s.uses?.startsWith("actions/upload-artifact@")).map((s) => s.with));
-    if (step !== "app-smoke") continue;
+    if (!["app-smoke", "neutral-build"].includes(step)) continue;
     // The original job exported the pinned Xcode to every later step.
     const pinned = steps.slice(steps.findIndex((s) => s.id === "xcode") + 1).filter((s) => s.run);
-    assert.equal(pinned.length, 7);
+    assert.equal(pinned.length, step === "neutral-build" ? 8 : 7);
     for (const s of pinned) assert.equal(s.env?.DEVELOPER_DIR, "${{ steps.xcode.outputs.DEVELOPER_DIR }}", s.name);
   }
   const attempt = "${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}";
   assert.deepEqual(uploads.map((w) => [w.name, w.overwrite]), [["s1-regression-actuals" + attempt, undefined],
-    ["native-app-unverified-${{ github.sha }}", true], ["packaged-app-smoke-report" + attempt, undefined]]);
+    ["native-app-unverified-${{ github.sha }}", true], ["packaged-app-smoke-report" + attempt, undefined], ["modelplan-macos-neutral-unsigned", true]]);
 });
 
 test("#1952: a shared acquisition miss keeps the hosted retry and reads physical evidence once", async () => {
@@ -314,7 +354,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
-  assert.equal(calls.length + hostedCalls.length + 5, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, two inventory reads and one hosted retry");
+  assert.equal(calls.length + hostedCalls.length + 4, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and two inventory reads");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
@@ -1051,11 +1091,6 @@ test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preser
     assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=2\n', "two misses: the owner fallback, without an inventory");
     assert.equal(two.stdout, JSON.stringify({ run: second.id, attempt: 2, fallback: ["geometry"] }) + "\n");
   }
-  assert.notEqual(select(first, initial.routes, online, { SELECT: "hosted-retry" }).status, 0, "no second hosted start with the switch off");
-  const again = select(first, initial.routes, online, { SELECT: "hosted-retry", INVENTORY_SWITCH: "on" });
-  assert.equal(again.status, 0, again.stderr);
-  assert.equal(fs.readFileSync(output, "utf8"), "retries=[]\nattempt=1\n");
-
   const priorJobs = routes[`GET /actions/runs/${first.id}/jobs?filter=all&per_page=100`][0].jobs;
   priorJobs.push({ ...priorJobs[0], id: nextId++, name: "train-fallback (geometry) / geometry", conclusion: "failure" });
   const afterFallback = select(second, routes);

@@ -100,7 +100,7 @@ async function reconcileRequests(gh, requests, acted, failures, out) {
           failures.record(number, "async merge", {
             type: typeof type === "string" ? type : "FAILED",
             message: typeof message === "string" ? message : "GitHub reported an asynchronous merge failure",
-          });
+          }, submission.head);
         } else if (ACCEPTED_RESULTS.has(result?.status)) {
           acted.push(submission);
           out(`#${number}: merge request reconciled (${result.status})`);
@@ -686,7 +686,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           out(`#${pr.number}: submission dropped on final read (${held})`);
           return;
         }
-        action = "submit";
+        action = "submission revalidation";
         // The evidence reads can take time. Reconfirm the exact GitHub snapshot, including stack membership,
         // and let the API reject any head change after the final read.
         const { pr: confirmed, why } = await confirm({ snapshot: fresh, proof: proofOf(full) });
@@ -696,6 +696,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           if (confirmed) record(confirmed);
           return;
         }
+        action = "submit";
         submitted.add(pr.number);
         const response = await submit(`/pulls/${pr.number}/merge-async`, {
           sha: fresh.headRefOid, merge_action: "merge_queue", bypass_rules: false,

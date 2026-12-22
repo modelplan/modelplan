@@ -221,16 +221,6 @@ jobs:
       issues: write
     uses: ./.github/workflows/desktop.yml
 
-  hosted-macos-distribution:
-    name: hosted-macos-distribution
-    needs: plan
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/macos-distribution.yml
-
   hosted-repo-checks:
     name: hosted-repo-checks
     needs: plan
@@ -349,11 +339,11 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/notices-macos
 
-  hosted-mac-evidence-v2:
+  hosted-mac-evidence-v3:
     needs: [plan, hosted-u10-candidate]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: macos-latest
-    timeout-minutes: 115
+    timeout-minutes: 140
     permissions:
       contents: read
       actions: read
@@ -370,6 +360,13 @@ jobs:
         uses: ./.github/actions/train-mac/app-smoke
         env:
           TMPDIR: ${{ runner.temp }}/app-smoke/tmp
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+      - name: neutral-build
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 25
+        uses: ./.github/actions/train-mac/neutral-build
+        env:
+          TMPDIR: ${{ runner.temp }}/neutral-build/tmp
           MACOSX_DEPLOYMENT_TARGET: '14.0'
       - name: u10-candidate
         if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.hosted-u10-candidate.result == 'success' }}
@@ -389,21 +386,21 @@ jobs:
 
   # The live runner list, read after a hosted miss: a fallback never queues on an owner pool that is not online (#2430).
   fallback-inventory:
-    needs: [plan, hosted-mac-checks-v2, hosted-mac-evidence-v2, hosted-u11-native]
+    needs: [plan, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
     if: >-
       ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' &&
-      (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v2.result != 'success' ||
+      (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v3.result != 'success' ||
       needs.hosted-u11-native.result != 'success') }}
     uses: ./.github/workflows/runner-inventory.yml
 
   # vars.MAC_POOL_INVENTORY not 'on': D857 as before #2507, two misses and no inventory.
   select-fallback:
-    needs: [plan, fallback-inventory, hosted-mac-checks-v2, hosted-mac-evidence-v2, hosted-u11-native]
+    needs: [plan, fallback-inventory, hosted-mac-checks-v2, hosted-mac-evidence-v3, hosted-u11-native]
     # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
     # App smoke stays on hosted runners; only eligible named checks have owner fallbacks.
     if: >-
       ${{ always() && github.ref_protected && needs.plan.result == 'success' &&
-      (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v2.result != 'success' ||
+      (needs.hosted-mac-checks-v2.result != 'success' || needs.hosted-mac-evidence-v3.result != 'success' ||
       needs.hosted-u11-native.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -429,48 +426,6 @@ jobs:
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           RUNNER_INVENTORY: ${{ needs.fallback-inventory.outputs.inventory }}
         run: node scripts/train/fallback.mjs
-
-  # #2507: neutral-build packages the app, so it has no owner task. With MAC_POOL_INVENTORY on, one confirmed miss starts it once
-  # more on a hosted Mac in this attempt, because the retry of a train starts only after the whole attempt ended. Its own
-  # selector: the owner fallback above never waits for this build.
-  select-hosted-retry:
-    needs: [plan, hosted-macos-distribution]
-    if: ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' && needs.hosted-macos-distribution.result != 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    outputs:
-      retries: ${{ steps.select.outputs.retries }}
-      attempt: ${{ steps.select.outputs.attempt }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Read hosted runner acquisition evidence
-        id: select
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
-          SELECT: hosted-retry
-        run: node scripts/train/fallback.mjs
-
-  hosted-macos-distribution-retry:
-    name: hosted-macos-distribution-retry
-    needs: select-hosted-retry
-    if: ${{ always() && needs.select-hosted-retry.result == 'success' && needs.select-hosted-retry.outputs.attempt == github.run_attempt && contains(needs.select-hosted-retry.outputs.retries, '"macos-distribution:neutral-build"') }}
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/macos-distribution.yml
 
   fallback:
     name: train-fallback (${{ matrix.leg }})

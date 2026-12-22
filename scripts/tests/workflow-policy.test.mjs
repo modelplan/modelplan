@@ -1570,6 +1570,13 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   const cases = [
+    // #2696: the only other job is the read-only slot decision.
+    [text.replace("\njobs:\n", "\njobs:\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"), "gates-runner job"],
+    [text.replace("  decide:\n", "  decide:\n    environment: merge-gates\n"), "gates-runner job"],
+    [text.replace("    runs-on: ubuntu-latest\n", "    runs-on: macos-15\n"), "gates-runner job"],
+    [text.replace("      pull-requests: read\n", "      pull-requests: write\n"), "gates-runner job"],
+    [text.replace("  decide:\n", "  decide:\n    container: example/image\n"), "gates-runner job"],
+    [text.replace("    steps:\n      - id: head\n", "    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n      - id: head\n"), "gates-runner job"],
     [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],

@@ -102,7 +102,12 @@ jobs:
         run: node scripts/check-source-policy.mjs
       - name: Provider literal inventory and shrink-only baseline
         if: ${{ !cancelled() }}
-        run: node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --check-inventory
+        env:
+          # PR merge commits and historical train dispatches use their own first parent.
+          PROVIDER_LITERAL_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          git rev-parse --verify "$PROVIDER_LITERAL_BASE^{commit}" >/dev/null
+          node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --check-inventory
       - name: "source-policy: i18n pairs (D18)"
         if: ${{ !cancelled() }}
         run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs

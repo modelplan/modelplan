@@ -420,7 +420,7 @@ test("a second train acquisition miss is final, and a successful retry is publis
 
 test("#2454: shared Mac receives a third acquisition attempt, then stops", async () => {
   const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
-  for (const name of ["hosted-mac-checks", "hosted-mac-evidence", "hosted-mac-checks-v2", "hosted-mac-evidence-v2"]) {
+  for (const name of ["hosted-mac-checks", "hosted-mac-evidence", "hosted-mac-checks-v2", "hosted-mac-evidence-v2", "hosted-mac-evidence-v3"]) {
     const first = trainMiss({ name });
     const second = { ...first, id: 8102, run_attempt: 2, conclusion: "failure" };
     const w = trainRetryFixture([second], { attempt: 2, prior: [first] });

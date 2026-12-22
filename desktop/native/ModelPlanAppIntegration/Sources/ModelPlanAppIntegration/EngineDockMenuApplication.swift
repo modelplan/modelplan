@@ -1241,7 +1241,8 @@ struct StatusNoticePresentation {
                 refreshStatusTooltip()
             }
             Task { [weak self] in await self?.restoreFirstRunIfNeeded() }
-        } else if previous.presentation == .ready || (previous.osGateOpen && !current.osGateOpen) {
+        } else if (previous.presentation == .ready && current.presentation != .ready)
+                    || (previous.osGateOpen && !current.osGateOpen) {
             withdrawForLifecycle()
         } else if !previous.osGateOpen && current.osGateOpen {
             allowDockPresentation()

@@ -255,13 +255,13 @@ Rollback is to restore the main push trigger in `train.yml` and disable the cade
 
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac (with
 `MAC_POOL_INVENTORY=on`, hosted while that pool is unavailable, see below) and `native-headless` on the ordinary
-owner Macs when available. A complete train requests **five hosted Macs** when native-headless falls back to hosted, down from eight before #2540.
+owner Macs when available. A complete train requests **four hosted Macs** when native-headless falls back to hosted, down from eight before #2540.
 
 | Hosted jobs | Checks |
 | --- | --- |
 | `hosted-mac-checks-v2` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code, notices, cockpit SPI tests and official Dock geometry |
-| `hosted-mac-evidence-v2` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence and packaged app smoke |
-| Separate hosted jobs | Neutral build, U11 native and native-headless (when the owner pool is unavailable) |
+| `hosted-mac-evidence-v3` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence, packaged app smoke and the neutral build |
+| Separate hosted jobs | U11 native and native-headless (when the owner pool is unavailable) |
 
 The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
 A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
@@ -431,8 +431,8 @@ back until its last hosted attempt. With the switch on (#2507):
 - A shared job still waits for its last hosted attempt, because some of its checks have no owner task. Other legs do not wait for it.
 - The owner result still counts in a later attempt of the same train that leaves the leg out or misses it again, but only
   while nothing ran that leg afterwards. An earlier hosted pass never covers a later miss.
-- `neutral-build` packages the app and has no owner task, so one confirmed miss starts it once more on a hosted Mac
-  (`select-hosted-retry`, `hosted-macos-distribution-retry`).
+- `neutral-build` is a step of the shared evidence job (#2568), so it follows that job's rule: it has no owner task and no
+  second hosted start. A miss waits for the train retry.
 
 Both recoveries run inside the same attempt, because the retry of a train starts only after the whole attempt ended.
 Non-GUI legs always start hosted.
@@ -878,8 +878,10 @@ Recover only the affected jobs after confirming ownership and delivery state.
 ## Merge gate runner (owner, 2026-12-02)
 
 The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
-`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the required `modelplan-gates` status never waits on
-GitHub-hosted capacity. Its org runner group admits only
+`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the evaluation itself never waits on
+GitHub-hosted capacity. One small job, `decide` (#2696), runs on `ubuntu-latest` before it, only for a completed PR check: it
+makes one read with the workflow's own token and skips `gates` when the head belongs to no ready PR. While no hosted runner is
+available, those runs wait; the schedule, comments, merge groups and manual dispatches start `gates` without it. Its org runner group admits only
 `modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. The `issue_comment` and `workflow_run` triggers use the default branch's workflow definition. A manual
 `workflow_dispatch` uses its selected workflow ref; the route checks `github.ref == 'refs/heads/main'`, so a dispatch
 from another ref stays on `ubuntu-latest`. The evaluator checkout always uses the default branch. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and

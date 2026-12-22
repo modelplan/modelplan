@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, HOSTED_RUNNER_GROUP, onHostedMac } from "../merge-gates/hosted.mjs";
 
 export const SHARED_MAC_CHECKS = "hosted-mac-checks-v2";
-export const SHARED_MAC_EVIDENCE = "hosted-mac-evidence-v2";
+export const SHARED_MAC_EVIDENCE = "hosted-mac-evidence-v3";
 export const MAX_ATTEMPTS = 3;
 export const stem = (path) => path.split("/").pop().replace(/\.ya?ml$/, "");
 
@@ -33,8 +32,13 @@ const groups = {
     "official-dock:geometry": "geometry",
     ...legacyGroups["hosted-mac-checks"],
   },
+  "hosted-mac-evidence-v2": {
+    "desktop:app-smoke": "app-smoke",
+    ...legacyGroups["hosted-mac-evidence"],
+  },
   [SHARED_MAC_EVIDENCE]: {
     "desktop:app-smoke": "app-smoke",
+    "macos-distribution:neutral-build": "neutral-build",
     ...legacyGroups["hosted-mac-evidence"],
   },
 };
@@ -56,26 +60,10 @@ export function sharedMacMembers(job) {
 export const SHARED_MAC_LEGS = Object.freeze(Object.fromEntries(
   [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].flatMap(sharedMacMembers)));
 
-// #2507: hosted legs without an owner task that train.yml starts a second time in the same attempt after a confirmed miss.
-// leg key -> the caller job of the second start, "hosted-<workflow>-retry".
-export const HOSTED_RETRY = Object.freeze({ "macos-distribution:neutral-build": "hosted-macos-distribution-retry" });
-const RETRY_CALLERS = Object.values(HOSTED_RETRY);
-export const retriedName = (name) => { const c = RETRY_CALLERS.find((x) => String(name ?? "").startsWith(x + " / ")); return c ? c.slice(0, -6) + name.slice(c.length) : null; };
-
-// Readers see one job per leg: the second start replaces a first one that never got a Mac. Otherwise it is dropped.
-function hostedRetries(jobs) {
-  const ran = jobs.filter((j) => retriedName(j.name) && j.conclusion !== "skipped");
-  const first = (r) => jobs.find((j) => j.name === retriedName(r.name) && j.run_id === r.run_id && j.run_attempt === r.run_attempt && j.head_sha === r.head_sha);
-  const used = ran.filter((r) => first(r) && trainUnstarted(first(r)));
-  const replaced = new Set(used.map(first));
-  return [...jobs.filter((j) => !replaced.has(j) && !retriedName(j.name) && !RETRY_CALLERS.includes(j.name)), ...used.map((r) => ({ ...r, name: retriedName(r.name) }))];
-}
-
 // Readers keep the logical names used by earlier trains. A new shared job is
 // authoritative for its named steps. Ignore the old called jobs it supersedes
 // in that attempt (some callers still run their Linux jobs).
 export function sharedMacJobs(jobs = []) {
-  jobs = hostedRetries(jobs);
   const shared = jobs.filter((j) => Object.hasOwn(groups, j.name));
   if (!shared.length) return jobs;
   const projections = shared.flatMap((j) => {

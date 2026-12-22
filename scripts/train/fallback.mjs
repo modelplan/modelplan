@@ -2,7 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
-import { HOSTED_RETRY, MAX_ATTEMPTS, retriedName, sharedMacJobs, stem } from "./shared-mac.mjs";
+import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 export { stem };
 
 import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
@@ -29,7 +29,6 @@ export const fallbackName = (leg) => "train-fallback (" + leg + ") / "
 
 const hosted = [
   ...HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
-    key: stem(workflow) + ":" + key,
     match: (job) => hostedMatch(job, "hosted-" + stem(workflow), name),
     task: FALLBACK_LEGS[stem(workflow) + ":" + key],
   })),
@@ -39,13 +38,13 @@ const hosted = [
 
 // The fallback task of a hosted train job, by its jobs-API name; undefined when that job has none.
 export const fallbackTask = (name) => hosted.find((leg) => leg.match({ name }))?.task;
-// The job that already ran a never-started hosted job's work in this train run: its second hosted start or its owner task,
+// The job that already ran a never-started hosted job's work in this train run: its owner task,
 // in the attempt of the miss or any later one. jobs: raw job records of every attempt read so far. null: nothing ran it.
 export function replacementFor(jobs, missed) {
   if (!unstarted(missed)) return null;
   const task = fallbackTask(missed.name);
-  return jobs.find((x) => x.status === "completed" && x.conclusion !== "skipped" && x.runner_name && x.run_id === missed.run_id && x.head_sha === missed.head_sha
-    && (retriedName(x.name) === missed.name || (task && x.name === fallbackName(task)))) ?? null;
+  return (task && jobs.find((x) => x.status === "completed" && x.conclusion !== "skipped" && x.runner_name && x.run_id === missed.run_id && x.head_sha === missed.head_sha
+    && x.name === fallbackName(task))) || null;
 }
 const matching = (jobs, leg) => jobs.filter(leg.match);
 export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
@@ -70,15 +69,6 @@ export function fallbackPlan({ run, jobs, history, notes, twoMisses = false }) {
       && !(mine[0].shared && run.run_attempt < MAX_ATTEMPTS)
       && !prior.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped");
   }).map((leg) => leg.task);
-}
-
-// Legs whose artifact or signing rules keep them on GitHub-hosted Macs: one confirmed miss starts them once more, hosted.
-export function retryPlan({ run, jobs, notes, history = [] }) {
-  const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
-  return hosted.filter((leg) => HOSTED_RETRY[leg.key]).filter((leg) => {
-    const mine = matching(current, leg);
-    return mine.length === 1 && isCapacityMiss(mine[0], notes) && !replacementFor(history, mine[0]);
-  }).map((leg) => leg.key);
 }
 
 const workflow = ".github/workflows/train.yml";
@@ -127,14 +117,6 @@ async function main() {
   if (!jobs.complete) throw new Error("incomplete current train jobs");
   const switchOn = env.INVENTORY_SWITCH?.toLowerCase() === "on"; // vars.MAC_POOL_INVENTORY
   const output = (name, value) => appendFileSync(env.GITHUB_OUTPUT, name + "=" + JSON.stringify(value) + "\nattempt=" + attempt + "\n");
-  if (env.SELECT === "hosted-retry") {
-    if (!switchOn) throw new Error("the second hosted start needs MAC_POOL_INVENTORY=on");
-    const history = attempt > 1 ? await gh.pages("/actions/runs/" + id + "/jobs?filter=all", "jobs", 10000) : { items: [], complete: true };
-    if (!history.complete) throw new Error("incomplete train job history");
-    const retries = retryPlan({ run, jobs: jobs.items, notes: await capacityNotes(gh, jobs.items), history: history.items });
-    console.log(JSON.stringify({ run: id, attempt, retries }));
-    return output("retries", retries);
-  }
   const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true, twoMisses: !switchOn });
   const wanted = [...tasks];
   if (!switchOn) { // before #2507: two misses, no inventory

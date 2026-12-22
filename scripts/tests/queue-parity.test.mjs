@@ -25,7 +25,6 @@ export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
   "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
   "train.yml:select-fallback": TRAIN_WHY,
-  "train.yml:select-hosted-retry": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
@@ -35,11 +34,9 @@ export const ALLOW = Object.freeze({
   "train.yml:perf": TRAIN_WHY,
   "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
-  "train.yml:hosted-mac-evidence-v2": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
-  "train.yml:hosted-macos-distribution": TRAIN_WHY,
-  "train.yml:hosted-macos-distribution-retry": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -385,14 +382,14 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540: the full main train graph requests five hosted Macs with no headless owner slot", () => {
+test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const count = (inventory) => {
   const starts = [];
   const visit = (graph, prefix = "") => {
     for (const [key, job] of graph) {
       const name = prefix + key;
-      if (["fallback", "hosted-macos-distribution-retry"].includes(key)) continue; // only after a confirmed acquisition miss
+      if (key === "fallback") continue; // only after a confirmed acquisition miss
       const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
       if (evalIf(condition, "push") === false) continue;
       if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
@@ -409,10 +406,10 @@ test("#2540: the full main train graph requests five hosted Macs with no headles
   visit(train);
   return starts.sort();
   };
-  const five = ["hosted-mac-checks-v2", "hosted-mac-evidence-v2", "hosted-macos-distribution / neutral-build",
+  const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native-headless"].sort();
-  assert.deepEqual(count("off"), five, "the switch is off: the owner GUI Mac runs native and perf");
-  assert.deepEqual(count("on"), [...five, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
+  assert.deepEqual(count("off"), four, "the switch is off: the owner GUI Mac runs native and perf");
+  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
 });
 
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {

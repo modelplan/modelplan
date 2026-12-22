@@ -257,7 +257,8 @@ import WebKit
             controls.legends = []
         }
         if frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
-            frame.recommendedTier != previous?.recommendedTier || frame.disabled != previous?.disabled { dismissKnobHint() }
+            frame.recommendedTier != previous?.recommendedTier || frame.fallbackTier != previous?.fallbackTier ||
+            frame.disabled != previous?.disabled { dismissKnobHint() }
         knobLearned = knobLearned || frame.previewTier != nil
         lastFrame = frame
         tourOverlay.tour = frame.tour
@@ -285,10 +286,11 @@ import WebKit
                                state: current ? .orange : (preview ? .white : .off)))
         }
         // Main tracks the presented knob angle. With no known current effort the needle follows the preview
-        // (or, failing that, the recommendation) at its detent, because there is no real position to hold.
+        // or the published resting detent.
         let known = frame.currentTier != nil
-        let fallbackTier = frame.previewTier ?? frame.recommendedTier
-        let level = known ? input.knob.shown : fallbackTier.flatMap { TEEffortLevel(code: $0.rawValue) }
+        let fallback = input.knob.enabled && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
+        let displayed = (frame.previewTier ?? frame.recommendedTier).flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
+        let level = known ? input.knob.shown : displayed
         let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
         let angle = local ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
