@@ -77,17 +77,22 @@ test("client: a rate limit with a long reset throws RateLimitError naming the re
 test("2323: a targeted PR wake cannot replace a pending scheduled catch-up", () => {
   const y = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   assert.match(y, /schedule:\s*\n\s*- cron: "\*\/10 \* \* \* \*"/);
-  const group = /^    concurrency:\n      group: merge-gates-\$\{\{ (.+) \}\}\n      cancel-in-progress: false$/m.exec(y)?.[1];
+  const group = /^    concurrency:\n      group: merge-gates-\$\{\{ (.+) \}\}\n      queue: max\n      cancel-in-progress: false$/m.exec(y)?.[1];
   assert.ok(group);
   const concurrencyKey = new Function("github", "inputs", "format", "matrix", `return (${group});`);
   const schedule = { event_name: "schedule", ref: "refs/heads/main", event: { workflow_run: {} } };
   const targeted = { ...schedule, event_name: "workflow_run", event: { workflow_run: { event: "pull_request" } } };
   const pending = new Map();
-  const queue = (context, id, mode) => pending.set(concurrencyKey(context, {}, () => assert.fail("not a targeted group or probe"), { mode }), id);
+  const queue = (context, id, mode) => {
+    const key = concurrencyKey(context, {}, () => assert.fail("not a targeted group or probe"), { mode });
+    const jobs = pending.get(key) ?? [];
+    jobs.push(id);
+    pending.set(key, jobs);
+  };
   queue(schedule, "catch-up", "sweep");
   queue(schedule, "PR catch-up", "pr");
   for (let i = 0; i < 30; i++) queue(targeted, i, "event");
-  assert.deepEqual([...pending.values()], ["catch-up", 29]);
+  assert.deepEqual([...pending.values()], [["catch-up", "PR catch-up", ...Array.from({ length: 30 }, (_, i) => i)]]);
 });
 
 test("macrevb-1473-4: pending heads past the cap are visited within a bounded number of sweeps", () => {

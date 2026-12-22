@@ -666,11 +666,6 @@ export function designVerdict(items, head) {
   return pass ? "pass" : "missing";
 }
 
-export function designCommentSnapshot(comments) {
-  return JSON.stringify(comments.filter((c) => isTrusted(c.user) && lines(c.body ?? "")[0] === "Design-conformance review")
-    .map(({ id, body, updated_at }) => ({ id, body, updated_at })));
-}
-
 // GLM cross-review (merge-when.sh): a trusted comment that starts with "GLMREV: OK|ISSUES @ <head>" or
 // "GLMREV-ACCEPTED @ <head>" for the exact head (never carried); the latest one decides.
 const GLM_SCOPE_RE = /^(desktop\/native\/|cli\/|clients\/swift\/|schema\/app-cli\/)/;

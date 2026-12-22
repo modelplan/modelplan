@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+name: cockpit-spi-tests
+description: Run cockpit-spi-tests at the main train commit on a shared hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - name: Prepare isolated temporary files
+      shell: bash
+      run: |
+        rm -rf "$RUNNER_TEMP/cockpit-spi-tests"
+        mkdir -p "$TMPDIR"
+    - name: SPI-gated cockpit tests
+      shell: bash
+      run: |
+        swift test --package-path desktop/native/ModelPlanCockpitWeb --scratch-path "$RUNNER_TEMP/cockpit-spi-tests/cockpit-spi-build" --jobs 2 \
+          -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter '(CockpitControllerNoWindowTests|CockpitContextMenuAndReloadTests|CockpitLifecycleAuditTests|CockpitActivationFrontTests|CockpitCatchZoneDisplayTests|CockpitLaunchRackEntryTests|CockpitSnapGuideDisplayTests|CockpitCloseFadeAndHostTests|CockpitDeliveryBacklogTests|CoordinatorPrewarmTests|CockpitRecoveryControllerTests|CockpitDeliveryFairnessTests|CockpitScreenSelectionTests|PluginDeliveryTests|CockpitCommandMHideTests|CockpitClearHandoffTests|CockpitPageDeliveryTests)'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+    - name: Build the canonical cockpit editions and admission pins for Glance
+      shell: bash
+      run: |
+        npm ci --prefix desktop/cockpit --ignore-scripts
+        npm run build --prefix desktop/cockpit
+        npm run build:official --prefix desktop/cockpit
+        python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: cli/go.mod
+        cache-dependency-path: cli/go.sum
+    - name: Build the fixture-enabled reader journey engine
+      shell: bash
+      run: go -C cli build -tags modelplan_reader_journey -o "$RUNNER_TEMP/cockpit-spi-tests/modelplan-reader-journey" ./cmd/modelplan
+    - name: Require the bundled Glance page to render the engine reply
+      env:
+        MODELPLAN_READER_JOURNEY_CLI: ${{ runner.temp }}/cockpit-spi-tests/modelplan-reader-journey
+        MODELPLAN_READER_JOURNEY_REGISTRY: ${{ github.workspace }}/cli/internal/quota/routes.registry.json
+      shell: bash
+      run: |
+        set -o pipefail
+        test=testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply
+        log="$RUNNER_TEMP/cockpit-spi-tests/te-glance.log"
+        # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
+        swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/cockpit-spi-tests/resource-lookup-build" --jobs 2
+        swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-tests/cockpit-spi-build" --jobs 2 \
+          -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
+          || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
+          || { echo "::error::NativeDeckMountTests did not run and pass"; exit 1; }
+        # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
+          || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
+        grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
+          || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
