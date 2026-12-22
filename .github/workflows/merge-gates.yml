@@ -113,6 +113,8 @@ on:
 # comments can replace a batch (keep the predicate equal to the job's if).
 # Dispatches, schedules, lifecycle probes and recovery keep unique keys: a
 # comment batch skips recently validated heads, so it must not replace them.
+# They still queue ahead of a group wake, so each of them also evaluates the
+# head group of the merge queue (evaluate.mjs serveHeadGroup, #2652).
 # With DESIGN_VERDICT_MODE=enforce, a designer comment has one key per PR: its run
 # withdraws and evaluates that PR and its queue groups from the comments as they
 # are then, so a later one on the same PR may replace a waiting one and no other
