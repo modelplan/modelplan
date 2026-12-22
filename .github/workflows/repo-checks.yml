@@ -185,9 +185,15 @@ jobs:
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
+      - name: "source-policy: Mac pool selector and runner inventory (#2430)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/pool-select.test.mjs
       - name: "source-policy: main train evidence and green ref (D587 WP2)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train.test.mjs
+      - name: "source-policy: hosted macOS capacity while trains wait"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train-capacity.test.mjs
       - name: "source-policy: red train attribution and revert (D587 WP3)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train-red.test.mjs

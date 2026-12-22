@@ -11,13 +11,25 @@ import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type Quota
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** D759: round forecasts down. Compare local calendar days so DST cannot move the weekday cutoff. */
+/** Local calendar days from `now`, so DST cannot move a cutoff. */
+function daysAhead(date: Date, now: number) {
+  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return (localDay(date) - localDay(new Date(now))) / DAY;
+}
+
+/** Spec section 4, the preview plate: today the time alone, within six days its weekday, further out the date. */
+export function tapePlateTime(locale: 'en' | 'zh-CN', at: number, now: number, clock: string) {
+  const date = new Date(at), days = daysAhead(date, now);
+  if (days === 0) return clock;
+  return (days <= 6 ? date.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) : teEventMonthDay[locale](date)) + ' ' + clock;
+}
+
+/** D759: round forecasts down. */
 export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false) {
   if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
   const date = new Date(at);
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  const days = (localDay(date) - localDay(new Date(now))) / DAY;
+  const days = daysAhead(date, now);
   if (days === 0) return { text: clock, dated: false };
   const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
     teEventMonthDay[locale](date);
@@ -237,7 +249,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
       if (compactMark) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
-      return `<button type="button" class="te-tape-announced" data-confirmed="${event.status === 'confirmed'}" data-act="tape-note" data-tip="${escapeHTML(detail)}"
+      const note = [label, review('tapeReset'), source, official].filter(Boolean).join(' · ');
+      return `<button type="button" class="te-tape-announced" data-confirmed="${event.status === 'confirmed'}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(note)}"
         aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}">${diamond}</button>`;
     }).join('') : '';
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?

@@ -15,7 +15,7 @@ import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SH
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { parseWakeNote, PR_HANDOFF_NOTICE } from "../merge-gates/budget.mjs";
-import { workflowProblems } from "../workflow-policy.mjs";
+import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const conf = R.parseDesignConf(readFileSync(join(root, "scripts/merge-gates/design-paths.conf"), "utf8"));
@@ -571,6 +571,20 @@ test("CI at the head: newest run per workflow, parse-time failures, statuses, an
   assert.equal(evalPr({ comments: [], runs: [run(".github/workflows/desktop.yml", "failure")] }).state, R.FAILURE, "a red Mac workflow fails before reviews arrive");
 });
 
+test("#2541: a lander run is never gate evidence; any other workflow's startup failure still fails the gate", () => {
+  const lander = run(".github/workflows/auto-merge-on-approval.yml", "startup_failure", 9);
+  const evaluated = (runs) => evalPr({ comments: [comment(v("merge"))], runs }).state;
+  assert.equal(R.ciState([...greenCi, lander]).state, R.SUCCESS);
+  assert.equal(evaluated([...greenCi, lander]), R.SUCCESS);
+  assert.equal(R.ciState([lander]).state, R.PENDING, "nor does it stand in for ci");
+  for (const f of ["desktop.yml", "lander-shadow.yml", "repo-checks.yml"]) {
+    const other = run(`.github/workflows/${f}`, "startup_failure", 9);
+    assert.equal(R.ciState([...greenCi, lander, other]).state, R.FAILURE, f);
+    // A PR's repo-checks run is judged by its native required result instead (prPolicyRuns).
+    if (f !== "repo-checks.yml") assert.equal(evaluated([...greenCi, lander, other]), R.FAILURE, f);
+  }
+});
+
 test("native results replace ordinary PR run evidence while custom and transition evidence remains", () => {
   const run = (name, event = "pull_request") => ({ path: `.github/workflows/${name}.yml`, event });
   const runs = [run("ci"), run("u10-candidate"), run("desktop"), run("ci", "workflow_dispatch"), run("mac-compile-runner-smoke")];
@@ -1015,7 +1029,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
   const git = (...args) => G.git(dir, args).trim();
   const posts = new Map(), statuses = new Map(), requests = [], conditional = [];
-  let reply;
+  let reply, failOnce, releases = () => ({ nodes: [], pageInfo: { hasPreviousPage: false } });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(/^\/repos\/modelplan\/modelplan/, "");
@@ -1028,7 +1042,15 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       posts.set(sha, status.state);
       statuses.set(sha, status);
     }
-    const data = req.method === "POST" && path.startsWith("/statuses/") ? {} : await reply(path, url.searchParams, req);
+    let query = "";
+    if (path === "/graphql") {
+      for await (const chunk of req) query += chunk;
+    }
+    if (failOnce?.(path)) { res.writeHead(502); res.end(); return; }
+    // The release history is answered here, so a test that replaces /graphql for review threads need not know it.
+    const data = req.method === "POST" && path.startsWith("/statuses/") ? {}
+      : query.includes("query Releases") ? { data: { repository: { pullRequest: { releases: releases() } } } }
+        : await reply(path, url.searchParams, req);
     const etag = '"' + createHash("sha256").update(JSON.stringify(data ?? null)).digest("hex") + '"';
     const matched = data != null && data !== "rate limit" && req.headers["if-none-match"] === etag;
     if (req.headers["if-none-match"]) conditional.push({ path, matched });
@@ -1153,7 +1175,8 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     await check({ replay, headRun, repoChecksRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir, commit,
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
-      setRefs: (next) => { active = next; }, intercept: (next) => { override = next; } });
+      setRefs: (next) => { active = next; }, intercept: (next) => { override = next; },
+      setReleases: (next) => { releases = next; }, setFailOnce: (next) => { failOnce = next; } });
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
@@ -4788,6 +4811,110 @@ function probeIf(ctx) {
   const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(String(b).toLowerCase());
   return new Function("ctx", "contains", "fromJSON", `return (${expr});`)({ vars: {}, ...ctx }, contains, JSON.parse);
 }
+test("#2545: an event that starts no probe job cannot cancel the run that carries a landing wake", () => {
+  const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8")).doc;
+  const labelled = (action, name) => ({ github: { event_name: "pull_request", event: { action, ...(name && { label: { name } }), pull_request: { number: 7 }, review: { user: {} } } } });
+  // GitHub applies a workflow's concurrency to every run, and a job's only after its condition held.
+  const survivors = (events) => {
+    let live = [];
+    for (const [i, ev] of events.entries()) {
+      const starts = probeIf(ev);
+      if (doc.concurrency || (starts && doc.jobs.probe.concurrency)) live = [];
+      if (starts) live.push(i);
+    }
+    return live;
+  };
+  for (const release of [labelled("unlabeled", "hold"), labelled("unlabeled", "overlap"), labelled("ready_for_review")]) {
+    assert.deepEqual(survivors([release, labelled("labeled", "priority:P0"), labelled("unlabeled", "priority:P1")]), [0]);
+    // An event that starts the job replaces the run; its own completion carries the wake.
+    assert.deepEqual(survivors([release, labelled("edited")]), [1]);
+  }
+  assert.match(doc.jobs.probe.concurrency.group, /format\('pr-\{0\}', github\.event\.pull_request\.number\)/);
+  assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+});
+const releasedBy = (...ids) => ({ nodes: ids.map((id) => ({ __typename: "UnlabeledEvent", id, label: { name: "hold" } })), pageInfo: { hasPreviousPage: false } });
+test("#2545: an unchanged green is published again, once, when the PR was released after its evaluation", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, setReleases, headRun, first }) => {
+    setRefs([]);
+    intercept((path) => {
+      if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
+    });
+    const evaluate = async () => {
+      const result = await replay(headRun, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99" });
+      assert.equal(result.code, 0, result.out);
+      return posts.get(first);
+    };
+    assert.equal(await evaluate(), R.SUCCESS);
+    assert.match(statuses.get(first).target_url, /\/runs\/99$/);
+    assert.equal(await evaluate(), undefined, "no release: the identical status is not written again");
+    setReleases(() => releasedBy("UE_1"));
+    assert.equal(await evaluate(), R.SUCCESS, "released after the status");
+    assert.match(statuses.get(first).target_url, /\/runs\/99#release-UE_1$/);
+    assert.equal(await evaluate(), undefined, "once per release");
+  });
+});
+test("#2545: a release during a retried status read is evaluated again; the green from before it is never published", async () => {
+  for (const [name, previous] of [["an unchanged green", true], ["a first green", false]]) {
+    await gateReplay(async ({ replay, statuses, intercept, setRefs, setReleases, setFailOnce, headRun, first }) => {
+      setRefs([]);
+      const comments = [{ ...comment(v("merge", first)), created_at: "2026-11-04T00:00:00Z" }];
+      const published = [];
+      let reads = 0, released = false;
+      setReleases(() => releasedBy(...(released ? ["UE_1", "UE_2"] : ["UE_1"])));
+      intercept((path) => {
+        if (path === "/issues/7/comments") return comments;
+        if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
+      });
+      const evaluate = async () => {
+        const result = await replay(headRun, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99" });
+        assert.equal(result.code, 0, result.out);
+        return result.out;
+      };
+      if (previous) {
+        await evaluate();
+        assert.equal(statuses.get(first).state, R.SUCCESS);
+      }
+      const set = statuses.set.bind(statuses);
+      statuses.set = (sha, status) => { if (sha === first) published.push(status); return set(sha, status); };
+      // The second status read is the evaluator's last evidence read. It fails once; during the client's retry delay the PR
+      // is held, loses what made it green and is released, so its metadata looks as before.
+      setFailOnce((path) => {
+        if (path !== `/commits/${first}/status` || ++reads !== 2) return false;
+        released = true;
+        comments.push({ ...comment(v("block", first, "macrevb")), created_at: "2026-11-05T00:00:00Z" });
+        return true;
+      });
+      const out = await evaluate();
+      assert.ok(released && reads > 2, `${name}: the retry happened`);
+      assert.deepEqual(published.map((s) => s.state), [R.FAILURE], `${name}: ${out}`);
+    });
+  }
+});
+test("#2545: a PR released again during every evaluation, or with an unreadable history, is published as pending", async () => {
+  await gateReplay(async ({ replay, posts, statuses, setRefs, setReleases, headRun, first }) => {
+    setRefs([]);
+    let n = 0;
+    for (const [releases, why] of [[() => releasedBy(`UE_${++n}`), /released during the evaluation/], [() => null, /release history unreadable/]]) {
+      setReleases(releases);
+      const result = await replay(headRun);
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), R.PENDING, result.out);
+      assert.match(statuses.get(first).description, why);
+    }
+    assert.equal(n, 6, "three evaluations, two reads each");
+  });
+});
+test("#2499: a native approval of the current head signals the lander; any other review by the same account does not", () => {
+  const ev = (over = {}, action = "submitted", repo = "modelplan/modelplan") => ({ github: { event_name: "pull_request_review", repository: "modelplan/modelplan",
+    event: { action, changes: { body: { from: null } }, pull_request: { head: { sha: H, repo: { full_name: repo } } },
+      review: { user: { login: "someone", id: 4 }, state: "approved", commit_id: H, body: "", ...over } } } });
+  assert.equal(probeIf(ev()), true);
+  assert.equal(probeIf(ev({ commit_id: OLD })), false, "an approval of an older head");
+  assert.equal(probeIf(ev({ state: "commented" })), false);
+  assert.equal(probeIf(ev({ state: "changes_requested" })), false);
+  assert.equal(probeIf(ev({}, "edited")), false);
+  assert.equal(probeIf(ev({}, "submitted", "someone/modelplan")), false, "a fork's PR");
+});
 test("macrevb-1478-2: submit, marker-removal edit and dismissal of an App review each reach the evaluator; the withdrawn review stops counting", () => {
   const ev = (review, changes = {}) => ({ github: { event_name: "pull_request_review", event: { review, changes: { body: { from: null }, ...changes } } } });
   const body = `REVIEWER-APP: merge @ ${H} (ghsol)\n\nReview record: x`;

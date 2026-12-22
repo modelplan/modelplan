@@ -297,6 +297,9 @@ struct StatusNoticePresentation {
     /// It starts at the real launch (`beginSetupAtLaunch`), so compositions that never launch the guide are unchanged.
     var setupActive: Bool { setupLaunched && settings.editor.snapshot?.preferences.onboarding.completed == false }
     private(set) var setupLaunched = false
+    /// The launch opens the OS gate before the saved setup mark is read. Until it is, `setupActive` cannot tell a first
+    /// run from a set-up profile, so the Quota Gauges wait.
+    private var onboardingUnresolved = false
     /// The launch's setup: if the saved mark says setup is not finished, the guide window, the "setting up" menu bar
     /// state and the held Quota Gauges and prewarm all start here, before the reader is asked for anything.
     func beginSetupAtLaunch() async {
@@ -1175,9 +1178,15 @@ struct StatusNoticePresentation {
 
     func allowDockPresentation() {
         // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
-        guard settingsAvailable, !setupActive, !lifecycleEverReady || !lifecyclePaused else { return }
+        guard settingsAvailable, !onboardingUnresolved, !setupActive, !lifecycleEverReady || !lifecyclePaused else { return }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
+    }
+    /// The saved mark is known: a set-up profile gets its widget, a first run keeps it away through `setupActive`.
+    private func resolveOnboarding() {
+        guard onboardingUnresolved else { return }
+        onboardingUnresolved = false
+        allowDockPresentation()
     }
     func startLifecycle(workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
                         local: NotificationCenter = .default,
@@ -1189,11 +1198,13 @@ struct StatusNoticePresentation {
                         preparing: Bool = false) {
         guard !terminating else { return }
         if let lifecycleCoordinator {
-            if !preparing { lifecycleCoordinator.finishPreparation() }
+            // `beginSetupAtLaunch` has run: `setupActive` now speaks for an unfinished setup.
+            if !preparing { resolveOnboarding(); lifecycleCoordinator.finishPreparation() }
             return
         }
         let coordinator = AppLifecycleCoordinator(store: composition.store, client: composition.client)
         lifecycleCoordinator = coordinator
+        onboardingUnresolved = preparing
         coordinator.onStateChange = { [weak self] previous, current in
             self?.applyLifecycle(previous: previous, current: current)
         }
@@ -1409,6 +1420,7 @@ struct StatusNoticePresentation {
     func startEngineAlongsidePreparation() async {
         guard let coordinator = lifecycleCoordinator,
               await foundationStore.snapshot().preferences.onboarding.completed, !terminating else { return }
+        resolveOnboarding()
         LaunchTimingLog.shared.mark("engine-early-start")
         coordinator.enableEarlyExecution()
     }

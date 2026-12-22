@@ -132,7 +132,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...(inputLock ? { inputLock } : {}),
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
-      sliderPosition: COCKPIT_RANGES.indexOf(c.tapeHome ?? c.range),
+      sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
     };
@@ -190,7 +190,12 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     if (c.tour.key(input) || key === 'Tab' && inputOwner(c) !== 'alerts') return;
     // A web click follows Enter on the focused dial; the shell's knob leaves Enter to the page.
     if (key === 'Enter' && target === dial && !input.metaKey && available(dial)) { if (!event.isRepeat) c.act('dial'); }
-    else keyInput(c, input, target);
+    else {
+      const pageKey = !inputOwner(c) && focusPart === LCD && input.metaKey && /^[1-4]$/.test(key)
+        ? c.buttons('te-page-key')[Number(key) - 1] : undefined;
+      keyInput(c, input, target);
+      if (pageKey && !pageKey.disabled) requestFocus(partOf(pageKey)!);
+    }
   }
 
   /** False: a pointer sequence that already ended here. */

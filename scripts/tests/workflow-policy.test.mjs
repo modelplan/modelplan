@@ -76,6 +76,23 @@ test("accepts hosted runners and ordinary pull_request triggers", () => {
   assert.ok(workflowProblems(`runs-on: \${{ (${GUARD}) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac"]') || 'macos-latest' }}`).length > 0);
 });
 
+test("#2541: no workflow of this repository names pull_request_target, the lander included", () => {
+  const rejected = "non-canonical self-hosted route or pull_request_target";
+  const dir = new URL("../../.github/workflows/", import.meta.url);
+  const files = fs.readdirSync(dir).filter((f) => isWorkflowFile(`.github/workflows/${f}`));
+  assert.ok(files.includes("auto-merge-on-approval.yml"));
+  for (const f of files) {
+    const path = `.github/workflows/${f}`, text = fs.readFileSync(new URL(f, dir), "utf8");
+    const on = parseWorkflowYaml(text).doc?.on;
+    assert.ok(on, path);
+    assert.ok(!(typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on)).includes("pull_request_target"), path);
+  }
+  const lander = ".github/workflows/auto-merge-on-approval.yml", text = fs.readFileSync(new URL("auto-merge-on-approval.yml", dir), "utf8");
+  const widened = text.replace("  schedule:\n", "  pull_request_target:\n    types: [ready_for_review, unlabeled]\n  schedule:\n");
+  assert.notEqual(widened, text);
+  assert.ok(workflowProblems(widened, lander).includes(rejected));
+});
+
 test("rejects pull_request_target in every YAML form", () => {
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:", "on: { pull_request_target: {} }",
     "on: [push, pull_request_target]", "on:\n  - pull_request_target"]) {
@@ -700,7 +717,7 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     assert.ok(text.includes(from), from);
     assert.ok(workflowProblems(text.replace(from, to), MAC_COMPILE_PATH).length > 0, `accepted: ${from} -> ${to}`);
   }
-  assert.ok(macCompileProblems(text.replace("    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
+  assert.ok(macCompileProblems(text.replace("    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
 });
 
 // compile-report-403: the report job reads and posts with the modelplan-gates App token (pattern of merge-gates.yml, #1501).
@@ -771,7 +788,7 @@ test("macrevb-1904-2: source policy excludes a block-scalar header comment from 
   assert.notEqual(harmless, canonical);
   assert.deepEqual(workflowProblems(harmless, AUTO_MERGE_PATH), []);
   const required = canonical.match(/github\.actor_id == '[^']+'/)[0];
-  const candidate = canonical.replace(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
+  const candidate = canonical.replaceAll(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
   if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
   assert.ok(workflowProblems(candidate, AUTO_MERGE_PATH).some((p) => p.includes("job condition must keep " + required)));
 });
@@ -814,9 +831,9 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(hosted, /SEED_WRITE: "0"/);
   assert.match(hosted, /export SEED_ROOT=\n/);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
-  // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
-  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
-  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
+  // The pool input, validated in the plan job; a seed is owner-only; a dispatch selects automatically unless it names a pool.
+  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[auto, owner, hosted\]\n        default: auto\n/);
+  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'auto' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
   // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
   assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
@@ -985,6 +1002,8 @@ esac
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
+    assert.match(go({ POOL: "auto" }).out, /^pool=auto$/m, "#2430: the selector step decides");
+    assert.match(go({ POOL: "auto", SEED: "true", PR: "" }).out, /^pool=owner\npr=0/m, "a seed stays on the owner pool");
     assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
     assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
     const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };
@@ -1255,14 +1274,18 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
   for (const [file, text] of workflows()) {
     const { doc } = parseWorkflowYaml(text);
     if (!doc?.on || !Object.hasOwn(doc.on, "pull_request")) continue;
-    assert.ok(doc.concurrency, file);
-    assert.match(doc.concurrency.group, /github\.event\.pull_request\.number/, file);
+    // #2545: the probe cancels on its only job, after the job condition, so an event that starts no job cancels nothing.
+    const probe = file === "merge-gates-probe.yml";
+    if (probe) assert.deepEqual([doc.concurrency, Object.keys(doc.jobs)], [undefined, ["probe"]], file);
+    const concurrency = probe ? doc.jobs.probe.concurrency : doc.concurrency;
+    assert.ok(concurrency, file);
+    assert.match(concurrency.group, /github\.event\.pull_request\.number/, file);
     if (file === "repo-checks.yml") {
-      assert.equal(doc.concurrency.queue, "max");
+      assert.equal(concurrency.queue, "max");
       continue;
     }
-    assert.ok(doc.concurrency["cancel-in-progress"] === true ||
-      doc.concurrency["cancel-in-progress"].includes("github.event_name == 'pull_request'"), file);
+    assert.ok(concurrency["cancel-in-progress"] === true ||
+      concurrency["cancel-in-progress"].includes("github.event_name == 'pull_request'"), file);
   }
 });
 
@@ -1997,7 +2020,8 @@ test("D655 step 0: a main train runs native-headless once, not again through des
   const desktop = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   assert.equal(trainNativeHeadlessRuns(train, desktop), 1);
   // Dropping the exclusion brings the duplicate back, and so does a second direct leg.
-  assert.equal(trainNativeHeadlessRuns(train, desktop.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", "")), 2);
+  const headless = jobBlock(desktop, "native-headless");
+  assert.equal(trainNativeHeadlessRuns(train, desktop.replace(headless, headless.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", ""))), 2);
   assert.equal(trainNativeHeadlessRuns(train + "\n  again:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff\n    with:\n      task: native-headless\n", desktop), 2);
   // PR, merge group and dispatch keep their native-headless job. #1477: a push leaves it to the train, only while the train is on.
   assert.ok(/^    if: (.*)$/m.exec(jobBlock(desktop, "native-headless"))[1].endsWith(" && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}"));
