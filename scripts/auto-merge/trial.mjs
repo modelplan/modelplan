@@ -43,13 +43,15 @@ export async function trialEligibility(gh, pr) {
   }
 }
 
-// A trial withdrawal is independent of readiness, including priority, release freeze and queue removal history.
+// Release freeze and lost trial eligibility withdraw native requests before the trial exclusion.
+// Withdrawals are independent of readiness and queue removal history, but GitHub owns queued entries.
 // Preserve the author-token trust boundary when an ineligible trial PR has an outstanding request.
-export function trialDecision(pr, { repo, trialEligible }) {
-  if (trialEligible === true) return { action: "none", why: "GitHub auto-merge trial (#2565)" };
-  if (trialEligible === false && pr.state === "OPEN" && pr.autoMergeRequest &&
+export function trialDecision(pr, { repo, trialEligible, releaseFreeze }) {
+  if ((trialEligible === false || (trialEligible === true && releaseFreeze)) &&
+    pr.state === "OPEN" && !pr.isInMergeQueue && pr.autoMergeRequest &&
     pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id &&
     !pr.isCrossRepository && pr.headRepository?.nameWithOwner === repo)
-    return { action: "disarm", why: "GitHub auto-merge trial eligibility lost or unverified (#2565)" };
+    return { action: "disarm", why: releaseFreeze ? "armed but freeze" : "GitHub auto-merge trial eligibility lost or unverified (#2565)" };
+  if (trialEligible === true) return { action: "none", why: "GitHub auto-merge trial (#2565)" };
   return null;
 }

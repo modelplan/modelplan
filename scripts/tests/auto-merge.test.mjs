@@ -2110,7 +2110,15 @@ for (const number of [2224, 2308, 2548, 2228, 1908]) {
         assert.deepEqual(writes(gh), [], JSON.stringify({ sw, more, over }));
         assert.deepEqual(result, { acted: [], failed: 0 });
       }
-      assert.deepEqual(writes((await lander([candidate(armed)], sw, { ...more, RELEASE_FREEZE: "on" })).gh), []);
+      const frozen = await lander([candidate(armed)], sw, { ...more, RELEASE_FREEZE: "on" });
+      assert.deepEqual(disarms(frozen.gh), [`PR_${number}`]);
+      assert.deepEqual(submissions(frozen.gh), []);
+      assert.equal(frozen.result.failed, 0);
+      for (const over of [{}, { ...armed, isInMergeQueue: true }]) {
+        const held = await lander([candidate(over)], sw, { ...more, RELEASE_FREEZE: "on" });
+        assert.deepEqual(writes(held.gh), []);
+        assert.equal(held.result.failed, 0);
+      }
       const higher = pr({ number: 8, id: "PR_8", headRefOid: H2 });
       const low = candidate({ ...armed, labels: ["priority:P2"] });
       const { gh } = await lander([low, higher], sw, more);
@@ -2173,6 +2181,16 @@ test("#2565 a later sensitive head takes a trial PR back and withdraws native au
   }
   const ordinary = await lander([{ ...next, autoMergeRequest: null }], "on", {}, { trialFiles });
   assert.deepEqual(submissions(ordinary.gh), [["/pulls/2224/merge-async", H2]]);
+});
+
+test("#2603 leaves a queued, ineligible trial PR alone", async () => {
+  const p = pr({ number: 2224, id: "PR_2224", ...armed, isInMergeQueue: true });
+  const trialFiles = { [H]: [{ filename: "cli/internal/consent/consent.go", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  for (const more of [{}, { RELEASE_FREEZE: "on" }, { PR: "2224", FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" }]) {
+    const { gh, result } = await lander([p], "on", more, { trialFiles });
+    assert.deepEqual(writes(gh), []);
+    assert.equal(result.failed, 0);
+  }
 });
 
 test("#2565 visual renames and incomplete or unreadable trial file lists withdraw native auto-merge", async () => {

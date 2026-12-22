@@ -237,7 +237,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         if (pr?.number !== number) throw new Error("trial PR unavailable");
         if (pr.state !== "OPEN") continue;
         const trialEligible = await trialEligibility(gh, pr);
-        const decision = trialDecision(pr, { repo, trialEligible });
+        const decision = trialDecision(pr, { repo, trialEligible, releaseFreeze });
         if (decision?.action === "none") {
           out(`#${number}: none (${decision.why})`);
           continue;
@@ -246,7 +246,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           // Refresh the request and trust evidence after the file reads, and reclassify a moved head.
           const fresh = await failures.withPr(number, () => readOne(number));
           if (fresh?.number !== number) throw new Error("trial PR unavailable");
-          const next = trialDecision(fresh, { repo, trialEligible: fresh.headRefOid === pr.headRefOid ? false : await trialEligibility(gh, fresh) });
+          const next = trialDecision(fresh, { repo, releaseFreeze, trialEligible: fresh.headRefOid === pr.headRefOid ? false : await trialEligibility(gh, fresh) });
           if (next?.action === "disarm") {
             revoked.add(number);
             try {
