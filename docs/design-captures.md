@@ -20,7 +20,7 @@ owner-authored, same-repository PR into `main` whose current head has no stored 
   set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
   A stored capture counts for a set only when the run's latest attempt uploaded
   `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
-- **Bounds.** Two failed runs end a key until a new head or set. A run that could not read the PR head counts; only a
+- **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
   run that read it and found another head does not. At most two captures are queued or running when it
   dispatches.
 - **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that

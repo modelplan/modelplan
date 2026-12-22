@@ -98,16 +98,19 @@ async function buildProof(gh, repo, pr, paths) {
 }
 
 // Failed runs of this key. A run that stopped before recording its set (a failed head read included) counts for every
-// set of its head; a run that read the head and found it moved counts for none.
-async function attempts(gh, recent, pr, sha, ids) {
+// set of its head; a run that read the head and found it moved counts for none. Only runs trustedDefinition accepts count:
+// artifact names and run titles are whatever the producing workflow wrote.
+async function attempts(gh, repo, recent, paths, pr, sha, ids) {
   const failed = new Set();
   for (const id of await recordedRuns(gh, setName(pr, sha, ids))) {
     const run = await gh.get(`/actions/runs/${id}`);
-    if (run.status === "completed" && (FAILED.has(run.conclusion) || run.conclusion === "cancelled")) failed.add(run.id);
+    if (run.status !== "completed" || !(FAILED.has(run.conclusion) || run.conclusion === "cancelled")) continue;
+    if (trustedDefinition(run, repo, paths)) failed.add(run.id);
   }
   for (const run of recent) {
     const [, n, head] = TITLE.exec(run.display_title ?? "") ?? [];
     if (Number(n) !== pr || head !== sha || run.status !== "completed" || !FAILED.has(run.conclusion) || failed.has(run.id)) continue;
+    if (!trustedDefinition(run, repo, paths)) continue;
     const steps = await stepsOf(gh, run);
     if (conclusionOf(steps, HEAD_STEP) !== "failure" && conclusionOf(steps, RECORD_STEP) !== "success") failed.add(run.id);
   }
@@ -194,7 +197,7 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
         done ||= await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr.number, sha, ids);
       }
       if (done) { say(`${setKey(ids)} is captured`); continue; }
-      const tried = await attempts(gh, recent, pr.number, sha, ids);
+      const tried = await attempts(gh, repo, recent, paths, pr.number, sha, ids);
       if (tried >= MAX_ATTEMPTS) { say(`::warning::${setKey(ids)} failed ${tried} times; push a fix or dispatch design-captures by hand`); continue; }
       if (active >= MAX_IN_FLIGHT) { say(`waiting: ${active} captures are queued or running`); continue; }
       if (!dryRun) await gh.post(`${RUNS}/dispatches`, { ref: "main", inputs: { pr: String(pr.number), sha } });

@@ -243,6 +243,17 @@ test("the retry cap: a failing head is retried up to the cap and no further", as
   assert.equal(w.issues.length, 0, "one PR failing is not a shared fault");
 });
 
+test("only trusted capture runs use up retries: a fork or another branch cannot exhaust a PR's allowance", async () => {
+  const fork = { head_repository: { full_name: "someone/modelplan" } };
+  // With the scenario-set artifact, and with only the run title.
+  for (const [ids, over] of [[["2487-te-deck"], fork], [null, fork], [["2487-te-deck"], { head_branch: "claude/x" }], [null, { head_branch: "claude/x" }]]) {
+    const runs = [1, 2].map((id) => ({ ...run({ id, pr: 7, sha: A, conclusion: "failure", ids, failedAt: "capture" }), ...over }));
+    const w = world({ prs: [visual()], runs });
+    await w.tick();
+    assert.equal(w.dispatched.length, 1, JSON.stringify([ids, over]));
+  }
+});
+
 test("a head that moved before the run started is not a failed attempt or a harness fault", async () => {
   const stale = (id, pr) => run({ id, pr, sha: A, conclusion: "failure", failedAt: "head" });
   const w = world({ prs: [visual()], runs: [stale(1, 7), stale(2, 7), stale(3, 8)] });
