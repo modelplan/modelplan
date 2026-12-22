@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { dedupe, MAX_ATTEMPTS, MAX_IN_FLIGHT, reconcile, setKey } from "../design-capture-readiness.mjs";
+import { client } from "../merge-gates/github.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const REPO = "modelplan/modelplan";
@@ -24,14 +25,14 @@ function world({ prs = [], runs = [], issues = [] } = {}) {
   const w = { prs, runs: [...runs], issues: [...issues], dispatched: [], nextId: 1000 };
   const pr = (n) => w.prs.find((p) => p.number === Number(n));
   const shape = (p) => ({
-    number: p.number, state: "open", draft: !!p.draft, user: OWNER, body: p.body,
+    number: p.number, state: p.state ?? "open", draft: !!p.draft, user: OWNER, body: p.body,
     base: { ref: "main", repo: { full_name: REPO } }, head: { sha: p.sha, repo: { full_name: p.fork ?? REPO } },
   });
   const captureRuns = () => [...w.runs].filter((r) => r.path === WORKFLOW).sort((a, b) => b.id - a.id);
   const get = async (path) => {
     let m;
     if ((m = /^\/pulls\/(\d+)$/.exec(path))) return shape(pr(m[1]));
-    if (path.startsWith("/actions/workflows/design-captures.yml/runs")) return { workflow_runs: captureRuns() };
+    if (path.startsWith("/actions/workflows/design-captures.yml/runs")) return { workflow_runs: captureRuns().slice(0, 100) };
     if ((m = /^\/actions\/workflows\/(u11-cockpit|ci)\.yml\/runs\?head_sha=([0-9a-f]{40})/.exec(path))) {
       const p = w.prs.find((x) => x.sha === m[2]);
       return { workflow_runs: p?.cockpit ? [{ status: "completed", conclusion: p.cockpit, event: "pull_request" }] : [] };
@@ -49,6 +50,7 @@ function world({ prs = [], runs = [], issues = [] } = {}) {
   const all = async (path, key) => {
     let m;
     if (path.startsWith("/pulls?")) return w.prs.map(shape);
+    if ((m = /^\/actions\/workflows\/design-captures\.yml\/runs\?status=(\w+)$/.exec(path))) return captureRuns().filter((r) => r.status === m[1]);
     if ((m = /^\/pulls\/(\d+)\/files$/.exec(path))) return pr(m[1]).files.map((filename) => ({ filename }));
     if ((m = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path))) {
       return w.prs.filter((p) => p.sha === m[1] && p.compiled).map((p) => ({
@@ -323,6 +325,64 @@ test("Mac runners are scarce: captures in flight are capped", async () => {
   await w.tick();
   await w.tick();
   assert.equal(w.dispatched.length, MAX_IN_FLIGHT);
+});
+
+test("an older active capture is found however many runs came after it", async () => {
+  const later = () => Array.from({ length: 100 }, (_, i) => run({ id: 10 + i, pr: 6, sha: B, ids: ["settings-general"] }));
+  const busy = (id, pr, head, status) => run({ id, pr, sha: head, status, conclusion: null });
+  for (const status of ["queued", "in_progress", "requested", "waiting", "pending"]) {
+    const w = world({ prs: [visual()], runs: [busy(1, 7, A, status), ...later()] });
+    await w.tick();
+    assert.deepEqual(w.dispatched, [], status);
+  }
+  const capped = world({ prs: [visual()], runs: [busy(1, 3, B, "in_progress"), busy(2, 4, C, "queued"), ...later()] });
+  await capped.tick();
+  assert.deepEqual(capped.dispatched, [], "older captures of other PRs still count against the cap");
+});
+
+test("a head that moved or closed while the PR was checked is not dispatched", async () => {
+  for (const change of [{ sha: B }, { state: "closed" }]) {
+    const w = world({ prs: [visual()] });
+    const all = w.gh.all;
+    w.gh.all = async (path, key) => {
+      const out = await all(path, key);
+      if (path.startsWith("/actions/artifacts?")) Object.assign(w.prs[0], change);
+      return out;
+    };
+    const result = await w.tick();
+    assert.deepEqual(w.dispatched, [], JSON.stringify(change));
+    assert.equal(result.failed, 0);
+  }
+});
+
+// The real client's POST against a gateway that fails after GitHub did, or did not, accept the dispatch.
+function gatewayFailure(t, w, { accepted }) {
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    sent.push(JSON.parse(body).inputs.pr);
+    if (accepted) await w.gh.post(new URL(url).pathname.replace(`/repos/${REPO}`, ""), JSON.parse(body));
+    return new Response("bad gateway", { status: 502 });
+  });
+  const gh = { ...w.gh, post: client({ token: "t", repo: REPO }).post };
+  return { sent, tick: () => reconcile({ gh, repo: REPO, registry, log: () => {} }) };
+}
+
+test("an accepted dispatch answered by a gateway failure is not sent again: the run at that head is found", async (t) => {
+  const w = world({ prs: [visual()] });
+  const gateway = gatewayFailure(t, w, { accepted: true });
+  const result = await gateway.tick();
+  assert.deepEqual(gateway.sent, ["7"]);
+  assert.deepEqual(result.dispatched.map((d) => d.pr), [7]);
+  assert.equal(result.failed, 0);
+});
+
+test("an uncertain dispatch with no run at its head stops the sweep: nothing else is sent", async (t) => {
+  const w = world({ prs: [visual(), visual({ number: 8, sha: B })] });
+  const gateway = gatewayFailure(t, w, { accepted: false });
+  const result = await gateway.tick();
+  assert.deepEqual(gateway.sent, ["7"]);
+  assert.deepEqual(result.dispatched, []);
+  assert.equal(result.failed, 1);
 });
 
 test("an event narrows the sweep to its PR or head, and a dry run writes nothing", async () => {
