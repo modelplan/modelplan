@@ -136,6 +136,8 @@ test("hosted scoped-mode replay (50609583786, 50610973619) observes merged PRs w
     "#2370: observed merged",
     // The real client counts every attempt, the retried read included.
     "LANDER_API rest=0 graphql=3",
+    // An event run is a full sweep (#2553).
+    "LANDER_SWEEP completed",
   ]);
 });
 
