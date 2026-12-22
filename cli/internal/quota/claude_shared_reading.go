@@ -388,13 +388,10 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	fresh := mine != nil && !repeat
 	if repeat { // also a render without windows: what the session reported before still stands
 		reading.Since, reading.Unproven, reading.Ref, reading.Windows = mine.Since, mine.Unproven, mine.Ref, mine.Windows
-	} else if slices.ContainsFunc(usage, func(u ccReportedUsage) bool { return !expired(u.ResetsAt, now) }) && slices.ContainsFunc(own, func(w Window) bool {
-		cur := windowOf(base.Windows, w.Kind)
-		return mine == nil || cur != nil && reportedUsage(w).below(reportedUsage(*cur))
-	}) {
-		// One process can change its session id (/clear, /resume) and carry old numbers along.
-		// Exactly another session's older report is that report again, not a new response. The same
-		// holds for a session not seen before, or no longer remembered.
+	} else if slices.ContainsFunc(usage, func(u ccReportedUsage) bool { return !expired(u.ResetsAt, now) }) && mine == nil {
+		// One process can change its session id (/clear) and carry old numbers along. From a session
+		// not seen before, or no longer remembered, exactly another session's report is that report
+		// again. A known session's changed numbers are its own response, whatever others reported.
 		for _, r := range others {
 			if r.Endpoint == reading.Endpoint && r.repeats(usage, now) {
 				reading.Since, reading.Unproven, reading.Ref = r.Since, r.Unproven, r.Ref

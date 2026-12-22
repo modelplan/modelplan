@@ -220,8 +220,15 @@ func TestSessionThatChangesItsIdCarriesNoNewEvidence(t *testing.T) {
 	s.render("current", 92, 60)
 	s.render("cleared", 55, 20) // /clear in the idle process
 	s.want("cleared", 92, 60)
-	s.render("resumed", 55, 20) // /resume in the idle process: this id reported 91 before
-	s.want("resumed", 92, 60)
+	// /resume in the idle process, to an id that reported 91 before, looks like a response of that
+	// session. It is taken for one, but gives no surplus while the current session shows 92.
+	s.render("resumed", 55, 20)
+	s.want("resumed", 55, 20)
+	if w := s.window("weekly"); w.Pace == "surplus" {
+		t.Fatal("surplus from carried numbers")
+	}
+	s.render("current", 93, 61)
+	s.want("the next response", 93, 61)
 }
 
 func TestSessionWithoutLimitsKeepsTheSharedReading(t *testing.T) {
@@ -1006,4 +1013,16 @@ print(w["pace"] == "surplus")`, root, s.cache, at.Format(time.RFC3339)).Combined
 			}
 		})
 	}
+}
+
+// A known session's early reset may land on the number another session showed long ago.
+func TestEarlyResetToAnotherSessionsOldNumberIsAdopted(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("idle", 3, 3)
+	s.render("current", 100, 100)
+	s.render("current", 3, 3)
+	s.want("reset", 3, 3)
+	s.render("idle", 3, 3)
+	s.render("current", 3, 3)
+	s.want("repeats", 3, 3)
 }
