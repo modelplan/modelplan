@@ -154,6 +154,27 @@ export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows:
   // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for
   // those replies. A newer engine's explicit missing state is authoritative, even if it also sends buckets.
   const reported = new Set(history?.subscriptions.filter(binding => binding.usage).map(binding => binding.subscriptionRef));
+  const window = history?.usage?.[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
+  if (window?.bindings) {
+    const members = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id &&
+      data?.subscriptions.some(sub => sub.subscriptionRef === row.id)).map(row => row.id));
+    const observed = new Map<string, UsageCount>();
+    const output = window.bindings.some(binding => !binding.tokens.complete &&
+      (binding.subscriptionRef === null || members.has(binding.subscriptionRef)));
+    for (const binding of window.bindings) {
+      const ref = binding.subscriptionRef;
+      if (!ref || !members.has(ref) || (reported.has(ref) && !values.has(ref))) continue;
+      const count = observed.get(ref) ?? zero();
+      add(count, { tokens: output ? binding.tokens.output : binding.tokens.total,
+        priced: cost ? binding.pricedTokens : 0, usd: cost ? binding.costUsd ?? 0 : 0 });
+      observed.set(ref, count);
+    }
+    // Bound observations are real usage even if the range summary carried a zero.
+    for (const [id, count] of observed) if (count.tokens > 0) values.set(id, {
+      tokens: count.tokens, unit: output ? 'output' : 'total', usd: count.priced > 0 ? count.usd : null,
+    });
+    return values;
+  }
   if (!history?.subscriptions.some(binding => !reported.has(binding.subscriptionRef))) return values;
   const now = new Date(currentDay ? instant : countedAt);
   const { totals } = collectUsage(bindings, range, instant, now, usageSlots(now, range, locale, !currentDay), currentDay);

@@ -129,6 +129,22 @@ test('#2590 Quota, Usage and Glance agree on covered zero and missing history', 
     assert.match(quota, expected);
     assert.match(usage, range === 'today' ? /data-role="reading-number">0/ : expected);
     assert.match(glance, expected);
+    assert.doesNotMatch(usage, /Not reported/);
     assert.doesNotMatch(quota, /Not reported/, 'a ZCode range gap does not establish vendor capability');
+  }
+});
+
+test('#2590 vendor caption is independent of range and quota read state', () => {
+  const data = fixture();
+  const blank = () => '';
+  for (const id of ['zai', 'kiro']) for (const failed of [false, true]) for (const range of ['today', '7d', '30d']) {
+    const member = { ...row, failed, row: { ...row.row, id }, account: { ...row.account, plan: {} } };
+    const c = { appearance: { locale: 'en' }, range, model: { data }, rows: [member] };
+    const quota = renderHomeUsage(c, true, now).column(member);
+    const usage = usageHTML(data, [member], [member], undefined, [], now, now, range, 'en', blank, blank, blank).top;
+    for (const surface of [quota, usage]) {
+      assert.match(surface, /No record/);
+      assert.equal(surface.includes('Not reported'), id === 'kiro');
+    }
   }
 });
