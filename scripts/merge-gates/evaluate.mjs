@@ -984,6 +984,17 @@ async function fromEvent() {
   if (wr?.event === "merge_group" || ev.inputs?.group_sha) {
     if (!SHA.test(groupSha ?? "")) return log({ skipped: "invalid group SHA" });
     wake = [{ group_sha: groupSha }];
+    // A merged or dequeued group has no queue ref left: end here instead of evaluating it and every group after it.
+    // An unreadable or incomplete list proves nothing. The creation probe can also beat the ref listing, so for
+    // that wake alone the commit must be on main as well.
+    const queued = await completeList(gh, `/git/matching-refs/heads/${QUEUE_BRANCH}`).catch((e) => {
+      if (e instanceof RateLimitError) throw e;
+      return null;
+    });
+    const probed = String(wr?.path ?? "").split("@")[0] === ".github/workflows/merge-gates-probe.yml";
+    const merged = () => { refreshMain(); return G.ensure(cwd, groupSha) && G.isAncestor(cwd, groupSha, MAIN); };
+    if (queued && !queued.some((ref) => ref.object?.sha === groupSha) && (!probed || merged()))
+      return log({ group: groupSha, skipped: "no longer in the merge queue" });
     await admit();
     return refreshGroupAndLater(groupSha);
   }

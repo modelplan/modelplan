@@ -108,10 +108,11 @@ on:
         description: "Nonce that names a runner probe's run (run-name); unused otherwise"
         type: string
         default: ""
-# Ordinary PR CI completions for the same head repository and SHA read the same
-# live evidence and refresh the same queue groups. Coalesce their pending workflows before they compete for the
-# publisher job. The running workflow is never cancelled. Lifecycle probes,
-# reviews, groups, recovery and skipped draft-only events have unique keys.
+# Coalesce pending wakes that read the same live state before they compete for
+# the publisher job. The running workflow is never cancelled. Only admitted
+# comments can replace a batch (keep the predicate equal to the job's if).
+# Dispatches, schedules, lifecycle probes and recovery keep unique keys: a
+# comment batch skips recently validated heads, so it must not replace them.
 concurrency:
   group: >-
     ${{ github.event_name == 'workflow_run' && github.event.action == 'completed'
@@ -119,7 +120,24 @@ concurrency:
     && github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.head_sha
     && github.event.workflow_run.head_repository.full_name
     && !(github.event.workflow_run.conclusion == 'skipped' && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)')
-    && format('merge-gates-ci-{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_sha) || format('merge-gates-run-{0}', github.run_id) }}
+    && format('merge-gates-ci-{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_sha)
+    || (github.event_name == 'workflow_run' && github.event.action == 'completed'
+    && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.status == 'completed'
+    && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_sha
+    && startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/main/')
+    && github.event.workflow_run.name != 'merge-gates probe'
+    && format('merge-gates-group-{0}', github.event.workflow_run.head_sha))
+    || ((github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+    && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
+    || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
+    && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
+    || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
+    || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
+    || contains(github.event.comment.body, 'MAC-PIN-ALLOWED:') || contains(github.event.changes.body.from, 'MAC-PIN-ALLOWED:')
+    || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
+    || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
+    || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))) && 'merge-gates-batch'
+    || format('merge-gates-run-{0}', github.run_id) }}
   cancel-in-progress: false
 permissions:
   contents: read
