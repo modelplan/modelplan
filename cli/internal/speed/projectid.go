@@ -380,7 +380,8 @@ func (r *projectResolver) byRepo(dir string, np nativeProject) (info projectInfo
 		}
 		return projectInfo{}, false, true
 	}
-	if root == r.home {
+	// The home folder or a temp base folder is never a project, even when it holds a .git.
+	if root == r.home || r.isTempRoot(root) {
 		return projectInfo{}, false, true
 	}
 	info, _ = r.repo(root, np)

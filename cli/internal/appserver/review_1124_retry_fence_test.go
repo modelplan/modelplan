@@ -281,3 +281,51 @@ func TestLegacyCleanupRemainsVisibleWithDisabledConnection(t *testing.T) {
 	}
 	assertRow(rows.CodeNotAdmitted)
 }
+
+func TestDisconnectCleanupRestartsRegrantedHistoryWork(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	consent.SetReadOnlyProcess(false)
+	file := consent.Path()
+	if err := consent.Change(file, func(s *consent.State) error {
+		if err := consent.Set(s, "claude", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.QueueDisconnectCleanup("claude")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := consent.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := consent.Grant{RequestID: "regrant", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeClaudeLocalHistory}}
+	if receipt, err := consent.ApplyGrant(file, grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:claude", Backend: "native"}, nil
+	}}); err != nil || !receipt.Committed {
+		t.Fatalf("grant did not commit: %+v, %v", receipt, err)
+	}
+	calls := 0
+	config := reviewConfig(home, false, func(string, bool) error { return errors.New("cleanup busy") })
+	config.Granted = func() { calls++ }
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend.cleanupBusy.Store(true) // Another process handles cleanup.
+	steps := backend.IdleSteps()
+	steps.Watch(time.Now())
+	if calls != 0 {
+		t.Fatal("history work started while cleanup was pending")
+	}
+	if err := consent.RetryCleanup(file, func(_ string, _ bool, guard consent.EraseGuard) error { return guard.Check() }); err != nil {
+		t.Fatal(err)
+	}
+	steps.Watch(time.Now())
+	steps.Watch(time.Now())
+	if calls != 1 {
+		t.Fatalf("history work was not resumed exactly once: %d", calls)
+	}
+}

@@ -293,6 +293,31 @@ func TestReview1905BusyDisconnectRemainsVisible(t *testing.T) {
 				t.Fatal("shared engine did not report Copilot cleanup pending")
 			}
 
+			state, err := consent.Load(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			grant := consent.Grant{RequestID: "regrant-copilot", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeCopilotRuntimeUsage}}
+			receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+				return consent.Record{ReaderID: "native:copilot", Backend: "native"}, nil
+			}})
+			if err != nil || !receipt.Committed {
+				t.Fatalf("regrant: %+v, %v", receipt, err)
+			}
+			view, err = backend.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pendingRow = false
+			for _, row := range view.Projection.Rows {
+				if row.ID == "copilot" {
+					pendingRow = row.State == rows.StatePending && row.Reason.Code == rows.CodeNotReadYet && row.Consent == rows.ConsentAllowed && len(row.Accounts) == 0
+				}
+			}
+			if !pendingRow {
+				t.Fatalf("regranted reader did not show the existing pending state: %+v", view.Projection.Rows)
+			}
+
 			release()
 			if existing {
 				backend.IdleSteps().Watch(time.Now())
@@ -305,6 +330,9 @@ func TestReview1905BusyDisconnectRemainsVisible(t *testing.T) {
 			}
 			if consent.Capture().CleanupPending("copilot") {
 				t.Fatal("guarded retry did not clear the obligation")
+			}
+			if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCopilotRuntimeUsage); !allowed {
+				t.Fatal("successful cleanup did not release the regranted reader")
 			}
 			if got, err := os.ReadFile(path); err != nil || !bytes.Contains(got, []byte(`"consent_required"`)) ||
 				bytes.Contains(got, []byte(`"goodGeneration"`)) {
