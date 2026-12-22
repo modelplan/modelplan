@@ -3,6 +3,7 @@ package publication
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,12 +29,18 @@ func closedPort(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// syncThrough runs one failing sync of a host that does not exist, through the given proxy environment.
-func syncThrough(t *testing.T, env map[string]string, system, source string) (string, string) {
+// syncThrough runs one failing sync through the given proxy environment, optionally injecting a dial error.
+func syncThrough(t *testing.T, env map[string]string, system, source string, dialErr error) (string, string) {
 	t.Helper()
 	r := &netproxy.Resolver{Getenv: func(k string) string { return env[k] }, ReadSystem: func() string { return system }, Now: time.Now}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = r.Proxy
+	if dialErr != nil {
+		// Direct failures must not depend on DNS or the HTTP deadline.
+		transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			return nil, dialErr
+		}
+	}
 	st := &store.Store{Dir: t.TempDir()}
 	c, err := New("https://publication.invalid", st, "test")
 	if err != nil {
@@ -61,21 +68,24 @@ func TestSyncFailureIsAFixedClass(t *testing.T) {
 	authProxy := httptest.NewServer(http.HandlerFunc(refused))
 	defer authProxy.Close()
 	closed := "http://user:" + canary + "@" + closedPort(t)
+	unreachable := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("synthetic network unreachable: " + canary)}
 	for _, c := range []struct {
-		name   string
-		env    map[string]string
-		source string
-		want   string
-		says   string
+		name    string
+		env     map[string]string
+		source  string
+		dialErr error
+		want    string
+		says    string
 	}{
-		{"malformed value never goes direct", map[string]string{"HTTPS_PROXY": "http://user:" + canary + "%zz@127.0.0.1:1"}, netproxy.SourceInvalid, store.LastErrorProxyInvalid, "proxy setting"},
-		{"dead proxy", map[string]string{"HTTPS_PROXY": closed}, netproxy.SourceEnv, store.LastErrorProxyUnreachable, "proxy"},
-		{"proxy asks for a sign-in", map[string]string{"HTTPS_PROXY": "http://user:" + canary + "@" + strings.TrimPrefix(authProxy.URL, "http://")}, netproxy.SourceEnv, store.LastErrorProxyAuth, "sign-in"},
-		{"no proxy, no network", nil, netproxy.SourceNone, store.LastErrorNetwork, "network"},
-		{"PAC cannot be followed", nil, netproxy.SourcePAC, store.LastErrorPAC, "PAC"},
+		{"malformed value never goes direct", map[string]string{"HTTPS_PROXY": "http://user:" + canary + "%zz@127.0.0.1:1"}, netproxy.SourceInvalid, nil, store.LastErrorProxyInvalid, "proxy setting"},
+		{"dead proxy", map[string]string{"HTTPS_PROXY": closed}, netproxy.SourceEnv, nil, store.LastErrorProxyUnreachable, "proxy"},
+		{"proxy asks for a sign-in", map[string]string{"HTTPS_PROXY": "http://user:" + canary + "@" + strings.TrimPrefix(authProxy.URL, "http://")}, netproxy.SourceEnv, nil, store.LastErrorProxyAuth, "sign-in"},
+		{"no proxy, no network", nil, netproxy.SourceNone, unreachable, store.LastErrorNetwork, "network"},
+		{"no proxy, network timeout", nil, netproxy.SourceNone, context.DeadlineExceeded, store.LastErrorTimeout, "timed out"},
+		{"PAC cannot be followed", nil, netproxy.SourcePAC, unreachable, store.LastErrorPAC, "PAC"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, reason := syncThrough(t, c.env, "", c.source)
+			got, reason := syncThrough(t, c.env, "", c.source, c.dialErr)
 			if got != c.want {
 				t.Fatalf("class %q want %q", got, c.want)
 			}

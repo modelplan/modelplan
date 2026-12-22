@@ -96,7 +96,7 @@
     { "paths": ["scripts/preflight.mjs"], "cls": "normal" },
     { "paths": ["schema/app-cli/rows.schema.json"], "cls": "normal" },
     { "paths": ["desktop/native/Sources/ModelPlanCore/Wire.swift"], "cls": "normal" },
-    { "paths": ["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineLifecycleController.swift"], "cls": "normal" },
+    { "paths": ["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/AppLifecycleCoordinator.swift"], "cls": "normal" },
     { "paths": ["desktop/native/ModelPlanShell/MainThreadHangWatchdog.swift"], "cls": "normal" },
     { "paths": ["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StatusItemAnchor.swift", "desktop/cockpit/src/bridge/host.ts"], "cls": "normal" },
     { "paths": ["desktop/cockpit/src/screens/today.ts", "desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift"], "cls": "normal" },

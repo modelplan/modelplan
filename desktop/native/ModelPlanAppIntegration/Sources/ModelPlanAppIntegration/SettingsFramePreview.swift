@@ -15,10 +15,12 @@ import ModelPlanTEWindowLayout
     private let surface: TELayout.Surface
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
+    private let openPane: ((String) -> Void)?
     private var section: TESettingsSection?
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
     private var english: Bool
+    private var selectedSection = "section-general"
     /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
     var onManageSubscriptions: (() -> Void)?
 
@@ -52,7 +54,8 @@ import ModelPlanTEWindowLayout
     /// Where the window is now; a rebuilt preview takes over this place.
     var windowFrame: CGRect { window.frame }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil) throws {
+    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil,
+         openPane: ((String) -> Void)? = nil) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -67,7 +70,8 @@ import ModelPlanTEWindowLayout
         self.editor = editor
         self.english = english
         self.presence = presence
-        frame.onSelectSection = { [weak self] id in self?.select(id) }
+        self.openPane = openPane
+        frame.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
         select("section-general")
         window.center()
         // Restore the previous place only when its title bar can still be reached.
@@ -89,19 +93,28 @@ import ModelPlanTEWindowLayout
         let nowEnglish = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
         guard window.isVisible, finish != frame.finish || nowEnglish != english,
               let next = try? TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish)) else { return }
-        let selected = frame.selectedSection ?? "section-general"
         let bodyHeight = frame.bounds.height - titleHeight
         english = nowEnglish
         frame = next
         next.install(in: window, title: nowEnglish ? "Settings" : "设置")
-        next.onSelectSection = { [weak self] id in self?.select(id) }
-        next.selectSection(selected)
+        next.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
+        next.selectSection(selectedSection)
         next.setBodyHeight(bodyHeight, reduceMotion: true)
-        select(selected)
+        select(selectedSection)
+    }
+
+    private func handleSectionSelection(_ id: String) {
+        if let pane = Self.sections[id], pane == "about" || pane == "diagnostics", let openPane {
+            frame.selectSection(selectedSection)
+            openPane(pane)
+            return
+        }
+        select(id)
     }
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     private func select(_ id: String) {
+        selectedSection = id
         frame.setLegend(Self.names(english: english)[id] ?? window.title)
         frame.layoutSubtreeIfNeeded()
         section = nil

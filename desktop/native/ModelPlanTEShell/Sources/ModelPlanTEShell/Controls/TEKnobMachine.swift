@@ -69,7 +69,13 @@ public struct TEKnobKeyResult: Equatable, Sendable {
 /// Coordinates are logical pt relative to the knob centre, y down. The host routes the whole pointer sequence that
 /// starts on the knob here (capture), feeds keys only while the knob has focus, and calls `poll()` at `nextDeadlineMs`.
 public final class TEKnobMachine {
+#if DEBUG
+  public var params: TEControlParameters {
+    didSet { haptics.windowMs = params.knob.hapticMergeMs }
+  }
+#else
   public let params: TEControlParameters
+#endif
   private var k: TEControlParameters.Knob { params.knob }
   private let clock: TEControlClock
 

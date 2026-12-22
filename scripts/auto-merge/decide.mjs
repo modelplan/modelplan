@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: MIT
-// WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is armed for GitHub's native auto-merge as the
-// author account, so the merge queue takes it without the coordinator. Pure decisions only; arm.mjs does the reads and
-// the GraphQL mutations.
+// WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is submitted to GitHub's merge queue as the
+// author account, so the queue takes it without the coordinator. Pure decisions only; async.mjs does the reads, the
+// asynchronous merge requests and the withdrawal of earlier auto-merge requests.
 //
 // This file never re-decides eligibility (spec 8.5). "Approved and green" is what GitHub already reports at the PR head:
 // every context the main ruleset requires (today the modelplan-gates status, which carries the exact-head VERDICT rule)
 // passes at the current head, and the review decision is not REVIEW_REQUIRED or CHANGES_REQUESTED (native approvals,
 // once the ruleset asks for them). The queue then tests the combined commit; nothing here can make main red.
 //
-// Invariant: a PR is armed only while its CURRENT head is approved and green, it is a trusted same-repository PR into
-// main (the merge_group actor becomes the arming account, and trusted-mac.yml admits owner-Mac jobs for that actor
-// only), and it is not held. When the head moves (a push) or the PR is held, an arm is withdrawn.
+// Invariant: a PR is submitted only while its CURRENT head is approved and green, it is a trusted same-repository PR
+// into main (the merge_group actor becomes the submitting account, and trusted-mac.yml admits owner-Mac jobs for that
+// actor only), and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is
+// withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
+// #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
+export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
+// Native stacks have their own switch with the same grammar; off (or unset) leaves every stacked PR alone.
+export const STACK_SWITCH = "AUTO_MERGE_STACKS";
 export const HOLD_LABEL = "hold";
+export const OVERLAP_LABEL = "overlap";
+// Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
+// can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
+export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
 // Failed checks and manual removals hold a head until a new head or a dispatch with force.
 // Other removal reasons retain the existing retry limit and delay.
 export const RETRY_AFTER_MS = 20 * 60 * 1000;
@@ -107,18 +116,7 @@ export function releaseFrozen(raw) {
   return !['', 'off', 'false'].includes(String(raw ?? ''));
 }
 
-// A ready higher-priority PR still waits until it actually enters the queue, even if already armed.
-export function higherPriorityWaiting(prs, ctx) {
-  return prs.some(pr => {
-    if (priority(pr) > 1 || pr.isInMergeQueue) return false;
-    const candidate = decide({ ...pr, autoMergeRequest: null }, { ...ctx, sw: parseSwitch("on"), force: false });
-    if (candidate.action === "arm") return true;
-    // An unreadable rollup can hide ready higher-tier work.
-    return candidate.why === "incomplete status rollup evidence" || candidate.why === "incomplete queue removal evidence";
-  });
-}
-
-// pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
+// pr: one GraphQL pullRequest node (see arm.mjs fields). Returns {action: "arm" | "disarm" | "none", why}.
 export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);

@@ -63,7 +63,7 @@
     {
       "name": "menu-bar and native shell",
       "paths": [
-        "^desktop/native/ModelPlanAppIntegration/.*/(CommunityMenuBar|EngineMenuBarTitle|LivePrivateMenus|CockpitContextMenu|EngineDockMenu[^/]*|U6StatusItem[^/]*|EngineLifecycleController|HelpOverlayRouter|HintExecutionHost|Dock(Requested)?Help[^/]*)\\.swift$",
+        "^desktop/native/ModelPlanAppIntegration/.*/(CommunityMenuBar|EngineMenuBarTitle|LivePrivateMenus|CockpitContextMenu|EngineDockMenu[^/]*|U6StatusItem[^/]*|AppLifecycleCoordinator|HelpOverlayRouter|HintExecutionHost|Dock(Requested)?Help[^/]*)\\.swift$",
         "^desktop/native/ModelPlanCockpitShell/Sources/",
         "^desktop/native/ModelPlanCockpitWeb/Sources/.*/CockpitWindow(Controller|Layout|Input|Animation)\\.swift$",
         "^desktop/native/Sources/ModelPlanShell/(SystemEvents|StatusItemPlacement|DisplayChangeRecheck|MainThreadHangWatchdog)\\.swift$",

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -80,6 +81,7 @@ func (b *SharedBackend) now() time.Time {
 
 type SharedBackend struct {
 	quotaHolds    rows.QuotaWindowHolds
+	widgetRefills widgetRefills
 	activityMu    sync.Mutex
 	activity      []rows.ActivityInput
 	activityStamp Stamp
@@ -148,7 +150,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -225,7 +227,9 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
+	// The held display object is settled first: the refill reads the window it names.
 	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
+	b.widgetRefills.apply(&result.Projection, result.Stamp, result.quotaProjectedAt)
 	result.quotaProjectedAt = time.Time{}
 	return result, nil
 }
@@ -628,6 +632,19 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 	if !b.config.Offline && receipt.Committed && !receipt.Replayed && keychain[consent.ScopeZaiAccountUsageSavedLogin] == "allow" {
 		result.Credentials = append(result.Credentials, CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageSavedLogin, Interactive: true})
 	}
+	if receipt.Committed && !receipt.Replayed && len(grant.Allow) > 0 {
+		admission := consent.Capture()
+		for _, scope := range grant.Allow {
+			if definition, known := consent.Definition(scope); known && admission.CleanupPending(definition.Tool) {
+				deadline := b.now()
+				if scheduled := time.Unix(0, b.cleanupNext.Load()); scheduled.After(deadline) {
+					deadline = scheduled
+				}
+				log.Printf("consent cleanup pending; reader retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
+				break
+			}
+		}
+	}
 	if receipt.Committed && !receipt.Replayed && b.config.Granted != nil {
 		b.config.Granted()
 	}
@@ -822,7 +839,8 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 			}
 			return b.config.Cleanup(scope, forget, guard)
 		})
-		if consent.Capture().AnyCleanupPending() {
+		current := consent.Capture()
+		if current.AnyCleanupPending() {
 			delay := 2 * time.Duration(b.cleanupDelay.Load())
 			if delay < cleanupRetryFirst {
 				delay = cleanupRetryFirst
@@ -831,7 +849,16 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 				delay = cleanupRetryMax
 			}
 			b.cleanupDelay.Store(int64(delay))
-			b.cleanupNext.Store(b.now().Add(delay).UnixNano())
+			deadline := b.now().Add(delay)
+			b.cleanupNext.Store(deadline.UnixNano())
+			// Report the wait for a regranted reader. Ordinary denied scopes
+			// already report pending cleanup through their existing receipts.
+			for tool, record := range current.State().Tools {
+				if record.Allowed && current.CleanupPending(tool) {
+					log.Printf("consent cleanup pending; reader retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
+					break
+				}
+			}
 			return
 		}
 		b.cleanupDelay.Store(0)
@@ -965,16 +992,17 @@ func (b *SharedBackend) watchChanges(ctx context.Context) {
 }
 
 type watchState struct {
-	last           []fileStamp
-	fence          consent.Fence
-	codexStamps    []localFileStamp
-	nextCodexCheck time.Time
-	fallbackWoken  bool      // a wake was signalled for fallbackAt
-	fallbackAt     time.Time // the fallback deadline last signalled
-	fallbackNext   time.Time
-	cleanupPending bool
-	files          nativeFileWatch
-	consentWatched bool
+	last             []fileStamp
+	fence            consent.Fence
+	codexStamps      []localFileStamp
+	nextCodexCheck   time.Time
+	fallbackWoken    bool      // a wake was signalled for fallbackAt
+	fallbackAt       time.Time // the fallback deadline last signalled
+	fallbackNext     time.Time
+	cleanupPending   bool
+	regrantedPending map[string]bool
+	files            nativeFileWatch
+	consentWatched   bool
 }
 
 // Watch the named files and their parent directories so atomic replacement is
@@ -1010,7 +1038,28 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	paths := b.watchPaths(admission, ticket)
 	b.retryPendingCleanup(admission, now)
 	w.cleanupPending = admission.AnyCleanupPending()
-	tool, decided := admission.State().Tools["codex"]
+	state := admission.State()
+	if b.config.Granted != nil && (w.cleanupPending || len(w.regrantedPending) != 0) {
+		// A grant-triggered owed history import may have checked while reads
+		// were suspended. Wake it again when its tool's cleanup releases it.
+		pending := map[string]bool{}
+		resumed := false
+		for id, record := range state.Tools {
+			if !record.Allowed {
+				continue
+			}
+			if admission.CleanupPending(id) {
+				pending[id] = true
+			} else if w.regrantedPending[id] {
+				resumed = true
+			}
+		}
+		w.regrantedPending = pending
+		if resumed {
+			b.config.Granted()
+		}
+	}
+	tool, decided := state.Tools["codex"]
 	localAllowed := admission.Allows("codex", consent.Local) && !admission.CleanupPending("codex") && (!decided || tool.Allowed && tool.ConsentTextVersion == consent.TextVersion)
 	if !localAllowed || paths.CodexHome == "" {
 		w.codexStamps = nil
