@@ -11,12 +11,13 @@ another hash; the first three look for it in `TE_PROTO_DIR`.
 This is the one place that says what no longer counts.
 
 **Prototype versions 2, 3 and 4, and the earlier prototype pages, are void.** A value, capture or picture taken from them does not show that
-a build is right. These still come from version 2 until they are generated again:
+a build is right. These still come from version 2:
 
-- the prototype values in `desktop/shared/te/params/params.json` (`source.json` records them as behind the reference);
-- `desktop/tests/cockpit/fidelity/known-mismatches.json`;
-- the layout files in `desktop/shared/te/layout/`;
-- the official Deck material in `desktop/official-visuals/te-shell/`, where its source notes name version 2.
+- the layout files in `desktop/shared/te/layout/`, which are written by hand;
+- the official Deck material in `desktop/official-visuals/te-shell/`, where its source notes name version 2 (`params.json` records that
+  capture under `sceneCapture`).
+
+The parameter table and `desktop/tests/cockpit/fidelity/known-mismatches.json` are read from version 5.
 
 **Parts of the written spec replaced by #2630 are void.** Where an older text or picture differs, the source in this table counts:
 
@@ -39,4 +40,6 @@ changes them.
   one after it.
 - The nightly comparison keeps three things apart: planned differences (each with the issue that brings it, listed in
   `desktop/tests/cockpit/fidelity/planned-differences.json`), new differences, and missing or failed comparisons.
+- Measured values and the comparison read the CSS layer of the reference page (its material `d24`). The page opens with the material `d26`,
+  which is drawn on a canvas and has no computed styles: no automatic comparison reads that material.
 - When the reference changes, open work is checked again.
