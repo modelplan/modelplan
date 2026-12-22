@@ -330,3 +330,72 @@ func TestImportRetriesAnUnreadableBackgroundThread(t *testing.T) {
 	f.importBackground(both())
 	f.wantUsage(300, "retry")
 }
+
+// withdrawAfterNextCheck is a live consent that stays granted for one more check once armed and is
+// withdrawn right after it: a withdrawal that lands between that check and whatever follows it.
+func withdrawAfterNextCheck(withdrawn *consent.Admission) (live func() consent.Admission, arm func()) {
+	current, armed := both(), false
+	return func() consent.Admission {
+		now := *current
+		if armed {
+			current = withdrawn
+		}
+		return now
+	}, func() { armed = true }
+}
+
+// An automatic import pauses between logs. Consent withdrawn during the pause: the next log is
+// neither classified (which reads its first line) nor opened.
+func TestImportWithdrawnDuringThePauseOpensNoFurtherLog(t *testing.T) {
+	f := newFixture(t)
+	f.codexLog("rollout-a.jsonl", -3)
+	f.backgroundLog("sessions", "rollout-background.jsonl", -2)
+	opened := countOpens(t, nil)
+	live, arm := withdrawAfterNextCheck(admitted(consent.ScopeClaudeLocalHistory))
+	o := f.backgroundOptions(both())
+	o.Live, o.Pause = live, time.Millisecond
+	o.Progress = func(done, _ int) {
+		if done == 2 { // the check before the second log's pause is the last one that is granted
+			arm()
+		}
+	}
+	var classified []string
+	o.Codex.Background = func(p string) bool {
+		classified = append(classified, filepath.Base(p))
+		return isBackgroundLog(p)
+	}
+	res, err := Import(context.Background(), f.cache, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(classified) != 1 || classified[0] != "rollout-a.jsonl" || opened["rollout-background.jsonl"] != 0 {
+		t.Fatalf("read after the withdrawal: classified %v, opened %v", classified, opened)
+	}
+	if res.Sources[1].Status != StatusNoConsent {
+		t.Fatalf("%+v", res.Sources)
+	}
+	f.wantUsage(0, "withdrawn")
+}
+
+// ZCode's database is read after the logs: its grant is checked before it is opened, not only
+// between its batches. A missing database would otherwise be reported as nothing found.
+func TestImportChecksTheGrantBeforeOpeningTheZCodeDatabase(t *testing.T) {
+	f := newFixture(t)
+	f.codexLog("rollout-a.jsonl", -3)
+	all := admitted(consent.ScopeCodexLocalHistory, consent.ScopeZaiLocalHistory)
+	live := all
+	o := f.backgroundOptions(all)
+	o.ZCode = &ImportRoot{Dir: filepath.Join(f.home, "missing.sqlite")}
+	o.Live = func() consent.Admission { return *live }
+	o.Codex.Background = func(string) bool {
+		live = admitted(consent.ScopeCodexLocalHistory) // withdrawn while the logs are read
+		return false
+	}
+	res, err := Import(context.Background(), f.cache, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := res.Sources[2]; s.Source != "zcode" || s.Status != StatusNoConsent {
+		t.Fatalf("the database was opened after its grant was withdrawn: %+v", res.Sources)
+	}
+}

@@ -813,6 +813,12 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(j.pause):
+				// Consent may have been withdrawn during the pause, and classifying a log reads it.
+				if err := admitted(); errors.Is(err, errGrantWithdrawn) {
+					return withdraw(i)
+				} else if err != nil {
+					return err
+				}
 			}
 		}
 		if j.root.Background != nil && j.source == "codex" && j.root.Background(p) {
@@ -920,6 +926,13 @@ func (j *importJob) keepUsage(path string, fi os.FileInfo, usage *accountingPars
 // still running is left to the live reader.
 func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 	defer func() { prog.done++; prog.report() }()
+	// The other sources' logs were read, with their pauses, since this grant was last checked.
+	if err := admitted(); errors.Is(err, errGrantWithdrawn) {
+		j.withdrawn, j.status = true, StatusNoConsent
+		return nil
+	} else if err != nil {
+		return err
+	}
 	db, err := openRO(j.root.Dir)
 	if errors.Is(err, os.ErrNotExist) {
 		j.unreadable = true
