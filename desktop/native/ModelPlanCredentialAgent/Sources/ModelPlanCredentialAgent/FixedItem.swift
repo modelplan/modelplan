@@ -48,8 +48,14 @@ public struct FixedItemQuery: Sendable {
     }
 }
 public enum ItemReadTermination: Sendable {
-    case canceled, timeout
-    public var outcome: WireCredentialOutcome { self == .timeout ? .timeout : .canceled }
+    case canceled, timeout, denied
+    public var outcome: WireCredentialOutcome {
+        switch self {
+        case .canceled: return .canceled
+        case .timeout: return .timeout
+        case .denied: return .denied
+        }
+    }
 }
 public struct ItemRead: Sendable {
     /// nil when the operation was stopped before another OS call was admitted.
@@ -60,8 +66,9 @@ public struct ItemRead: Sendable {
     public init(termination: ItemReadTermination) { status = nil; data = nil; self.termination = termination }
 }
 public protocol FixedItemReading: Sendable {
-    /// Runs on the bounded worker, never MainActor.
-    func read(_ query: FixedItemQuery, authorize: @Sendable () -> ItemReadTermination?) -> ItemRead
+    /// Each OS query runs off MainActor. Password retrieval also needs fresh consent.
+    func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?,
+              authorizePassword: @Sendable () async -> ItemReadTermination?) async -> ItemRead
 }
 /// Low-level seam for validating actual query dictionaries without a Keychain.
 public struct ItemMatch {
@@ -82,26 +89,49 @@ public struct SystemItemMatcher: ItemMatching {
 }
 /// Explicit backend. Construction never queries. Tests inject matching at this seam.
 public struct SecurityItemReader: FixedItemReading {
+    private enum Enumeration: Sendable {
+        case reference(Data)
+        case finished(ItemRead)
+    }
     private let matcher: any ItemMatching
+    private let queue = DispatchQueue(label: "ModelPlan.U7.fixed-item")
     public init(matcher: any ItemMatching = SystemItemMatcher()) { self.matcher = matcher }
-    public func read(_ query: FixedItemQuery, authorize: @Sendable () -> ItemReadTermination?) -> ItemRead {
+    public func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?,
+                     authorizePassword: @Sendable () async -> ItemReadTermination?) async -> ItemRead {
+        let enumeration = await onQueue { [self] in enumerate(query, authorize: authorize) }
+        switch enumeration {
+        case .finished(let result): return result
+        case .reference(let ref):
+            if let stopped = authorize() { return .init(termination: stopped) }
+            if let stopped = await authorizePassword() { return .init(termination: stopped) }
+            return await onQueue { [self] in
+                if let stopped = authorize() { return .init(termination: stopped) }
+                // Read exactly this reference; never select the first of multiple matches.
+                let result = matcher.copyMatching(query.dataAttributes(persistentRef: ref))
+                guard result.status == errSecSuccess else { return .init(status: result.status) }
+                guard let data = result.value as? Data, data.count <= 64 * 1024 else { return .init(status: errSecDecode) }
+                return .init(status: errSecSuccess, data: data)
+            }
+        }
+    }
+    private func onQueue<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
+    }
+    private func enumerate(_ query: FixedItemQuery, authorize: @Sendable () -> ItemReadTermination?) -> Enumeration {
         // Password data is not a legal all-matches return. Enumerate only attributes/ref.
-        if let stopped = authorize() { return .init(termination: stopped) }
+        if let stopped = authorize() { return .finished(.init(termination: stopped)) }
         let enumeration = matcher.copyMatching(query.attributes)
-        guard enumeration.status == errSecSuccess else { return .init(status: enumeration.status) }
-        guard let items = enumeration.value as? [[String: Any]] else { return .init(status: errSecDecode) }
-        guard !items.isEmpty else { return .init(status: errSecItemNotFound) }
-        guard items.count == 1 else { return .init(status: errSecDuplicateItem) }
+        guard enumeration.status == errSecSuccess else { return .finished(.init(status: enumeration.status)) }
+        guard let items = enumeration.value as? [[String: Any]] else { return .finished(.init(status: errSecDecode)) }
+        guard !items.isEmpty else { return .finished(.init(status: errSecItemNotFound)) }
+        guard items.count == 1 else { return .finished(.init(status: errSecDuplicateItem)) }
         guard let item = items.first, item[kSecAttrService as String] as? String == query.service,
               query.account == nil || item[kSecAttrAccount as String] as? String == query.account,
               let ref = item[kSecValuePersistentRef as String] as? Data,
-              !ref.isEmpty, ref.count <= 4096 else { return .init(status: errSecDecode) }
-        // Read exactly that reference; never select the first of multiple matches.
-        if let stopped = authorize() { return .init(termination: stopped) }
-        let result = matcher.copyMatching(query.dataAttributes(persistentRef: ref))
-        guard result.status == errSecSuccess else { return .init(status: result.status) }
-        guard let data = result.value as? Data, data.count <= 64 * 1024 else { return .init(status: errSecDecode) }
-        return .init(status: errSecSuccess, data: data)
+              !ref.isEmpty, ref.count <= 4096 else { return .finished(.init(status: errSecDecode)) }
+        return .reference(ref)
     }
 }
 public enum SecurityOutcome {

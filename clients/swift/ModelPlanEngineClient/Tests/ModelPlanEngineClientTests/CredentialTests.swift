@@ -8,17 +8,24 @@ private let credentialScope = "claude.account_usage.saved_login"
 private let tokenCanary = "U4B-SYNTHETIC-TOKEN-CANARY"
 
 actor SyntheticAgent: CredentialAgent {
-    enum Mode { case success, wrongOperation, blocked, expired, oversized }
+    enum Mode { case success, wrongOperation, blocked, consentBetweenQueries, expired, oversized }
     let mode: Mode
     var calls: [EngineCredentialOperation] = []
     var wait: CheckedContinuation<Void, Never>?
     var sawCancellation = false
+    var passwordQueries = 0
     init(_ mode: Mode) { self.mode = mode }
     func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
         calls.append(operation)
-        if mode == .blocked {
+        if mode == .blocked || mode == .consentBetweenQueries {
             await withCheckedContinuation { wait = $0 }
             sawCancellation = Task.isCancelled
+        }
+        if mode == .consentBetweenQueries {
+            guard await operation.confirmConsent() else {
+                return try! WireCredentialResult(operationId: operation.request.operationId, outcome: .denied)
+            }
+            passwordQueries += 1
         }
         return try! WireCredentialResult(operationId: mode == .wrongOperation ? "mismatch" : operation.request.operationId,
             outcome: WireCredentialOutcome(rawValue: "ok"), accessToken: mode == .oversized ? String(repeating: "x", count: 65_537) : tokenCanary,
@@ -210,6 +217,32 @@ extension RealBinaryTests {
 }
 
 extension RealBinaryTests {
+    func testRealCredentialPasswordAdmissionSeesDurableRevokeBeforeNotification() async throws {
+        let binary = try binary(); let home = try credentialHome(); let probe = EventProbe()
+        let agent = SyntheticAgent(.consentBetweenQueries)
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "credential-revoke-race"), home: home), credentialAgent: agent, consumer: probe)
+        addTeardownBlock { await agent.release(); await client.stop() }
+        let initial = try await client.start()
+        let params = try grantParams(initial.floor, allow: [credentialScope], keychain: [credentialScope: .allow])
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        try await eventually { await agent.count() == 1 }
+        try Data().write(to: home.appendingPathComponent("hold-revoke-notifications"))
+        let granted = try state(home)
+        try externalGrant(binary, home: home, deny: [credentialScope])
+        let revoked = try state(home)
+        XCTAssertGreaterThan(revoked.generation, granted.generation)
+        let before = await client.floor
+        XCTAssertEqual(before, granted)
+        await agent.release()
+        try await eventually { self.traceContains(home, method: "credential-denied") }
+        let observed = await client.floor
+        let passwordQueries = await agent.passwordQueries
+        XCTAssertEqual(observed, revoked, "the operation's probe must refresh the client's floor")
+        XCTAssertEqual(passwordQueries, 0)
+        try await assertNoCanary(home, probe: probe)
+    }
+
     func testRealRevokeBeforeCredentialReturnsDiscardsToken() async throws {
         try await assertCredentialRevocation(revokeBeforeReturn: true)
     }

@@ -16,8 +16,9 @@ private final class ZCodeReader: FixedItemReading, @unchecked Sendable {
     let result: ItemRead
     init(_ status: Int32 = errSecSuccess, data: Data? = nil) { result = .init(status: status, data: data) }
     var queries: [FixedItemQuery] { lock.lock(); defer { lock.unlock() }; return seen }
-    func read(_ query: FixedItemQuery, authorize: @Sendable () -> ItemReadTermination?) -> ItemRead {
-        lock.lock(); seen.append(query); lock.unlock()
+    func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?,
+              authorizePassword: @Sendable () async -> ItemReadTermination?) async -> ItemRead {
+        lock.withLock { seen.append(query) }
         return result
     }
 }
@@ -53,10 +54,10 @@ final class ZCodeKeychainTests: XCTestCase {
         XCTAssertEqual(q[kSecMatchLimit as String] as? String, kSecMatchLimitAll as String)
         XCTAssertEqual((FixedItemQuery(interactive: true, zcodeHome: home).attributes[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed, false)
     }
-    func testReaderRefusesAnItemFiledUnderAnotherAccount() {
+    func testReaderRefusesAnItemFiledUnderAnotherAccount() async {
         let other: [String: Any] = [kSecAttrService as String: "ZCode Credential Encryption", kSecAttrAccount as String: "other", kSecValuePersistentRef as String: Data([1])]
         let matcher = ZCodeMatcher([.init(status: errSecSuccess, value: [other])])
-        let read = SecurityItemReader(matcher: matcher).read(.init(interactive: false, zcodeHome: home), authorize: { nil })
+        let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false, zcodeHome: home), authorize: { nil }, authorizePassword: { nil })
         XCTAssertEqual(read.status, errSecDecode); XCTAssertNil(read.data); XCTAssertEqual(matcher.queries.count, 1)
     }
     func testKeyIsReturnedOnlyAfterTheScopeMatches() async throws {

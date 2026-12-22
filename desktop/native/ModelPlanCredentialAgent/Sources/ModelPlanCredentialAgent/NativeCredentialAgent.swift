@@ -24,13 +24,12 @@ private final class Completion: @unchecked Sendable {
         lock.unlock(); callback?.resume(returning: value)
     }
 }
-/// Interface-only adapter. The caller supplies its authoritative thread-safe context fence.
+/// The caller supplies a thread-safe delivery fence and each operation supplies fresh consent.
 /// EngineClient owns operation replay, explicit-action matching and final wire/session admission.
 /// Logical expiry does not cancel an OS call: one blocked worker retains its slot until it returns.
 public final class NativeCredentialAgent: CredentialAgent, @unchecked Sendable {
     private let reader: any FixedItemReading
     private let isCurrent: @Sendable (EngineDeliveryContext) -> Bool
-    private let queue = DispatchQueue(label: "ModelPlan.U7.fixed-item")
     private let lock = NSLock()
     private var busy = false
     private let home: String
@@ -90,12 +89,17 @@ public final class NativeCredentialAgent: CredentialAgent, @unchecked Sendable {
         guard acquire() else { return outcome(.error) }
         let completion = Completion()
         // onCancel retires this logical operation even while its worker is inside an OS call.
-        // The same checkpoint gates both reader stages and final result handling.
+        // The same local checkpoint gates both reader stages and final result handling.
         @Sendable func checkpoint() -> ItemReadTermination? {
             if let stopped = completion.termination { return stopped }
             if ContinuousClock.now >= operation.deadline { return .timeout }
             if !isCurrent(operation.delivery) { return .canceled }
             return nil
+        }
+        @Sendable func passwordCheckpoint() async -> ItemReadTermination? {
+            if let stopped = checkpoint() { return stopped }
+            let allowed = await operation.confirmConsent()
+            return checkpoint() ?? (allowed ? nil : .denied)
         }
         let timeout = Task {
             do { try await Task.sleep(until: operation.deadline, clock: .continuous) }
@@ -106,10 +110,10 @@ public final class NativeCredentialAgent: CredentialAgent, @unchecked Sendable {
         return await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { callback in
                 completion.install(callback)
-                queue.async { [self] in
+                Task.detached { [self] in
                     defer { release() }
                     if let stopped = checkpoint() { completion.finish(outcome(stopped.outcome)); return }
-                    let result = reader.read(query, authorize: checkpoint)
+                    let result = await reader.read(query, authorize: checkpoint, authorizePassword: passwordCheckpoint)
                     if let stopped = checkpoint() { completion.finish(outcome(stopped.outcome)); return }
                     if let stopped = result.termination { completion.finish(outcome(stopped.outcome)); return }
                     guard let status = result.status else { completion.finish(outcome(.error)); return }

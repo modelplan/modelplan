@@ -179,8 +179,13 @@ extension ProcessEngineClient {
                 intent.consumed = true; intents[waiting.request.scope] = intent
                 action = intent.action
             }
-            let operation = EngineCredentialOperation(request: waiting.request, delivery: context,
-                deadline: ContinuousClock.now.advanced(by: .seconds(max(0, waiting.expires - runtime.now()))), userAction: action)
+            let request = waiting.request
+            let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, waiting.expires - runtime.now())))
+            let operation = EngineCredentialOperation(request: request, delivery: context, deadline: deadline, userAction: action,
+                confirmConsent: { [weak self] in
+                    guard let self else { return false }
+                    return await self.credentialConsentFailure(request, delivery: context, deadline: deadline) == nil
+                })
             let task = Task { [weak self] in
                 let result = await credentialAgent.handle(operation)
                 await self?.credentialCompleted(provider, operation: operation, result: result)
@@ -191,6 +196,20 @@ extension ProcessEngineClient {
     }
     func credentialIsCurrent(_ operation: String) -> Bool {
         credentialRequests.values.contains { $0.request.operationId == operation && $0.session == sessionID && $0.stamp == floor && runtime.now() < $0.expires }
+    }
+    private func credentialConsentFailure(_ credential: WireCredentialRequest, delivery: EngineDeliveryContext,
+                                          deadline: ContinuousClock.Instant) async -> WireCredentialOutcome? {
+        guard credentialIsCurrent(credential.operationId), !gateClosed, context == delivery else { return .denied }
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        let checked = (try? await request("consent/get", WireEmpty(), timeout: remaining, purpose: .credentialProbe)) != nil
+        guard credentialIsCurrent(credential.operationId), !gateClosed, context == delivery else { return .denied }
+        guard checked else { return .error }
+        guard facts?.storeEpoch == delivery.floor.storeEpoch, facts?.consentGeneration == delivery.floor.generation,
+              facts?.data.scopes.contains(where: {
+                  $0.scope == credential.scope && $0.tool == credential.provider && $0.state.rawValue == "allowed" &&
+                      $0.keychain?.rawValue == "allow" && !$0.cleanupPending && $0.disabledReason == nil
+              }) == true else { return .denied }
+        return nil
     }
     func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result readResult: WireCredentialResult) async {
         guard let worker = credentialWorkers[provider], worker.operation == operation.request.operationId else { return }
@@ -212,19 +231,13 @@ extension ProcessEngineClient {
         if result.outcome.rawValue == "ok" {
             // A durable revoke can precede its Swift notification. Ask the engine for fresh
             // consent after the OS read and before encoding any credential on the pipe.
-            let remaining = ContinuousClock.now.duration(to: operation.deadline)
-            let checked = (try? await request("consent/get", WireEmpty(), timeout: remaining, purpose: .credentialProbe)) != nil
+            let failure = await credentialConsentFailure(operation.request, delivery: operation.delivery, deadline: operation.deadline)
             guard credentialIsCurrent(worker.operation), !gateClosed, context == operation.delivery else {
                 denyRetiredCredential(worker, deadline: operation.deadline)
                 return
             }
-            if !checked {
-                reply = try! WireCredentialResult(operationId: worker.operation, outcome: .error)
-            } else if facts?.storeEpoch != worker.stamp.storeEpoch || facts?.consentGeneration != worker.stamp.generation || facts?.data.scopes.contains(where: {
-                $0.scope == operation.request.scope && $0.state.rawValue == "allowed" &&
-                    $0.keychain?.rawValue == "allow" && !$0.cleanupPending && $0.disabledReason == nil
-            }) != true {
-                reply = try! WireCredentialResult(operationId: worker.operation, outcome: .denied)
+            if let failure {
+                reply = try! WireCredentialResult(operationId: worker.operation, outcome: failure)
             } else {
                 reply = credentialResultAtCurrentTime(result, provider: provider)
             }
