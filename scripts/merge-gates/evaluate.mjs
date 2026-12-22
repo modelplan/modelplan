@@ -93,6 +93,7 @@ async function readRelease(number, options) {
   }
 }
 
+const servedForWake = new Set();
 async function post(sha, { previousGate, release, snapshots, ...result }) {
   if (appUnavailable) throw new Error("gate App token unavailable");
   // A successful status must name the release read before its evidence, and still
@@ -125,8 +126,9 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
   }
   const wasSuccess = result.state === SUCCESS;
   // A green from before the last release is published again, naming the release: the lander waits for that.
+  // A group served for a waiting wake writes its status even if it is the same, to record that (groupServedSince).
   let unchanged = false;
-  if (previousGate?.id != null && sameGate({ previousGate, ...result }) && (!release || gateCovers(previousGate, release))) {
+  if (!servedForWake.has(sha) && previousGate?.id != null && sameGate({ previousGate, ...result }) && (!release || gateCovers(previousGate, release))) {
     // Combined statuses omit creator. Walk individual statuses in newest-first
     // order until this context is found; the id binds it to the combined read.
     for (let page = 1; ; page++) {
@@ -692,6 +694,61 @@ async function refreshGroupAndLater(groupSha) {
   await evaluateStack([groupSha, ...later]);
 }
 
+// #2652: the publisher queue is first in, first out, so a group wake waits behind every run queued before it. Each run that
+// is not itself a sweep of all live groups therefore serves the waiting group wakes: a PR batch before its own work, a run
+// for one head or group after it. So a wake waits behind at most one PR batch, the one in progress when it arrives, however
+// many runs are queued. Only runner probes and wakes of departed groups, which end at once, do not serve. This only adds an
+// evaluation: the wake keeps its place and still evaluates the group itself, so nothing here can lose it, and an error
+// here never stops the run's own work.
+const groupOfRun = (run) => /^merge-gates group ([0-9a-f]{40})(?: \(wake \d\))?$/.exec(run?.display_title)?.[1];
+
+// Whether a run whose gate job started after the wake was created has written this group's status. All of that run's reads
+// are then newer than the wake. Runs that find the wake still pending need not evaluate the group again.
+async function groupServedSince(sha, wokenAt) {
+  const combined = await gh.get(`/commits/${sha}/status`);
+  const gate = gateStatus(combined?.statuses);
+  const runId = /\/actions\/runs\/(\d+)(?:#|$)/.exec(gate?.target_url ?? "")?.[1];
+  if (!runId || !(Date.parse(gate.created_at) >= wokenAt)) return false;
+  const jobs = await gh.all(`/actions/runs/${runId}/jobs?filter=latest`, "jobs", 100);
+  // A schedule has two gate jobs and the status does not say which one wrote it, so every one must have started later.
+  const gates = jobs.filter((job) => /^gates(?: \(|$)/.test(job.name));
+  return gates.length > 0 && gates.every((job) => Date.parse(job.started_at) >= wokenAt);
+}
+
+async function serveWaitingGroups() {
+  const failed = (e, group) => log({ warning: "waiting group wakes not served; they stay queued", ...(group && { group }), error: String(e).slice(0, 160) });
+  try {
+    const { items } = await gh.pages("/actions/workflows/merge-gates.yml/runs?branch=main&status=pending", "workflow_runs", 1000);
+    const woken = new Map();
+    for (const run of items) {
+      const sha = groupOfRun(run), at = Date.parse(run.created_at);
+      if (sha && at > (woken.get(sha) ?? 0)) woken.set(sha, at);
+    }
+    if (!woken.size) return;
+    // Queue refs, lower groups first as listed. A group that is not listed is left to its own wake.
+    const live = [...new Set((await queueRefs()).map((ref) => ref.object?.sha))].filter((sha) => woken.has(sha));
+    const waiting = [];
+    for (const sha of live) if (!await groupServedSince(sha, woken.get(sha))) waiting.push(sha);
+    if (!waiting.length) return;
+    await admit();
+    log({ waitingGroups: waiting });
+    for (const sha of waiting) servedForWake.add(sha);
+    const done = new Set();
+    for (const sha of waiting) {
+      if (done.has(sha)) continue;
+      try {
+        const stack = [sha, ...await laterQueueCommits(sha)];
+        await evaluateStack(stack);
+        for (const s of stack) done.add(s);
+      } catch (e) {
+        if (e instanceof RateLimitError) throw e;
+        failed(e, sha);
+      }
+    }
+  } catch (e) { failed(e); }
+  finally { servedForWake.clear(); }
+}
+
 // Match the exact PR head as the second parent of a queue step. Walk the first-parent
 // chain so a stacked head is found even after the lower step's queue ref disappears.
 const unknownGroups = new Set();
@@ -881,7 +938,7 @@ async function groupResultOnce(groupSha, reads) {
 async function failedGroupRuns() {
   const since = new Date(Date.now() - 3_600_000 - SWEEP_TICK_MS).toISOString();
   const { items } = await issuesGh.pages(`/actions/workflows/merge-gates.yml/runs?branch=main&status=failure&created=>=${since}`, "workflow_runs", 1000);
-  return items.map((r) => /^merge-gates group ([0-9a-f]{40})(?: \(wake \d\))?$/.exec(r.display_title)?.[1]).filter(Boolean);
+  return items.map(groupOfRun).filter(Boolean);
 }
 
 async function sweepQueue(recovery, preferred, retryPr = []) {
@@ -996,13 +1053,15 @@ async function fromEvent() {
     if (queued && !queued.some((ref) => ref.object?.sha === groupSha) && (!probed || merged()))
       return log({ group: groupSha, skipped: "no longer in the merge queue" });
     await admit();
-    return refreshGroupAndLater(groupSha);
+    await refreshGroupAndLater(groupSha);
+    return serveWaitingGroups();
   }
   if (ev.inputs?.queue_head) {
     if (!SHA.test(ev.inputs.queue_head)) return log({ skipped: "invalid queue head" });
     wake = [{ queue_head: ev.inputs.queue_head }];
     await admit();
-    return refreshGroupsForPrHead(ev.inputs.queue_head);
+    await refreshGroupsForPrHead(ev.inputs.queue_head);
+    return serveWaitingGroups();
   }
 
   const path = String(wr?.path ?? "").split("@")[0];
@@ -1015,7 +1074,10 @@ async function fromEvent() {
 
   // The workflow splits scheduled queue and PR catch-up into jobs that share the publisher slot.
   // Direct invocations retain both paths.
-  if (name === "schedule" && env.GATE_SCHEDULE_MODE === "sweep") return sweepQueue();
+  if (name === "schedule" && env.GATE_SCHEDULE_MODE === "sweep") {
+    await serveWaitingGroups();
+    return sweepQueue();
+  }
   // The schedule also recovers budget-limited PR-head reads without widening them into batch retries.
   const batchWake = prHead ? [] : [{ batch: true }];
   wake = [...batchWake];
@@ -1028,9 +1090,12 @@ async function fromEvent() {
     else if (queueHead) await refreshGroupsForPrHead(queueHead);
     wake = batchWake;
   } catch (e) { record(e); }
+  if (!prHead) await serveWaitingGroups();
   const probePulls = path === ".github/workflows/merge-gates-probe.yml"
     ? (wr.event === "pull_request" ? wr.pull_requests ?? [] : []) : null;
   await evaluatePrHeads(record, prHead, name, probePulls);
+  // One head only, and possibly the withdrawal of its approval: that goes first.
+  if (prHead) await serveWaitingGroups();
   if (error) throw error;
 }
 
