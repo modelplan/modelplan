@@ -14,8 +14,8 @@
 // withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
-// #2565: GitHub auto-merge owns these trial PRs, including earlier requests.
-export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 2511]);
+// #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
+export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 // Native stacks have their own switch with the same grammar; off (or unset) leaves every stacked PR alone.
 export const STACK_SWITCH = "AUTO_MERGE_STACKS";
@@ -40,7 +40,7 @@ export function parseSwitch(raw) {
 }
 
 export function inScope(sw, number) {
-  return !TRIAL_EXCLUDED_PRS.includes(Number(number)) && (sw.mode === "on" || (sw.mode === "canary" && sw.prs.has(Number(number))));
+  return sw.mode === "on" || (sw.mode === "canary" && sw.prs.has(Number(number)));
 }
 
 const prLabels = pr => (pr.labels?.nodes ?? []).map(l => l?.name);
@@ -119,7 +119,6 @@ export function releaseFrozen(raw) {
 // pr: one GraphQL pullRequest node (see arm.mjs fields). Returns {action: "arm" | "disarm" | "none", why}.
 export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
   const none = (why) => ({ action: "none", why });
-  if (TRIAL_EXCLUDED_PRS.includes(pr.number)) return none("GitHub auto-merge trial (#2565)");
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);
   if (pr.state !== "OPEN") return none(`PR is ${String(pr.state).toLowerCase()}`);
   if (pr.isInMergeQueue) return none("in the merge queue");

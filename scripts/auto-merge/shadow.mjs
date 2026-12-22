@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Admission decision: the lander (async.mjs) submits on it, and the read-only shadow report compares it with the queue.
-import { decide, TRIAL_EXCLUDED_PRS, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { decide, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { trialDecision, trialEligibility } from './trial.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
@@ -41,8 +42,8 @@ export function repeatedFailure(failures, head) {
 }
 
 export function admission(pr, ctx) {
-  // The ordinary refusal path may withdraw an existing request; trial PRs must retain theirs.
-  if (TRIAL_EXCLUDED_PRS.includes(pr.number)) return { action: "none", why: "GitHub auto-merge trial (#2565)" };
+  const trial = trialDecision(pr, ctx);
+  if (trial) return trial;
   // Reuse decide.mjs's readiness and trust decision with the scope enabled; async.mjs applies the switch scope.
   const readiness = { ...ctx, sw: parseSwitch('on') };
   const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, readiness);
@@ -155,7 +156,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
       candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
     }
     const evidence = await queueEvidence(gh, candidate, repo);
-    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
+    const ctx = { repo, required, trialEligible: await trialEligibility(gh, pr), statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);

@@ -2,6 +2,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { completeRollup, HEAD_ROLLUP, ONE, DISARM } from "./arm.mjs";
 import { decide, inScope, priority, STACK_SWITCH, TRIAL_EXCLUDED_PRS } from "./decide.mjs";
+import { trialDecision, trialEligibility } from "./trial.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
@@ -150,7 +151,6 @@ const RECONCILE_MS = 5 * 60 * 1000;
 // An entry that can never be submitted needs no evidence: a queued entry (GitHub owns it) or a draft without an earlier
 // auto-merge request to withdraw.
 function cheapNone(pr) {
-  if (TRIAL_EXCLUDED_PRS.includes(pr.number)) return "GitHub auto-merge trial (#2565)";
   if (pr.isInMergeQueue) return "in the merge queue";
   if (pr.isDraft && !pr.autoMergeRequest) return "draft";
   return null;
@@ -182,6 +182,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const acted = [];
   const requests = [];
   const submitted = new Set();
+  const revoked = new Set();
   const record = pr => {
     const status = outcome(pr);
     if (status) out(`#${pr.number}: observed ${status}`);
@@ -226,9 +227,38 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   for (const number of [...new Set(scope)].sort((a, b) => a - b)) {
     if (!inScope(sw, number)) continue;
     try {
-      const pr = listed?.get(number)
+      let pr = listed?.get(number)
         ?? await failures.withPr(number, async () => (await gh.graphql(SCOPE_PR, { owner, name, number })).repository.pullRequest);
       if (pr?.number !== number) throw new Error("scoped PR unavailable");
+      // Check trial requests before readiness and stack membership reads: an unreadable file list must still withdraw
+      // the outstanding native request, even when ordinary readiness cannot be established.
+      if (pr.state === "OPEN" && TRIAL_EXCLUDED_PRS.includes(number)) {
+        pr = await failures.withPr(number, () => readOne(number));
+        if (pr?.number !== number) throw new Error("trial PR unavailable");
+        if (pr.state !== "OPEN") continue;
+        const trialEligible = await trialEligibility(gh, pr);
+        const decision = trialDecision(pr, { repo, trialEligible });
+        if (decision?.action === "none") {
+          out(`#${number}: none (${decision.why})`);
+          continue;
+        }
+        if (decision?.action === "disarm") {
+          // Refresh the request and trust evidence after the file reads, and reclassify a moved head.
+          const fresh = await failures.withPr(number, () => readOne(number));
+          if (fresh?.number !== number) throw new Error("trial PR unavailable");
+          const next = trialDecision(fresh, { repo, trialEligible: fresh.headRefOid === pr.headRefOid ? false : await trialEligibility(gh, fresh) });
+          if (next?.action === "disarm") {
+            revoked.add(number);
+            try {
+              await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
+              acted.push({ number, action: "disarm", head: fresh.headRefOid, why: next.why });
+            } catch (e) {
+              failures.record(number, "disarm", e, fresh.headRefOid);
+            }
+          }
+          continue;
+        }
+      }
       if (pr.state === "OPEN" && (pr.baseRefName === "main" || (pr.stack && stackable(number)))) {
         selected.push(number);
         cheap.set(number, pr);
@@ -256,6 +286,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   async function confirm({ snapshot, proof }) {
     const pr = await failures.withPr(snapshot.number, () => readOne(snapshot.number));
     if (JSON.stringify(pr) !== JSON.stringify(snapshot)) return { pr, why: "GitHub snapshot changed" };
+    if (await trialEligibility(gh, pr) === true) return { pr, why: "GitHub auto-merge trial (#2565)" };
     const live = await failures.withPr(snapshot.number, () => complete(pr));
     return { pr, why: proofOf(live) === proof ? null : "required checks changed" };
   }
@@ -264,8 +295,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // evidence again under priority pressure; statuses: the commit statuses at the head (null when no evidence was read);
   // full: the PR as judged, with every check page when evidence was read.
   async function assess(pr, extra = {}) {
-    const scoped = { ...ctx, ...extra, force: force && pr.number === only };
-    // No expensive evidence reads for unverified stack state, closed or queued entries, or unarmed drafts.
+    const scoped = { ...ctx, ...extra, force: force && pr.number === only, trialEligible: await trialEligibility(gh, pr) };
+    const trial = revoked.has(pr.number) ? { action: "none", why: "trial withdrawal already attempted" } : trialDecision(pr, scoped);
+    if (trial) return { decision: trial, ready: false, judge: null, statuses: null, full: pr };
+    // No expensive readiness reads for unverified stack state, closed or queued entries, or unarmed drafts.
     const unverifiedStack = !scoped.stackMember && (pr.stack !== null || pr.stackEntry !== null);
     if (releaseFreeze || pr.state !== "OPEN" || cheapNone(pr) || unverifiedStack || !SHA.test(pr.headRefOid))
       return { decision: asyncDecision(pr, scoped), ready: false, judge: null, statuses: null, full: pr };
@@ -472,15 +505,18 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const priorityLimit = Math.max(...candidates.filter(c => armedLow(c) || (c.decision.action === "arm" && c.included !== false)).map(c => limitOf(priority(c.pr))));
   // A stack that its switch does not cover presses nobody and needs no read.
   const canPress = pr => !cheapNone(pr) && !(pr.stack && !stackable(pr.number));
-  const higherAmong = (open, limit) => open.filter(pr => priority(pr) <= limit && canPress(pr))
-    .sort((a, b) => priority(a) - priority(b) || a.number - b.number);
+  async function higherAmong(open, limit) {
+    const higher = open.filter(pr => priority(pr) <= limit && canPress(pr) && !revoked.has(pr.number));
+    const eligible = await Promise.all(higher.map(pr => trialEligibility(gh, pr)));
+    return higher.filter((_, i) => eligible[i] !== true).sort((a, b) => priority(a) - priority(b) || a.number - b.number);
+  }
   if (priorityLimit >= -2) {
     try {
       // "on" already listed every open PR with its labels; a canary or a dispatch reads the global priority list.
       const open = [];
       if (listed) open.push(...[...listed.values()].filter(pr => pr.baseRefName === "main"));
       else for await (const page of pages(OPEN_PRIORITIES)) open.push(...page);
-      const higher = higherAmong(open, priorityLimit).filter(pr => !selected.includes(pr.number) && !collected.has(pr.number));
+      const higher = (await higherAmong(open, priorityLimit)).filter(pr => !selected.includes(pr.number) && !collected.has(pr.number));
       for (const pr of await setAside(higher)) {
         if (collected.has(pr.number)) continue;
         // Out of budget, a higher rank that cannot be read holds lower candidates like an unreadable one.
@@ -556,7 +592,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (limit < -2) return null;
     const open = [];
     for await (const page of pages(OPEN_PRIORITIES)) open.push(...page);
-    const higher = higherAmong(open, limit).filter(pr => !unit.numbers.includes(pr.number));
+    const higher = (await higherAmong(open, limit)).filter(pr => !unit.numbers.includes(pr.number));
     const known = await settled(higher);
     for (const pr of higher.filter((_, i) => !known[i])) {
       if (costOf(pr) > refreshLeft) { unreadableRank = Math.min(unreadableRank, priority(pr)); break; }

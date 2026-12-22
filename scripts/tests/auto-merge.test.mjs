@@ -151,6 +151,7 @@ const RULES = [{ type: "required_status_checks", parameters: { required_status_c
 const MAIN_SHA = "e".repeat(40);
 const branch = p => p.headRefName ?? `branch-${p.number}`;
 const stackNumber = p => Number(p.stack.id.split("_")[1]);
+const ordinaryFiles = [{ filename: "scripts/route-selectors.mjs", status: "modified", additions: 1, deletions: 0, patch: "+ordinary" }];
 // The REST shape the native-stack resolver reads, derived from the same GraphQL fixtures.
 function restPull(p, list) {
   return {
@@ -166,7 +167,7 @@ function restPull(p, list) {
 // prs: the PRs as the first reads see them. fresh: what every read sees from the first fresh read on (a push or a
 // label in between). afterPut: what GitHub reports once a merge request was accepted. statuses: REST statuses by head.
 function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup, rollupOid, statuses = {}, commits = {}, runs = {},
-  stacks = null, reviews = {}, atCandidate = null, putError = null, response = { status: "enqueued" }, before = null, compare = {}, listing = p => p } = {}) {
+  stacks = null, reviews = {}, atCandidate = null, putError = null, response = { status: "enqueued" }, before = null, compare = {}, listing = p => p, trialFiles = {} } = {}) {
   const calls = [];
   let world = prs;
   const find = (list, number) => list.find(p => p.number === number) ?? null;
@@ -178,7 +179,11 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       if (path === "/rules/branches/main") return rules;
       if (commits[path]) return commits[path];
       const pull = /^\/pulls\/(\d+)$/.exec(path);
-      if (pull) return restPull(find(world, Number(pull[1])), world);
+      if (pull) {
+        const p = find(world, Number(pull[1]));
+        const files = trialFiles[p.headRefOid] ?? ordinaryFiles;
+        return { ...restPull(p, world), changed_files: files instanceof Error ? 1 : files.items?.length ?? files.length };
+      }
       // compare: GitHub's verdict by "parent...child"; by default the child contains the parent.
       const cmp = /^\/compare\/([0-9a-f]{40}\.\.\.[0-9a-f]{40})\?per_page=1$/.exec(path);
       if (cmp) return compare[cmp[1]] ?? { status: "ahead", ahead_by: 1, behind_by: 0 };
@@ -186,6 +191,13 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
     },
     async pages(path) {
       calls.push(["PAGES", path]);
+      const files = /^\/pulls\/(\d+)\/files$/.exec(path);
+      if (files) {
+        const p = find(world, Number(files[1]));
+        const list = trialFiles[p.headRefOid] ?? ordinaryFiles;
+        if (list instanceof Error) throw list;
+        return Array.isArray(list) ? { items: list, complete: true } : list;
+      }
       const status = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path);
       if (status) return { complete: true, items: statuses[status[1]] ?? [TRUSTED_GATE] };
       if (runs[path]) return { complete: true, items: runs[path] };
@@ -2022,7 +2034,7 @@ test("upstream workflow commands and tokens cannot enter diagnostics", async () 
   assert.ok(out2.every((l) => !l.startsWith("::error::pwn")));
 });
 
-for (const number of [2224, 2308, 2548, 2228, 2511]) {
+for (const number of [2224, 2308, 2548, 2228, 1908]) {
   test(`#2565 excludes #${number} from standalone submissions and withdrawals`, async () => {
     const candidate = over => pr({ number, id: `PR_${number}`, ...over });
     const removed = [{ reason: "manual", createdAt: new Date(NOW - 60_000).toISOString(), beforeCommit: { oid: H } }];
@@ -2081,4 +2093,54 @@ test("#2565 ordinary PRs still submit and withdraw beside excluded PRs", async (
   assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]]);
   assert.deepEqual(disarms(gh), ["PR_8"]);
   assert.equal(result.failed, 0);
+});
+
+test("#2565 a later sensitive head takes a trial PR back and withdraws native auto-merge", async () => {
+  const old = pr({ number: 2224, id: "PR_2224", ...armed });
+  const next = pr({ number: 2224, id: "PR_2224", headRefOid: H2, ...armed });
+  const trialFiles = { [H]: ordinaryFiles, [H2]: [{ filename: "cli/internal/consent/consent.go", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  const first = await lander([old], "on", {}, { trialFiles });
+  assert.deepEqual(writes(first.gh), []);
+  for (const more of [{}, { PR: "2224", FORCE: "true", GITHUB_EVENT_NAME: "workflow_dispatch" }]) {
+    const result = await lander([next], "on", more, { trialFiles });
+    assert.deepEqual(disarms(result.gh), ["PR_2224"]);
+    assert.deepEqual(submissions(result.gh), []);
+    assert.equal(result.result.failed, 0);
+  }
+  const ordinary = await lander([{ ...next, autoMergeRequest: null }], "on", {}, { trialFiles });
+  assert.deepEqual(submissions(ordinary.gh), [["/pulls/2224/merge-async", H2]]);
+});
+
+test("#2565 visual renames and incomplete or unreadable trial file lists withdraw native auto-merge", async () => {
+  const p = pr({ number: 2224, id: "PR_2224", ...armed });
+  for (const files of [
+    [{ filename: "scripts/new.mjs", previous_filename: "schema/app-cli/app-server.json", status: "renamed", additions: 0, deletions: 0 }],
+    { items: ordinaryFiles, complete: false },
+    [{ filename: ".github/workflows/ci.yml", status: "modified", additions: 2, deletions: 0, patch: "+ordinary: true" }],
+    new Error("file read failed"),
+    [],
+    [{ filename: "scripts/new.mjs", status: "renamed", additions: 0, deletions: 0 }],
+  ]) {
+    const { gh, result } = await lander([p], "on", {}, { trialFiles: { [H]: files } });
+    assert.deepEqual(disarms(gh), ["PR_2224"]);
+    assert.deepEqual(submissions(gh), []);
+    assert.equal(result.failed, 0);
+  }
+});
+
+test("#2565 revoked stack member withdraws its own request even if stack landing is disabled", async () => {
+  const trial = child({ number: 2224, id: "PR_2224", ...armed });
+  const trialFiles = { [C]: [{ filename: "schema/app-cli/app-server.json", status: "modified", additions: 1, deletions: 0, patch: "+change" }] };
+  for (const more of [stacked(), stacked({ AUTO_MERGE_STACKS: "off" }), stacked({ PR: "2224" }), stacked({ PR: "2224", FORCE: "true" })]) {
+    const { gh, result } = await lander([parent(), trial], "on", more, { trialFiles });
+    assert.deepEqual(disarms(gh), ["PR_2224"]);
+    assert.deepEqual(submissions(gh), []);
+    assert.equal(result.failed, 0);
+  }
+});
+
+test("#2565 removed #2511 is an ordinary lander candidate again", async () => {
+  const original = pr({ number: 2511, id: "PR_2511" });
+  assert.deepEqual(submissions((await lander([original], "on")).gh), [["/pulls/2511/merge-async", H]]);
+  assert.deepEqual(disarms((await lander([pr({ number: 2511, id: "PR_2511", ...armed, labels: ["hold"] })], "on")).gh), ["PR_2511"]);
 });
