@@ -76,6 +76,19 @@ test('#2640: old values carrying the new hash fail', () => {
   assert.deepEqual(recordedHashProblems(fresh, { ...ref, parameterTable: { sha256: ref.sha256, valuesSha256: valuesDigest(fresh) } }), []);
 });
 
+test('#2640: the parameter table is read from v5, and the version 2 values fail under its hash', () => {
+  const ref = readReference(), t = table();
+  assert.equal(t.source.sha256, ref.sha256);
+  assert.equal(t.declared.sha256, ref.sha256);
+  assert.equal(ref.parameterTable.sha256, ref.sha256);
+  assert.ok(!ref.voidValuesSha256.includes(valuesDigest(t)));
+  // The real version 2 table differs from the v5 one in a single measured value, the wordmark width.
+  for (const theme of ['silver', 'black']) t.themes[theme].wordmark.box.w = 65.16;
+  assert.ok(ref.voidValuesSha256.includes(valuesDigest(t)));
+  assert.match(recordedHashProblems(t, ref).join('\n'), /differ from the recorded extraction/);
+  assert.match(recordedHashProblems(t, { ...ref, parameterTable: { sha256: ref.sha256, valuesSha256: valuesDigest(t) } }).join('\n'), /void version/);
+});
+
 test('#2640: a table behind the reference may only hold the void values it was recorded with', () => {
   const t = table(), other = 'a'.repeat(64);
   t.source.sha256 = t.declared.sha256 = other;

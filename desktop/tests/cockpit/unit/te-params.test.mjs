@@ -9,7 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, check, TABLE_FILE, OUTPUTS } from '../../../shared/te/params/generate.mjs';
 import { readProtoParams, refreshDeclared } from '../fidelity/proto-params.mjs';
-import { assertApproved, recordedHashProblems } from '../fidelity/reference.mjs';
+import { DIR_ENV, assertApproved, readReference, recordedHashProblems, resolvePrototype } from '../fidelity/reference.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT = resolve(here, '../fidelity/snapshot/d26-proto.html');
@@ -48,7 +48,7 @@ test('D833: Metal scenes read the shared light89 and LCD opening parameters', ()
   for (const name of ['silverScene', 'blackScene']) {
     const before = JSON.parse(initial[name]);
     const after = JSON.parse(changed[name]);
-    assert.equal(after.prototypeSHA256, t.source.sha256);
+    assert.equal(after.prototypeSHA256, t.sceneCapture.sha256);
     assert.deepEqual(Object.keys(after.params).sort(), Object.keys(before.params).sort());
     assert.deepEqual(after.params, { ...before.params, 'pocket.cast': 3.5 });
     const wp = before.uniforms.uWP;
@@ -181,23 +181,30 @@ test('D833: the table records the sha256 of the frozen prototype, which is not i
   const src = JSON.parse(readFileSync(resolve(here, '../fidelity/snapshot/source.json'), 'utf8'));
   // #2640: source.json is the approved reference; its parameterTable records what the table was read from (reference.mjs says when it may lag).
   assert.deepEqual(recordedHashProblems(table(), src), []);
+  assert.equal(table().source.sha256, src.sha256, 'regenerate the table from the approved reference');
   assert.match(table().source.sha256, /^[0-9a-f]{64}$/);
   assert.ok(!JSON.stringify(table()).includes('<html'));
 });
 
-const skip = existsSync(SNAPSHOT) ? false : 'no prototype snapshot';
+// The approved file in TE_PROTO_DIR (hash checked), else the local snapshot. A directory that does not give the approved file fails, never skips.
+const prototype = () => {
+  if (!process.env[DIR_ENV]) return assertApproved(SNAPSHOT);
+  const found = resolvePrototype(readReference(), process.env[DIR_ENV]);
+  assert.ok(!found.problem, found.problem?.message);
+  return found.path;
+};
+const skip = process.env[DIR_ENV] || existsSync(SNAPSHOT) ? false : 'no prototype (set TE_PROTO_DIR)';
 test('D833: the declared sections equal the prototype (timing table, light89, section 16)', { skip }, () => {
-  assertApproved(SNAPSHOT);
-  const src = readFileSync(SNAPSHOT, 'utf8');
+  const src = readFileSync(prototype(), 'utf8');
   assert.equal(createHash('sha256').update(src).digest('hex'), table().source.sha256);
   const p = readProtoParams(src), t = table();
   assert.deepEqual(t.tok26, p.tok26);
-  assert.deepEqual(t.light89, p.light89);
+  assert.deepEqual(t.light89, { ...p.light89, cast: t.light89.cast }); // cast is declared: v5 has no CAST89
   for (const k of ['wall', 'seal', 'print']) assert.equal(t.lcdEdge[k], p.lcdEdge[k]);
 });
 
 test('D833: reading the prototype twice gives byte-identical table text', { skip }, () => {
-  const src = readFileSync(SNAPSHOT, 'utf8');
+  const src = readFileSync(prototype(), 'utf8');
   assert.equal(refreshDeclared(table(), src), refreshDeclared(table(), src));
   assert.equal(refreshDeclared(table(), src), readFileSync(TABLE_FILE, 'utf8'));
 });
@@ -209,7 +216,7 @@ test('D833: the declared sections carry the sha256 of the prototype they were re
 });
 
 test('D833: refreshing declared sections from another snapshot updates them and the stamp together', { skip }, () => {
-  const src = readFileSync(SNAPSHOT, 'utf8').replace('lamp:{on:40,', 'lamp:{on:47,');
+  const src = readFileSync(prototype(), 'utf8').replace('lamp:{on:40,', 'lamp:{on:47,');
   const out = JSON.parse(refreshDeclared(table(), src));
   assert.equal(out.tok26.lamp.on, 47);
   assert.equal(out.declared.sha256, createHash('sha256').update(src).digest('hex'));
