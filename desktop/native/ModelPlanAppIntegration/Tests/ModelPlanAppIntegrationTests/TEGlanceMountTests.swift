@@ -91,7 +91,7 @@ import ModelPlanWire
         XCTAssertEqual(console.shows, 0, "a plain click on the packaged beta mark opens Glance first")
         let panel = try XCTUnwrap(glance.panel)
         XCTAssertTrue(panel.isVisible)
-        XCTAssertEqual(panel.frame.size, CGSize(width: 352, height: 396))
+        XCTAssertEqual(panel.frame.size, CGSize(width: 368, height: 424))
         XCTAssertTrue(glance.contentHost.subviews.contains(content.page), "the panel's content host holds the page's web view")
         XCTAssertEqual(content.shows, 1)
         XCTAssertEqual(glance.currentProgress(), 0, accuracy: 0.001, "no empty plate before the page drew")
