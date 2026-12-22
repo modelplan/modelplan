@@ -495,7 +495,7 @@ public actor ProcessEngineClient: EngineClient {
            deliveredConsentRevision != revision {
             if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
         }
-        if let error, entry.method == "rows/subscribe",
+        if let error, entry.method == "rows/subscribe" || entry.method == "consent/get",
            entry.purpose == .bootstrap || entry.purpose == .request {
             switch error {
             case .rpc(let code, _) where code == WireErrorCode.busy || code == WireErrorCode.consentChanged:

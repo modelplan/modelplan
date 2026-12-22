@@ -280,7 +280,7 @@ private actor LifecycleEngine: EngineClient {
         let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         _ = try await settings.update {
             $0.showDock = true; $0.autoHide = false; $0.dockEdge = .right
-            for _ in 0..<16 { $0.onboarding.next() }
+            $0.onboarding = .finished()
         }
         try Data().write(to: root.appendingPathComponent("cancel-startup-consent"))
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -315,8 +315,10 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertFalse(app.setupActive)
         XCTAssertTrue(app.lifecyclePaused)
         XCTAssertEqual(app.lifecycleState?.consentReadiness, .awaiting)
+        XCTAssertTrue(app.composition.presentedContent.snapshot.inputs.isEmpty)
         XCTAssertTrue(app.composition.dock.dockView.interactionTargets(edge: .right).isEmpty)
         XCTAssertTrue(app.composition.dock.menu().items.contains { $0.title == "Waiting for current reading permissions" })
+        XCTAssertEqual(try app.composition.dock.emptyCardContent()?.rows.first?.value, "Waiting for current reading permissions")
 
         // No user refresh, grant, or restart. The old client never makes this retry.
         let retry = root.appendingPathComponent("consent-retried")
@@ -332,6 +334,9 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(app.composition.store.snapshot.acceptedConsent?.delivery, delivery)
         XCTAssertEqual(app.composition.store.snapshot.acceptedRows?.delivery, delivery)
         let expected = Set((1...4).map { String(format: "%016x", $0) })
+        let displayDeadline = ContinuousClock.now + .seconds(5)
+        while Set(app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id)) != expected,
+              ContinuousClock.now < displayDeadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(Set(app.composition.presentedContent.snapshot.inputs.map(\.id)), expected)
         XCTAssertEqual(Set(app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id)), expected)
         XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == "Waiting for current reading permissions" || $0.title == "Readings paused" })
