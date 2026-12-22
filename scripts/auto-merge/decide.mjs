@@ -15,7 +15,7 @@
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
 // #2565: GitHub auto-merge owns these trial PRs, including earlier requests.
-export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2289, 2308, 2548, 2513]);
+export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 2511]);
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 // Native stacks have their own switch with the same grammar; off (or unset) leaves every stacked PR alone.
 export const STACK_SWITCH = "AUTO_MERGE_STACKS";

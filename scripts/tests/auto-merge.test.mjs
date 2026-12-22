@@ -2022,7 +2022,7 @@ test("upstream workflow commands and tokens cannot enter diagnostics", async () 
   assert.ok(out2.every((l) => !l.startsWith("::error::pwn")));
 });
 
-for (const number of [2224, 2289, 2308, 2548, 2513]) {
+for (const number of [2224, 2308, 2548, 2228, 2511]) {
   test(`#2565 excludes #${number} from standalone submissions and withdrawals`, async () => {
     const candidate = over => pr({ number, id: `PR_${number}`, ...over });
     const removed = [{ reason: "manual", createdAt: new Date(NOW - 60_000).toISOString(), beforeCommit: { oid: H } }];
