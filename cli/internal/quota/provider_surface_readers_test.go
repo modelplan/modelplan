@@ -3,6 +3,7 @@ package quota
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -125,5 +126,102 @@ func TestProviderSurfaceReaderQuotas(t *testing.T) {
 	got, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(got, body) {
 		t.Fatal("provider-reader-quotas.json is stale; regenerate with MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./internal/quota -run '^TestProviderSurfaceReaderQuotas$'")
+	}
+}
+
+// TestProviderSurfaceReaderDiagnostics records the failing diagnostic assertions in
+// the same known-bug list as the production surface audit. A change to the observed
+// state (including a fix) requires reviewing and removing the corresponding entry.
+func TestProviderSurfaceReaderDiagnostics(t *testing.T) {
+	data, err := os.ReadFile("../../../desktop/tests/cockpit/audit/known-bugs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var known []struct{ ID, Harness, Scenario, Actual, Expected, Ref string }
+	if err := json.Unmarshal(data, &known); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		want   string
+		replay func(*testing.T) string
+	}{
+		"claude-expired-keychain": {"unavailable:login_expired", func(t *testing.T) string {
+			p := claudeTestPaths(t)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			root := filepath.Join(os.Getenv("HOME"), ".claude")
+			if err := os.MkdirAll(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			g := p.ReaderAccess.Grants["claude"]
+			g.Profiles = []ReaderProfile{{Root: root}}
+			g.Keychain = true
+			p.ReaderAccess.Grants["claude"] = g
+			status, paths := 200, []string{}
+			claudeTestServer(t, &status, &paths)
+			expires := claudeTestNow.Add(-30 * 24 * time.Hour)
+			bound, release := WithClaudeCredential(p, "ok", "synthetic-expired-token", &expires)
+			defer release()
+			if err := RefreshNative(context.Background(), bound, claudeTestNow); err != nil {
+				t.Fatal(err)
+			}
+			if len(paths) != 0 {
+				t.Fatal("expired credential dispatched a request")
+			}
+			row := diagnosticRow(t, ReaderDiagnostics(bound, claudeTestNow), "claude")
+			if row.Windows != 0 {
+				t.Fatal("expired credential produced quota")
+			}
+			return row.State
+		}},
+		"kiro-expired-subscription": {"unavailable:reader_error:no_plan", func(t *testing.T) string {
+			isolateHome(t)
+			bin, _ := fakeKiro(t, `{"success":false,"message":"Subscription expired"}`)
+			t.Setenv("MODELPLAN_KIRO", bin)
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := RefreshNative(context.Background(), p, claudeTestNow); err != nil {
+				t.Fatal(err)
+			}
+			row := diagnosticRow(t, ReaderDiagnostics(p, claudeTestNow), "kiro")
+			if row.Windows != 0 {
+				t.Fatal("expired subscription produced quota")
+			}
+			return row.State
+		}},
+	}
+	bugs := map[string]struct{ ID, Harness, Scenario, Actual, Expected, Ref string }{}
+	for _, bug := range known {
+		if bug.Harness != "reader" {
+			continue
+		}
+		tc, ok := cases[bug.Scenario]
+		if !ok || tc.want != bug.Expected {
+			t.Fatalf("invalid reader known failure %s", bug.ID)
+		}
+		if _, duplicate := bugs[bug.Scenario]; duplicate {
+			t.Fatalf("duplicate reader known failure for %s", bug.Scenario)
+		}
+		bugs[bug.Scenario] = bug
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := tc.replay(t)
+			bug, marked := bugs[name]
+			if !marked {
+				if got != tc.want {
+					t.Fatalf("got %q, want %q", got, tc.want)
+				}
+				return
+			}
+			if got == tc.want {
+				t.Fatalf("%s fixed; remove known failure %s", bug.Ref, bug.ID)
+			}
+			if got != bug.Actual {
+				t.Fatalf("%s: got %q, known failure was %q, want %q", bug.Ref, got, bug.Actual, tc.want)
+			}
+			t.Logf("known failure %s: got %q, want %q", bug.Ref, got, tc.want)
+		})
 	}
 }

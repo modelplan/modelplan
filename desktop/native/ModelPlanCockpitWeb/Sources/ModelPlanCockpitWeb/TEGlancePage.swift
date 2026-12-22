@@ -196,6 +196,7 @@ public extension CockpitGlancePage {
   }
 
   private func sendPresentation() {
+    if let raw = try? bridge.setAppearance(appearance) { send(raw) }
     if let raw = try? bridge.news(news) { send(raw) }
     if let seen, let raw = try? bridge.seen(seen) { send(raw) }
     sendDetected()

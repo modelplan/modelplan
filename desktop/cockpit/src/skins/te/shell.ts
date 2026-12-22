@@ -14,7 +14,7 @@ import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
-import { armTapeReturn, resetTape, wireTape } from './tape-input.js';
+import { keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { countedDay, nextUsageDeadline } from './usage.js';
@@ -36,29 +36,29 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
-  c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
+  c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
-    const { page, screenPage, scope, range, modelID, preview, tapeBaseRange, tapeHover,
+    const { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover,
       alerts, openedAlertIDs, more, gap, widgetTapeMinute } = c;
     const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
     const wireframe = c.pages.models.wireframe;
     return () => {
       if (!c.model) return;
       resetDial();
-      const pointer = c.tapeDrag;
-      c.tapeDrag = null;
-      if (pointer !== null && c.screen.hasPointerCapture(pointer)) c.screen.releasePointerCapture(pointer);
+      resetTape(c);
       c.tapeTimer?.cancel();
       const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
-      Object.assign(c, { page, screenPage, scope, range, modelID, preview, tapeBaseRange, tapeHover, tapeOffset,
+      Object.assign(c, { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover, tapeOffset,
         alerts, openedAlertIDs, more, gap, widgetTapeMinute });
       if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
-      armTapeReturn(c);
+      restoreTapeReading(c);
+      keepTape(c);
       c.refresh();
     };
   }, () => c.refresh(), () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
   c.top = c.screen.firstElementChild as HTMLElement;
-  c.lower = c.screen.lastElementChild as HTMLElement;
+  c.lower = c.screen.querySelector<HTMLElement>('.te-lower')!;
   c.subKeys = c.buttons('te-subscription');
   c.modelButtons = c.buttons('te-model-key');
   const releaseDial = wireInput(c);
@@ -85,12 +85,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   if (port) c.hardware = mountHardware(c, port);
 
   const replaceModel = (value: DeckModel) => {
-    if (c.model && c.tapeOffset && c.tapeDrag === null) {
-      // Keep the Deck on the instant the Widget already received when a live refresh advances the clock.
-      const offset = c.model.now + c.tapeOffset - value.now;
-      if (offset <= 0) resetTape(c);
-      else c.tapeOffset = offset;
-    }
     c.model = value;
   };
   let readDelay: number | undefined;
@@ -110,8 +104,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.refresh();
     });
   }
-  const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
-    c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
+  const configure: CockpitView['configure'] = (value, threshold, used, allModels, order = [], hidden = [], caution) => {
+    c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; c.showAllModels = allModels === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
   const view: Omit<CockpitView, 'render'> = {
     configure,
@@ -130,17 +124,15 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       const reviewsConsent = c.scope.startsWith('consent:');
       const nextScope = c.glance ? (reviewsConsent ? c.scope : 'all') :
         (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
-      const touring = c.root.dataset.tourStep !== undefined;
-      if (!touring) {
+      if (c.root.dataset.tourStep === undefined) {
         if (nextScope !== c.scope) c.gap = null;
-        if (nextScope !== c.scope || nextRange !== c.range) {
+        // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
+        const chosen = nextRange !== (c.tapeHome ?? c.range);
+        if (nextScope !== c.scope || chosen) {
           resetDial();
           c.preview = null;
         }
-        if (nextRange !== (c.tapeBaseRange ?? c.range)) {
-          resetTape(c);
-          c.range = nextRange;
-        }
+        if (chosen) pickRange(c, nextRange);
         c.scope = nextScope;
       }
       c.hostScope = value.scope; c.hostScopeRevision = revision;
@@ -167,6 +159,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       }
       else {
         c.formMotion?.cancel(); c.screenMotion?.cancel(); c.lockHintTimer?.cancel(); c.lockHint = '';
+        c.clearModelComparison?.();
         resetHeldInput(); c.refresh();
       }
     },
@@ -188,7 +181,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
       resetDial();
-      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
+      resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
       c.refresh();
     },
     tick(now, reason) {
@@ -208,7 +201,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
       c.openedAlertIDs = null;
-      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
+      c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();
     },
     dispose() { stopReadingIndicator(); c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },

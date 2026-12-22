@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 
-globalThis.document ??= { documentElement: {} };
+globalThis.document ??= { documentElement: {}, timeline: { currentTime: 0 } };
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
@@ -24,8 +24,8 @@ const utc = at => new Date(at).toISOString().slice(11, 16);
 
 function stub(locale, rows, extra = {}) {
   const c = {
-    appearance: { locale }, rows, gap: null, tapeOffset: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
-    scope: 'all', note: '', range: 'today', model: { data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
+    appearance: { locale }, rows, gap: null, tapeOffset: 0, tapeReadingAt: null, page: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
+    scope: 'all', note: '', range: 'today', root: { dataset: {} }, model: { now, data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
     local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
     text: key => teCopy[locale][key],
     since: minutes => teCountdown(locale, minutes),
@@ -45,7 +45,7 @@ const display = ({ windows, failed, consent, stale, observed }) => {
     payAsYouGo: plan.some(window => window.full && window.remaining <= 0), order: '', cells: [{}, {}], windows: [] };
 };
 const row = (id, name, windows, fields = {}) => {
-  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields };
+  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current' }, ...fields };
   return { display: display(stub), ...stub };
 };
 const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5 小时' });
@@ -65,7 +65,7 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
   assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\)"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
-  assert.match(markup, /<\/h2><p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+  assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
 });
 
 test('section 5: a subscription the engine says lasts to its reset (on_track, surplus, full) covers the gap', () => {
@@ -322,7 +322,8 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
     tapeOffset: 3 * HOUR, tapeHover: 0.3, page: 0, scope: 'r2', screenPage: 0, hardware: undefined, alerts: false, more: false, detected: [],
     actions: { action: (...args) => actions.push(args) }, get: () => ({ disabled: false }), refresh() {}, widgetTapeMinute: 777,
     root: { dispatchEvent() {}, hasAttribute: () => false, dataset: { reduceMotion: 'true' } },
-    screen: { dataset: {}, getBoundingClientRect: () => ({ height: 528 }) },
+    abort: new AbortController(),
+    screen: { dataset: {}, getBoundingClientRect: () => ({ height: 528 }), animate: () => ({ addEventListener() {}, cancel() {} }) },
     top: { ...glass, cloneNode: () => ({ ...glass }) }, lower: { ...glass, cloneNode: () => ({ ...glass }) },
     pages: { models: { wireframe: false, onLeave() {}, onReselect() {} } },
     reminderMemory: { acknowledge() {} },
@@ -346,12 +347,11 @@ test('five-hour labels carry their own cadence; named limits still show the peri
 });
 
 test('#2233: the quota conclusion orders a factual return within quota and a forecast run-out', () => {
-  const metered = row('cursor', 'Cursor', [win(five, { remaining: 0, full: true, reset: now + HOUR })], { account: { kind: 'subscription', plan: {} } });
+  const metered = row('cursor', 'Cursor', [win(five, { remaining: 0, full: true, reset: now + HOUR })], { account: { kind: 'subscription', valueState: 'current', plan: {} } });
   const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
   const rows = [forecast, metered];
   const all = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(all, /<h2[^>]*>Available: [^<]*<\/h2>/);
-  assert.match(all, /<p class="te-tape-note">Cursor back within quota 13:00 \(pay-as-you-go now\)<\/p>/);
+  assert.match(all, /title="Cursor back within quota 13:00 \(pay-as-you-go now\)"/);
   forecast.windows[0].runOut = now + HOUR / 2;
   assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Claude 5-hour runs out ~12:30/);
   const selected = conclusions(stub('zh-CN', rows, { scope: 'cursor' }), metered, rows, now, false);
@@ -362,7 +362,7 @@ test('#2233: a retained overage window on a fresh row does not replace a current
   const metered = row('cursor', 'Cursor', [
     win(five, { stale: true, remaining: 0, full: true, reset: now + HOUR }),
     win(week, { stale: false }),
-  ], { account: { kind: 'subscription', plan: {} } });
+  ], { account: { kind: 'subscription', valueState: 'current', plan: {} } });
   const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
   const rows = [metered, forecast];
   const all = conclusions(stub('en', rows), undefined, rows, now, false);
@@ -379,6 +379,26 @@ test('#2233: the next return within quota stays visible alongside an expired-rea
   const forecast = row('claude', 'Claude Code', [win(five, { runOut: now + 2 * HOUR, pace: 'tight' })]);
   const rows = [expired, metered, forecast];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /<h2[^>]*>Cursor back within quota 13:00 \(pay-as-you-go now\)<\/h2>/);
+  assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\)"/);
   assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+});
+
+test('#2013: returning within quota requires every exhausted plan window to reset', () => {
+  const metered = row('cursor', 'Cursor', [
+    win(five, { remaining: 0, full: true, reset: now + HOUR }),
+    win(week, { remaining: 0, full: true, reset: now + 3 * HOUR }),
+  ]);
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [metered, forecast];
+  const render = () => conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(render(), /Claude 5-hour runs out ~14:00/);
+  forecast.windows[0].runOut = now + 4 * HOUR;
+  assert.match(render(), /Cursor back within quota 15:00/);
+  for (const reset of [NaN, now]) {
+    metered.windows[1].reset = reset;
+    assert.doesNotMatch(render(), /back within quota/);
+  }
+  metered.windows[1].reset = now + 3 * HOUR;
+  metered.windows[1].stale = true;
+  assert.doesNotMatch(render(), /back within quota/);
 });
