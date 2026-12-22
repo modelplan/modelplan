@@ -352,6 +352,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Render TE pages at the exact PR head
+        id: te
         if: github.event_name == 'pull_request'
         env:
           HEAD_SHA: ${{ steps.base.outputs.head }}
@@ -359,6 +360,21 @@ jobs:
         run: |
           set -eu
           git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
+          # #2503: a head from before #2442 has neither the capture tests nor a workflow that asks for them. Skip only then:
+          # a head with either one renders below, so removed or renamed tests still fail there with "No tests found".
+          head_names() {
+            rc=0; git grep -qF "$1" "$HEAD_SHA" -- "$2" || rc=$?
+            [ "$rc" -le 1 ] || { echo "::error::cannot read $2 at the PR head (git grep $rc)"; exit 2; }
+            return "$rc"
+          }
+          if ! head_names 'TE display visual evidence' desktop/tests/cockpit/browser/te-models.spec.mjs &&
+             ! head_names COCKPIT_TE_VISUAL_OUT .github/workflows/u11-cockpit.yml; then
+            reason="TE captures skipped: PR head $HEAD_SHA is from before #2442 and has no capture tests. Merge main into the branch to get them."
+            echo "::notice title=TE captures skipped::$reason"
+            echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+            echo "captures=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git worktree add -q --detach .tmp/visual-te-head "$HEAD_SHA"
           test "$(git -C .tmp/visual-te-head rev-parse HEAD)" = "$HEAD_SHA"
           ln -s "$GITHUB_WORKSPACE/desktop/cockpit/node_modules" .tmp/visual-te-head/desktop/cockpit/node_modules
@@ -367,7 +383,7 @@ jobs:
           npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour te-models.spec.mjs --grep 'TE display visual evidence'
           printf '%s\n' "$HEAD_SHA" > "$COCKPIT_TE_VISUAL_OUT/head-sha.txt"
       - name: Preserve the TE captures
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.te.outputs.captures != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: cockpit-te-visual-${{ steps.base.outputs.head }}
