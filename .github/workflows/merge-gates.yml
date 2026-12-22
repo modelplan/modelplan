@@ -155,18 +155,18 @@ jobs:
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
       && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))
       || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
-    # Split the scheduled queue sweep from the PR-head catch-up. Only PR publishers
-    # share the event slot; targeted PR wakes cannot replace the queue sweep.
+    # Split scheduled queue and PR catch-up so each retains its own budget and timeout.
     strategy:
       fail-fast: false
       matrix:
         mode: ${{ inputs.queue_recovery && fromJSON('["sweep"]') || github.event_name == 'schedule' && fromJSON('["sweep","pr"]') || fromJSON('["event"]') }}
-    # A probe may carry a closed PR's only wake: one PR's probe cannot replace
-    # another's pending lifecycle evaluation. Publication rechecks live evidence.
-    # Group-only evaluations and runner probes retain their independent slots.
-    # Keep concurrency on the job so skipped events cannot replace pending work.
+    # Every evaluator can publish a status for a head or a group (including
+    # invalidation and stacked group refresh). Serialize all publishers, while
+    # preserving queued lifecycle events and scheduled recovery. Health probes
+    # only read and retain their independent slots.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.queue_recovery && 'queue-recovery' || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.event == 'pull_request' && format('pr-probe-{0}', github.event.workflow_run.id)) || matrix.mode == 'sweep' && 'scheduled-catch-up' || github.ref }}
+      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || 'publish' }}
+      queue: max
       cancel-in-progress: false
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
