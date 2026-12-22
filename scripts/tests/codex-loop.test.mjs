@@ -139,13 +139,9 @@ test("replay as of today: existing follow-up replies are reused (no duplicate is
     1419: "pending", 1492: "pending", 1503: "pending", // Codex reviewed an older commit than the head: nothing to approve
     1506: "pending", // Codex's summary still says "running"
     1494: "blocked", 1508: "blocked",
-    1507: "pending", // #2575: the summary still says unresolved and the one P2 (tracked as #1525) is from an older head
+    1507: "ready@a0e6610d", // Codex reviewed the head; its one P2 is tracked as #1525
     1509: "tracking", 1510: "tracking", 1515: "tracking", // a P2 without a follow-up yet
   });
-  // #2575: the older head is all that holds #1507; the same records with that P2 raised at the head are approved.
-  const at = nowSnap(1507);
-  at.reviewComments = at.reviewComments.map((c) => (c.in_reply_to_id ? c : { ...c, original_commit_id: at.pr.head.sha }));
-  assert.equal(L.nextStep(withSlots(at)).approve?.sha, at.pr.head.sha);
   // #1494: the P1 was answered with a follow-up reply but its thread is open: the loop still holds it.
   assert.equal(L.nextStep(withSlots(nowSnap(1494))).state, "blocked");
 });

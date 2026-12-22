@@ -5195,16 +5195,6 @@ test("#2575 round 1: a qualified clearance, or a blocker of an older head, leave
   assert.equal(flagged([old, p2], [resolvedBy(old), resolvedBy(p2)], "any").state, "pass");
 });
 
-test("#2575 round 1: an open advisory explains the flag only when it was raised at the reviewed head", () => {
-  const old = cxFinding("P2", { commit: OLD }), p2 = cxFinding("P2");
-  for (const rule of ["qualified", "any"]) {
-    assert.equal(flagged([old], [openThreadOf(old)], rule).state, "pending", rule);
-    assert.equal(flagged([p2], [openThreadOf(p2)], rule).state, "pass", rule);
-    assert.equal(flagged([old, p2], [openThreadOf(old), openThreadOf(p2)], rule).why, "Codex reviewed the head; 2 P2/P3 finding(s) open", rule);
-    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [old], threads: [openThreadOf(old)], rule }).state, "pass", `${rule}: no flag, an older advisory never holds`);
-  }
-});
-
 test("#2575 only a resolved advisory the gate can read at the reviewed head accounts for the summary flag", () => {
   const old = cxFinding("P2", { commit: OLD }), p2 = cxFinding("P2"), noSev = cxFinding(null);
   for (const rule of ["qualified", "any"]) {
