@@ -2,12 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
-import { quotaRows } from '../../../cockpit/.tmp/compiled/src/skins/te/quota.js';
-import { tapeHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/tape.js';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { reminderUnreadIDs } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { appearance,capture,rawCommands as commands,pageId,sessionId,source,shell } from '../fixture.mjs';
+
+// The TE modules import the plain-JS shared runtime, which tsc does not emit: link it before loading them.
+linkCompiledStudy();
+const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 function fixture() {
   const events=[],calls=[];let retained=null,id=100;
   const view={clear(){retained=null;calls.push('clear');},render(data){retained=data;calls.push('render');},nextDeadline(){return null;},tick(now){calls.push(['tick',now]);},configure(){calls.push('configure');},updateAppearance(){calls.push('appearance');},shell(){calls.push('shell');},active(v){calls.push('active:'+v);},dispose(){calls.push('dispose');}};
