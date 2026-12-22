@@ -48,7 +48,7 @@ export function requiredContexts(rules) {
 }
 
 // The same rules as {context, integrationId} (integrationId null = any source). A requirement bound to an integration
-// is met only by a check run of that app: a commit status or another app's run of the same name does not count.
+// is met only by a report of that app: its check run or, for the gate App, its commit status (statusMeets).
 export function requiredChecks(rules) {
   const out = new Map();
   for (const r of Array.isArray(rules) ? rules : []) {
@@ -62,8 +62,18 @@ export function requiredChecks(rules) {
   return [...out.values()].sort((a, b) => a.context.localeCompare(b.context) || String(a.integrationId).localeCompare(String(b.integrationId)));
 }
 
+// GitHub also lets an app meet its bound requirement with a commit status. The rollup names a status's creator, the app's
+// bot user, not the app, so only a known pair can be matched: the gate App, which publishes modelplan-gates as a status.
+export const GATE_APP = Object.freeze({ integrationId: 6060975, botId: 364911924 });
+// Whether a rollup node is a commit status that counts for the requirement. A bound requirement takes the gate App's own
+// status only; any other or unreadable creator, and any other app, does not count.
+export function statusMeets(node, { context, integrationId }) {
+  if (node?.__typename !== "StatusContext" || node.context !== context) return false;
+  return integrationId === null || (integrationId === GATE_APP.integrationId && node.creator?.databaseId === GATE_APP.botId);
+}
+
 const CHECK_OK = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
-// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state} and CheckRun {name,
+// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state, creator} and CheckRun {name,
 // status, conclusion, startedAt}). Every required context must be present and passing; the newest check run of a name
 // decides, like GitHub. Returns null when green, else the first reason.
 // required: names, or {context, integrationId} from requiredChecks.
@@ -72,7 +82,7 @@ export function requiredNotGreen(contexts, required) {
   for (const req of required) {
     const name = typeof req === "string" ? req : req.context;
     const appId = typeof req === "string" ? null : req.integrationId ?? null;
-    const statuses = appId === null ? (contexts ?? []).filter((c) => c?.__typename === "StatusContext" && c.context === name) : [];
+    const statuses = (contexts ?? []).filter((c) => statusMeets(c, { context: name, integrationId: appId }));
     const runs = (contexts ?? []).filter((c) => c?.__typename === "CheckRun" && c.name === name && (appId === null || Number(c.checkSuite?.app?.databaseId) === appId))
       .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
     if (!statuses.length && !runs.length) return `${name} has not reported at the head`;

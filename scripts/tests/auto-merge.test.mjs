@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { decide, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
-import { errorCode, run } from "../auto-merge/arm.mjs";
-import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark } from "../auto-merge/evidence.mjs";
+import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
+import { GATE_CREATOR } from "../auto-merge/shadow.mjs";
+import { errorCode, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
+import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence } from "../auto-merge/evidence.mjs";
 import os from "node:os";
 import path from "node:path";
 import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
@@ -1580,12 +1581,12 @@ test("#2480 a delayed queue retry is not carried past its end", async () => {
 
 test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
   const entry = { number: 8, mark: "a".repeat(64), by: 8, stack: null, gate: null, at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
-  const parse = over => parseEvidence(JSON.stringify({ version: 2, entries: [{ ...entry, ...over }] }), NOW).size;
+  const parse = over => parseEvidence(JSON.stringify({ version: 3, entries: [{ ...entry, ...over }] }), NOW).size;
   assert.equal(parse({}), 1);
   for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 },
     { by: undefined }, { by: 0 }, { by: 7 }, { stack: "x" }, { stack: undefined }, { gate: "x" }, { gate: undefined }])
     assert.equal(parse(over), 0, JSON.stringify(over));
-  for (const raw of ["", "null", "[]", JSON.stringify({ version: 1, entries: [entry] }), '{"version":2}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
+  for (const raw of ["", "null", "[]", JSON.stringify({ version: 2, entries: [entry] }), '{"version":3}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
   try {
     const file = path.join(dir, "evidence.json");
@@ -1926,7 +1927,7 @@ test("the author-token workflow keeps its trust boundary", () => {
     assert.ok(text.includes(s), s);
 });
 
-test("a required check bound to an integration is met only by that app's check run", () => {
+test("a required check bound to an integration without a status publisher is met only by that app's check run", () => {
   const rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "linux-ok", integration_id: 15368 }, { context: "modelplan-gates" }] } }];
   assert.deepEqual(requiredChecks(rules), [{ context: "linux-ok", integrationId: 15368 }, { context: "modelplan-gates", integrationId: null }]);
   const req = requiredChecks(rules);
@@ -1935,6 +1936,69 @@ test("a required check bound to an integration is met only by that app's check r
   assert.match(requiredNotGreen([gate(), run(999)], req), /has not reported/);
   assert.match(requiredNotGreen([gate(), { __typename: "StatusContext", context: "linux-ok", state: "SUCCESS" }], req), /has not reported/);
   assert.match(requiredNotGreen([gate(), run(999), run(15368, "FAILURE")], req), /failure/);
+});
+
+// Main's ruleset as GET /rules/branches/main returned it on 2026-12-22, with modelplan-gates bound to the gate App as it
+// was while the queue stalled (#2598). Every other check is bound to GitHub Actions.
+const ACTIONS_CHECKS = ["ci result", "repo-checks result", "official-visuals result", "transport-fuzz result", "u11-cockpit result", "u11a-aggregate result",
+  "u14-harness result", "desktop result", "u10-candidate result", "u14-engine-drive result", "u4-swift-wire result", "u4b-engine-client result", "u6-engine-store-core result"];
+const boundRules = (gateApp = 6060975) => [{ type: "merge_queue", parameters: { merge_method: "MERGE" } }, { type: "required_status_checks", ruleset_id: 26672630, parameters: {
+  strict_required_status_checks_policy: false, do_not_enforce_on_create: false, required_status_checks: [{ context: "modelplan-gates", ...(gateApp ? { integration_id: gateApp } : {}) },
+    ...ACTIONS_CHECKS.map(context => ({ context, integration_id: 15368 }))] } }];
+const actionsRuns = (over = {}) => ACTIONS_CHECKS.map(name => ({ ...checkRun(name, "SUCCESS"), ...over[name] }));
+// The creator as GraphQL reports it: the App's bot user, whose login has no [bot] suffix there.
+const appGate = (state = "SUCCESS", creator = { login: "modelplan-gates", databaseId: 364911924 }) => ({ ...gate(state), creator });
+
+test("#2598 a gate requirement bound to its App is met by that App's commit status, on the whole submission path", async () => {
+  assert.equal(GATE_APP.botId, GATE_CREATOR.id);
+  const green = [appGate(), ...actionsRuns()];
+  for (const rules of [boundRules(), boundRules(null)]) {
+    const landed = await lander([pr({ contexts: green })], "on", {}, { rules });
+    assert.deepEqual(submissions(landed.gh), [["/pulls/7/merge-async", H]], landed.lines.join("\n"));
+  }
+  const pair = await lander([parent({ contexts: green }), child({ contexts: green })], "on", stacked(), { rules: boundRules() });
+  assert.deepEqual(submissions(pair.gh), [["/pulls/21/merge-async", C]]);
+  // The query must ask for the numeric id that this decision needs.
+  assert.match(HEAD_ROLLUP, /creator \{ login \.\.\. on Bot \{ databaseId \} \}/);
+});
+
+test("#2598 an app-bound requirement fails closed for every other status and keeps its check runs", async () => {
+  const none = "#7: none (modelplan-gates has not reported at the head)";
+  const cases = [
+    [[appGate("PENDING"), ...actionsRuns()], "#7: none (modelplan-gates is pending)"], [[appGate("FAILURE"), ...actionsRuns()], "#7: none (modelplan-gates is failure)"],
+    [actionsRuns(), none],
+    // Another bot, a person, the right name with another or no id, and no creator at all.
+    ...[{ login: "github-actions", databaseId: 41898282 }, { login: "guanbear" }, { login: "modelplan-gates", databaseId: 1 }, { login: "modelplan-gates" }, { login: "modelplan-gates[bot]" }, null]
+      .map(creator => [[appGate("SUCCESS", creator), ...actionsRuns()], none]),
+    [[gate(), ...actionsRuns()], none],
+    // The gate App's status meets only a requirement bound to that App.
+    [[appGate(), ...actionsRuns().slice(1), { ...appGate(), context: "ci result" }], "#7: none (ci result has not reported at the head)"],
+    [[appGate(), ...actionsRuns({ "ci result": { conclusion: "FAILURE" } })], "#7: none (ci result is failure)"],
+    [[appGate(), ...actionsRuns({ "ci result": { checkSuite: { app: { databaseId: 6060975 } } } })], "#7: none (ci result has not reported at the head)"],
+  ];
+  for (const [contexts, line] of cases) {
+    const { gh, lines } = await lander([pr({ contexts })], "on", {}, { rules: boundRules() });
+    assert.deepEqual(writes(gh), [], line);
+    assert.ok(lines.includes(line), `${line}\n${lines.join("\n")}`);
+  }
+  const other = await lander([pr({ contexts: [appGate(), ...actionsRuns()] })], "on", {}, { rules: boundRules(15368) });
+  assert.deepEqual(writes(other.gh), []);
+});
+
+test("#2598 the proof before a write covers the bound gate status and its publisher", async () => {
+  const rules = boundRules();
+  const required = requiredChecks(rules);
+  const proof = status => JSON.parse(requiredEvidence([status, ...actionsRuns()], required)).find(([name, app]) => name === "modelplan-gates" && app === 6060975)[2];
+  assert.equal(proof(appGate()).length, 1);
+  assert.notDeepEqual(proof(appGate()), proof(appGate("PENDING")));
+  assert.deepEqual(proof(appGate("SUCCESS", { login: "modelplan-gates", databaseId: 1 })), []);
+  // On a later check page the status is republished by someone else, or turns pending, after the PR was judged.
+  for (const later of [appGate("SUCCESS", { login: "modelplan-gates", databaseId: 1 }), appGate("PENDING")]) {
+    const nextRollup = (_, calls) => lastRollup([calls.some(([kind]) => kind === "PRIORITIES") ? later : appGate(), ...actionsRuns()]);
+    const { gh, lines } = await lander([pr({ contexts: filler(100), pageInfo: firstRollup })], "on", {}, { rules, nextRollup });
+    assert.deepEqual(submissions(gh), []);
+    assert.ok(lines.includes("#7: submission dropped on final read (required checks changed)"), lines.join("\n"));
+  }
 });
 
 test("a queue removal holds only the head it removed (keyed by SHA, not by date)", () => {
