@@ -104,8 +104,10 @@ func say(c common, en, zh string) string {
 // importOptions: the roots of the tools admitted by allow, each write under the consent fence. A
 // tool without it gets no root and is reported as skipped.
 func importOptions(st *store.Store, days int, auto bool, now time.Time, allow func(tool string) bool) speed.ImportOptions {
+	home, _ := os.UserHomeDir()
+	labelsFile := speed.ProjectLabelsFile(home)
 	opts := speed.ImportOptions{Days: days, Now: now, Auto: auto,
-		Guard: guardLocalWrite}
+		Guard: guardLocalWrite, NoProjectNames: !speed.ProjectLabels(labelsFile), ProjectLabelsFile: labelsFile}
 	if allow("claude") {
 		home, _ := os.UserHomeDir()
 		dir := os.Getenv("CLAUDE_CONFIG_DIR")
