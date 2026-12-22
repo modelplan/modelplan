@@ -471,6 +471,32 @@ test("desktop.yml runs the hosted native smoke only on merge groups whose candid
   }
 });
 
+test("#2298: native smoke's Swift guard passes only when the D695 test ran and passed", () => {
+  const name = "testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose";
+  const lines = wfText(DESKTOP).split("\n      - name: Compile app integration and guard cockpit prewarm bundle admission\n")[1]?.split("\n");
+  assert.ok(lines, "native-smoke keeps the Swift guard step");
+  const body = [];
+  for (const l of lines.slice(lines.indexOf("        run: |") + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
+  const dir = mkdtempSync(join(tmpdir(), "smoke-guard-"));
+  writeFileSync(join(dir, "swift"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/args"\nprintf "%s\\n" "$SWIFT_OUTPUT"\nexit "$SWIFT_EXIT"\n', { mode: 0o755 });
+  const step = (output, exit) => spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", body.join("\n")], {
+    env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, SWIFT_OUTPUT: output, SWIFT_EXIT: String(exit) } }).status;
+  const line = (verdict) => `Test Case '-[ModelPlanAppIntegrationTests.CommunityCockpitEntryTests ${name}]' ${verdict} (0.066 seconds).`;
+  assert.equal(step(line("passed"), 0), 0);
+  const args = readFileSync(join(dir, "args"), "utf8").split("\n");
+  assert.ok(args.includes("desktop/native/ModelPlanAppIntegration") && args.includes("-DMODELPLAN_TEST_ONLY_SPI"), args.join(" "));
+  assert.ok(args.includes(`CommunityCockpitEntryTests/${name}$`), args.join(" "));
+  for (const [why, output, exit] of [["failed", line("failed"), 1], ["skipped", line("skipped"), 0], ["missing", "Executed 0 tests", 0],
+    ["failing build after a pass line", line("passed"), 1], ["compile error", "error: compile", 1]]) assert.notEqual(step(output, exit), 0, why);
+});
+
+test("#2298: native smoke leaves Go tests to the CI cli job, which runs every package", () => {
+  assert.doesNotMatch(jobBlocks(wfText(DESKTOP)).get("native-smoke").join("\n"), /actions\/setup-go|go test/);
+  const cli = jobBlocks(wfText(CI)).get("cli").join("\n");
+  assert.ok(cli.includes("runs-on: ubuntu-latest"));
+  assert.match(cli, /working-directory: cli\n        run: go vet \.\/\.\.\. && go test \.\/\.\.\.\n/);
+});
+
 // Runs one workflow's real scope step (job `job`, step id `id`) in a scratch repo and returns its outputs and the decision steps the
 // job then records (each "Queue scope decision" step's `if` evaluated against those outputs).
 function realScope(path, job, id, commits, { base = "parent", dropOutputs = [] } = {}) {
