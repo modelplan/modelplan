@@ -423,6 +423,34 @@ class DogfoodSeed(unittest.TestCase):
                          "the collapsed sliver is found by its identifier, not by wording that can be renamed")
         self.assertIn({"sameFrame": w.WIDGET_WINDOW}, steps["widget-reveal"]["checks"])
 
+    def test_auto_collapse_is_turned_off_after_a_failed_reveal_left_the_sliver(self):
+        """Walk 51156662030: widget-reveal failed on an empty widget, the turn-off step was not run, and the widget
+        stayed a sliver for the rest of the leg."""
+        frame = [0, 516, 56, 90]
+        sliver = {"windows": [{"role": "AXWindow", "frame": [0, 516, 4, 90], "children": [
+            {"id": "dock.sliver", "frame": [0, 516, 4, 90]}]}]}
+        shown = {"windows": [{"role": "AXWindow", "frame": frame, "children": [
+            {"id": "dock.ignition", "frame": [3, 519, 50, 20]}, {"id": "dock.empty", "frame": [0, 542, 56, 56]},
+            {"id": "dock.menu.autoCollapse", "frame": [60, 530, 120, 20]}]}]}
+
+        class Host(FakeHost):
+            def helper(self, *arguments):
+                result = super().helper(*arguments)
+                if arguments[0] == "move" and self.tree == sliver and arguments[1] < 4:
+                    self.tree = shown
+                return result
+
+        steps = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "en")}
+        earlier = [{"id": "widget-collapse", "title": "t", "expected": "e"},
+                   {"id": "widget-reveal", "title": "t", "expected": "e",
+                    "actions": [{"op": "assertAbsent", "target": "ax:dock.sliver"}]}]
+        with tempfile.TemporaryDirectory() as out:
+            host = Host(sliver, windows=[{"id": 7, "onScreen": True, "bounds": frame}])
+            records = walker(host, Path(out), earlier + [steps["widget-collapse-off"]]).walk_steps()
+        self.assertEqual([r["status"] for r in records[:2]], ["pass", "fail"], records)
+        self.assertEqual([c[2:4] for c in host.calls if c[0] == "press"], [("id", "dock.menu.autoCollapse")], records[2])
+        self.assertEqual(records[2]["reason"], "not on screen: ax^:dock.subscription.")  # still judged, not excused
+
     def test_refreshed_live_sessions_end_by_the_refresh_once_each(self):
         """macrevc-1298-3, with a controlled clock: seed, let the original samples expire, refresh, and read the rollouts
         the way the live reader does (live.go setLive: last activity within 5 minutes and not after now)."""

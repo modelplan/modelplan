@@ -420,9 +420,25 @@
       "title": "Auto-Collapse off",
       "expected": "Turning Auto-Collapse off keeps the widget out after the pointer leaves.",
       "requires": [
-        "widget-reveal"
+        "widget-collapse"
       ],
       "actions": [
+        {
+          "op": "when",
+          "present": "ax:dock.sliver",
+          "then": [
+            {
+              "op": "hover",
+              "target": "ax:dock.sliver",
+              "seconds": 2
+            },
+            {
+              "op": "await",
+              "target": "ax:dock.ignition",
+              "timeout": 12
+            }
+          ]
+        },
         {
           "op": "click",
           "target": "ax:dock.ignition",
