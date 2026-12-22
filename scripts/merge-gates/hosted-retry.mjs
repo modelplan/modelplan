@@ -84,8 +84,8 @@ export async function readHostedRetry(gh, run, now = Date.now(), issuesGh = gh) 
 
 // The publisher runs this before judging a train. Restrict retries to the latest
 // main train and never occupy its concurrency slot ahead of a newer push.
-const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs?branch=main", "workflow_runs", 100))
-  .filter((r) => r.path?.split("@")[0] === ".github/workflows/train.yml" && r.head_branch === "main"
+const trainRuns = async (gh, matchesRequestedSha) => (await gh.all("/actions/workflows/train.yml/runs?branch=main", "workflow_runs", 100))
+  .filter((r) => matchesRequestedSha(r) && r.path?.split("@")[0] === ".github/workflows/train.yml" && r.head_branch === "main"
     && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
 
 // GitHub sets run_started_at even on a queued run cancelled before producing any jobs. Read the exact cancelled attempt's
@@ -100,7 +100,9 @@ export async function cancelledWithoutJobs(gh, run) {
 
 export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
   const done = { pending: false };
-  const runs = await trainRuns(gh);
+  // Train code is absent from the evaluator and GUI deferral sparse checkouts.
+  const { matchesRequestedSha } = await import("../train/train.mjs");
+  const runs = await trainRuns(gh, matchesRequestedSha);
   // Select the newest completed train that produced a job before inspecting its
   // conclusion. Native queue: max lets first attempts wait alongside one outstanding rerun.
   const latestFinished = async (list) => {
@@ -149,7 +151,7 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
     const comparison = await gh.get(`/compare/${run.head_sha}...${head}`);
     if (comparison?.status !== "ahead" && comparison?.status !== "identical") return done;
   }
-  const fresh = await trainRuns(gh);
+  const fresh = await trainRuns(gh, matchesRequestedSha);
   const current = await latestFinished(fresh);
   if (current?.id !== run.id || current.head_sha !== run.head_sha || current.run_attempt !== run.run_attempt
       || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))) return done;

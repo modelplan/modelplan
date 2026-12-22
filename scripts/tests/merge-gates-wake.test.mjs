@@ -214,6 +214,88 @@ test("evaluate.mjs: a rate-limited merge group names its own SHA and reset", asy
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("#2598: cancelled lifecycle evaluations retry their original event at most twice", async () => {
+  const title = `merge-gates PR head ${SHA} lifecycle`;
+  const event = { ...WR, event: "workflow_run", conclusion: "cancelled", display_title: title, run_attempt: 1 };
+  for (const attempt of [1, 2, 3]) {
+    const wr = { ...event, run_attempt: attempt };
+    const gh = fakeGh([]);
+    gh.get = async (path) => { gh.urls.push(path); return wr; };
+    const delays = [];
+    await main(env, { gh, event: wr, wait: async (delay) => delays.push(delay) });
+    assert.deepEqual(gh.posts, attempt < 3 ? [["/actions/runs/9/rerun", undefined]] : []);
+    assert.deepEqual(delays, attempt < 3 ? [60_000 * attempt] : []);
+  }
+  for (const overrides of [{ display_title: `merge-gates PR head ${SHA}` }, { display_title: "merge-gates batch" },
+    { display_title: `merge-gates group ${SHA}` }, { event: "workflow_dispatch" }, { head_branch: "feature" },
+    { path: ".github/workflows/ci.yml" }, { head_repository: { full_name: "fork/modelplan" } }]) {
+    const gh = fakeGh([]);
+    await main(env, { gh, event: { ...event, ...overrides }, wait: async () => assert.fail("unrelated cancellation") });
+    assert.deepEqual([gh.urls, gh.posts], [[], []]);
+  }
+  const gh = fakeGh([]);
+  gh.get = async () => ({ ...event, run_attempt: 2 });
+  await main(env, { gh, event, wait: async () => {} });
+  assert.deepEqual(gh.posts, [], "a delayed wake cannot rerun an already retried evaluation");
+
+  const gate = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc;
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
+  const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
+  const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const github = { event_name: "workflow_run", event: { action: "completed", workflow_run: { event: "pull_request", path: ".github/workflows/merge-gates-probe.yml", head_sha: SHA }, repository: { default_branch: "main" } } };
+  assert.equal(name(github, {}, format, startsWith), title);
+  github.event.workflow_run.path = ".github/workflows/repo-checks.yml";
+  assert.notEqual(name(github, {}, format, startsWith), title);
+  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
+  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
+  const context = { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: event } };
+  assert.equal(condition(context, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), true);
+  assert.equal(condition({ ...context, event: { workflow_run: { ...event, run_attempt: 3 } } }, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), false);
+});
+
+test("#2638: replaced comment batch and group runs cannot start a wake retry", async () => {
+  const gate = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc;
+  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
+  const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
+  const endsWith = (value, suffix) => String(value ?? "").endsWith(suffix);
+  const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
+  for (const [event, workflow_run, inputs] of [
+    ["issue_comment", {}, {}],
+    ["workflow_run", { event: "merge_group", head_sha: SHA }, {}],
+  ]) {
+    const display_title = name({ event_name: event, event: { workflow_run } }, inputs, format, startsWith);
+    const wr = { ...WR, event, display_title, conclusion: "cancelled", run_attempt: 1 };
+    const context = { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: wr } };
+    assert.equal(condition(context, startsWith, endsWith), false, display_title);
+    assert.equal(admitSource(wr, env.GITHUB_REPOSITORY), false, display_title);
+    const gh = fakeGh([]);
+    assert.deepEqual(await main(env, { event: wr, gh, wait: async () => assert.fail("replaced wake must not retry") }), []);
+    assert.deepEqual([gh.urls, gh.posts], [[], []]);
+  }
+});
+
+test("#2598: lifecycle rerun accepts GitHub's empty 201 response", async () => {
+  const event = { ...WR, event: "workflow_run", conclusion: "cancelled", display_title: `merge-gates PR head ${SHA} lifecycle`, run_attempt: 1 };
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url]);
+    if (req.method === "GET") {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(event));
+    } else {
+      res.writeHead(201);
+      res.end();
+    }
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  try {
+    await main({ ...env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}` }, { event, wait: async () => {} });
+    assert.deepEqual(requests, [["GET", "/repos/modelplan/modelplan/actions/runs/9"], ["POST", "/repos/modelplan/modelplan/actions/runs/9/rerun"]]);
+  } finally { server.close(); }
+});
+
 test("cancelled and timed-out groups do not trigger wake API calls", async () => {
   for (const conclusion of ["cancelled", "timed_out"]) {
     const event = { ...WR, conclusion, display_title: `merge-gates group ${SHA} (wake 1)` };
@@ -383,7 +465,9 @@ test("evaluate.mjs: rate-limited manual CI completion retries its targeted group
     res.end(JSON.stringify(req.url === "/rate_limit" ? { resources: { core: { remaining: 5000 } } } : []));
   });
   assert.equal(wake.status, 0, wake.out);
-  assert.deepEqual(seen.sort(), ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/"]);
+  // Its own refresh, then the head of the queue (#2652), which is empty.
+  const refs = "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/";
+  assert.deepEqual(seen, ["/rate_limit", refs, refs]);
 });
 
 // 2026-12-16 (#1903): " #" starts a YAML comment in an unquoted one-line value, so GitHub read a cut expression and refused the whole file.

@@ -176,6 +176,7 @@ export function renderIncident(input, repo) {
 // One evaluation pass, from the train commits newer than green (evaluated, newest first) and the open incidents.
 // -> {rerun: run id | null, incident: {fingerprint, green, red, latest, run, attempt, failed} | null,
 //     close: [{number, why}]}
+// Reduced historical coverage withholds full proof but is not a red-train incident.
 const isRed = ({ train }) => train.state === "fail";
 export function plan({ green, records, open, isAncestor }) {
   const reds = records.filter(isRed);
