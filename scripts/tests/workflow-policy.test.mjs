@@ -2231,7 +2231,7 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
   assert.ok(selector.needs.includes("plan"));
-  const hostedResults = selector.needs.filter((job) => job !== "plan")
+  const hostedResults = selector.needs.filter((job) => !["plan", "fallback-inventory"].includes(job))
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
     "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
