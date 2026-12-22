@@ -18,13 +18,13 @@ const pitch = 3.6, left = 5.2, top = 21;
 export const effortMark = (effort?: string | null) =>
   ({ low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'MAX' })[effort ?? ''] ?? '—';
 
-export function dotMatrix(entry: ModelKey | undefined, effort: string | null, preview: boolean, caption: string, baseCaption: string) {
+export function dotMatrix(entry: ModelKey | undefined, effort: string | null, preview: boolean, caption: string, baseCaption: string, marker = '') {
   const mark = effortMark(effort), recommended = effort !== null && effort === entry?.model.recommended;
   const levels = entry?.model.efforts ?? [];
   const count = levels.findIndex(level => level.effort === effort) + 1;
   const current = levels.findIndex(level => level.effort === entry?.current);
   // No model yet (first run, nothing readable): the display stays dark, as in the prototype.
-  const letters = entry ? [...mark] : [];
+  const letters = entry && effort ? [...mark] : [];
   const shown = (recommended && letters.length < 3 ? ['★', ...letters] : letters).concat([' ', ' ', ' ']).slice(0, 3);
   const cells = shown.map((letter, cell) => {
     const rows = glyphs[letter] ?? blank;
@@ -49,6 +49,7 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
     <text class="name${entry ? '' : ' note'}" x="5" y="13"${caption === 'Recommended' ? ' textLength="58" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(caption)}</text>
     ${baseCaption ? `<text class="name note" x="63" y="13" text-anchor="end"${entry?.base === 'max' ?
       ' textLength="36" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(baseCaption)}</text>` : ''}${cells}
-    ${right ? `<text class="name" x="63" y="56" text-anchor="end">${right}</text>` : ''}${ladder}
+    ${right ? `<text class="name" x="63" y="56" text-anchor="end">${right}</text>` : ''}
+    ${marker ? `<text class="name note" x="63" y="56" text-anchor="end">${escapeHTML(marker)}</text>` : ''}${ladder}
   </svg>`;
 }

@@ -20,10 +20,11 @@ function pr(overrides = {}) {
     commits: { nodes: [{ commit: { oid: head, committedDate: timestamp,
       statusCheckRollup: { contexts: { nodes: [{ __typename: "StatusContext", context: gate.context, state: "SUCCESS" }], pageInfo: { hasNextPage: false } } },
     } }] },
+    releases: { nodes: [], pageInfo: { hasPreviousPage: false } },
     ...overrides,
   };
 }
-async function land(initial, { reads = [], closed = [], candidates = [initial], submitError, asyncResults, statuses = [gate], env = {} } = {}) {
+async function land(initial, { reads = [], closed = [], closedError, candidates = [initial], unreadableCandidate, submitError, asyncResults, statuses = [gate], env = {} } = {}) {
   const writes = [], lines = [], reconciled = [];
   const gh = {
     async get(path) {
@@ -39,14 +40,27 @@ async function land(initial, { reads = [], closed = [], candidates = [initial], 
     },
     async pages(path) {
       assert.match(path, new RegExp(`^/commits/(?:${head}|${changed})/statuses$`));
+      if (statuses instanceof Error) throw statuses;
       return { items: statuses, complete: true };
     },
     async graphql(query, args) {
       if (query.includes("disablePullRequestAutoMerge")) { writes.push(["disarm", args]); return {}; }
       if (query.includes("dequeuePullRequest")) { writes.push(["dequeue", args]); return {}; }
+      if (query.includes("query ScopedOutcome")) {
+        assert.doesNotMatch(query, /statusCheckRollup|timelineItems|pullRequests/);
+        const terminal = closed.find(p => p.number === args.number);
+        if (terminal && closedError) throw closedError;
+        return { repository: { pullRequest: terminal ?? candidates.find(p => p.number === args.number) } };
+      }
+      if (query.includes("query OpenPriorities")) {
+        assert.doesNotMatch(query, /statusCheckRollup|timelineItems/);
+        return { repository: { pullRequests: { nodes: candidates, pageInfo: { hasNextPage: false } } } };
+      }
       assert.match(query, /stack \{ id \} stackEntry \{ id \}/);
-      if (args.number) return { repository: { pullRequest: reads.length ? reads.shift() : candidates.find(p => p.number === args.number) } };
-      return { repository: { pullRequests: { nodes: query.includes("states: [CLOSED, MERGED]") ? closed : candidates, pageInfo: { hasNextPage: false } } } };
+      const candidateRead = query.includes("query Candidate");
+      if (candidateRead && args.number === unreadableCandidate) throw new Error("HTTP 504");
+      const read = !candidateRead && reads.length ? reads.shift() : candidates.find(p => p.number === args.number);
+      return { repository: { pullRequest: read } };
     },
     async put(path, body, options) {
       writes.push(["put", path, body, options]);
@@ -56,7 +70,8 @@ async function land(initial, { reads = [], closed = [], candidates = [initial], 
       return { status: "merged" };
     },
   };
-  const result = await run({ GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: "canary:7,8", RELEASE_FREEZE: "", ...env },
+  const scope = [...candidates, ...closed].map(p => p.number).join(",");
+  const result = await run({ GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: `canary:${scope}`, RELEASE_FREEZE: "", ...env },
     { gh, now, out: line => lines.push(line) });
   return { result, writes, lines, reconciled };
 }
@@ -71,16 +86,102 @@ test("standalone submit sends the exact head with rules enforced and waits for G
   assert.ok(!lines.some(line => line.includes("observed merged")));
 });
 
+test("scheduled recovery records a scoped outcome 504, retains open decisions, and completes on replay", async () => {
+  const candidate = pr();
+  const closed = [pr({ number: 8, state: "CLOSED", updatedAt: timestamp })];
+  const env = { GITHUB_EVENT_NAME: "schedule" };
+  const failed = await land(candidate, { closed, closedError: new Error("HTTP 504"), env });
+  assert.equal(failed.result.failed, 1);
+  assert.equal(failed.writes.length, 1);
+  assert.match(failed.lines.join("\n"), /#8: scoped outcome read failed \(http_504\).*\[HTTP 504\]/);
+  assert.ok(!failed.lines.includes("LANDER_SWEEP completed"));
+  const recovered = await land(pr({ isInMergeQueue: true }), { closed, env });
+  assert.equal(recovered.result.failed, 0);
+  assert.deepEqual(recovered.writes, []);
+  assert.ok(recovered.lines.includes("#8: observed closed"));
+  assert.ok(recovered.lines.includes("#7: observed enqueued"));
+  assert.equal(recovered.lines.at(-1), "LANDER_SWEEP completed");
+});
+
+test("hosted scoped-mode replay (50609583786, 50610973619) observes merged PRs without listing the repository", () => {
+  const preload = `
+    import assert from "node:assert/strict";
+    const originalTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (callback, wait, ...args) => originalTimeout(callback, 0, ...args);
+    const merged = new Set();
+    let attempts = 0;
+    globalThis.fetch = async (url, options) => {
+      assert.match(url, /\\/graphql$/);
+      const { query, variables: { number } } = JSON.parse(options.body);
+      assert.match(query, /query ScopedOutcome/);
+      assert.ok(number === 2369 || number === 2370);
+      if (number === 2369 && ++attempts === 1) return Response.json({ message: "gateway timeout" }, { status: 504 });
+      merged.add(number);
+      return Response.json({ data: { repository: { pullRequest: { number, state: "MERGED", baseRefName: "main" } } } });
+    };
+    process.on("exit", () => {
+      assert.deepEqual([...merged], [2369, 2370]);
+      assert.equal(attempts, 2);
+    });
+  `;
+  const script = fileURLToPath(new URL("../auto-merge/arm.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, script], {
+    encoding: "utf8", env: { GITHUB_REPOSITORY: repo, AUTO_MERGE_ON_APPROVAL: "canary:2369,2370", RELEASE_FREEZE: "",
+      GITHUB_EVENT_NAME: "workflow_run", GH_TOKEN: "fixture-secret" },
+  });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(result.stdout.trim().split("\n"), [
+    "::warning::#2369: GitHub API HTTP 504; retrying read",
+    "#2369: observed merged",
+    "#2370: observed merged",
+    // The real client counts every attempt, the retried read included.
+    "LANDER_API rest=0 graphql=3",
+    // An event run is a full sweep (#2553).
+    "LANDER_SWEEP completed",
+  ]);
+});
+
+test("scoped recovery records the observed #2370 merge even when #2369's evidence is unreadable", async () => {
+  const open = pr({ number: 2369 });
+  const merged = pr({ number: 2370, state: "MERGED" });
+  const failed = await land(open, { closed: [merged],
+    statuses: new Error("HTTP 502"), env: { GITHUB_EVENT_NAME: "workflow_run" } });
+  assert.deepEqual(failed.writes, []);
+  assert.equal(failed.result.failed, 1);
+  assert.ok(failed.lines.includes("#2370: observed merged"));
+  assert.match(failed.lines.join("\n"), /#2369: readiness read failed \(http_502\).*\[HTTP 502\]/);
+});
+
+test("a higher-priority PR outside the mutation scope still blocks a scoped admission", async () => {
+  const scoped = pr();
+  const higher = pr({ number: 11, labels: { nodes: [{ name: "priority:P0" }] } });
+  const result = await land(scoped, { candidates: [scoped, higher], env: { AUTO_MERGE_ON_APPROVAL: "canary:7" } });
+  assert.deepEqual(result.writes, []);
+  assert.match(result.lines.join("\n"), /#7: action dropped on fresh read \(higher priority eligible head first\)/);
+});
+
+test("a P0 candidate read returning HTTP 504 blocks a scoped P1 admission", async () => {
+  const scoped = pr();
+  const higher = pr({ number: 11, labels: { nodes: [{ name: "priority:P0" }] } });
+  const { result, writes, lines } = await land(scoped, {
+    candidates: [scoped, higher], unreadableCandidate: higher.number, env: { AUTO_MERGE_ON_APPROVAL: "canary:7" },
+  });
+  assert.equal(result.failed, 1);
+  assert.match(lines.join("\n"), /#11: readiness read failed \(http_504\).*\[HTTP 504\]/);
+  assert.deepEqual(writes, []);
+  assert.ok(lines.includes("#7: action dropped on fresh read (higher priority eligible head first)"));
+});
+
 test("stacked and unconfirmed PRs fail closed, including a stack attached before submit", async () => {
   const initial = pr();
   const stacked = pr({ stack: { id: "S_1" }, stackEntry: { id: "SE_1" } });
   const excluded = await land(stacked);
   assert.deepEqual(excluded.writes, []);
-  assert.match(excluded.lines.join("\n"), /stacked PR waits for #2304/);
+  assert.match(excluded.lines.join("\n"), /stacked PR outside AUTO_MERGE_STACKS/);
   assert.deepEqual((await land(pr({ stack: undefined }))).writes, []);
   const moved = await land(initial, { reads: [initial, stacked] });
   assert.deepEqual(moved.writes, []);
-  assert.match(moved.lines.join("\n"), /stacked PR waits for #2304/);
+  assert.match(moved.lines.join("\n"), /PR joined a stack/);
 });
 
 test("a rejected REST submission is logged, then the next PR is submitted before exit 1", async () => {
@@ -88,7 +189,7 @@ test("a rejected REST submission is logged, then the next PR is submitted before
   const { result, lines, writes } = await land(initial, {
     candidates: [initial, pr({ number: 8, id: "PR_8" }), pr({ number: 9, id: "PR_9" })],
     submitError: "HTTP 422 Queue refused fixture-secret authorization: private-value",
-    env: { GH_TOKEN: "fixture-secret" },
+    env: { GH_TOKEN: "fixture-secret", AUTO_MERGE_ON_APPROVAL: "canary:7,8" },
   });
   assert.deepEqual(writes.map(write => write[1]), ["/pulls/7/merge-async", "/pulls/8/merge-async"]);
   assert.deepEqual(result.acted.map(a => a.number), [8]);

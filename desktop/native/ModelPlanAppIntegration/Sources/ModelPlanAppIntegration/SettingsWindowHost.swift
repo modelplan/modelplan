@@ -238,7 +238,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
-                                                         replacing: previousFrame)
+                                                         replacing: previousFrame, openPane: { [weak self] pane in
+                    Task { await self?.present(paneID: pane, origin: .userInitiated) }
+                })
             }
             if let framePreview {
                 if case .userInitiated = origin { activate() }

@@ -1730,12 +1730,20 @@ test("#2414: automatic review state and CI success govern the first recovery req
   const ciStartedAt = "2026-12-04T00:20:00Z";
   const next = (comments, minutes, extra = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true,
     ciSucceededAt, ciStartedAt, now: Date.parse(ciSucceededAt) + minutes * 60000, ...extra });
-  const running = { ...cxDone(H), body: cxDone(H).body.replace('"completed"', '"in_progress"') };
+  const active = (status, updated_at = "2026-12-04T00:40:00Z") => ({
+    ...cxDone(H), updated_at, body: cxDone(H).body.replace('"completed"', JSON.stringify(status)),
+  });
   const quota = { user: CXBOT, created_at: "2026-12-04T00:25:00Z", body: "Codex usage limit reached" };
   assert.equal(next([cxDone(H)], 60).action, "none", "completed review at head");
-  assert.equal(next([running], 10).action, "none", "running review");
-  assert.equal(next([running], 60).action, "none", "running review has state even after the deadline");
-  assert.equal(next([{ ...running, body: running.body.replace('"in_progress"', '"queued"') }], 60).action, "none", "queued review");
+  for (const status of ["queued", "in_progress"]) {
+    assert.equal(next([active(status)], 69).action, "none", `${status} review within the inactivity deadline`);
+    assert.equal(next([active(status)], 70).action, "request", `${status} review inactive for an hour`);
+    assert.equal(next([active(status, "2026-12-04T01:30:00Z")], 70).action, "none", "a recent status update restarts the inactivity clock");
+    assert.equal(next([active(status, "2026-12-03T23:00:00Z")], 29).action, "none", "an old status still gets the CI grace period");
+  }
+  const undated = { ...active("queued", null), created_at: null };
+  assert.equal(next([undated], 59).action, "none", "an undated review gets an hour from CI completion");
+  assert.equal(next([undated], 60).action, "request", "an undated review cannot suppress recovery indefinitely");
   assert.equal(next([], 29).action, "none", "missing review within grace period");
   assert.equal(next([cxDone(OLD)], 29).action, "none", "stale summary within grace period");
   assert.equal(next([cxDone(OLD)], 31).action, "request", "stale summary never satisfies the current head");
@@ -1927,10 +1935,17 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     if (u === `/repos/${repo}/pulls`) return send([state.pr]);
     if (u === `/repos/${repo}/actions/runs/42`) return send(syncEvidence);
     if (u === `/repos/${repo}/commits/${H}`) return send({ sha: H, author: syncBot, parents: [{ sha: OLD }] });
-    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{
-      created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:20:00Z", status: "completed", conclusion: state.ci, head_sha: H, head_repository: repoRecord,
-      head_branch: req.url.includes("event=workflow_dispatch") ? syncBranch : "feature/x", pull_requests: [],
-    }] });
+    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) {
+      const manual = req.url.includes("event=workflow_dispatch");
+      const ownRun = {
+        created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:20:00Z", status: "completed",
+        conclusion: state.ci, head_sha: H, head_repository: repoRecord,
+        head_branch: manual ? syncBranch : "feature/x", pull_requests: manual ? [] : [{ number: 7 }],
+      };
+      const otherRun = { ...ownRun, created_at: "2026-12-04T00:05:00Z", conclusion: state.otherCi,
+        head_branch: "train/x", pull_requests: [{ number: 8 }] };
+      return send({ workflow_runs: state.otherCi ? [otherRun, ownRun] : [ownRun] });
+    }
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
@@ -1957,6 +1972,15 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     r = await run({ CODEX_NOW: "2026-12-04T00:49:00Z" });
     assert.equal(r.code, 0, r.log);
     assert.equal(state.comments.length, 0, "sweep uses CI completion, not run creation");
+    state.otherCi = "failure";
+    r = await run();
+    assert.equal(r.code, 0, r.log);
+    assert.deepEqual(state.comments.map((c) => c.body), [C.requestBody(H)], "a newer failure on another PR sharing the SHA cannot hide this PR's success");
+    Object.assign(state, { comments: [], ci: "failure", otherCi: "success" });
+    r = await run();
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 0, "a newer success on another PR sharing the SHA cannot satisfy this PR's CI");
+    Object.assign(state, { ci: "success", otherCi: null });
     state.completeOnRead = 2;
     r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
     assert.equal(r.code, 0, r.log);
@@ -2290,7 +2314,10 @@ for (const mode of ["codex", "watch"]) {
       if (u === `/repos/${repo}/pulls/7/files`) return send(mode === "codex" ? t1n : t2);
       if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
       if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
-      if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success" }] });
+      if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{
+        created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:20:00Z", status: "completed", conclusion: "success",
+        head_sha: H, head_repository: { full_name: repo }, head_branch: "feature/x", pull_requests: [{ number: 7 }],
+      }] });
       if (req.method === "GET" && u === `/repos/${repo}/actions/runs/42`) return send(state.fallbackRun);
       let b = ""; req.on("data", (d) => (b += d));
       req.on("end", () => {

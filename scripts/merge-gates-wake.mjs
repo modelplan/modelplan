@@ -11,10 +11,15 @@ const MAX_RECOVERY_POLL_MS = 15 * 60_000;
 const GATES_RUNS = "/actions/workflows/merge-gates.yml/runs";
 const GATES_DISPATCH = "/actions/workflows/merge-gates.yml/dispatches";
 
+// The trusted gate workflow gives lifecycle probes a distinct run name. A rerun
+// keeps the original workflow_run payload, including a closed PR's linked number.
+const cancelledLifecycle = (wr) => wr.conclusion === "cancelled" && wr.event === "workflow_run"
+  && /^merge-gates PR head [0-9a-f]{40} lifecycle$/.test(wr.display_title ?? "") && wr.run_attempt < 3;
+
 export function admitSource(wr, repo) {
   return Boolean(wr) && String(wr.path ?? "").split("@")[0] === GATES_PATH && wr.head_branch === "main"
     && wr.head_repository?.full_name === repo
-    && (wr.conclusion === "failure" || (wr.conclusion === "success" && wr.event === "workflow_dispatch"
+    && (wr.conclusion === "failure" || cancelledLifecycle(wr) || (wr.conclusion === "success" && wr.event === "workflow_dispatch"
       && /^merge-gates recovery .* with PR batch$/.test(wr.display_title ?? "")))
     && Number.isInteger(wr.run_attempt) && wr.run_attempt >= 1;
 }
@@ -32,7 +37,10 @@ function wakeClient(env) {
   };
   async function request(method, path, body) {
     const response = await fetch(base + path, { method, headers, body: JSON.stringify(body) });
-    if (response.ok) return response.status === 204 ? null : response.json();
+    if (response.ok) {
+      const text = await response.text();
+      return text ? JSON.parse(text) : null;
+    }
     const now = Date.now();
     if (isRateLimit(response.status, response.headers, await response.text())) {
       const seconds = resetSeconds(response.headers, now);
@@ -72,6 +80,16 @@ export async function main(env, io = {}) {
   };
 
   try {
+    if (cancelledLifecycle(wr)) {
+      // Give a saturated publisher queue time to drain. Re-read the run so a
+      // delayed or duplicate wake cannot consume another attempt.
+      await (io.wait ?? wait)(60_000 * wr.run_attempt);
+      const current = await gh.get(`/actions/runs/${runId}`);
+      if (current?.id === wr.id && current.run_attempt === wr.run_attempt && admitSource(current, env.GITHUB_REPOSITORY) && cancelledLifecycle(current)) {
+        await gh.post(`/actions/runs/${runId}/rerun`);
+      }
+      return [];
+    }
     const { jobs = [] } = await gh.get(`/actions/runs/${runId}/attempts/${wr.run_attempt}/jobs?per_page=100`);
     if (wr.conclusion === "success") {
       const sweep = jobs.find((job) => job.name === "gates (sweep)" && job.conclusion === "success");

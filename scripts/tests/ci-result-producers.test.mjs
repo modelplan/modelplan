@@ -61,19 +61,34 @@ test("D2357: each required result has its own context and runs with explicit nee
     }
     const result = jobBlock(text, "result");
     assert.ok(result, file);
-    const nameExpression = /^    name: \$\{\{ (.*) \}\}$/m.exec(result)?.[1];
-    assert.ok(nameExpression, file);
-    for (const event of ["pull_request", "merge_group"]) {
-      assert.equal(ghExpr(nameExpression, { "github.event_name": event }), name, file);
-    }
-    for (const event of ["push", "workflow_dispatch", "workflow_call", "schedule"]) {
-      assert.equal(ghExpr(nameExpression, { "github.event_name": event }), name + " (non-admission)", file);
+    const heavy = !["ci.yml", "repo-checks.yml"].includes(file);
+    if (heavy) {
+      // GitHub does not evaluate dynamic job names when the job is skipped.
+      assert.equal(/^    name: (.*)$/m.exec(result)?.[1], name, file);
+    } else {
+      const nameExpression = /^    name: \$\{\{ (.*) \}\}$/m.exec(result)?.[1];
+      assert.ok(nameExpression, file);
+      for (const event of ["pull_request", "merge_group"]) {
+        assert.equal(ghExpr(nameExpression, { "github.event_name": event }), name, file);
+      }
+      for (const event of ["push", "workflow_dispatch", "workflow_call", "schedule"]) {
+        assert.equal(ghExpr(nameExpression, { "github.event_name": event }), name + " (non-admission)", file);
+      }
     }
     assert.equal([...result.matchAll(/uses: actions\/checkout@/g)].length, 1, file);
     assert.match(result, /^ {10}ref: \$\{\{ github\.event\.repository\.default_branch \}\}$/m, file);
     assert.match(result, /^ {10}persist-credentials: false$/m, file);
     assert.match(result, /^ {10}sparse-checkout: scripts\/ci-ok$/m, file);
-    assert.match(result, /^ {4}if: \$\{\{ always\(\) && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'\) \}\}$/m, file);
+    const condition = /^    if: \$\{\{ (.*) \}\}$/m.exec(result)?.[1];
+    assert.ok(condition, file);
+    for (const [event, draft, enabled] of [
+      ["pull_request", true, !heavy], ["pull_request", false, true], ["merge_group", false, true],
+      ...["push", "workflow_dispatch", "workflow_call", "schedule"].map((event) => [event, false, false]),
+    ]) {
+      assert.equal(!!ghExpr(condition.replace("always()", "true"), {
+        "github.event_name": event, "github.event.pull_request.draft": draft,
+      }), enabled, file);
+    }
     const stepGuards = [...result.matchAll(/^ {8}if: .*$/gm)].map(([line]) => line.trim());
     assert.deepEqual(stepGuards, file === "ci.yml"
       ? ["if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}"]
@@ -100,6 +115,17 @@ test("D2357: each required result has its own context and runs with explicit nee
         const noTests = Object.fromEntries(Object.keys(out).map((job) => [job, { result: job === "queue-scope" ? "success" : "skipped" }]));
         assert.ok(finalVerdict(noTests, out).ok, `${file} ${event} out of scope`);
         assert.equal(finalVerdict(noTests, expectFor(text, event)).ok, false, `${file} ${event} missing scope`);
+      }
+    }
+    if (!["ci.yml", "repo-checks.yml"].includes(file)) {
+      const draft = expectFor(text, "pull_request", { "github.event.pull_request.draft": true });
+      assert.deepEqual(Object.values(draft), Object.keys(draft).map(() => "skipped"), file);
+      const skipped = Object.fromEntries(Object.keys(draft).map((job) => [job, { result: "skipped" }]));
+      assert.ok(finalVerdict(skipped, draft).ok, file);
+      for (const job of Object.keys(draft)) {
+        for (const result of ["failure", "cancelled", "success"]) {
+          assert.equal(finalVerdict({ ...skipped, [job]: { result } }, draft).ok, false, file);
+        }
       }
     }
     assert.doesNotMatch(text, /head_result_green|scope: PR head results reused/, file);
