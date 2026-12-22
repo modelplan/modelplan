@@ -201,24 +201,24 @@ test('workflow gates retain the full job inventory off and choose the expected j
     if (condition.endsWith("scope != 'affected' }}")) return false;
     const key = /contains\(needs\.plan\.outputs\.families, ',([^,]+),'\)/.exec(condition)?.[1];
     if (key) return families.includes(key);
-    const sharedJob = condition.includes('outputs.mac_checks') ? 'hosted-mac-checks'
-      : condition.includes('outputs.mac_evidence') ? 'hosted-mac-evidence' : null;
+    const sharedJob = condition.includes('outputs.mac_checks') ? 'hosted-mac-checks-v2'
+      : condition.includes('outputs.mac_evidence') ? 'hosted-mac-evidence-v2' : null;
     return !sharedJob || families.some((key) => SHARED_MAC_LEGS[key]?.job === sharedJob);
   };
   const selected = (scope, families) => ordinary.filter((key) => allows(jobs[key].if, scope, families));
   assert.deepEqual(selected(executionScope(plan('README.md'), 'off')), ordinary);
   assert.deepEqual(selected(executionScope(plan('README.md'), 'on')), ['plan', 'hosted-repo-checks']);
   const claude = plan('claude-code/hooks/example.sh');
-  assert.deepEqual(selected(executionScope(claude, 'on'), claude.families), ['plan', 'nongui-pool', 'native-headless', 'hosted-ci', 'hosted-desktop', 'hosted-repo-checks', 'hosted-mac-checks']);
+  assert.deepEqual(selected(executionScope(claude, 'on'), claude.families), ['plan', 'nongui-pool', 'native-headless', 'hosted-ci', 'hosted-desktop', 'hosted-repo-checks', 'hosted-mac-checks-v2', 'hosted-mac-evidence-v2']);
   const go = plan('cli/cmd/modelplan/cockpit_comparison.go');
   assert.ok(selected(go.scope, go.families).includes('perf'));
   assert.ok(selected(go.scope, go.families).includes('hosted-u14-engine-drive'));
-  assert.ok(selected(go.scope, go.families).includes('hosted-mac-evidence'));
+  assert.ok(selected(go.scope, go.families).includes('hosted-mac-evidence-v2'));
   assert.deepEqual(selected(executionScope(plan('.github/workflows/train.yml'), 'on')), ordinary);
-  const shared = jobs['hosted-mac-checks'].steps.slice(1);
-  assert.deepEqual(shared.filter((step) => allows(step.if, 'affected', claude.families)).map((step) => step.name), ['claude-code-macos']);
+  const shared = jobs['hosted-mac-checks-v2'].steps.slice(1);
+  assert.deepEqual(shared.filter((step) => allows(step.if, 'affected', claude.families)).map((step) => step.name), ['cockpit-spi-tests', 'claude-code-macos']);
   assert.deepEqual(shared.filter((step) => allows(step.if, 'affected', go.families)).map((step) => step.name),
-    ['transport', 'engine-drive', 'dock-contracts']);
+    ['cockpit-spi-tests', 'geometry', 'transport', 'engine-drive', 'dock-contracts']);
   assert.equal(shared.filter((step) => allows(step.if, 'full')).length, shared.length);
   assert.equal(allows(jobs['select-fallback'].if, 'inert'), false);
 });
