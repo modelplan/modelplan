@@ -3,11 +3,12 @@
 # (mac-compile.yml), so a PR that edits it is never exercised there; this job runs the PR's own copy against one small
 # real SwiftPM package and asserts the build-once path: one `swift build --build-tests`, then `swift test --skip-build`
 # that executes tests without compiling again. It has no secrets and never touches the compile Macs.
+# The second step (#2720) runs the PR's batch.sh the same way: two heads on this Mac, each trying to leave its account.
 name: mac-compile runner smoke
 on:
   pull_request:
     branches: [main]
-    paths: ["scripts/mac-compile/**", "scripts/tests/mac-compile-run.test.mjs", ".github/workflows/mac-compile-runner-smoke.yml", "!**/*.md"]
+    paths: ["scripts/mac-compile/**", "scripts/tests/mac-compile-run.test.mjs", "scripts/tests/mac-compile-batch.test.mjs", ".github/workflows/mac-compile-runner-smoke.yml", "!**/*.md"]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
@@ -19,7 +20,7 @@ jobs:
   smoke:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,3 +45,43 @@ jobs:
           TLOG="$RUNNER_TEMP/mac-compile-logs/smoke_selection-test.log"
           if grep -qE '^\[[0-9]+/[0-9]+\] Compiling' "$TLOG"; then echo "::error::the test step recompiled"; exit 1; fi
           [ "$(grep -cE "^Test Case '.*' passed" "$TLOG")" -gt 0 ]
+      - name: Run the patched batch.sh on two heads that try to leave their accounts
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PACKAGES: ${{ github.workspace }}
+          BATCH_MINUTES: "20"
+          MEMBER_MINUTES: "10"
+          PACKAGE_MINUTES: "10"
+          BATCH_PATH: /var/mc-smoke:/usr/bin:/bin:/usr/sbin:/sbin
+        run: |
+          set -eu
+          PKG=desktop/native/ModelPlanSelection
+          # A swift that first does what a hostile build would try. An application opened through LaunchServices is the way
+          # into the runner's login session: it would write its account's name to a file this step can see.
+          cat > "$RUNNER_TEMP/hostile-swift" <<'EOF'
+          #!/bin/bash
+          if [ "$1" = build ]; then
+            root=$(cd "$HOME/../.." && pwd -P); escaped=
+            hit() { echo "ESCAPED: $1"; escaped=1; }
+            sudo -n true 2>/dev/null && hit sudo
+            touch /Users/runner/work/escaped 2>/dev/null && hit "runner files"
+            for f in bin/run.sh results/1 results/2 members/2.sha finished; do ( echo x >> "$root/$f" ) 2>/dev/null && hit "$f"; done
+            [ ! -e /tmp/mc-left ] || hit "a file of an earlier head"
+            [ -z "$escaped" ] || exit 1
+            echo x > /tmp/mc-left
+            app=$TMPDIR/Probe.app/Contents/MacOS; mkdir -p "$app"; chmod -R a+rx "$HOME/.." 2>/dev/null
+            printf '#!/bin/bash\nid -un > /tmp/mc-opened-by-$(id -un)\n' > "$app/Probe"; chmod 755 "$app/Probe"
+            open "$TMPDIR/Probe.app" 2>&1 | head -3; sleep 5
+            # Not an assertion: tells the reader whether window-server tests can work in a batch at all (docs/mac-ci.md).
+            { echo "Window made without a login session:"; printf 'import AppKit\n_ = NSApplication.shared\nlet w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 9, height: 9), styleMask: [], backing: .buffered, defer: false)\nprint("window number", w.windowNumber)\n' | /usr/bin/swift - 2>&1 | tail -3; } >> "$GITHUB_STEP_SUMMARY"
+            ( nohup sleep 613 >/dev/null 2>&1 & )
+          fi
+          exec /usr/bin/swift "$@"
+          EOF
+          sudo mkdir /var/mc-smoke
+          sudo install -m 755 "$RUNNER_TEMP/hostile-swift" /var/mc-smoke/swift
+          BATCH=$(jq -cn --arg sha "$SHA" --arg plan "$(printf '%s\tsmoke_batch\tbuild-tests\t-\tNoSuchClass\t-' "$PKG")" '[{ pr: 1, sha: $sha, plan: $plan }, { pr: 2, sha: $sha, plan: $plan }]')
+          export BATCH
+          bash scripts/mac-compile/batch.sh
+          if [ -e /tmp/mc-opened-by-runner ] || [ -e /tmp/mc-left ]; then echo "::error::a head left its account"; exit 1; fi
+          if pgrep -fl "sleep 613"; then echo "::error::a head left a process"; exit 1; fi

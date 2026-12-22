@@ -14,6 +14,8 @@
 # - The result is posted as the commit status "mac-compile" on the PR head by a separate hosted job, the only one with
 #   statuses: write, which runs no repository code. It reads and posts with a short-lived modelplan-gates App token
 #   (environment merge-gates, main only), falling back to github.token if minting fails.
+# - A batch (#2720) builds two to five heads on one hosted Mac. PR code there runs under one unprivileged account per head
+#   (scripts/mac-compile/batch.sh), so a head cannot touch another head, the runner or the report.
 # Build seed: written only by a nightly or owner-dispatched seed of main on the owner pool, read-only for PR jobs.
 # With the repository variable MAC_CI_SEED_SLOTS=on the `seed` job renews each runner's own seed (docs/mac-ci.md).
 #
@@ -21,7 +23,7 @@
 # An explicit owner or hosted dispatch overrides it; owner skips the availability check and is for maintenance. Hosted builds are cold and never use or publish a seed.
 name: mac-compile
 # The title names what was compiled; pr-review-sol.yml binds a mac-compile success to a head through it.
-run-name: "${{ (github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed' || inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha) || github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha) || '' }}"
+run-name: "${{ (github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed' || inputs.batch && format('mac-compile batch {0}', inputs.batch) || inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha) || github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha) || '' }}"
 on:
   workflow_run:
     workflows: [mac-compile trigger]
@@ -46,6 +48,10 @@ on:
         description: "Hosted replacement for a cancelled owner compile of a ready PR"
         type: boolean
         default: false
+      batch:
+        description: "Two to five PR heads for one hosted Mac, as '<PR>@<full SHA> <PR>@<full SHA> ...'. The proofs count only if every head passes. No other input."
+        type: string
+        required: false
       pool:
         description: "Where the compile runs: auto (live selection, default), hosted (GitHub-hosted macos-15) or owner (compile Macs without an availability check, maintenance only)"
         type: choice
@@ -54,15 +60,15 @@ on:
 permissions:
   contents: read
 # Both pools share a group by head. A confirmed overflow cancellation frees its slot. Seeds use their own group; per-slot
-# seeds are grouped by job instead, so one runner's waiting renewal never holds back the other's.
+# seeds are grouped by job instead, so one runner's waiting renewal never holds back the other's. Batches run one at a time.
 concurrency:
-  group: mac-compile-${{ github.event_name == 'schedule' && (vars.MAC_CI_SEED_SLOTS == 'on' && github.run_id || 'seed') || github.event_name == 'workflow_dispatch' && (inputs.seed && (vars.MAC_CI_SEED_SLOTS == 'on' && github.run_id || 'seed') || (inputs.pr && inputs.sha && format('head-{0}', inputs.sha))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
+  group: mac-compile-${{ github.event_name == 'schedule' && (vars.MAC_CI_SEED_SLOTS == 'on' && github.run_id || 'seed') || github.event_name == 'workflow_dispatch' && (inputs.seed && (vars.MAC_CI_SEED_SLOTS == 'on' && github.run_id || 'seed') || inputs.batch && 'batch' || (inputs.pr && inputs.sha && format('head-{0}', inputs.sha))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   # Counts from GitHub's live runner list for automatic selection. A seed, or a dispatch that names its pool, needs none.
   inventory:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && inputs.pool == 'auto' && !inputs.seed)) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && inputs.pool == 'auto' && !inputs.seed && !inputs.batch)) }}
     uses: ./.github/workflows/runner-inventory.yml
   plan:
     needs: inventory
@@ -78,12 +84,14 @@ jobs:
       pr: ${{ steps.pr.outputs.pr }}
       sha: ${{ steps.pr.outputs.sha }}
       seed: ${{ steps.pr.outputs.seed }}
-      already_done: ${{ steps.result.outputs.already_done }}
+      already_done: ${{ steps.result.outputs.already_done || steps.plan.outputs.already_done }}
       pool: ${{ steps.pick.outputs.pool || steps.pr.outputs.pool }}
       # Per-slot seeds run in the `seed` job, never in `compile`.
       run: ${{ steps.seed.outputs.slots != '' && 'false' || steps.plan.outputs.run }}
       seed_slots: ${{ steps.seed.outputs.slots }}
       plan: ${{ steps.plan.outputs.plan }}
+      # A batch dispatch: [{ pr, sha, plan }] of the heads to compile. pr, sha and plan above stay empty.
+      batch: ${{ steps.plan.outputs.batch }}
     steps:
       - id: pr
         env:
@@ -96,8 +104,16 @@ jobs:
           SHA_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'auto' }}
           OVERFLOW: ${{ github.event_name == 'workflow_dispatch' && inputs.overflow }}
+          BATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.batch || '' }}
         run: |
           set -euo pipefail
+          # The plan step below checks the members; a batch is always hosted and takes no other target.
+          if [ -n "${BATCH:-}" ]; then
+            [ -z "$PR$SHA_INPUT" ] && [ "$SEED" = false ] && [ "$OVERFLOW" = false ] && { [ "$POOL" = auto ] || [ "$POOL" = hosted ]; } ||
+              { echo "::error::a batch takes no pr, sha, seed or overflow and runs on the hosted pool only"; exit 1; }
+            echo "pool=hosted" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$POOL" in auto|owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
           [ "$SEED" != true ] || [ "$POOL" != auto ] || POOL=owner
           [ "$SEED" != true ] || [ "$POOL" = owner ] || { echo "::error::a seed run builds on the owner pool only"; exit 1; }
@@ -145,7 +161,7 @@ jobs:
           SEED_SLOTS: ${{ vars.MAC_CI_SEED_SLOTS == 'on' }}
         run: node scripts/mac-compile/seed-renew.mjs plan
       - id: result
-        if: steps.pr.outputs.seed != 'true'
+        if: steps.pr.outputs.seed != 'true' && !inputs.batch
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.pr.outputs.sha }}
@@ -165,11 +181,15 @@ jobs:
       - id: plan
         if: steps.result.outputs.already_done != 'true' && (steps.pr.outputs.seed != 'true' || steps.seed.outputs.run == 'true')
         env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.batch || '' }}
           SHA: ${{ steps.pr.outputs.sha }}
           SEED: ${{ steps.pr.outputs.seed }}
           POOL: ${{ steps.pick.outputs.pool || steps.pr.outputs.pool }}
         run: |
           set -eu
+          # #2720: checks every member, then makes this same hosted plan for each head.
+          [ -z "$BATCH" ] || exec node scripts/mac-compile/batch.mjs
           git fetch -q --no-tags --filter=blob:none origin "$SHA"
           if [ "$SEED" = true ]; then
             # Every package a PR run can build, tests built (not run), each in its own scratch (plan.mjs --seed).
@@ -301,8 +321,8 @@ jobs:
     runs-on: macos-15
     # A cold build on a 3-core hosted VM: ModelPlanAppIntegration alone built cold in 12.7 min on the owner Macs (11-15),
     # roughly twice that here, plus its tests and any other touched package. A hung hosted job blocks no owner runner
-    # and costs nothing (public repository), so the cap is generous.
-    timeout-minutes: 75
+    # and costs nothing (public repository), so the cap is generous. A batch (#2720) stops itself after BATCH_MINUTES.
+    timeout-minutes: ${{ needs.plan.outputs.batch != '' && 270 || 75 }}
     permissions:
       contents: read
     steps:
@@ -314,12 +334,14 @@ jobs:
           sparse-checkout: scripts/mac-compile
           persist-credentials: false
       - name: Check out the PR head
+        if: needs.plan.outputs.batch == ''
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ needs.plan.outputs.sha }}
           path: pr
           persist-credentials: false
       - name: Compile and test the touched packages
+        if: needs.plan.outputs.batch == ''
         working-directory: pr
         env:
           PR: ${{ needs.plan.outputs.pr }}
@@ -338,6 +360,31 @@ jobs:
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-compile-plan.tsv"
           swift --version
           bash "$GITHUB_WORKSPACE/.mac-compile-main/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
+      # #2720. Only for its Package.resolved pins: the batch downloads main's dependencies once, before any PR code runs.
+      - name: Check out main's package manifests
+        if: needs.plan.outputs.batch != ''
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          path: .mac-compile-packages
+          sparse-checkout: |
+            desktop/native
+            desktop/shared
+            desktop/official-visuals
+            desktop/third-party
+            clients/swift
+          persist-credentials: false
+      # batch.sh gives every head its own account without sudo, so no head can reach another head's files, the runner or this
+      # step. The job's conclusion is the only result; nothing PR code leaves behind is read as one.
+      - name: Compile and test the batch
+        if: needs.plan.outputs.batch != ''
+        env:
+          BATCH: ${{ needs.plan.outputs.batch }}
+          PACKAGES: ${{ github.workspace }}/.mac-compile-packages
+          BATCH_MINUTES: "240"
+          MEMBER_MINUTES: "75"
+          PACKAGE_MINUTES: "45"
+        run: bash "$GITHUB_WORKSPACE/.mac-compile-main/scripts/mac-compile/batch.sh"
 
   # The result as the commit status "mac-compile" on the PR head. Runs no repository code; the only job with a write scope.
   report:
@@ -367,7 +414,8 @@ jobs:
       - name: Report token source (fallback)
         if: ${{ steps.gates_app.outcome != 'success' }}
         run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
-      - env:
+      - if: needs.plan.outputs.batch == ''
+        env:
           GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ needs.plan.outputs.sha }}
@@ -393,12 +441,17 @@ jobs:
             while IFS= read -r url; do
               id=${url#"https://github.com/$REPO/actions/runs/"}
               [[ $id =~ ^[0-9]+$ && $url != "$id" ]] || continue
+              # The titles of compileRunHeads in scripts/pr-review/sol.mjs, which this job may not run; a test keeps them in step.
               if run=$(gh api "repos/$REPO/actions/runs/$id") &&
                 proven=$(jq --arg repo "$REPO" --arg sha "$SHA" --arg pr "$PR" '
                   .repository.full_name == $repo and .path == ".github/workflows/mac-compile.yml"
                   and .head_branch == "main" and .status == "completed" and .conclusion == "success"
                   and ((.event == "workflow_run" and .display_title == ("mac-compile " + $sha))
-                    or (.event == "workflow_dispatch" and .display_title == ("mac-compile PR #" + $pr + " @ " + $sha)))
+                    or (.event == "workflow_dispatch" and .display_title == ("mac-compile PR #" + $pr + " @ " + $sha))
+                    or (.event == "workflow_dispatch" and .actor.login == "guanbear" and .actor.id == 11829005
+                      and (.display_title | test("^mac-compile batch [1-9][0-9]{0,8}@[0-9a-f]{40}( [1-9][0-9]{0,8}@[0-9a-f]{40}){1,4}$"))
+                      and (.display_title | split(" ")[2:] | any(. == $pr + "@" + $sha)
+                        and (map(split("@")[0]) | unique | length) == length and (map(split("@")[1]) | unique | length) == length)))
                 ' <<< "$run"); then
                 if [ "$proven" = true ]; then exit 0; fi
               else
@@ -408,3 +461,25 @@ jobs:
           fi
           gh api "repos/$REPO/statuses/$SHA" -f state="$state" -f context=mac-compile -f description="$desc" -f target_url="$URL" >/dev/null
           echo "mac-compile: $state ($desc)"
+      # #2720: every head gets its own status, and only when the whole batch passed. After an unsuccessful batch nothing is
+      # posted: no head has a result, so the sweep and the owner dispatch single runs as if the batch had not been.
+      - if: needs.plan.outputs.batch != ''
+        env:
+          GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
+          REPO: ${{ github.repository }}
+          BATCH: ${{ needs.plan.outputs.batch }}
+          RUN: ${{ needs.plan.outputs.run }}
+          RESULT: ${{ needs.compile-hosted.result }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Skipped is a pass only when no head had anything to compile.
+          case $RUN:$RESULT in
+            true:success|false:skipped) ;;
+            *) echo "::warning::the batch did not pass ($RESULT): no head is proven, compile them in single runs"; exit 0;;
+          esac
+          jq -r '.[] | [.sha, (if .plan == "" then "no Swift change under desktop/native" else "COMPILE ok @ \(.sha[0:8]) (hosted batch)" end)] | @tsv' <<< "$BATCH" |
+            while IFS=$'\t' read -r sha desc; do
+              gh api "repos/$REPO/statuses/$sha" -f state=success -f context=mac-compile -f description="$desc" -f target_url="$URL" >/dev/null
+              echo "mac-compile: success @ $sha ($desc)"
+            done

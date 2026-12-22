@@ -3,7 +3,8 @@
 // concurrency group, so a stale delivery never takes the queue slot of the current head (Sol SOL-4).
 // - ci (workflow_run of a pull_request run): the run's PR and head.
 // - mac-compile (workflow_run of main's mac-compile.yml): the head from the run title ("mac-compile <sha>", or
-//   "mac-compile PR #<n> @ <sha>" for the owner's dispatch); the head must have a proven mac-compile success.
+//   "mac-compile PR #<n> @ <sha>" for the owner's dispatch); the head must have a proven mac-compile success. A batch names
+//   several heads and starts no review here: this event is an extra trigger, ci's completion starts the review.
 // Every branch reads the PR's current head as its last lookup.
 //   (A status posted with the job token starts no workflow, so the run's completion is the trigger, Sol SOL-1.)
 // - workflow_dispatch: the PR input, at its current head or the SHA named by a connector fallback.
@@ -50,7 +51,7 @@ if (env.WORKFLOW === "mac-compile") {
   const run = await gh.get(`/actions/runs/${Number(env.RUN_ID)}`);
   // The run's title names the head it compiled (SOL-2); a dispatch without the sha input names none and proves nothing.
   const sha = compileRunHead(run);
-  if (!isSha(sha)) out("", "", "the mac-compile run names no head");
+  if (!isSha(sha)) out("", "", "the mac-compile run does not name one head");
   const n = prForSha(await gh.get(`/commits/${sha}/pulls`), sha, repo);
   if (!n) out("", "", "no single open trusted PR has this head");
   const named = compileRunPr(run);

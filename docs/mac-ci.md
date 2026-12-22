@@ -774,8 +774,38 @@ PR code, with read-only permissions and no persisted credentials.
   no result.
 - GitHub's cancellation endpoint has no queue-state precondition. If GitHub assigns a runner between
   the last job read and cancellation, the watcher withholds the hosted replacement.
-- A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`. A PR trigger uses `mac-compile <sha>`.
+- A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`. A PR trigger uses `mac-compile <sha>`. A batch names
+  every member (below).
   The sweep and review gate use these titles to identify the PR head.
+
+### Several heads on one hosted Mac (#2720)
+
+When hosted Macs are scarce, the owner can compile two to five PR heads on one of them:
+
+```
+gh workflow run mac-compile.yml -R modelplan/modelplan -f batch="2678@<full SHA> 2703@<full SHA> 2697@<full SHA>"
+```
+
+- **What it does.** The plan job checks every member like a single dispatch: an open PR of the owner account into `main`,
+  from this repository, at exactly that head. It then makes the head's own `plan.mjs --hosted` plan. The Mac checks out each
+  exact head and runs main's `run.sh` for it, one after the other. Heads are never merged together. A failed head does not
+  stop the next one. A head gets at most 75 minutes and the batch 240.
+- **All or nothing.** Each head gets its own `mac-compile` status, and only when every member passed. After any failure,
+  timeout or cancellation nothing is posted. The heads then have no result: the sweep starts single runs for the ready PRs, or
+  the owner dispatches them.
+- **The title is the membership.** `mac-compile batch <PR>@<SHA> <PR>@<SHA> ...` is read by `compileRunHeads` in
+  `scripts/pr-review/sol.mjs`, and it counts only on the owner's dispatch. The plan job stops if GitHub shows another title
+  than the input.
+- **Duplicates.** A head that is already proven is left out. A head that an older run is still compiling refuses the
+  batch: cancel that run first. Batches run one at a time, and GitHub keeps only the newest waiting one. The sweep and the
+  overflow leave the members of an active batch alone.
+- **Isolation.** PR code in a batch shares a Mac with other heads, so `scripts/mac-compile/batch.sh` gives each head its own
+  account without sudo, in a directory nobody else can enter. The loop, `run.sh`, the plans and the results belong to root.
+  The processes and files of a head are removed before the next one starts; if that fails, no later head runs. Heads share only
+  a read-only copy of the dependency downloads for main's `Package.resolved` pins, made before any PR code runs. The
+  boundary is the macOS account: a hole in macOS that gives an account root would break it.
+- **Limit.** These accounts have no graphical login session. A test that needs the window server can fail in a batch and pass
+  in a single run. The plan job warns with the names of such classes; compile those PRs in single runs.
 
 ### Build seeds per runner
 

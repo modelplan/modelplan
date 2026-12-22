@@ -3,7 +3,7 @@
 import { compileResult } from "./result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT, isTrusted } from "../merge-gates/rules.mjs";
-import { compileRunHead, compileRunIdentityProblem, compileRunPr } from "../pr-review/sol.mjs";
+import { compileRunHeads, compileRunIdentityProblem, isCompileBatch } from "../pr-review/sol.mjs";
 
 export const OVERFLOW_MS = 2 * 60 * 1000;
 export const POLL_MS = 30 * 1000;
@@ -21,19 +21,18 @@ const hasRunner = (job) => Boolean(job.runner_id || job.runner_name);
 const pendingRequest = ({ run, jobs }) => QUEUED.has(run.status) && jobs.length === 0;
 const ownerJob = (jobs) => jobs.find((job) => job.name === "compile");
 
-// The head a mac-compile run is for, from the title main's run-name sets: "mac-compile <sha>" (workflow_run from the
-// trigger) or "mac-compile PR #<n> @ <sha>" (dispatch with sha). Anything else (a seed run, a dispatch without sha): null.
+// The one head a mac-compile run is for (compileRunHeads reads the title). Null for a seed run, a dispatch without sha and a
+// batch (#2720), which never uses the owner pool.
 export function titleHead(title) {
-  const run = { display_title: title };
-  const sha = compileRunHead(run);
-  return sha ? { pr: compileRunPr(run), sha } : null;
+  const heads = compileRunHeads({ display_title: title });
+  return heads.length === 1 ? heads[0] : null;
 }
 
 // One poll of the watched run. run: REST workflow run; jobs: its jobs. Returns { action: "wait" | "stop" | "overflow", why }.
 export function watchStep({ run, jobs, now = Date.now() }) {
   const r = (action, why) => ({ action, why });
   if (run.status === "completed") return r("stop", `the run finished (${run.conclusion})`);
-  if (!titleHead(run.display_title)) return r("stop", "not a PR head run (seed, or a dispatch without sha)");
+  if (!titleHead(run.display_title)) return r("stop", "not a single PR head run (seed, batch, or a dispatch without sha)");
   const c = ownerJob(jobs ?? []);
   if (!c) return r("wait", "the compile job is not created yet");
   if (c.status === "completed") return r("stop", `the owner compile job is ${c.conclusion}`); // skipped: hosted pool or nothing to compile
@@ -61,9 +60,12 @@ export function overflowPlan({ pr, sha, statuses, others }) {
   if (statuses.some((s) => s.context === COMPILE_CONTEXT && ["success", "failure", "error"].includes(s.state))) {
     return no("mac-compile already has a result at this head");
   }
-  if (others.some(({ run, jobs }) => (run.status !== "completed" && !pendingRequest({ run, jobs })) || jobs.some((job) =>
-    (job.name === "compile-hosted" && job.conclusion !== "skipped") ||
-    (job.name === "compile" && (hasRunner(job) || ["success", "failure", "timed_out"].includes(job.conclusion)))))) {
+  // A batch (#2720) blocks while it is active, a waiting one included: it is no redundant request to cancel. A finished
+  // batch is no attempt at this head; its success is a status above, and without one the head needs its single run.
+  if (others.some(({ run, jobs }) => isCompileBatch(run) ? run.status !== "completed" :
+    (run.status !== "completed" && !pendingRequest({ run, jobs })) || jobs.some((job) =>
+      (job.name === "compile-hosted" && job.conclusion !== "skipped") ||
+      (job.name === "compile" && (hasRunner(job) || ["success", "failure", "timed_out"].includes(job.conclusion)))))) {
     return no("another Mac compile is active or has attempted this head");
   }
   return { dispatch: true, why: "overflow to the hosted pool" };

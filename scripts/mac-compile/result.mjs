@@ -2,7 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT } from "../merge-gates/rules.mjs";
-import { compileRunIdentityProblem, compileRunProblem, compileStatusRun } from "../pr-review/sol.mjs";
+import { compileRunIdentityProblem, compileRunProblem, compileStatusRun, isCompileBatch } from "../pr-review/sol.mjs";
 import { INFRA } from "../rerun-once.mjs";
 
 const missingRun = (error) => {
@@ -65,7 +65,8 @@ export async function compileResult(gh, repo, sha, pr, { retryFailure = false, i
         break;
       }
     }
-    if (!retryFailure && ["failure", "error"].includes(status.state)) failures.push({ path, run, status });
+    // An unsuccessful batch says nothing about one member (#2720): the head falls back to a single run.
+    if (!retryFailure && !isCompileBatch(run) && ["failure", "error"].includes(status.state)) failures.push({ path, run, status });
   }
   if (!result) for (const { path, run, status } of failures) {
     if (await finishedFailure(gh, path, run, status)) {

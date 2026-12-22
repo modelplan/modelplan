@@ -353,6 +353,7 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
   assert.equal(/^run-name: "\$\{\{ (.+) \}\}"$/m.exec(mc)?.[1], [
     "(github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed'",
+    "inputs.batch && format('mac-compile batch {0}', inputs.batch)",
     "inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha)",
     "github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha)",
     "''",

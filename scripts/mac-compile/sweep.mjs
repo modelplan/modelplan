@@ -7,7 +7,7 @@
 //    for the PR (a status posted with the job token starts no workflow, so nothing else re-evaluates the gate).
 // A head whose pull_request events are less than SETTLE_MS old is left alone: the trigger and its mac-compile run are
 // normally still on their way. Pure decisions live in sweepPlan; main() does the reads and dispatches.
-import { compileRunHead, compileRunPr } from "../pr-review/sol.mjs";
+import { compileRunHeads } from "../pr-review/sol.mjs";
 import { activeCompileRuns, effectiveCompileStatuses } from "./result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT, CONTEXT, isTrusted, needsCompile, prPaths } from "../merge-gates/rules.mjs";
@@ -39,7 +39,7 @@ export function sweepPlan({ pr, files, statuses, runs, trigger = [], now = Date.
         String(gate.description ?? "").includes(COMPILE_CONTEXT)) return { action: "gate", why: "mac-compile passed, the gate has not seen it" };
     return none(`mac-compile is ${st.state}`);
   }
-  if (runs.some((r) => compileRunHead(r) === head && (compileRunPr(r) ?? pr.number) === pr.number && r.status !== "completed")) return none("a mac-compile run is queued or running for this head");
+  if (runs.some((r) => r.status !== "completed" && compileRunHeads(r).some((h) => h.sha === head && (h.pr ?? pr.number) === pr.number))) return none("a mac-compile run is queued or running for this head");
   // A recent trigger run: its mac-compile run is still being created.
   if (trigger.some((r) => r.status !== "completed" || now - Date.parse(r.created_at) < SETTLE_MS)) return none("the mac-compile trigger ran a moment ago");
   if (now - Date.parse(pr.updated_at ?? 0) < SETTLE_MS) return none("the PR changed a moment ago");

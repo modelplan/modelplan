@@ -606,27 +606,50 @@ export function compileStatusRun(s, repo) {
   if (!m) return { ok: false, why: "mac-compile status does not link to a run of this repository" };
   return { ok: true, runId: Number(m[1]) };
 }
-// The run behind the status must be a successful run of main's mac-compile.yml for this exact head (Sol SOL-2). Its
-// title, set by main's run-name, names the head: "mac-compile <sha>" for a workflow_run run (from the trigger run) and
-// "mac-compile PR #<n> @ <sha>" for the owner's dispatch with the sha input (the plan job refuses a sha that is not the
-// PR head). A dispatch without the sha input proves no head.
+// The heads a mac-compile run names, from the title main's run-name sets. This is the only parser of these titles:
+//   "mac-compile <sha>"                            the PR trigger (workflow_run): [{ pr: null, sha }]
+//   "mac-compile PR #<n> @ <sha>"                  the owner's dispatch with pr and sha: [{ pr, sha }]
+//   "mac-compile batch <n>@<sha> <n>@<sha> ..."    the owner's batch dispatch (#2720): two to five members
+// Anything else (a seed, a dispatch without a head, a malformed batch) names no head: []. A batch must be written exactly in
+// that form, with no PR and no head twice, so a title and the batch input it came from always mean the same members.
+export const COMPILE_BATCH_MAX = 5;
+export function parseCompileBatch(text) {
+  const members = String(text ?? "").split(" ").map((part) => /^([1-9][0-9]{0,8})@([0-9a-f]{40})$/.exec(part));
+  if (members.length < 2 || members.length > COMPILE_BATCH_MAX || members.includes(null)) return null;
+  const heads = members.map(([, pr, sha]) => ({ pr: Number(pr), sha }));
+  const distinct = (key) => new Set(heads.map((head) => head[key])).size === heads.length;
+  return distinct("pr") && distinct("sha") ? heads : null;
+}
+export function compileRunHeads(run) {
+  const title = run?.display_title ?? "";
+  const batch = /^mac-compile batch (.*)$/.exec(title);
+  // Only the owner's dispatch may name several heads: a title is free text of whoever dispatched the run.
+  if (batch) return (run.event === "workflow_dispatch" && isTrusted(run.actor) && parseCompileBatch(batch[1])) || [];
+  const one = /^mac-compile (?:PR #([1-9][0-9]*) @ )?([0-9a-f]{40})$/.exec(title);
+  return one ? [{ pr: one[1] ? Number(one[1]) : null, sha: one[2] }] : [];
+}
+export const isCompileBatch = (run) => compileRunHeads(run).length > 1;
+// The one head of a single-head run, and the PR its dispatch named (null when the title names none, or several).
+const onlyHead = (run) => { const heads = compileRunHeads(run); return heads.length === 1 ? heads[0] : null; };
+export const compileRunHead = (run) => onlyHead(run)?.sha ?? null;
+export const compileRunPr = (run) => onlyHead(run)?.pr ?? null;
+
+// The run behind the status must be a successful run of main's mac-compile.yml for this exact head (Sol SOL-2): a
+// workflow_run run names the head alone, a dispatch names the PR and the head (the plan job refuses a sha that is not the
+// PR head). A batch run (#2720) proves a member only as a whole: one failed member fails the run, and with it every proof.
 export function compileRunIdentityProblem(run, repo, sha, pr) {
   if (!run) return "mac-compile run not found";
   if (run.repository?.full_name !== repo) return "mac-compile run is from another repository";
   if (run.path !== ".github/workflows/mac-compile.yml") return "the status run is not mac-compile.yml";
   if (run.head_branch !== "main" || !["workflow_run", "workflow_dispatch"].includes(run.event)) return "the mac-compile run is not main's definition";
-  const title = run.event === "workflow_run" ? `mac-compile ${sha}` : `mac-compile PR #${pr} @ ${sha}`;
-  if (run.display_title !== title) return "the mac-compile run was for another head";
+  const named = run.event === "workflow_run" ? null : Number(pr);
+  if (!compileRunHeads(run).some((head) => head.sha === sha && head.pr === named)) return "the mac-compile run was for another head";
   return null;
 }
 export function compileRunProblem(run, repo, sha, pr) {
   return compileRunIdentityProblem(run, repo, sha, pr) ??
     (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
 }
-
-// The head a mac-compile run compiled, and the PR a dispatch named, from its title (null when the title names none).
-export const compileRunHead = (run) => /^mac-compile (?:PR #[1-9][0-9]* @ )?([0-9a-f]{40})$/.exec(run?.display_title ?? "")?.[1] ?? null;
-export const compileRunPr = (run) => Number(/^mac-compile PR #([1-9][0-9]*) @ [0-9a-f]{40}$/.exec(run?.display_title ?? "")?.[1]) || null;
 
 // A mac-compile run names a commit, not a PR: the one open, trusted same-repository PR into main whose head it is.
 export function prForSha(pulls, sha, repo) {

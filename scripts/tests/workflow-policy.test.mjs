@@ -803,11 +803,11 @@ test("#1519: the job if text fallback ignores plain scalar comments and keeps bl
 });
 
 // D578: a cold seed build outruns the 70 minute PR cap, so only seed runs of the owner job get 180.
-test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles at 70; hosted stays 75", () => {
+test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles at 70; hosted stays 75, a batch gets 270", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const limits = [...text.matchAll(/^    timeout-minutes: (.+)$/gm)].map((m) => m[1]);
   assert.ok(limits.includes("${{ needs.plan.outputs.seed == 'true' && 180 || 70 }}"), limits.join(" | "));
-  assert.ok(limits.includes("75"));
+  assert.ok(limits.includes("${{ needs.plan.outputs.batch != '' && 270 || 75 }}"));
 });
 
 // D486 (owner 2026-11-28): the hosted compile pool of mac-compile.yml.
@@ -819,7 +819,7 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'")
     .replace(/ \|\| \(github\.event_name == 'schedule'[^)]*\)/, ""), "same PR gate, other pool, with the nightly excluded");
   assert.match(owner, /\n    runs-on: \[self-hosted, macOS, ARM64, modelplan-compile\]\n(?:    #.*\n)*    timeout-minutes: \$\{\{ needs\.plan\.outputs\.seed == 'true' && 180 \|\| 70 \}\}\n/, "owner cap 70 for PR compiles (above the 49.5-minute #1289 compile), 180 for a cold seed build (D578)");
-  assert.match(hosted, /\n    runs-on: macos-15\n(?:    #.*\n)*    timeout-minutes: 75\n/, "hosted cold build cap 75");
+  assert.match(hosted, /\n    runs-on: macos-15\n(?:    #.*\n)*    timeout-minutes: \$\{\{ needs\.plan\.outputs\.batch != '' && 270 \|\| 75 \}\}\n/, "hosted cold build cap 75, 270 only for a batch (#2720)");
   // The two jobs compile the same plan and exact SHA. Only the owner job has a seed guard and on-disk seed.
   for (const block of [owner, hosted]) {
     assert.match(block, /swift --version/);
