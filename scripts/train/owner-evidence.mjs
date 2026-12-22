@@ -4,13 +4,14 @@
 //     GUI legs covers;
 //   - one issue (label train-owner-deferred, title TRAIN-OWNER-DEFERRED) once that lasts two hours, or at once for a
 //     reserved release candidate. It is updated in place, never per commit or per train, and closed by the covering train;
-//   - recovery: with a GUI Mac online in the live inventory and no train waiting or running, one full train on the newest main commit.
+//   - recovery: with a GUI Mac online in the live inventory and no train waiting or running, one full train on the newest main commit,
+//     ahead of the three-hour cadence.
 // It never publishes a check, never moves green and authorizes nothing.
 //   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (actions, issues: write), GITHUB_REPOSITORY,
 //   RUNNER_INVENTORY
 import { parseInventory, poolUnavailable } from "../ci-pool/select.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { evaluateSha, gitTools, latestPerSha, POLICY, readGreen } from "./train.mjs";
+import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, POLICY, readGreen } from "./train.mjs";
 
 const GUI_LABEL = "modelplan-mac-gui";
 export const LABEL = "train-owner-deferred";
@@ -24,7 +25,7 @@ const TRAINS = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const deferred = (e) => (e?.train.deferred ?? []).length > 0;
 
 // A full train whose GUI legs passed on owner hardware covers every older commit.
-export const covers = (e) => !e.train.scope && OWNER_KEYS.every((key) => e.train.legs.some((l) => l.key === key && l.conclusion === "success" && !l.deferred)
+export const covers = (e) => OWNER_KEYS.every((key) => e.train.legs.some((l) => l.key === key && l.conclusion === "success" && !l.deferred)
   && !e.train.failed.some((f) => f.key === key));
 
 // Newest first, from main's head to green. Stops at the first deferral past the hold: nothing older changes the decision.
@@ -62,7 +63,7 @@ export function render({ latest, since, candidates }, repo) {
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
     ...candidates.map((sha) => "- release candidate without owner evidence: " + link(sha) + ". Reserve it again after recovery; a train on another commit does not verify it."),
     "",
-    "The `train-scoped` check on each commit lists the deferred evidence. This issue closes when a full train passes the GUI legs on owner hardware.",
+    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence. This issue closes when a full train passes the GUI legs on owner hardware.",
     `<!-- train-owner-deferred since=${since} -->`,
   ].join("\n");
 }
@@ -74,7 +75,7 @@ export function recovery({ found, unavailable, trains, head, run, e, now }) {
   if (unavailable) return no(unavailable);
   if (trains.some((r) => r.status !== "completed")) return no("a train is waiting or running");
   if (run && e && !deferred(e)) {
-    if (e.state === "fail" || e.state === "scoped-fail") return no("the train at " + head.slice(0, 12) + " failed: the red path owns it");
+    if (e.state === "fail") return no("the train at " + head.slice(0, 12) + " failed: the red path owns it");
     if (run.event === "workflow_dispatch") return no("a full train already ran at " + head.slice(0, 12));
   }
   // The recovery train itself fell back again (the pool went away or stayed busy): try once more only after the hold.
@@ -127,9 +128,9 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
   const e = run?.status === "completed" ? await judge(head, run) : null;
   const plan = (list) => recovery({ found, unavailable: poolUnavailable({ label: GUI_LABEL, inventory, now: now() }), trains: list, head, run, e, now: now() });
   let next = plan(trains);
-  // The last reads before the write: still no other train, and main has not moved (a push starts its own train).
+  // The last reads before the write: still no other train, and main has not moved.
   if (next.dispatch) next = plan(await listed());
-  if (next.dispatch && (await gh.get("/git/ref/heads/main"))?.object?.sha !== head) next = { dispatch: false, why: "main moved: its own train follows" };
+  if (next.dispatch && (await gh.get("/git/ref/heads/main"))?.object?.sha !== head) next = { dispatch: false, why: "main moved: the next sweep reads the new head" };
   say({ recovery: next });
   if (next.dispatch && !dryRun) await gh.post(TRAINS + "/dispatches", { ref: "main" }, { retry: false });
   return { found, candidates, dispatched: next.dispatch && !dryRun };

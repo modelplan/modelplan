@@ -14,6 +14,12 @@ The initial policy interpretation for parity review is as follows.
 - Among eligible waiting heads, `queue-unblock` goes first, followed by P0 through P3, then unspecified priority. Equal priority is allowed. The fix-first exception never overrides hold, freeze or required checks.
 - Existing manual-removal protection and the one delayed retry are preserved. Two distinct failed group commits with the same workflow, job and product step at the exact PR head require a changed head. The shadow attaches this evidence to the PR's log record, with group SHAs. No comment or label is posted in shadow. Missing or ambiguous attribution cannot authorize a retry past the existing removal limit.
 
+## Starting a release freeze during the native auto-merge trial
+
+From a reviewed main checkout, the operator with repository administration, Actions variables and pull request write access runs `GITHUB_REPOSITORY=modelplan/modelplan node scripts/auto-merge/arm.mjs --freeze` with their `GH_TOKEN` set. Use this command to set the existing `RELEASE_FREEZE` variable to `on`. It disables the repository's native auto-merge setting and verifies that setting before withdrawing and reading back the requests for all trial PRs, independent of the lander switch or canary scope.
+
+If any trial PR is queued, the command reports its number and exits unsuccessfully without activating the freeze. Wait for the queue entries to leave and retry. A failed activation leaves native auto-merge disabled if the setting was applied. Keep it disabled throughout the freeze. After the release freeze ends, clear the variable before restoring the repository's previous native auto-merge setting, and enable trial requests only when the trial is authorized again.
+
 ## Log and report
 
 Each record begins with `LANDER_SHADOW ` and a single JSON object (version 1). Fields are `pr`, full `head`, `at` (decision time), `isDraft` at evaluation, `decision` (`arm`, `none`, `disarm`), `reason`, optional `failure` (`workflow`, `job`, `step`, `groups`), `observed` (`admitted` for an actual queue entry or auto-merge request, `waiting` otherwise), and `observedAt`. A moved head is excluded until the next sweep. The comparison is a snapshot of actual current lander state and can show timing differences, including a waiting head that the current lander admits later. Review differences against the actual lander timeline before declaring parity.
