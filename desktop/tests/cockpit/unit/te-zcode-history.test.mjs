@@ -111,3 +111,16 @@ test('#2095 Quota describes measured zero usage as local in both languages', () 
     assert.ok(column(row).includes(label));
   }
 });
+
+test('#2592 Quota does not mistake a ZCode timeout for a provider without usage', () => {
+  const timedOut = { ...row, account: { ...row.account, lastFailure: { code: 'timeout' } } };
+  const firstFailure = { ...row, account: undefined, failed: true };
+  for (const [locale, label, unavailable] of [['en', 'Not reported', "Can't read"], ['zh-CN', '这家不给用量', '读不到']]) {
+    const { column } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [timedOut] }, true, now);
+    assert.ok(column(row).includes(label), 'the usual missing-usage label stays available');
+    for (const failed of [timedOut, firstFailure]) {
+      assert.ok(column(failed).includes(unavailable), 'a failed read has its own label');
+      assert.ok(!column(failed).includes(label));
+    }
+  }
+});

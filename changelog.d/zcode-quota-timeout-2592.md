@@ -1,0 +1,1 @@
+After a ZCode quota timeout, the Deck, Glance and widget keep the last verified API-key reading and its original age. The Deck distinguishes an unreadable result from usage the provider did not report.

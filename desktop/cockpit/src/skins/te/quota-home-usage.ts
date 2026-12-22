@@ -2,7 +2,7 @@
 import { shortModelName } from '../../../shared/runtime/model-display.js';
 import { unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
-import { tePageNames, teRangeNames } from '../../strings/te/common.js';
+import { teCopy, tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
@@ -38,8 +38,12 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     }
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
-    if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
-      '</small><small class="te-home-line-two">' + words.noUsageSource + '</small>';
+    if (!usage) {
+      const failure = row.account?.lastFailure;
+      const cannotRead = row.row.id === 'zai' && (row.failed || (failure && failure.code !== 'ok'));
+      return '<small class="te-home-line-one">' + usageWords.noRecord +
+        '</small><small class="te-home-line-two">' + (cannotRead ? teCopy[locale].cannotRead : words.noUsageSource) + '</small>';
+    }
     const [amount, suffix] = usageNumber(usage.tokens);
     const output = usage.unit === 'output';
     const unit = output ? usageWords.outputShort : usageWords.tokens;
