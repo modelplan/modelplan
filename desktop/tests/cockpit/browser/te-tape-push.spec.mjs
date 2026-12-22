@@ -763,10 +763,11 @@ test('P2-51 the confirmed ZCode peak is hatched visibly in every range', async (
   const peak = deck.tape.getByRole('group', { name: 'ZCode', exact: true }).locator('.te-tape-peak');
   for (const range of ['today', '7d', '30d']) {
     await page.locator(`[data-role=te-range-key][data-act="${range}"]`).click();
-    await expect(peak).toHaveCount(1);
-    await expect(peak).toBeVisible();
-    await expect(peak).toHaveCSS('background-image', /^repeating-linear-gradient/);
-    expect((await peak.boundingBox()).width).toBeGreaterThan(1);
+    await expect(peak).toHaveCount(2);
+    await expect(peak.first()).toBeVisible();
+    await expect(peak.last()).toHaveAttribute('data-tip', /tentative/);
+    await expect(peak.first()).toHaveCSS('background-image', /^repeating-linear-gradient/);
+    expect((await peak.first().boundingBox()).width).toBeGreaterThan(1);
   }
 });
 

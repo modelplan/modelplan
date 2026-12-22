@@ -174,7 +174,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       .sort((a, b) => a.time - b.time).map(label => label.markup).join('');
   };
   const item = (kind: string, title: string, from: number, to?: number) =>
-    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${
+    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}"${kind === 'peak' ? ` title="${escapeHTML(title)}" aria-label="${escapeHTML(title)}"` : ''} data-tape-left="${x(from)}"${
       to === undefined ? (kind === 'reset' && !compactMark ? ` data-tape-event="${from}"` : '') :
         ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
@@ -218,13 +218,18 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       from = outage.to;
     }
     if (from < end) usablePeaks.push({ from, to: end });
-    const peaks = !row.account || !readingCurrent(row) || !row.display.readingUsable || !peakWindows.some(window => window.remaining !== null) ? '' :
-      (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id && peak.status === 'confirmed')
-      .map(peak => [Date.parse(peak.startsAt), peak.endsAt ? Date.parse(peak.endsAt) : end])
-      .filter(([from, to]) => from < end && to > now && from < to)
-      .flatMap(([start, finish]) => usablePeaks.map(({ from, to }) => [Math.max(start, from), Math.min(finish, to)]))
-      .filter(([start, finish]) => start < finish)
-      .map(([start, finish]) => item('peak', label + ' · ' + teTapeLegend[locale].peak, start, finish)).join('');
+    const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
+    const peaks = !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
+      rules.flatMap(peak => {
+        const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
+        const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;
+        return usablePeaks.map(({ from, to }) => [Math.max(start, from), Math.min(finish, to)])
+          .filter(([from, to]) => from < to)
+          .map(([from, to]) => item('peak', label + ' · ' + hint, from, to));
+      }).join('');
+    const missingRules = row.row.id === 'zai' && row.account && !row.consent && !rules.length;
+    const peakNotice = missingRules ? escapeHTML(teTapeLegend[locale].peakMissing) : '';
+    const notice = missingRules ? `<small class="te-tape-peak-notice" data-tip="${peakNotice}">${peakNotice}</small>` : '';
     const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
@@ -257,7 +262,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${escapeHTML(label)}">${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets : monthBands + bands + peaks + gapBand + resets + marks}${notice}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" data-range="${range}"${view.strip ? ' data-strip' : ''} data-lanes="${lanes.length}" ${compactMark ? 'data-read-only' : 'tabindex="0"'} role="group" aria-label="${review("tapeLabel")}">

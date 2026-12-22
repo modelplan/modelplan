@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
+import { quotaRows } from '../../../cockpit/.tmp/compiled/src/skins/te/quota.js';
+import { tapeHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/tape.js';
 import { reminderUnreadIDs } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
@@ -658,4 +660,37 @@ test('D831: the read flag of an offered update is a boolean on the appearance me
   assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
   assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: true}), source), true);
   assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: 'yes'}), source), false);
+});
+
+// #2589: use the generated engine replay of a pasted-key subscription, including its actual row ID,
+// route, quota display and single five-hour window. The published calendar is the separate details seam.
+test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches all strip ranges', () => {
+  const f = fixture(), data = engineProviders()['zcode-quota-only'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  assert.equal(data.projection.rows[0].accounts[0].route, 'api_key_api');
+  data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [
+    { rowId: 'zai', startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T14:00:00Z', status: 'tentative' },
+    { rowId: 'zai', startsAt: '2026-11-09T12:00:00Z', endsAt: '2026-11-09T16:00:00Z', status: 'tentative' },
+    { rowId: 'zai', startsAt: '2026-11-24T12:00:00Z', endsAt: '2026-11-24T16:00:00Z', status: 'tentative' },
+  ] };
+  assert.equal(f.bridge.receive(f.send('plugins', { plugins: { version: 1, entries: [], settings: {} } }), source), false);
+  assert.equal(f.bridge.lastReject, 'plugins.view');
+  assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+  assert.deepEqual(f.retained().details.peaks, data.details.peaks);
+  const render = (range, compact) => {
+    const retained = f.retained();
+    return tapeHTML(retained, quotaRows(retained, now), undefined, now, range, 'en', value => value.en, undefined, compact);
+  };
+  for (const [range, count] of [['today', 1], ['7d', 2], ['30d', 3]]) {
+    for (const compact of [undefined, () => 'GLM']) {
+      const html = render(range, compact);
+      assert.equal((html.match(/class="te-tape-peak"/g) ?? []).length, count, range);
+      assert.match(html, /Peak \(tentative\)/);
+    }
+  }
+  for (const peaks of [[], undefined]) {
+    data.details.peaks = peaks;
+    assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+    assert.match(render('7d'), /Peak rules unavailable/);
+  }
 });
