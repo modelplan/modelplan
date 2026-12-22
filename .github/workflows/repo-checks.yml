@@ -42,7 +42,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Read-only, and before any repository code runs. The newest full run of this PR and head decides: its completion marker
-      # (below) must name this base too. Anything missing, failed or unreadable leaves reuse=false, so the full checks run.
+      # (below) must also name the tested base, the first parent of the checked-out merge; the event's base value can lag behind.
+      # Anything missing, failed or unreadable leaves reuse=false, so the full checks run.
       - name: Look for finished full checks of this head and base
         id: proof
         if: ${{ github.event_name == 'pull_request' }}
@@ -61,13 +62,14 @@ jobs:
             if (!Array.isArray(page[key]) || page.total_count !== page[key].length) throw new Error(`incomplete ${key}`);
             return page[key];
           };
-          let exact = false, reuse = false, why = "no finished full run of this PR and head";
+          let exact = false, base = "", reuse = false, why = "no finished full run of this PR and head";
           try {
-            const { number, head, base } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).pull_request;
-            const marker = `Full checks finished: PR ${number} head ${head.sha} base ${base.sha}`;
+            const { number, head } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).pull_request;
             const [, ...parents] = execFileSync("git", ["rev-list", "--parents", "-n", "1", "HEAD"], { encoding: "utf8" }).trim().split(" ");
-            exact = parents.join() === [base.sha, head.sha].join();
-            if (!exact) throw new Error("the checkout does not merge the event's head into the event's base");
+            exact = parents.length === 2 && parents[1] === head.sha;
+            if (!exact) throw new Error("the checkout is not a merge of the event's head");
+            base = parents[0];
+            const marker = `Full checks finished: PR ${number} head ${head.sha} base ${base}`;
             if (env.GITHUB_RUN_ATTEMPT !== "1") throw new Error("a rerun repeats everything");
             const runs = await list(`/actions/workflows/repo-checks.yml/runs?event=pull_request&head_sha=${head.sha}&per_page=100`, "workflow_runs");
             const own = runs.find((run) => run.id === Number(env.GITHUB_RUN_ID));
@@ -92,7 +94,7 @@ jobs:
             why = error.message;
           }
           console.log(`${reuse ? "Reusing the full checks" : "Running the full checks"}: ${why}`);
-          appendFileSync(env.GITHUB_OUTPUT, `exact=${exact}\nreuse=${reuse}\n`);
+          appendFileSync(env.GITHUB_OUTPUT, `exact=${exact}\nbase=${base}\nreuse=${reuse}\n`);
           JS
       # Later evidence readers pass over a run with this step.
       - name: Full checks reused
@@ -328,13 +330,14 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}
         run: python3 -m unittest discover -s scripts/tests -p test_pr_open_gate_lint.py -v
 
-      # The proof a later run looks for. The tested merge must be the event's own head and base, and every step above must have passed.
-      - name: "Full checks finished: PR ${{ github.event.pull_request.number }} head ${{ github.event.pull_request.head.sha }} base ${{ github.event.pull_request.base.sha }}"
+      # The proof a later run looks for. The tested merge must be of the event's own head, and every step above must have passed.
+      - name: "Full checks finished: PR ${{ github.event.pull_request.number }} head ${{ github.event.pull_request.head.sha }} base ${{ steps.proof.outputs.base }}"
         if: ${{ success() && steps.proof.outputs.exact == 'true' && steps.proof.outputs.reuse != 'true' }}
         run: echo 'Later events for this head and base reuse these checks.'
 
       # Events can arrive out of order: a late label removal must not turn a newer candidate failure green. So the checks below
-      # judge the current PR, and an event for another head or base fails instead of reporting on it.
+      # judge the current PR, and an event for another head or base branch fails instead of reporting on it. Main may move on
+      # meanwhile: the event keeps its own base commit, which this checkout has.
       - name: Read the current PR metadata
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
@@ -348,11 +351,11 @@ jobs:
             headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
           if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
           const now = await response.json();
-          if (now.number !== was.number || now.head?.sha !== was.head.sha || now.base?.sha !== was.base.sha || now.base.ref !== was.base.ref) {
-            console.error("::error::The PR has another head or base than this event; the run of the newer event decides.");
+          if (now.number !== was.number || now.head?.sha !== was.head.sha || now.base?.ref !== was.base.ref) {
+            console.error("::error::The PR has another head or base branch than this event; the run of the newer event decides.");
             process.exit(1);
           }
-          writeFileSync(`${env.RUNNER_TEMP}/pr-event.json`, JSON.stringify({ ...event, pull_request: now }));
+          writeFileSync(`${env.RUNNER_TEMP}/pr-event.json`, JSON.stringify({ ...event, pull_request: { ...now, base: was.base } }));
           JS
       - name: "CLI candidate pin: compare candidate or changed native pin to its release tag"
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}

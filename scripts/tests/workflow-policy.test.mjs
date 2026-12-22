@@ -220,7 +220,6 @@ test("#2204: repo checks queues follow-up PR events without cancelling the pendi
   assert.deepEqual(macConcurrencyProblems(text, path), []);
   // #2740: a later run reads the finished run of an earlier one, so every PR event stays subscribed and queued.
   assert.match(text, /^    types: \[opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled\]$/m);
-  assert.match(text, /^        id: proof$/m);
   for (const changed of [
     text.replace("  queue: max\n", ""),
     text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),

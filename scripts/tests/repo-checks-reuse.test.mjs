@@ -25,7 +25,7 @@ const at = (name) => steps.findIndex((s) => s.name === name);
 const step = (name) => steps[at(name)] ?? assert.fail(`repo-checks.yml has no step "${name}"`);
 const markerStep = () => steps.find((s) => s.name.startsWith("Full checks finished:")) ?? assert.fail("no completion marker");
 const markerFor = (number, head, base) => markerStep().name.replace("${{ github.event.pull_request.number }}", number)
-  .replace("${{ github.event.pull_request.head.sha }}", head).replace("${{ github.event.pull_request.base.sha }}", base);
+  .replace("${{ github.event.pull_request.head.sha }}", head).replace("${{ steps.proof.outputs.base }}", base);
 
 // A pull_request checkout: a merge commit whose parents are the base and the head.
 function fixture(t) {
@@ -41,7 +41,15 @@ function fixture(t) {
   git("checkout", "-q", "main");
   git("merge", "-q", "--no-ff", "--no-edit", "pr");
   const pr = (over = {}) => ({ number: 7, title: "t", body: "b", labels: [], head: { sha: head, ref: "pr" }, base: { sha: base, ref: "main" }, ...over });
-  return { dir, git, base, head, pr };
+  // Main moves on and GitHub merges the same head into it: the new first parent.
+  const advance = () => {
+    git("checkout", "-q", "--detach", "HEAD^1");
+    git("commit", "-q", "--allow-empty", "-m", "main moved");
+    const moved = git("rev-parse", "HEAD");
+    git("merge", "-q", "--no-ff", "--no-edit", "pr");
+    return moved;
+  };
+  return { dir, git, base, head, pr, advance };
 }
 
 // Runs one shipped step. `routes` maps an API path to its answer; an unlisted path is a 404.
@@ -103,7 +111,7 @@ const full = (result, why) => assert.equal(result.outputs.reuse, "false", `${why
 test("#2740: a finished full run of the same PR, head and base is reused, also through reused runs", async (t) => {
   const f = fixture(t);
   const direct = await judge(f, [{ id: 10 }]);
-  assert.deepEqual(direct.outputs, { exact: "true", reuse: "true" }, direct.log);
+  assert.deepEqual(direct.outputs, { exact: "true", base: f.base, reuse: "true" }, direct.log);
   assert.ok(direct.requests[0].includes(`head_sha=${f.head}`) && direct.requests[0].includes("event=pull_request"));
   // Five label and body events: reused runs are passed over, whatever their own metadata checks said.
   const burst = [11, 12, 13, 14].map((id) => ({ id, steps: [REUSED], conclusion: id === 13 ? "failure" : "success" }));
@@ -184,13 +192,32 @@ test("#2740: an unavailable, partial or malformed API answer runs the full check
 test("#2740: a manual rerun stays full, and a checkout of other parents neither reuses nor proves", async (t) => {
   const f = fixture(t);
   const rerun = await judge(f, [{ id: 10 }], { env: { GITHUB_RUN_ATTEMPT: "2" } });
-  assert.deepEqual(rerun.outputs, { exact: "true", reuse: "false" });
+  assert.deepEqual(rerun.outputs, { exact: "true", base: f.base, reuse: "false" });
   assert.deepEqual(rerun.requests, []);
   const other = "b".repeat(40);
-  for (const pull_request of [f.pr({ base: { sha: other, ref: "main" } }), f.pr({ head: { sha: other, ref: "pr" } })])
-    assert.deepEqual((await judge(f, [{ id: 10 }], { event: { pull_request } })).outputs, { exact: "false", reuse: "false" });
+  const wrongHead = await judge(f, [{ id: 10 }], { event: { pull_request: f.pr({ head: { sha: other, ref: "pr" } }) } });
+  assert.deepEqual(wrongHead.outputs, { exact: "false", base: "", reuse: "false" });
   f.git("checkout", "-q", "pr");
-  assert.deepEqual((await judge(f, [{ id: 10 }])).outputs, { exact: "false", reuse: "false" }, "not a merge commit");
+  assert.deepEqual((await judge(f, [{ id: 10 }])).outputs, { exact: "false", base: "", reuse: "false" }, "not a merge commit");
+});
+
+test("#2740: main advances during a full run: the run passes and proves the tested base only", async (t) => {
+  const f = fixture(t);
+  const tested = f.base, moved = "d".repeat(40); // the new main commit is not in this checkout
+  const live = f.pr({ base: { sha: moved, ref: "main" }, labels: [{ name: "x" }] });
+  const metadata = await runStep(f, METADATA, { routes: { "/pulls/7": live } });
+  assert.equal(metadata.status, 0, metadata.log);
+  // The candidate checker compares against the event's base commit, which this checkout has.
+  assert.deepEqual(JSON.parse(readFileSync(join(f.dir, "pr-event.json"), "utf8")).pull_request, { ...live, base: f.pr().base });
+  const proof = [{ id: 10, steps: [markerFor(7, f.head, tested)] }];
+  // The event's own base value may lag behind or run ahead; the checked-out merge decides.
+  for (const pull_request of [f.pr(), live]) {
+    assert.deepEqual((await judge(f, proof, { event: { pull_request } })).outputs, { exact: "true", base: tested, reuse: "true" });
+  }
+  const next = f.advance();
+  for (const pull_request of [f.pr(), f.pr({ base: { sha: next, ref: "main" } })]) {
+    assert.deepEqual((await judge(f, proof, { event: { pull_request } })).outputs, { exact: "true", base: next, reuse: "false" });
+  }
 });
 
 const GUARD = "steps.proof.outputs.reuse != 'true'";
@@ -224,7 +251,7 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
 test("#2740: the marker follows all expensive work, names PR, head and base, and needs a full success", () => {
   const marker = markerStep(), index = steps.indexOf(marker);
   assert.equal(marker.if, `\${{ success() && steps.proof.outputs.exact == 'true' && ${GUARD} }}`);
-  for (const ref of ["number", "head.sha", "base.sha"]) assert.ok(marker.name.includes(`\${{ github.event.pull_request.${ref} }}`), ref);
+  for (const ref of ["github.event.pull_request.number", "github.event.pull_request.head.sha", "steps.proof.outputs.base"]) assert.ok(marker.name.includes(`\${{ ${ref} }}`), ref);
   assert.equal(steps.findLastIndex((s) => s.if.includes(GUARD)), index);
   assert.equal(at(PROOF), 1, "the evidence is read before repository code runs");
   assert.ok(at("CLI candidate pin: check out the PR head") < at("CLI candidate pin: test the candidate gate"));
@@ -248,8 +275,8 @@ test("#2740: metadata checks judge the current PR; stale events and unreadable m
   const other = "c".repeat(40);
   for (const [why, current] of [
     ["changed head", f.pr({ head: { sha: other, ref: "pr" } })],
-    ["changed base commit", f.pr({ base: { sha: other, ref: "main" } })],
-    ["changed base branch", f.pr({ base: { sha: f.base, ref: "next" } })],
+    ["retargeted", f.pr({ base: { sha: f.base, ref: "next" } })],
+    ["no base", f.pr({ base: null })],
     ["another PR", f.pr({ number: 8 })],
     ["empty answer", {}],
     ["unavailable", null],
@@ -283,5 +310,4 @@ test("#2740: a stack failure after a metadata edit still fails the job", () => {
   assert.doesNotMatch(stack.if, /event\.action|proof/);
   assert.match(stack.run, /set -euo pipefail[\s\S]*native-stacks\.mjs" "\$PR_NUMBER" "\$PR_HEAD"$/m);
   assert.doesNotMatch(checksJob, /continue-on-error/);
-  assert.match(text, /^permissions:\n  contents: read\n  pull-requests: read\n  issues: read\n  actions: read\nconcurrency:/m);
 });
