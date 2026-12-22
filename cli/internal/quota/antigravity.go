@@ -663,8 +663,9 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		Reset json.RawMessage `json:"resetTime"`
 	}
 	type group struct {
-		DisplayName string   `json:"displayName"`
-		Buckets     []bucket `json:"buckets"`
+		DisplayName string          `json:"displayName"`
+		Description json.RawMessage `json:"description"`
+		Buckets     []bucket        `json:"buckets"`
 	}
 	type summary struct {
 		Groups []group `json:"groups"`
@@ -701,8 +702,29 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	sort.SliceStable(groups, func(i, j int) bool {
 		return rank(antigravityGroupName(groups[i].DisplayName)) < rank(antigravityGroupName(groups[j].DisplayName))
 	})
-	for _, g := range groups {
+	// pooled counts the groups that belong to the third-party pool: a group moves into it only when it is the only one,
+	// so two groups never share a limit key and window IDs.
+	families, pooled := make([]string, len(groups)), 0
+	for i, g := range groups {
+		switch antigravityGroupName(g.DisplayName) {
+		case "Claude/GPT":
+			families[i], pooled = antigravityThirdParty(g.DisplayName, g.Description), pooled+1
+		case "Other models":
+			if families[i] = antigravityThirdParty(g.DisplayName, g.Description); families[i] != "" {
+				pooled++
+			}
+		}
+	}
+	for i, g := range groups {
 		name := antigravityGroupName(g.DisplayName)
+		if families[i] != "" && pooled == 1 {
+			name = "Claude/GPT"
+		}
+		// The one family a shared pool's model list names; "" keeps the pool's own label.
+		member := ""
+		if name == "Claude/GPT" && families[i] != "Claude/GPT" {
+			member = families[i]
+		}
 		var session, weekly []Window
 		blocked := -1 // index in session of the five-hour bucket the weekly cap blocks
 		for _, bk := range g.Buckets {
@@ -729,7 +751,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			if name == antigravityGeminiGroup {
 				limit = ""
 			}
-			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
+			w := Window{Kind: kind, Limit: limit, ScopeName: member, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
 			if fr != nil && !bk.Disabled {
 				used := 100 * (1 - *fr)
 				w.UsedPercent = &used
@@ -737,7 +759,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			if kind == "five_hour" {
 				// Reference: Token Monitor@9a9ac76a renderer/providers/antigravity/windows.js. A disabled five-hour bucket
 				// with no reset of its own whose note is the service's weekly-cap reason is blocked, not unknown.
-				if bk.Disabled && (len(bk.Reset) == 0 || string(bk.Reset) == "null") &&
+				if bk.Disabled && antigravityNoReset(bk.Reset) &&
 					strings.HasPrefix(bk.Description, antigravityWeeklyBlockPrefix) {
 					blocked = len(session)
 				}
@@ -770,7 +792,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 func antigravityReset(raw json.RawMessage) *time.Time {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
-		return stamp(text)
+		if at := stamp(text); at != nil && !antigravityUnscheduled(*at) {
+			return at
+		}
+		return nil
 	}
 	var millis float64
 	if json.Unmarshal(raw, &millis) != nil || millis <= 0 {
@@ -787,6 +812,61 @@ func antigravityReset(raw json.RawMessage) *time.Time {
 		return nil
 	}
 	return &at
+}
+
+// antigravityUnscheduled: agy sends the Unix epoch (or the zero time) for an untouched quota with no reset scheduled.
+// Reference: CodexBar@39dbfc2b5 AntigravityStatusProbe.swift:knownReset; Token Monitor cliQuota.js:parseCliUsage.
+func antigravityUnscheduled(at time.Time) bool { return !at.After(time.Unix(0, 0)) }
+
+// antigravityNoReset: the bucket reports no reset of its own (none, null or the unscheduled time).
+func antigravityNoReset(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return true
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return false
+	}
+	at := stamp(text)
+	return at != nil && antigravityUnscheduled(*at)
+}
+
+// antigravityThirdParty names the model families of a third-party group: "Claude", "GPT", "Claude/GPT", or "" when
+// the report does not say. agy can keep an older group name, so only an explicit model list overrides the name,
+// never incidental prose. Neither text is stored or shown.
+// Reference: CodexBar@4f9045bfa AntigravityStatusProbe.swift:displayTitle(forQuotaGroup:).
+func antigravityThirdParty(display string, description json.RawMessage) string {
+	var text string
+	if json.Unmarshal(description, &text) == nil {
+		if list, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(text)), "models within this group:"); ok {
+			every := !slices.ContainsFunc(strings.FieldsFunc(list, func(r rune) bool { return r == ',' }),
+				func(model string) bool { return antigravityModelFamily(model) == "" })
+			if family := antigravityModelFamily(list); every && family != "" {
+				return family
+			}
+		}
+	}
+	switch lower := strings.ToLower(strings.Join(strings.Fields(display), " ")); {
+	case lower == "claude" || lower == "claude models":
+		return "Claude"
+	case lower == "gpt" || lower == "gpt models":
+		return "GPT"
+	}
+	return ""
+}
+
+// antigravityModelFamily reads lower-case text for the two third-party families.
+func antigravityModelFamily(text string) string {
+	claude, gpt := strings.Contains(text, "claude"), strings.Contains(text, "gpt") || strings.Contains(text, "openai")
+	switch {
+	case claude && gpt:
+		return "Claude/GPT"
+	case claude:
+		return "Claude"
+	case gpt:
+		return "GPT"
+	}
+	return ""
 }
 
 // antigravityGroupName maps a vendor group display name to a reviewed label. An unrecognised name is

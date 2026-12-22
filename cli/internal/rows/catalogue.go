@@ -245,6 +245,15 @@ func ScopeLabel(model string) (string, bool) {
 var namedLimits = map[string]string{"Claude/GPT": "claude_gpt", "Gemini 4 Argon": "gemini_argon"}
 var namedLimitLabels = map[string]string{"claude_gpt": "C/GPT", "gemini_argon": "Argon"}
 
+// PoolMember is the one family a shared pool's model list named (CodexBar@4f9045bfa): Antigravity's Claude/GPT group
+// that lists only Claude or only GPT models. It changes the label alone; the limit key and window ID stay the pool's.
+func PoolMember(limit, name string) (string, bool) {
+	if namedLimits[limit] == "claude_gpt" && (name == "Claude" || name == "GPT") {
+		return name, true
+	}
+	return "", false
+}
+
 // windowLabel is the one label for a window: a single reviewed model scope names the model, the
 // MCP key names itself, an unknown limit stays generic, and anything else keeps its role label.
 // SafeScopeName reduces a provider-supplied model name to what fits the label column in full: letters,
@@ -282,6 +291,11 @@ func windowLabel(r Role, duration *int64, key string, scope *ModelScope, name st
 	// An unreviewed model scope still names itself by its safe provider name.
 	if scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown" && key == "other" && name != "" {
 		return Text{EN: name, ZH: name}
+	}
+	if key == "claude_gpt" {
+		if member, ok := PoolMember("Claude/GPT", name); ok {
+			return Text{EN: member, ZH: member}
+		}
 	}
 	if name, ok := namedLimitLabels[key]; ok {
 		return Text{EN: name, ZH: name}
