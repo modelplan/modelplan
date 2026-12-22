@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { setTimeout as delay } from "node:timers/promises";
-import { completeRollup, HEAD_ROLLUP, ONE, DISARM } from "./arm.mjs";
+import { completeRollup, HEAD_ROLLUP, ONE, withdrawAutoMerge } from "./arm.mjs";
 import { decide, inScope, priority, STACK_SWITCH, TRIAL_EXCLUDED_PRS } from "./decide.mjs";
 import { trialDecision, trialEligibility } from "./trial.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
@@ -100,7 +100,7 @@ async function reconcileRequests(gh, requests, acted, failures, out) {
           failures.record(number, "async merge", {
             type: typeof type === "string" ? type : "FAILED",
             message: typeof message === "string" ? message : "GitHub reported an asynchronous merge failure",
-          });
+          }, submission.head);
         } else if (ACCEPTED_RESULTS.has(result?.status)) {
           acted.push(submission);
           out(`#${number}: merge request reconciled (${result.status})`);
@@ -237,7 +237,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         if (pr?.number !== number) throw new Error("trial PR unavailable");
         if (pr.state !== "OPEN") continue;
         const trialEligible = await trialEligibility(gh, pr);
-        const decision = trialDecision(pr, { repo, trialEligible });
+        const decision = trialDecision(pr, { repo, trialEligible, releaseFreeze });
         if (decision?.action === "none") {
           out(`#${number}: none (${decision.why})`);
           continue;
@@ -246,11 +246,11 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           // Refresh the request and trust evidence after the file reads, and reclassify a moved head.
           const fresh = await failures.withPr(number, () => readOne(number));
           if (fresh?.number !== number) throw new Error("trial PR unavailable");
-          const next = trialDecision(fresh, { repo, trialEligible: fresh.headRefOid === pr.headRefOid ? false : await trialEligibility(gh, fresh) });
+          const next = trialDecision(fresh, { repo, releaseFreeze, trialEligible: fresh.headRefOid === pr.headRefOid ? false : await trialEligibility(gh, fresh) });
           if (next?.action === "disarm") {
             revoked.add(number);
             try {
-              await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
+              await withdrawAutoMerge(gh, fresh);
               acted.push({ number, action: "disarm", head: fresh.headRefOid, why: next.why });
             } catch (e) {
               failures.record(number, "disarm", e, fresh.headRefOid);
@@ -686,7 +686,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           out(`#${pr.number}: submission dropped on final read (${held})`);
           return;
         }
-        action = "submit";
+        action = "submission revalidation";
         // The evidence reads can take time. Reconfirm the exact GitHub snapshot, including stack membership,
         // and let the API reject any head change after the final read.
         const { pr: confirmed, why } = await confirm({ snapshot: fresh, proof: proofOf(full) });
@@ -696,6 +696,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           if (confirmed) record(confirmed);
           return;
         }
+        action = "submit";
         submitted.add(pr.number);
         const response = await submit(`/pulls/${pr.number}/merge-async`, {
           sha: fresh.headRefOid, merge_action: "merge_queue", bypass_rules: false,
@@ -708,7 +709,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         action = "priority revalidation";
         if (!await withdrawalStands(fresh, unit, judge)) return;
         action = "disarm";
-        await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
+        await withdrawAutoMerge(gh, fresh);
         acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
       }
     } catch (e) {
@@ -735,7 +736,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       action = "priority revalidation";
       if (!await withdrawalStands(fresh, unit, judge)) return;
       action = "disarm";
-      await gh.graphql(DISARM, { id: fresh.id }, { retry: false });
+      await withdrawAutoMerge(gh, fresh);
       acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
     } catch (e) {
       failures.record(pr.number, action, e, pr.headRefOid);
