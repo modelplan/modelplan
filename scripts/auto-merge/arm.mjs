@@ -18,7 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
 import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
-import { evidenceFile } from "./evidence.mjs";
+import { evidenceFile, submissionRecord } from "./evidence.mjs";
 import { STACK_SWITCH, SWITCH, TRIAL_EXCLUDED_PRS, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
@@ -132,7 +132,7 @@ function sweepFailures(out, token) {
   };
 }
 
-async function reconcile(env, { gh, now, out, failures, requestCounts, store }) {
+async function reconcile(env, { gh, now, out, failures, requestCounts, store, submissions }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -154,75 +154,54 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store }) 
   const loadRequired = async () => releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.
   const { runAsync, submitMerge } = await import("./async.mjs");
-  return runAsync({ gh, submit: gh.put ?? submitMerge(env, requestCounts), now, out, repo, sw, stacks, loadRequired, only, force, owner, name,
-    releaseFreeze, failures, store });
+  const result = await runAsync({ gh, submit: gh.put ?? submitMerge(env, requestCounts), now, out, repo, sw, stacks, loadRequired, only, force, owner, name,
+    releaseFreeze, failures, store, submissions });
+  if (releaseFrozen(env.RELEASE_FREEZE)) out(freezeSeen(submissions));
+  return result;
 }
 
-const FREEZE_VARIABLE = "/actions/variables/RELEASE_FREEZE";
-const LANDER_RUNS = "/actions/workflows/auto-merge-on-approval.yml/runs";
-// In the order a run passes through them, so a run that advances between two reads is seen in the later one.
-const ACTIVE_RUNS = ["requested", "waiting", "pending", "queued", "in_progress"];
-// A lander run that ends without success may leave a merge request that GitHub accepted and has not settled. GitHub offers
-// no list of such requests and documents no limit for them, so freeze activation gives them this long after the run ended.
-export const FREEZE_SETTLE_MS = 15 * 60 * 1000;
-export const FREEZE_POLL_MS = 20 * 1000;
+export const FREEZE_VARIABLE = "/actions/variables/RELEASE_FREEZE";
+export const FREEZE_POLL_MS = 60 * 1000;
 export const FREEZE_WAIT_MS = 25 * 60 * 1000;
-// How far back a run that ended recently may have been created: far beyond its five-minute limit and its wait for the writer lock.
-const FREEZE_LOOKBACK_MS = 60 * 60 * 1000;
+const FREEZE_SEEN = "Release freeze seen";
+const NONE_UNRESOLVED = "unresolved submissions: none";
+// A frozen run's last word, as an annotation of its job: activation reads it there without any workflow permission.
+const freezeSeen = record => {
+  const open = record && [...record.all()].map(([number, s]) => `#${number} (${safe(s.state)})`);
+  return `::notice title=${FREEZE_SEEN}::${!open ? "submission record unavailable" : open.length ? `unresolved submissions: ${open.join(", ")}` : NONE_UNRESOLVED}`;
+};
 
-// #2648: a run reads RELEASE_FREEZE once, so one created before the variable was set may still submit. Returns after two
-// consecutive reads (the run listing may lag) find no such run active and none that ended uncertainly a moment ago;
-// throws when that takes too long. since: GitHub's own time of the variable's last change.
-async function drainLanderRuns(gh, since, { out, clock, wait }) {
+// #2648: every lander job runs in one concurrency group (auto-merge-on-approval) and jobs of a group never overlap. So a
+// job that started after the freeze was set and has finished proves that no earlier sweep, listed or not, is still alive;
+// later ones read the freeze again before each submission. Returns what the newest such job reported. The listing only
+// finds that job: when it is late, activation waits longer.
+async function frozenLanderRun(gh, since, { out, clock, wait }) {
   const cutoff = Date.parse(since);
   if (!Number.isFinite(cutoff)) throw new Error("RELEASE_FREEZE has no change time");
-  const list = async query => {
-    const { items, complete } = await gh.pages(`${LANDER_RUNS}?${query}`, "workflow_runs", 1000);
-    if (!complete || items.some(r => !Number.isSafeInteger(r?.id) || !Number.isFinite(Date.parse(r.created_at)) || !Number.isFinite(Date.parse(r.updated_at))))
-      throw new Error("incomplete lander run listing");
-    return items.filter(r => Date.parse(r.created_at) <= cutoff);
-  };
-  // A waiting run that a newer event replaced is cancelled before its job starts; it submitted nothing.
-  const idle = new Map();
-  const neverStarted = async id => {
-    if (!idle.has(id)) {
-      const { items, complete } = await gh.pages(`/actions/runs/${id}/jobs?filter=all`, "jobs", 100);
-      idle.set(id, complete && items.every(job => Array.isArray(job?.steps) && !job.steps.length && !job.runner_id));
+  const read = new Set();
+  out("Waiting for a lander run that started after the freeze was set");
+  for (const deadline = clock() + FREEZE_WAIT_MS; ;) {
+    const { workflow_runs: runs } = await gh.get("/actions/workflows/auto-merge-on-approval.yml/runs?branch=main&status=completed&per_page=100");
+    for (const run of runs) {
+      const key = `${run.id}/${run.run_attempt}`;
+      if (run.conclusion === "skipped" || !(Date.parse(run.updated_at) > cutoff) || read.has(key)) continue;
+      read.add(key);
+      for (const job of (await gh.get(`/actions/runs/${run.id}/jobs`)).jobs) {
+        if (job.status !== "completed" || !(Date.parse(job.started_at) > cutoff)) continue;
+        const seen = (await gh.get(`/check-runs/${job.id}/annotations`)).find(a => a.title === FREEZE_SEEN);
+        if (seen) return seen.message;
+      }
     }
-    return idle.get(id);
-  };
-  const outstanding = async () => {
-    const found = new Set();
-    for (const status of ACTIVE_RUNS) for (const r of await list(`status=${status}`)) found.add(r.id);
-    const from = new Date(Math.min(clock(), cutoff) - FREEZE_LOOKBACK_MS).toISOString();
-    for (const r of await list(`created=${from}..${new Date(cutoff).toISOString()}`)) {
-      if (r.status !== "completed") { found.add(r.id); continue; }
-      if (clock() - Date.parse(r.updated_at) >= FREEZE_SETTLE_MS) continue;
-      // A rerun's conclusion says nothing about the attempt before it.
-      if (r.run_attempt === 1 && ["success", "skipped"].includes(r.conclusion)) continue;
-      if (r.conclusion === "cancelled" && await neverStarted(r.id)) continue;
-      found.add(r.id);
-    }
-    return [...found];
-  };
-  const deadline = clock() + FREEZE_WAIT_MS;
-  let reported = "";
-  for (let clear = 0; ;) {
-    const runs = await outstanding();
-    clear = runs.length ? 0 : clear + 1;
-    if (clear === 2) return;
-    if (clock() >= deadline) throw new Error(`lander runs from before the freeze are not settled: ${runs.join(", ") || "unconfirmed"}`);
-    const now = runs.join(", ");
-    if (now && now !== reported) out(`Waiting for lander runs from before the freeze: ${now}`);
-    reported = now;
+    if (clock() >= deadline) throw new Error("no lander run has reported the freeze; the lander switch must be on");
     await wait(FREEZE_POLL_MS);
   }
 }
 
 // Operator entry point for starting a freeze. Disable native arming first so a verified withdrawal cannot be rearmed
-// while the freeze is active. Then stop ordinary admission by setting the variable, wait for the lander runs that may have
-// read it before, and check the trial PRs once more, because such a run may have queued one (#2648). Success is reported
-// only after that. Keep arming disabled, and the variable set, if activation fails; retry after queued entries have drained.
+// while the freeze is active. Then stop ordinary admission by setting the variable, wait for a lander run that saw it, and
+// check the trial PRs once more, because an earlier run may have queued one (#2648). Success is reported only after that,
+// and never while a submission has no known outcome. Keep arming disabled, and the variable set, if activation fails;
+// retry after queued entries have drained.
 async function activateReleaseFreeze(env, { gh, out, failures, clock, wait }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = repo.split("/");
@@ -262,17 +241,18 @@ async function activateReleaseFreeze(env, { gh, out, failures, clock, wait }) {
   const before = failures.finish(acted);
   if (before.failed) return before;
   try {
-    // A retry keeps an earlier change time: runs created since then already read the freeze.
+    // A retry keeps the earlier change time, so the newest frozen run since then counts.
     let variable = await gh.get(FREEZE_VARIABLE);
     if (!releaseFrozen(variable?.value)) {
       await gh.patch(FREEZE_VARIABLE, { name: "RELEASE_FREEZE", value: "on" });
       variable = await gh.get(FREEZE_VARIABLE);
       if (!releaseFrozen(variable?.value)) throw new Error("RELEASE_FREEZE is not set");
     }
-    await drainLanderRuns(gh, variable.updated_at, { out, clock, wait });
+    const report = await frozenLanderRun(gh, variable.updated_at, { out, clock, wait });
+    if (report !== NONE_UNRESOLVED) throw new Error(report);
   } catch (e) {
     failures.run("freeze activation", e);
-    out(`Release freeze not confirmed: ${safe(e?.message ?? e)}`);
+    out(`Release freeze not confirmed: ${String(e?.message ?? e).replace(/[^\w .,:/@#=()-]/g, "?")}`);
   }
   await drainTrial();
   const result = failures.finish(acted);
@@ -289,12 +269,12 @@ export function apiUsage(requestCounts) {
 }
 
 export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map(),
-  store = evidenceFile(env.LANDER_READINESS_FILE), activateFreeze = false,
+  store = evidenceFile(env.LANDER_READINESS_FILE), submissions = submissionRecord(env.LANDER_READINESS_FILE), activateFreeze = false,
   clock = Date.now, wait = delay } = {}) {
   const failures = sweepFailures(out, env.GH_TOKEN);
   try {
     if (activateFreeze) return await activateReleaseFreeze(env, { gh, out, failures, clock, wait });
-    const result = await reconcile(env, { gh, now, out, failures, requestCounts, store });
+    const result = await reconcile(env, { gh, now, out, failures, requestCounts, store, submissions });
     if (requestCounts && parseSwitch(env[SWITCH]).mode !== "off") out(apiUsage(requestCounts));
     if (["status", "workflow_run", "schedule"].includes(env.GITHUB_EVENT_NAME) && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
       out("LANDER_SWEEP completed");

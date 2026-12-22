@@ -83,17 +83,46 @@ export function parseEvidence(raw, now) {
 export const formatEvidence = entries =>
   JSON.stringify({ version: VERSION, entries: [...entries].map(([number, e]) => ({ number, ...e })) });
 
-// The workflow restores the file before the run and saves it afterwards. Reading consumes it, so only a run that writes
-// new evidence leaves a file to save.
+const readDoc = path => {
+  try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; }
+};
+// #2648: the submissions whose outcome no run has seen yet, kept in the same file, so that a sweep that dies after its
+// request does not take the knowledge of it along. A submission is recorded before it is sent and removed once GitHub's
+// answer is known; no time limit removes it. begin() is the run's first read: it drops an empty list from the file, so that
+// later in the run a list is there only when it has entries or this run emptied it, and must be saved over the older cache.
+export function submissionRecord(path) {
+  if (!path) return null;
+  const read = doc => new Map((Array.isArray(doc.submissions) ? doc.submissions : [])
+    .filter(s => Number.isSafeInteger(s?.number) && s.number > 0).map(({ number, ...rest }) => [number, rest]));
+  const write = (doc, map) => writeFileSync(path, JSON.stringify({ ...doc, submissions: map && [...map].map(([number, s]) => ({ number, ...s })) }));
+  return {
+    all: () => read(readDoc(path)),
+    begin() {
+      const doc = readDoc(path), map = read(doc);
+      if (!map.size && doc.submissions) write(doc, undefined);
+      return map;
+    },
+    // value: { head, uuid, state }, or null once the outcome is known.
+    set(number, value) {
+      const doc = readDoc(path), map = read(doc);
+      if (value) map.set(number, value); else map.delete(number);
+      write(doc, map);
+    },
+  };
+}
+
+// The workflow restores the file before the run and saves it afterwards. Reading consumes the evidence, so only a run that
+// writes new evidence, or holds submissions, leaves a file to save.
 export function evidenceFile(path) {
   if (!path) return null;
   return {
     load(now) {
       if (!existsSync(path)) return new Map();
       const raw = readFileSync(path, "utf8");
-      rmSync(path);
+      const { submissions } = readDoc(path);
+      if (submissions) writeFileSync(path, JSON.stringify({ submissions })); else rmSync(path);
       return parseEvidence(raw, now);
     },
-    save: entries => writeFileSync(path, formatEvidence(entries)),
+    save: entries => writeFileSync(path, JSON.stringify({ ...JSON.parse(formatEvidence(entries)), submissions: readDoc(path).submissions })),
   };
 }

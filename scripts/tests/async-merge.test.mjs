@@ -35,6 +35,7 @@ async function land(initial, { reads = [], closed = [], closedError, candidates 
         return asyncResults.shift();
       }
       if (path === `/commits/${head}`) return { parents: [{ sha: "d".repeat(40) }] };
+      if (path === "/actions/variables/RELEASE_FREEZE") return { value: "off" };
       assert.equal(path, "/rules/branches/main");
       return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: gate.context }] } }];
     },
@@ -316,6 +317,7 @@ test("the workflow entry point reports a late failure after processing the secon
         return json({ data: { repository: repo } });
       }
       if (pathname.endsWith("/statuses")) return json([gate]);
+      if (pathname.endsWith("/actions/variables/RELEASE_FREEZE")) return json({ value: "off" });
       if (pathname.endsWith("/pulls/7/merge-async/" + uuid)) {
         assert.equal(options.method, "GET");
         return json({ status: "failed", details: { message: "Queue rejected fixture-secret", headers: { authorization: "header-secret" } } });

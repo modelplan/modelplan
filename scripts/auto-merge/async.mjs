@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { setTimeout as delay } from "node:timers/promises";
-import { completeRollup, HEAD_ROLLUP, ONE, withdrawAutoMerge } from "./arm.mjs";
-import { decide, inScope, priority, STACK_SWITCH, TRIAL_EXCLUDED_PRS } from "./decide.mjs";
+import { completeRollup, FREEZE_VARIABLE, HEAD_ROLLUP, ONE, withdrawAutoMerge } from "./arm.mjs";
+import { decide, inScope, priority, releaseFrozen, STACK_SWITCH, TRIAL_EXCLUDED_PRS } from "./decide.mjs";
 import { trialDecision, trialEligibility } from "./trial.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
@@ -74,7 +74,8 @@ export function submitMerge(env, requestCounts = null) {
     const payload = await response.json().catch(() => null);
     if (!response.ok) throw new Error(`HTTP ${response.status} ${payload?.message ?? payload?.details?.message ?? response.statusText}`);
     if (!["pending", "enqueued", "merged"].includes(payload?.status))
-      throw new Error(`HTTP ${response.status} ${payload?.details?.message ?? "unexpected async merge response"}`);
+      throw Object.assign(new Error(`HTTP ${response.status} ${payload?.details?.message ?? "unexpected async merge response"}`),
+        { refused: payload?.status === "failed" });
     return payload;
   };
 }
@@ -84,7 +85,7 @@ const clean = why => String(why).replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120)
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const ACCEPTED_RESULTS = new Set(["enqueued", "merged", "succeeded"]);
 
-async function reconcileRequests(gh, requests, acted, failures, out) {
+async function reconcileRequests(gh, requests, acted, failures, out, submissions, unsettled) {
   // Give GitHub time to settle after all candidates have had a chance to submit.
   // Poll each pending UUID once per round so one request cannot starve another.
   for (const wait of [0, 1000, 4000, 10000]) {
@@ -95,6 +96,8 @@ async function reconcileRequests(gh, requests, acted, failures, out) {
       try {
         const result = await failures.withPr(number, () => gh.get(`/pulls/${number}/merge-async/${uuid}`));
         if (result?.status === "pending") return { uuid, submission };
+        if (result?.status === "failed") submissions?.set(number, unsettled.get(number));
+        else if (ACCEPTED_RESULTS.has(result?.status)) submissions?.set(number, null);
         if (result?.status === "failed") {
           const { type, message } = result.details ?? {};
           failures.record(number, "async merge", {
@@ -177,7 +180,7 @@ export async function verifiedAncestry(gh, statuses, parentHead, childHead) {
   return cache.get(pair);
 }
 
-export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, store = null }) {
+export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadRequired, only, force, owner, name, releaseFreeze, failures, store = null, submissions = null }) {
   const readOne = async number => (await gh.graphql(ASYNC_ONE, { owner, name, number })).repository.pullRequest;
   const acted = [];
   const requests = [];
@@ -188,6 +191,28 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (status) out(`#${pr.number}: observed ${status}`);
     return status;
   };
+
+  // #2648: settle what earlier runs submitted without seeing the outcome. Only GitHub's own answer settles an entry: the
+  // result of the request, or, when no request ID came back, a PR that is queued, closed or on another head (the
+  // endpoint admits only the recorded sha).
+  const unsettled = submissions?.begin() ?? new Map();
+  for (const [number, { head, uuid }] of unsettled) {
+    let state = "response lost";
+    try {
+      if (uuid) {
+        const { status } = await gh.get(`/pulls/${number}/merge-async/${uuid}`);
+        if (status !== "failed" && !ACCEPTED_RESULTS.has(status)) state = status === "pending" ? "pending" : "unknown result";
+        else state = null;
+      } else {
+        const pr = await readOne(number);
+        if (pr?.number === number && (pr.state !== "OPEN" || pr.isInMergeQueue || pr.headRefOid !== head)) state = null;
+      }
+    } catch { state = "unreadable"; }
+    if (!state) unsettled.delete(number);
+    else unsettled.set(number, { head, uuid, state });
+    submissions.set(number, unsettled.get(number));
+    out(state ? `::warning::#${number}: an earlier submission at ${head} has no known outcome (${state})` : `#${number}: earlier submission settled`);
+  }
 
   async function* pages(query) {
     const seen = new Set();
@@ -283,10 +308,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   }
   const proofOf = pr => requiredEvidence(pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [], required);
   // The last read before a write: the exact snapshot that was judged, and the required checks on every page of it.
-  // #2648: a label or hold that appears after this read and before GitHub handles the submission is not seen, and nothing
-  // here can close that window: the merge endpoint accepts only the head (sha) as a precondition, not labels or a
-  // repository variable. A person who adds a hold this late has to dequeue the PR. A release freeze does not depend on
-  // this read: its activation (arm.mjs --freeze) waits for every run that may have started before it.
+  // #2648: a hold that appears after this read is not seen, and nothing here can close that window: the merge endpoint
+  // accepts only the head (sha) as a precondition. A person who adds a hold this late has to dequeue the PR.
   async function confirm({ snapshot, proof }) {
     const pr = await failures.withPr(snapshot.number, () => readOne(snapshot.number));
     if (JSON.stringify(pr) !== JSON.stringify(snapshot)) return { pr, why: "GitHub snapshot changed" };
@@ -640,13 +663,35 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     return false;
   }
 
+  // The only way to GitHub's merge endpoint. The run's own freeze value may be old by now (#2648), so the live one decides,
+  // and an unreadable one holds. Returns the reason to hold, or null. The submission is on record before it is sent.
+  async function send(submission) {
+    const { number, head } = submission;
+    let live;
+    try { live = (await gh.get(FREEZE_VARIABLE))?.value; } catch { /* unreadable */ }
+    if (typeof live !== "string") return "release freeze unreadable";
+    if (releaseFrozen(live)) return "release freeze";
+    submissions?.set(number, { head, uuid: null, state: "response lost" });
+    let response;
+    try { response = await submit(`/pulls/${number}/merge-async`, { sha: head, merge_action: "merge_queue", bypass_rules: false }, { retry: false }); }
+    catch (e) {
+      // A definite refusal of this request; an earlier one may still be open.
+      if (e?.refused || /^HTTP 4(?!08)\d\d\b/.test(e?.message)) submissions?.set(number, unsettled.get(number));
+      throw e;
+    }
+    accept(response, submission);
+    return null;
+  }
+
   function accept(response, submission) {
     if (response?.status === "pending") {
       const uuid = response.details?.uuid;
       if (typeof uuid !== "string" || !UUID.test(uuid)) throw new Error("GitHub accepted the request without a valid UUID");
+      submissions?.set(submission.number, { head: submission.head, uuid, state: "pending" });
       requests.push({ uuid, submission });
       out(`#${submission.number}: merge request accepted for processing at ${submission.head}`);
     } else {
+      submissions?.set(submission.number, null);
       acted.push(submission);
       out(`#${submission.number}: merge request submitted at ${submission.head}`);
     }
@@ -702,10 +747,11 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
         }
         action = "submit";
         submitted.add(pr.number);
-        const response = await submit(`/pulls/${pr.number}/merge-async`, {
-          sha: fresh.headRefOid, merge_action: "merge_queue", bypass_rules: false,
-        }, { retry: false });
-        accept(response, { number: pr.number, action: "submitted", head: fresh.headRefOid, why: next.why });
+        const frozen = await send({ number: pr.number, action: "submitted", head: fresh.headRefOid, why: next.why });
+        if (frozen) {
+          out(`#${pr.number}: submission dropped on final read (${frozen})`);
+          return;
+        }
         action = "observe submission";
         const after = await failures.withPr(pr.number, () => readOne(pr.number));
         if (after) record(after);
@@ -815,10 +861,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       action = "submit";
       for (const number of members) submitted.add(number);
       out(`#${target.number}: stack #${stack.number} submits ${members.map(n => `#${n}`).join(", ")}`);
-      const response = await submit(`/pulls/${target.number}/merge-async`, {
-        sha: target.headRefOid, merge_action: "merge_queue", bypass_rules: false,
-      }, { retry: false });
-      accept(response, { number: target.number, action: "submitted", head: target.headRefOid, why: `stack #${stack.number}`, members });
+      const frozen = await send({ number: target.number, action: "submitted", head: target.headRefOid, why: `stack #${stack.number}`, members });
+      if (frozen) return drop(frozen);
     } catch (e) {
       failures.record(target.number, action, e, target.headRefOid);
     }
@@ -833,7 +877,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (entries[0].unit.stack) await landStack(entries[0].unit, entries);
     else await landOne(entries[0]);
   }
-  await reconcileRequests(gh, requests, acted, failures, out);
+  await reconcileRequests(gh, requests, acted, failures, out, submissions, unsettled);
   // One request queued the whole included prefix: confirm each member from GitHub's own state.
   for (const { number, members } of acted.filter(a => a.members)) {
     for (const member of members) {
