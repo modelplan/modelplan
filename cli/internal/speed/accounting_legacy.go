@@ -71,6 +71,12 @@ func (v PerfView) unreadDays() map[int][]SessionDay {
 	if len(days) == 0 {
 		return days
 	}
+	skipsCopies := map[string]bool{} // sources whose timing reader skips requests another log counted
+	for _, r := range v.Ledger.UsageRows {
+		if r.Parser == ParserClaude {
+			skipsCopies[r.Source] = true
+		}
+	}
 	type candidate struct {
 		session     int
 		from, until time.Time // the copied responses lie in [from, until)
@@ -101,8 +107,8 @@ func (v PerfView) unreadDays() map[int][]SessionDay {
 			case timed && own.Equal(s.FirstAt):
 				// The timing reader no longer knew the older session's requests and counted the copies
 				// as the fork's own, from the same first turn on.
-			case source == "claude-code":
-				// It skips requests another transcript counted: what precedes the log's own first turn
+			case skipsCopies[source]:
+				// Its reader skips requests another transcript counted: what precedes the log's own first turn
 				// is a copy, or a turn that never finished, which nothing stored tells from one.
 				if timed && own.Before(c.until) {
 					c.until = own
