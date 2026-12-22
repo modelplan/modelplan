@@ -250,13 +250,16 @@ func (s ccSnapshot) bounded() []byte {
 	return b
 }
 
-// AttachRecent gives a Claude Code account read from status-line input the shared reading the
-// snapshot keeps for the windows it reports, with their earlier readings, so every session's status
-// line sees the same numbers and recent rate as the hook and `quota`. A window the snapshot does
-// not hold after recording was refused as the previous subscription's, and is dropped.
+// AttachRecent gives a Claude Code account read from status-line input the shared reading of its
+// endpoint, with the earlier readings, so every session's status line sees the same windows and recent
+// rate as the hook and `quota`: also a window the session itself no longer reports, and not one that
+// recording refused as the previous subscription's.
 func AttachRecent(cache string, a *Account) {
 	if a.Source != "claude-code" {
 		return // the snapshot holds Claude Code readings only; another provider's windows must not borrow them
+	}
+	if len(a.Windows) == 0 {
+		return // starting up or on an API key: whether it draws on the subscription is not known
 	}
 	b, status := readBounded(snapshotPath(cache), 64<<10)
 	var s ccSnapshot
@@ -272,13 +275,7 @@ func AttachRecent(cache string, a *Account) {
 		endpoint = a.Harness.Endpoint
 	}
 	shared := s.pool(endpoint).shared()
-	kept := make([]Window, 0, len(a.Windows))
-	for _, w := range a.Windows {
-		if x := windowOf(shared, w.Kind); x != nil {
-			kept = append(kept, *x)
-		}
-	}
-	a.Windows = kept
+	a.Windows = append([]Window{}, shared...)
 }
 
 // content is the snapshot without its observation times and history.

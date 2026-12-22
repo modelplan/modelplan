@@ -85,3 +85,35 @@ func TestIdleSessionNeverLowersTheClaudeReadingOnAnySurface(t *testing.T) {
 		t.Fatal("the snapshot must hold hashed session keys only", err)
 	}
 }
+
+// An idle session that no longer reports its lapsed five-hour window still sees the shared one: an
+// exhausted limit must not vanish from its status line while hooks and `quota` show it.
+func TestStatuslineShowsEverySharedWindowToASessionThatReportsSome(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second)
+	st, _ := paceWarningFixture(t, at, "codex", false)
+	weekly, five := at.Add(100*time.Hour).Unix(), at.Add(2*time.Hour).Unix()
+	line := func(session, limits string) string {
+		t.Helper()
+		var out strings.Builder
+		in := fmt.Sprintf(`{"session_id":%q,"model":{"id":"native-z"},"effort":{"level":"medium"}%s}`, session, limits)
+		if code := statusline(strings.NewReader(in), &out, render.Style{T: render.EN}, st, common{offline: true}, "claude-code", "", "", false); code != 0 {
+			t.Fatal(code)
+		}
+		return out.String()
+	}
+	week := func(used int) string {
+		return fmt.Sprintf(`"seven_day":{"used_percentage":%d,"resets_at":%d}`, used, weekly)
+	}
+	own := line("current", fmt.Sprintf(`,"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":%d},%s}`, five, week(40)))
+	idle := line("idle", `,"rate_limits":{`+week(10)+`}`)
+	if !strings.Contains(own, "5h") || idle != own {
+		t.Fatalf("idle session: %s\ncurrent session: %s", idle, own)
+	}
+	if strings.Contains(idle, "↑") {
+		t.Fatalf("spending advice with an exhausted limit: %s", idle)
+	}
+	// Without any limits it may be starting up or on an API key: not told apart, so no quota is shown.
+	if out := line("starting", ""); strings.Contains(out, "5h") || strings.Contains(out, "week") {
+		t.Fatalf("a session without limits: %s", out)
+	}
+}
