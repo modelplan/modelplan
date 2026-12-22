@@ -13,6 +13,7 @@ import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/resu
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
+import { RELEASES, gateCovers } from "./release.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
@@ -73,11 +74,26 @@ async function reportApiUsage() {
 
 if (!tiers.size) log({ warning: `${TIER_TABLE} unreadable: every scenario needs evidence` });
 
+// Repeated full batches must not fill GitHub's per-SHA status history with identical writes.
+const sameGate = ({ previousGate, state, why }) => runUrl && previousGate?.state === state && previousGate.description === description(why)
+  && previousGate.target_url?.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1));
+
+// #2545: whether an unchanged success must be published again because the PR was released after the previous one. An unreadable
+// history publishes: the verdict was evaluated just now. batchGh keeps this read out of the reusable evidence.
+async function releasedSince(number, gate) {
+  try {
+    const [owner, name] = repo.split("/");
+    return !gateCovers(gate, (await batchGh.graphql(RELEASES, { owner, name, number })).repository?.pullRequest?.releases);
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    log({ pr: number, releases: `unreadable: ${String(e).slice(0, 120)}` });
+    return true;
+  }
+}
+
 async function post(sha, { previousGate, ...result }) {
   const text = description(result.why);
-  // Repeated full batches must not fill GitHub's per-SHA status history with identical writes.
-  const unchanged = runUrl && previousGate?.state === result.state && previousGate.description === text
-    && previousGate.target_url?.startsWith(runUrl.slice(0, runUrl.lastIndexOf("/") + 1));
+  const unchanged = sameGate({ previousGate, ...result });
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
   if (!dryRun && !unchanged) await gh.post(`/statuses/${sha}`, { state: result.state, context: CONTEXT, description: text, target_url: runUrl });
   return Boolean(unchanged);
@@ -469,6 +485,7 @@ async function evaluatePrAndPost(number, expectedHead) {
       verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
+  if (verdict.state === SUCCESS && sameGate(verdict) && await releasedSince(number, verdict.previousGate)) verdict = { ...verdict, previousGate: null };
   const unchanged = await post(verdict.head, { pr: number, ...verdict });
   return { head: verdict.head, state: verdict.state, unchanged, autoCarried: verdict.autoCarried };
 }

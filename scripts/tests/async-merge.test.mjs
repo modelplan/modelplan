@@ -20,6 +20,7 @@ function pr(overrides = {}) {
     commits: { nodes: [{ commit: { oid: head, committedDate: timestamp,
       statusCheckRollup: { contexts: { nodes: [{ __typename: "StatusContext", context: gate.context, state: "SUCCESS" }], pageInfo: { hasNextPage: false } } },
     } }] },
+    releases: { nodes: [], pageInfo: { hasPreviousPage: false } },
     ...overrides,
   };
 }

@@ -20,6 +20,7 @@
 import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
+import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile } from "./evidence.mjs";
 import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
@@ -36,7 +37,8 @@ const fields = `id number state isDraft baseRefName headRefOid isCrossRepository
   labels(first: 50) { nodes { name } }
   autoMergeRequest { enabledAt enabledBy { login } }
   ${HEAD_ROLLUP}
-  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }`;
+  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }
+  ${RELEASE_FIELDS}`;
 export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } } }`;
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {

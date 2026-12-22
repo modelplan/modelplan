@@ -15,7 +15,7 @@ import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SH
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { parseWakeNote, PR_HANDOFF_NOTICE } from "../merge-gates/budget.mjs";
-import { workflowProblems } from "../workflow-policy.mjs";
+import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const conf = R.parseDesignConf(readFileSync(join(root, "scripts/merge-gates/design-paths.conf"), "utf8"));
@@ -1135,7 +1135,8 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
         return { files: [file("scripts/tool.mjs")] };
       }
       if (kind === "pulls" && ["reviews", "comments"].includes(suffix)) return [];
-      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
+      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } },
+        releases: { nodes: [], pageInfo: { hasPreviousPage: false } } } } } };
     };
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const replay = async (wr = headRun, name = "workflow_run", inputs, evaluationFile, extraEnv) => {
@@ -2040,7 +2041,7 @@ test("2311: repo-checks metadata events still revalidate the current head", asyn
       if (path === "/issues/7/comments") return comments;
       if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
         totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
-      } } } } };
+      }, releases: { nodes: [], pageInfo: { hasPreviousPage: false } } } } } };
       if (path === "/pulls/7/comments") return [];
       if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
       if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [statuses.get(first)] : [] };
@@ -4802,6 +4803,49 @@ function probeIf(ctx) {
   const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(String(b).toLowerCase());
   return new Function("ctx", "contains", "fromJSON", `return (${expr});`)({ vars: {}, ...ctx }, contains, JSON.parse);
 }
+test("#2545: an event that starts no probe job cannot cancel the run that carries a landing wake", () => {
+  const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8")).doc;
+  const labelled = (action, name) => ({ github: { event_name: "pull_request", event: { action, ...(name && { label: { name } }), pull_request: { number: 7 }, review: { user: {} } } } });
+  // GitHub applies a workflow's concurrency to every run, and a job's only after its condition held.
+  const survivors = (events) => {
+    let live = [];
+    for (const [i, ev] of events.entries()) {
+      const starts = probeIf(ev);
+      if (doc.concurrency || (starts && doc.jobs.probe.concurrency)) live = [];
+      if (starts) live.push(i);
+    }
+    return live;
+  };
+  for (const release of [labelled("unlabeled", "hold"), labelled("unlabeled", "overlap"), labelled("ready_for_review")]) {
+    assert.deepEqual(survivors([release, labelled("labeled", "priority:P0"), labelled("unlabeled", "priority:P1")]), [0]);
+    // An event that starts the job replaces the run; its own completion carries the wake.
+    assert.deepEqual(survivors([release, labelled("edited")]), [1]);
+  }
+  assert.match(doc.jobs.probe.concurrency.group, /format\('pr-\{0\}', github\.event\.pull_request\.number\)/);
+  assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+});
+test("#2545: an unchanged green is published again when the PR was released after the previous one", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, headRun, first }) => {
+    setRefs([]);
+    let releases = { nodes: [], pageInfo: { hasPreviousPage: false } }, created_at = "2026-12-04T11:00:00Z";
+    intercept((path) => {
+      if (path === `/commits/${first}/status`) return { statuses: statuses.has(first) ? [{ ...statuses.get(first), created_at }] : [] };
+      if (path === "/graphql") return { data: { repository: { pullRequest: { releases,
+        reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
+    });
+    const evaluate = async () => {
+      const result = await replay(headRun, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99" });
+      assert.equal(result.code, 0, result.out);
+      return posts.get(first);
+    };
+    assert.equal(await evaluate(), R.SUCCESS);
+    assert.equal(await evaluate(), undefined, "no release: the identical status is not written again");
+    releases = { nodes: [{ __typename: "UnlabeledEvent", createdAt: "2026-12-04T11:30:00Z", label: { name: "hold" } }], pageInfo: { hasPreviousPage: false } };
+    assert.equal(await evaluate(), R.SUCCESS, "released after the status");
+    created_at = "2026-12-04T11:31:00Z";
+    assert.equal(await evaluate(), undefined, "once per release");
+  });
+});
 test("#2499: a native approval of the current head signals the lander; any other review by the same account does not", () => {
   const ev = (over = {}, action = "submitted", repo = "modelplan/modelplan") => ({ github: { event_name: "pull_request_review", repository: "modelplan/modelplan",
     event: { action, changes: { body: { from: null } }, pull_request: { head: { sha: H, repo: { full_name: repo } } },

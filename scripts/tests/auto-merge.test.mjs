@@ -21,7 +21,7 @@ function pr(over = {}) {
     isInMergeQueue: false, stack: null, stackEntry: null, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: null, headRepository: { nameWithOwner: REPO },
     author: { login: "guanbear", databaseId: 11829005 }, labels: { nodes: labels.map((name) => ({ name })) }, autoMergeRequest: null,
     commits: { nodes: [{ commit: { oid: rest.headRefOid ?? H, committedDate, statusCheckRollup: { contexts: { nodes: contexts, pageInfo } } } }] },
-    timelineItems: { nodes: removals }, ...rest,
+    timelineItems: { nodes: removals }, releases: { nodes: [], pageInfo: { hasPreviousPage: false } }, ...rest,
   };
 }
 const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, releaseFreeze: false, higherWaiting: false, ...o });
@@ -1184,6 +1184,68 @@ test("#2499 only a ready target withdraws lower requests, not a ready parent or 
     assert.deepEqual([disarms(gh), result.failed], [expected, 0], `${name}: ${event[0]}`);
     assert.deepEqual(submissions(gh), expected.length ? [["/pulls/21/merge-async", C]] : [], `${name}: ${event[0]}`);
   }
+});
+
+// ---- a gate status from before the last release (#2545) ----
+// TRUSTED_GATE was published at 11:00. The waiver came off while the PR was held, so nothing evaluated its removal.
+const RELEASED = "2026-12-04T11:30:00Z";
+const unheld = (createdAt = RELEASED, name = "hold") => ({ __typename: "UnlabeledEvent", createdAt, label: { name } });
+const history = (nodes, hasPreviousPage = false) => ({ releases: { nodes, pageInfo: { hasPreviousPage } } });
+const freshGate = (over = {}) => ({ ...TRUSTED_GATE, created_at: "2026-12-04T11:31:00Z", ...over });
+const RELEASE_WAKES = [["workflow_run", prRun("unlabeled", H, "hold")], ["status", { context: "modelplan-gates", sha: H }], ["schedule", {}]];
+
+test("#2545 a released PR is submitted only on a gate status published after the release", async () => {
+  const release = type => ({ __typename: type, createdAt: RELEASED });
+  for (const events of [[unheld()], [unheld("2026-12-04T09:00:00Z"), unheld()], [release("ReadyForReviewEvent")], [release("ReopenedEvent")], [unheld(TRUSTED_GATE.created_at)]]) {
+    for (const event of RELEASE_WAKES) {
+      const old = await deliver(...event, fakeGh([pr(history(events))]));
+      assert.deepEqual([writes(old.gh), old.result], [[], { acted: [], failed: 0 }], JSON.stringify([events, event[0]]));
+      assert.ok(old.lines.some(line => line.includes("modelplan-gates is older than the last release")), old.lines.join("\n"));
+      const fresh = await deliver(...event, fakeGh([pr(history(events))], { statuses: { [H]: [freshGate(), TRUSTED_GATE] } }));
+      assert.deepEqual(submissions(fresh.gh), [["/pulls/7/merge-async", H]]);
+    }
+  }
+  // A release before the status, and other labels, change nothing. With events beyond the page, the oldest one read bounds them.
+  for (const [events, more, expected] of [[[unheld("2026-12-04T10:30:00Z")], false, 1], [[unheld(RELEASED, "priority:P2")], false, 1],
+    [[unheld("2026-12-04T10:30:00Z", "x"), unheld(RELEASED, "x")], true, 1], [[unheld(RELEASED, "x")], true, 0]]) {
+    const { gh } = await lander([pr(history(events, more))], "on");
+    assert.equal(submissions(gh).length, expected, JSON.stringify(events));
+  }
+  // An unreadable history never lands.
+  assert.deepEqual(writes((await lander([pr({ releases: undefined })], "on")).gh), []);
+});
+
+test("#2545 a released P1 with an older green does not take the auto-merge request of an armed P2", async () => {
+  const p1 = pr(history([unheld()]));
+  const p2 = pr({ number: 8, id: "PR_8", headRefOid: H2, labels: ["priority:P2"], ...armed });
+  for (const event of RELEASE_WAKES) {
+    const old = await deliver(...event, fakeGh([p1, p2]));
+    assert.deepEqual([writes(old.gh), old.result], [[], { acted: [], failed: 0 }], event[0]);
+    // The evaluation after the release finds the missing waiver: the P2 still keeps its request.
+    const red = await deliver(...event, fakeGh([pr({ ...history([unheld()]), contexts: [gate("FAILURE")] }), p2], { statuses: { [H]: [freshGate({ state: "failure" }), TRUSTED_GATE] } }));
+    assert.deepEqual(writes(red.gh), [], event[0]);
+    // It finds the P1 ready: the P1 goes first, as before.
+    const green = await deliver(...event, fakeGh([p1, p2], { statuses: { [H]: [freshGate(), TRUSTED_GATE] } }));
+    assert.deepEqual([submissions(green.gh), disarms(green.gh)], [[["/pulls/7/merge-async", H]], ["PR_8"]], event[0]);
+  }
+  // The P1's own earlier request is not withdrawn while its evaluation is outstanding.
+  assert.deepEqual(writes((await lander([{ ...p1, ...armed }], "on")).gh), []);
+});
+
+test("#2545 a release during the run drops the submission, and a stack member needs its own fresh gate", async () => {
+  const { gh } = await lander([pr()], "on", {}, { fresh: [pr(history([unheld()]))] });
+  assert.deepEqual(writes(gh), []);
+  const stack = async statuses => submissions((await lander([parent(), child(history([unheld()]))], "on", { AUTO_MERGE_STACKS: "on" }, { statuses })).gh);
+  assert.deepEqual(await stack({}), [["/pulls/20/merge-async", P]]);
+  assert.deepEqual(await stack({ [C]: [freshGate()] }), [["/pulls/21/merge-async", C]]);
+});
+
+test("#2545 a wait for a fresh gate is not kept as evidence, since a newer green has the same mark", async () => {
+  const waiting = Array.from({ length: 21 }, (_, i) => pr({ number: 100 + i, id: `PR_${100 + i}`, headRefOid: (100 + i).toString(16).padStart(40, "0"), ...history([unheld()]) }));
+  let saved = null;
+  await run(env("on", { GITHUB_EVENT_NAME: "schedule" }), { gh: fakeGh(waiting), now: NOW, out: quiet, store: { load: () => new Map(), save: entries => { saved = entries; } } });
+  assert.ok(saved, "the sweep was over budget and saved its evidence");
+  assert.deepEqual([...saved], []);
 });
 
 // ---- priority ordering follow-ups (#2480) ----

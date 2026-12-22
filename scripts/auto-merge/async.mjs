@@ -344,7 +344,8 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     // The mark describes the PR as GitHub reports it, with its own base.
     const live = { ...full, baseRefName: pr.baseRefName };
     const fixed = fixedHold(live, stackable(pr.number));
-    if (!fixed && (ready || !judge)) return null;
+    // The mark holds no publication time, so a refusal that a newer green gate lifts is never kept (#2545).
+    if (!fixed && (ready || !judge || judge().awaitsGate)) return null;
     const mark = markOf(live);
     // A hold that ends by itself (the delayed queue retry) is not carried past its end.
     const lifetime = fixed ? EVIDENCE_TTL : [EVIDENCE_TTL, RECONCILE_MS].find(ms => judge({ now: now + ms }).action !== "arm");
