@@ -94,14 +94,14 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
-| `desktop.yml` | `native-headless` | pooled | PRs use the non-GUI pool when admitted and free after the pin rollout; hosted macos-latest otherwise. Queue coverage and train routing stay as before. |
+| `desktop.yml` | `native-headless` | pooled | Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
-| `u4b-engine-client.yml` | `transport` | pooled | Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs. |
-| `u6-engine-store-core.yml` | `sequences` | pooled | Admitted branch dispatches and standalone main pushes use the non-GUI pool when free; hosted macos-15 otherwise. Linux still covers PRs. |
+| `u4b-engine-client.yml` | `transport` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
+| `u6-engine-store-core.yml` | `sequences` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
 
 The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
-`modelplan-mac-nongui`. They fall back to hosted when the pool is full, discovery fails or owner
+`modelplan-mac-nongui`. They run hosted first, and also when the pool is full, discovery fails or owner
 admission is unavailable. D94 lending applies. The standalone Claude Code job stays hosted because
 the current pin supplies that task only inside the protected main train fallback. Linux PR coverage keeps its existing routes.
 After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
@@ -116,9 +116,13 @@ online. `runner-inventory.yml` reads the runner groups once per selection and re
 
 | Inventory | Decision |
 | --- | --- |
-| A runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
-| Online but busy, or reserved by queued jobs | Occupied: hosted (a GUI run with hosted GUI capacity full waits for the owner pool) |
+| GUI or compile: a runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
+| Non-GUI: the same, and a confirmed shortage of hosted Macs | Owner pool; without the shortage, hosted |
+| Online but busy, or reserved by queued jobs | Occupied: hosted, also when hosted GUI capacity is full or the GUI partition differs from main |
 | Offline, missing, wrong labels, unreadable, incomplete, or over 90 seconds old at the decision | Hosted, also when hosted capacity is full |
+
+A hosted shortage is confirmed when all five hosted Mac slots are running a job, or when GitHub reported in the last hour
+that a job of an active run was never assigned a hosted Mac. The compile pool keeps its own order (D486).
 
 An online runner proves only that it is connected. The existing admission and GUI session rules still apply. A pool
 without jobs is not evidence of anything.

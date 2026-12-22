@@ -114,6 +114,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     uses: ./.github/workflows/nongui-pool.yml
 
   native-headless:
@@ -154,6 +155,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
       issues: write
     uses: ./.github/workflows/desktop.yml
