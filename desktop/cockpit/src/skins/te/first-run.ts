@@ -3,11 +3,17 @@
 // the Back / Continue keys and says which step it is on (firstRunStep); this page is the inside of the black glass only.
 // Consent stays at the native boundary: the allow key sends the same per-tool request the Subscriptions window sends, so
 // one press changes that one provider and no other.
+import { providerCatalogue } from '../../../generated/providers.js';
 import { teFirstRunWords } from '../../strings/te/first-run.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import type { TESubscriptionSnapshot } from './subscriptions.js';
 import { escapeHTML as html } from './tape.js';
+
+/** Whether the provider's sign-in may sit in the Keychain, as its own read disclosure says. */
+const keychainSignIn = (id: string) =>
+  providerCatalogue.providers.some(provider =>
+    provider.id === id && 'readDisclosure' in provider && /Keychain/.test(provider.readDisclosure.en));
 
 type Locale = keyof typeof teFirstRunWords;
 type Words = typeof teFirstRunWords[Locale];
@@ -70,7 +76,7 @@ export function firstRunPanel(post: (message: string) => void) {
     const rows = here.map(tool => {
       const selected = tool.id === opened;
       const location = tool.localLocation || tool.location;
-      const keychain = (tool.tool ?? tool.id) === 'claude' && tool.routes.includes('local') &&
+      const keychain = keychainSignIn(tool.tool ?? tool.id) && tool.routes.includes('local') &&
         (!location || Object.values(teFirstRunWords).some(table => location.toLowerCase().includes(table.keychain.toLowerCase())));
       const detail = selected ? `<div class="te-first-detail">
         <p><i>${words.detailReads}</i>${html(keychain ? words.quotaToken : subscription.quotaEndpoint)}</p>

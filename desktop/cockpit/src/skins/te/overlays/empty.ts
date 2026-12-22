@@ -43,8 +43,8 @@ export function emptyState(c: TE) {
     `<div class="te-empty-actions">${connect}</div>
       <p class="te-muted">${words.emptyOther}</p>
       <div class="te-empty-actions"><button type="button" class="te-outline" data-act="subscriptions">${words.emptyManage}</button></div>` :
-    `<p><span class="te-muted">${words.emptyLocal}</span> ${['Codex', 'Claude Code', 'ZCode', 'Antigravity', 'Gemini CLI'].join(words.toolSeparator)}</p>
-      <p><span class="te-muted">${words.emptyKey}</span> ${['Kimi', 'DeepSeek'].join(words.toolSeparator)}</p>
+    `<p><span class="te-muted">${words.emptyLocal}</span> ${words.emptyLocalTools}</p>
+      <p><span class="te-muted">${words.emptyKey}</span> ${words.emptyKeyTools}</p>
       <div class="te-empty-actions te-empty-start"><button type="button" data-primary data-act="subscriptions">${words.emptyStart} ⏎</button></div>`;
   return `<section class="te-empty-state" aria-labelledby="te-empty-title">
     <div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>
