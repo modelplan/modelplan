@@ -90,3 +90,26 @@ test('TE Where shows the local count notice the way it shows other session notic
   assert.match(render(4), new RegExp('data-role="te-where-more" title="' + notice));
   assert.equal(render(4).split('<p ').length, 2);
 });
+
+test('a model seen only in local counts is a used model on the comparison page, never an unused one', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  for (const ranked of [true, false]) {
+    const data = engineProviders()['codex-comparison'].display;
+    const rows = quotaRows(data, now);
+    const [first] = data.details.publishedModels;
+    data.details.publishedModels.push({ ...first, id: 'fixture-counted' }, { ...first, id: 'fixture-idle' });
+    data.details.subscriptions[0].reportedModels = data.details.publishedModels.map(model => model.id);
+    if (!ranked) delete data.details.effortComparisons;
+    const window = { measure: 'reader-total', tokens: 42, models: [{ model: 'fixture-counted', tokens: 42 }] };
+    data.history = { ...data.history, coverage: 'local-history',
+      localCounts: [{ source: 'kimi', subscriptionRef: rows[0].id, availability: 'ok', today: window }] };
+    for (const all of [true, false]) {
+      const keys = modelKeys(data, rows, 'today', now, all, true, true);
+      const entries = id => keys.filter(key => key.model.id === id).map(key => !!key.unused);
+      assert.deepEqual(entries('fixture-counted'), [false], `ranked=${ranked} all=${all}`);
+      assert.deepEqual(entries('fixture-idle'), [true], `ranked=${ranked} all=${all}`);
+    }
+  }
+});

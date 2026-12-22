@@ -164,6 +164,9 @@ func TestImportReducedMatchesWholeLines(t *testing.T) {
 			if err == nil && !d.IsDir() && !strings.HasSuffix(p, ".lock") {
 				b, _ := os.ReadFile(p)
 				rel, _ := filepath.Rel(cache, p)
+				if d.Name() == "project-key" {
+					b = nil // random per cache by design; only its presence is compared
+				}
 				out[rel] = string(b)
 			}
 			return nil

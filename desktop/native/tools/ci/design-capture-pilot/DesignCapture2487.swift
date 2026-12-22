@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared edge-case evidence. Staged by the Design-captures registry into the integration target.
 import AppKit
+import CryptoKit
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
@@ -12,7 +13,7 @@ import XCTest
 
 @MainActor
 private final class EdgeCaptureUpdater: AppUpdateServing {
-    var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     func start(automaticChecks: Bool, channel: UpdateChannel) {}
     func apply(automaticChecks: Bool, channel: UpdateChannel) {}
     func checkNow() {}
@@ -32,6 +33,8 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
+
+    func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
 
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -59,6 +62,18 @@ extension G1SettingsJourneys {
         ])
     }
 
+    /// The Settings window with the content of the TE build (`SettingsStructure.te`). `entry` returns before the factory
+    /// installs `makeTEWindow`, and without it the window shows the other structure whatever the skin is.
+    private func teSettings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
+        app.settingsHost.makeTEWindow = { nil }
+        let window = try await settings(app, pane: pane)
+        let controller = try XCTUnwrap(window.windowController as? SettingsWindowController)
+        XCTAssertTrue(controller.usesTESettingsContent, "\(pane) shows the TE Settings content")
+        window.appearance = NSApplication.shared.appearance
+        window.center()
+        return window
+    }
+
     private func edgeSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let skin: SettingsSkin = dark ? .teBlack : .teSilver
         let cases: [(String, SettingsUpdateState, Bool)] = [
@@ -72,11 +87,9 @@ extension G1SettingsJourneys {
             let app = try await entry(locale: locale, updateService: updater, automaticUpdates: automatic, captureSkin: skin)
             let preferences = await app.foundationStore.snapshot().preferences
             XCTAssertEqual(preferences.skin, skin)
-            updater?.onStateChange?(state, state == .available ? "9.8.7" : nil)
-            let window = try await settings(app, pane: "about")
+            updater?.onStateChange?(state, state == .available ? AppUpdateOffer(buildVersion: "980", displayVersion: "9.8.7") : nil)
+            let window = try await teSettings(app, pane: "about")
             defer { window.orderOut(nil) }
-            window.appearance = NSApplication.shared.appearance
-            window.center()
             let button = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSButton }.first {
                 $0.accessibilityIdentifier() == "settings.updateStatus" && !$0.isHiddenOrHasHiddenAncestor
             })
@@ -92,12 +105,15 @@ extension G1SettingsJourneys {
             .init(name: .init("Hidden reader", "隐藏读取器"), source: nil, lastRead: nil, nextRefresh: nil,
                   state: .init("Hidden · not read", "隐藏 · 不读"))
         ]
-        context.refreshHistory = [.init(relativeTime: "2 minutes ago", scope: "All", outcome: "1 scheduled, 0 deferred", reason: "")]
+        let refreshed = SettingsText("Refresh started: 1", "开始刷新 1 项")
+        context.refreshHistory = [.init(at: Date(timeIntervalSince1970: 1_797_768_000), result: refreshed)]
         editor.update(context: context)
-        let window = try await settings(app, pane: "diagnostics")
+        let window = try await teSettings(app, pane: "diagnostics")
         defer { window.orderOut(nil) }
-        window.appearance = NSApplication.shared.appearance
-        window.center()
+        let labels = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
+            .compactMap { ($0 as? NSTextField)?.stringValue }
+        let shown = locale == "zh-CN" ? "开始刷新 1 项" : "Refresh started: 1"
+        XCTAssertTrue(labels.contains { $0.contains(shown) }, "Diagnostics lists the refresh")
         images.append(try await capture.capture(window, scenario: "diagnostics-\(suffix)", locale: locale, scale: 1))
         return images
     }
@@ -236,6 +252,128 @@ extension G1SettingsJourneys {
             XCTAssertTrue(mount.routeKey(help), "The Deck accepted the key that opens the keyboard help")
             try await waitDOM("!!document.querySelector('dialog[open]')")
             images.append(try await image("deck-keyboard-help"))
+        case "models-nine":
+            let chart = "document.querySelector('[data-role=te-effort-map]')"
+            let compare = "document.querySelector('[data-role=te-model-comparison]')"
+            let usedCount = "document.querySelectorAll('.used-model, [data-role=te-selected-used-point]').length"
+            let ringCount = "document.querySelectorAll('.unused-model').length"
+            func js(_ script: String) async throws {
+                _ = try await web.callAsyncJavaScript(script + "; return true", arguments: [:], in: nil, contentWorld: .page)
+            }
+            try await press("key-page-models")
+            try await waitDOM("\(usedCount) === 8 && \(ringCount) === 0")
+            images.append(try await image("deck-models-nine-used"))
+            try await press("key-model-more")
+            try await waitDOM("!!document.querySelector('[data-act=\"extra:5\"]')")
+            images.append(try await image("deck-models-overflow"))
+            // The More list lives in WebKit, so send Return to its focused ninth model.
+            window.makeFirstResponder(web)
+            try await js("document.querySelector('[data-act=\"extra:5\"]').focus()")
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+                if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
+            }
+            try await waitDOM("\(chart)?.querySelector('g.focus .model-name')?.textContent.includes('Model 9')")
+            images.append(try await image("deck-models-ninth-selected"))
+            // Supply the display-only appearance flag to the synthetic page, without editing Settings.
+            let allModels = CockpitAppearance(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
+                profile: .full, reduceMotion: true, showAllModels: true, size: .percent100, skin: dark ? .teBlack : .teSilver)
+            coordinator.updateAppearance(allModels)
+            try await waitDOM("\(usedCount) === 9 && \(ringCount) === 6 && !!document.querySelector('[data-model-id=comparison-14]')")
+            images.append(try await image("deck-models-show-all"))
+            coordinator.updateAppearance(owner.appearance)
+            try await waitDOM("\(ringCount) === 0")
+            try await press("key-model-1")
+            fixture = try edgeData("models-five", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(usedCount) === 5 && \(ringCount) === 3")
+            images.append(try await image("deck-models-five-used-rings"))
+            let knob = try XCTUnwrap(mount.input.parts["knob"])
+            for tier in ["H", "XH", "MAX"] {
+                try await g1Wait("knob ready") { mount.input.canUse(knob) && !deck.engineBusy }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                try await waitDOM("document.querySelector('.te-compare-head .te-badge')?.textContent.includes('\(tier)')")
+            }
+            if locale == "en-US" {
+                try await waitDOM("document.querySelector('.te-compare-head small')?.textContent === 'compare only, nothing changes'")
+            }
+            images.append(try await image("deck-models-preview-max"))
+            let used = "document.querySelector('[data-role=te-model-point]:has(.used-model)')"
+            let ring = "document.querySelector('[data-role=te-model-point]:has(.unused-model)')"
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
+            try await waitDOM("!!\(compare) && !\(compare).querySelector('.te-compare-unused') && document.querySelectorAll('[data-role=comparison-now]').length === 3")
+            images.append(try await image("deck-models-compare-hover-preview"))
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))")
+            try await waitDOM("!\(compare) && document.querySelector('.te-compare-head .te-badge')?.textContent.includes('MAX')")
+            images.append(try await image("deck-models-preview-restored"))
+            try await press("key-model-1")
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
+            try await waitDOM("!!\(compare)")
+            images.append(try await image("deck-models-compare-hover"))
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })); \(ring).focus()")
+            try await waitDOM("!!\(compare)?.querySelector('.te-compare-unused')")
+            images.append(try await image("deck-models-compare-ring-focus"))
+            try await js("\(ring).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))")
+            try await waitDOM("!!\(chart)?.querySelector('[data-role=te-selected-model-ring]')")
+            images.append(try await image("deck-models-ring-selected"))
+            try await press("key-model-1")
+            try await press("key-page-models")
+            try await waitDOM("\(chart)?.dataset.view === 'wireframe'")
+            images.append(try await image("deck-models-3d"))
+            try await press("key-page-models")
+            fixture = try edgeData("models-capped", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(usedCount) === 5 && \(ringCount) === 0")
+            images.append(try await image("deck-models-capped"))
+            fixture = try edgeData("models-close", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(usedCount) === 5 && \(ringCount) === 3")
+            try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
+            let close = locale == "en-US" ? "Close" : "接近"
+            try await waitDOM("document.querySelector('[data-role=comparison-value]')?.textContent === '\(close)'")
+            images.append(try await image("deck-models-compare-close"))
+            fixture = try edgeData("models-unlisted", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("!!document.querySelector('[data-role=te-model-key][title=Aurora]')")
+            try await press("key-model-1")
+            try await waitDOM("\(chart)?.getAttribute('aria-label').includes('Experimental Deep Reasoning 6.2')")
+            images.append(try await image("deck-models-long-name"))
+            try await press("key-model-2")
+            try await waitDOM("document.querySelector('.te-lower .te-unlisted') !== null && document.querySelector('.te-dot text.note') !== null")
+            images.append(try await image("deck-models-unlisted"))
+            try await press("key-model-more")
+            try await waitDOM("Array.from(document.querySelectorAll('[data-act^=\"extra:\"] .te-unlisted')).length === 1")
+            images.append(try await image("deck-models-unlisted-more"))
+            try await press("key-model-more")
+            fixture = try edgeData("models-provisional", clock: clock)
+            coordinator.refresh()
+            try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")
+            try await press("key-model-1")
+            let provisional = locale == "en-US" ? "provisional" : "暂定"
+            try await waitDOM("document.querySelector('.te-comparison')?.textContent.includes('\(provisional)')")
+            images.append(try await image("deck-models-provisional"))
+            fixture = try edgeData("models-recommended", clock: clock)
+            coordinator.refresh()
+            let recommended = locale == "en-US" ? "Recommended" : "推荐"
+            try await waitDOM("document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(recommended)') && document.querySelector('[data-role=comparison-value]')?.textContent === '±0%'")
+            images.append(try await image("deck-models-recommended"))
+            fixture = try edgeData("models-empty-range", clock: clock)
+            coordinator.refresh()
+            let empty = locale == "en-US" ? "No models used in this range" : "范围内没有型号记录"
+            try await waitDOM("\(chart)?.textContent === '\(empty)'")
+            images.append(try await image("deck-models-empty-range"))
+            fixture = try edgeData("models-unscored-range", clock: clock)
+            coordinator.refresh()
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这个范围内用过的型号没有已发布的档位"
+            try await waitDOM("\(chart)?.textContent === '\(unscored)'")
+            images.append(try await image("deck-models-unscored-range"))
+            fixture = try edgeData("models-no-chart", clock: clock)
+            coordinator.refresh()
+            let noChart = locale == "en-US" ? "No chart data for these tiers" : "这些档位没有图表数据"
+            try await waitDOM("\(chart)?.textContent === '\(noChart)'")
+            images.append(try await image("deck-models-no-chart"))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
@@ -259,8 +397,7 @@ extension G1SettingsJourneys {
             let key = "document.querySelector('[data-role=te-alert]')"
             try await waitDOM("\(key)?.dataset.unread === '1' && \(key)?.getAttribute('aria-pressed') === 'false'")
             images.append(try await image(first))
-            let statusWindow = try XCTUnwrap(app.statusButtonForTesting?.window)
-            images.append(try await capture.capture(statusWindow, scenario: "menu-unread-\(suffix)", locale: locale, scale: 1, activate: false))
+            images.append(try edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
             try await press("key-alert")
             try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
             try await press("key-alert")
@@ -275,9 +412,44 @@ extension G1SettingsJourneys {
             app.renderMenu()
             XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
             images.append(try await image("alerts-acknowledged"))
-            images.append(try await capture.capture(statusWindow, scenario: "menu-acknowledged-\(suffix)", locale: locale, scale: 1, activate: false))
+            images.append(try edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
+    }
+}
+
+extension G1SettingsJourneys {
+    /// The menu-bar item's own image at 1x, tinted as the menu bar tints a template. A hosted runner does not place the
+    /// status item's window on screen (it stays below the display), so there is no window to capture.
+    private func edgeMenuBar(_ capture: HostedDesignCapture, _ app: EngineDockMenuApplication, scenario: String,
+                             locale: String, dark: Bool) throws -> [String: Any] {
+        let image = try XCTUnwrap(app.statusButtonForTesting?.image)
+        let size = CGSize(width: ceil(image.size.width) + 16, height: ceil(NSStatusBar.system.thickness))
+        let mark = NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            (dark ? NSColor.white : NSColor.black).set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width),
+            pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
+        CGRect(origin: .zero, size: size).fill()
+        mark.draw(in: CGRect(x: 8, y: (size.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+        NSGraphicsContext.restoreGraphicsState()
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let name = "\(scenario).png"
+        try FileManager.default.createDirectory(at: capture.output, withIntermediateDirectories: true)
+        try png.write(to: capture.output.appendingPathComponent(name), options: .atomic)
+        let pixels = ["width": Int(size.width), "height": Int(size.height)]
+        return [
+            "scenarioID": scenario, "headSHA": capture.headSHA, "runAttempt": capture.attempt, "locale": locale,
+            "displayScale": 1.0, "windowSizePoints": pixels, "imageSizePixels": pixels,
+            "sha256": [name: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
+        ]
     }
 }
 

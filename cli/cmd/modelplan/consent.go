@@ -288,7 +288,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 	// Select current records and capture cookie obligations under the same lock
 	// as revocation. --all also includes grants committed after the initial list.
 	cookies := map[string]bool{}
-	var revokedAt time.Time
+	var disconnectFence consent.Fence
 	err := changeDisconnectConsent(consent.Path(), func(current *consent.State) error {
 		if all {
 			for id := range current.Tools {
@@ -303,7 +303,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			}
 		}
 		ids = unique
-		revokedAt = time.Now().UTC()
+		revokedAt := time.Now().UTC()
 		for _, id := range ids {
 			cookies[id] = current.Tools[id].BrowserCookieCache
 			if err := consent.Set(current, id, false, "", "", revokedAt); err != nil {
@@ -311,6 +311,8 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			}
 			current.QueueDisconnectCleanup(id)
 		}
+		disconnectFence = current.Fence()
+		disconnectFence.Generation++
 		return nil
 	})
 	if err != nil {
@@ -323,12 +325,12 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			if err != nil {
 				return err
 			}
-			return current.CheckDisconnectRevocation(id, revokedAt)
+			return current.CheckDisconnectRevocation(id, disconnectFence)
 		}
 		if err = forgetConsentToolGuarded(st, id, cookies[id], guard); err != nil {
 			break
 		}
-		if err = consent.FinishDisconnectCleanup(consent.Path(), id, revokedAt); err != nil {
+		if err = consent.FinishDisconnectCleanup(consent.Path(), id, disconnectFence); err != nil {
 			break
 		}
 	}

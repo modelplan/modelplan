@@ -469,6 +469,24 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
                     self.assertFalse(any(c['command'] == 'python3' and c['args'][0].endswith('/check-bundle-pins.py')
                                          for c in self.fixture.commands()))
 
+    def test_only_debug_tuning_mode_expects_the_feel_panel(self):
+        for mode, configuration, expects_panel in (
+            ('--owner-test', 'release', False),
+            ('--debug-tuning', 'debug', True),
+            ('--e2e-journey', 'debug', False),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                fixture = PackageNeutralFixture(Path(folder))
+                result = fixture.run(arguments=(mode,), environment={'MODELPLAN_EDITION': 'official'})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                commands = fixture.commands()
+                build = next(c['args'] for c in commands if c['command'] == 'swift' and '--product' in c['args'])
+                self.assertEqual(build[build.index('--configuration') + 1], configuration)
+                self.assertEqual('-DMODELPLAN_E2E_JOURNEY' in build, mode == '--e2e-journey')
+                check = next(c['args'] for c in commands if c['command'] == 'python3'
+                             and c['args'][0].endswith('/check_app_architectures.py'))
+                self.assertEqual('--expect-debug-feel-tuning' in check, expects_panel)
+
     def test_neutral_owner_test_package_ships_the_community_cockpit_page(self):
         result = self.fixture.run(arguments=('--owner-test',))
         self.assertEqual(result.returncode, 0, result.stderr)
