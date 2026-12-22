@@ -62,8 +62,8 @@ import ModelPlanWire
                       "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"],
             "toolHistory": ["codex": ["en": "If you allow history for this tool, its past usage stays on this Mac.",
                                       "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"]],
-            "afterDone": ["en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background.",
-                          "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量"],
+            "afterDone": ["en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).",
+                          "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机"],
         ] as [String: Any]
         let facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: consentObject))
         let delivery = try XCTUnwrap(first.composition.store.snapshot.delivery)

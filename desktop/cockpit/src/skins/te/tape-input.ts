@@ -195,7 +195,7 @@ export function paintTapeCursor(c: TE) {
   const ghost = c.root.querySelector<HTMLElement>('.te-range-ghost')!;
   ghost.dataset.on = String(!!c.tapeOffset);
   if (c.tapeOffset) {
-    const place = leverPosition(c.tapeOffset), index = COCKPIT_RANGES.indexOf(c.tapeHome ?? c.range);
+    const place = leverPosition(c.tapeOffset), index = COCKPIT_RANGES.indexOf(c.range);
     ghost.dataset.lever = String(place >= index && place <= index + 1);
     ghost.style.setProperty('--te-ghost', String(place));
   }

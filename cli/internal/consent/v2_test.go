@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSchemaTwoBoundary(t *testing.T) {
@@ -326,5 +329,87 @@ func TestFailureBeforeFirstSaveIsNotCommitted(t *testing.T) {
 	after, _ := os.ReadFile(file)
 	if !bytes.Equal(before, after) {
 		t.Fatal("failed first save changed store")
+	}
+}
+
+func TestRegrantWaitsForDisconnectCleanup(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "consent.json")
+	if _, err := EnsureStore(file); err != nil {
+		t.Fatal(err)
+	}
+	// Disconnect commits the denial and its cleanup obligation before erasing.
+	if err := Change(file, func(s *State) error {
+		if err := Set(s, "claude", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.QueueDisconnectCleanup("claude")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := Grant{RequestID: "regrant", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: TextVersion, Allow: []string{ScopeClaudeLocalHistory}}
+	hooks := GrantHooks{Admit: func(ScopeDefinition) (Record, error) {
+		return Record{ReaderID: "native:claude", Backend: "native"}, nil
+	}}
+	if receipt, err := ApplyGrant(file, grant, hooks); err != nil || !receipt.Committed {
+		t.Fatalf("regrant did not commit: %+v, %v", receipt, err)
+	}
+	state, err = Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission := NewAdmission(state, Automatic)
+	if !state.Scopes[ScopeClaudeLocalHistory].Allowed || state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || state.Allows("claude", Local, Automatic) || admission.State().AllowsScope(ScopeClaudeLocalHistory, Automatic) || admission.Allows("claude", Local) || !admission.CleanupPending("claude") {
+		t.Fatal("regrant did not preserve the committed choice and block reads during cleanup")
+	}
+	if !slices.ContainsFunc(admission.ScopeFacts(nil), func(fact ScopeFact) bool {
+		return fact.Scope == ScopeClaudeLocalHistory && fact.State == "allowed" && fact.CleanupPending
+	}) {
+		t.Fatal("regranted scope did not report pending Disconnect cleanup")
+	}
+	failed := false
+	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
+		if err := guard.Check(); err != nil {
+			t.Fatal(err)
+		}
+		failed = true
+		return errors.New("readings busy")
+	}); err != nil || !failed {
+		t.Fatalf("failed cleanup was not attempted: %v", err)
+	}
+	state, err = Load(file)
+	if err != nil || !NewAdmission(state, Automatic).CleanupPending("claude") || state.AllowsScope(ScopeClaudeLocalHistory, Automatic) {
+		t.Fatalf("failed cleanup lost its obligation or admitted a read: %v", err)
+	}
+	erased := false
+	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
+		if scope != "claude" || !forget {
+			t.Fatalf("unexpected cleanup: %s, forget=%v", scope, forget)
+		}
+		if err := guard.Check(); err != nil {
+			return err
+		}
+		erased = true
+		return nil
+	}); err != nil || !erased {
+		t.Fatalf("disconnect cleanup did not run: %v", err)
+	}
+
+	state, err = Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission = NewAdmission(state, Automatic)
+	if !state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || admission.CleanupPending("claude") {
+		t.Fatal("regrant after cleanup did not restore permission")
+	}
+	if !slices.ContainsFunc(admission.ScopeFacts(nil), func(fact ScopeFact) bool {
+		return fact.Scope == ScopeClaudeLocalHistory && fact.State == "allowed" && !fact.CleanupPending
+	}) {
+		t.Fatal("regranted scope still reported pending after Disconnect cleanup")
 	}
 }

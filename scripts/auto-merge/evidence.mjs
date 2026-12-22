@@ -9,12 +9,13 @@ import { priority } from "./decide.mjs";
 const SHA = /^[0-9a-f]{40}$/;
 const MARK = /^[0-9a-f]{64}$/;
 // Raise the version when a decision rule changes, so evidence from older rules is not reused.
-const VERSION = 1;
+const VERSION = 2;
 // Bounds what the mark cannot see. An expired entry is evaluated again.
 export const EVIDENCE_TTL = 60 * 60 * 1000;
 
 // An entry: mark, the readiness mark of the PR that causes the refusal; by, its number (the PR itself, or a stack member
-// below it, because a member lands only with every member below it); stack, the verified membership (stackMark) or null.
+// below it, because a member lands only with every member below it); stack, the verified membership (stackMark) or null;
+// gate, the REST gate status (gateMark) when a trusted success there could lift the refusal, otherwise null.
 
 // The complete evidence for every required check, one entry per report: publisher, status, conclusion and start. The lander
 // needs the modelplan-gates status whether or not the ruleset names it. nodes: every rollup page.
@@ -53,6 +54,14 @@ export function readinessMark(pr, required, covered) {
     priority(pr) >= 2 && pr.mergeStateStatus === "CLEAN", pr.stack?.id ?? null, requiredEvidence(contexts.nodes, required)]);
 }
 
+// The newest modelplan-gates commit status as REST reports it: state and publisher, the fields the admission decision reads.
+// The check rollup in the readiness mark is a separate read and can already show another state.
+export function gateMark(statuses) {
+  const gate = statuses.find(s => s?.context === "modelplan-gates");
+  const input = gate ? [gate.state, gate.creator?.login ?? null, gate.creator?.id ?? null] : null;
+  return createHash("sha256").update(JSON.stringify([VERSION, input])).digest("hex");
+}
+
 // The exact verified membership of a stack: every member with its head and base.
 export const stackMark = stack => createHash("sha256").update(JSON.stringify(stack)).digest("hex");
 
@@ -63,9 +72,10 @@ export function parseEvidence(raw, now) {
   if (doc?.version !== VERSION || !Array.isArray(doc.entries)) return entries;
   for (const e of doc.entries) {
     if (!Number.isSafeInteger(e?.number) || e.number < 1 || !MARK.test(e.mark) || !Number.isSafeInteger(e.by) || e.by < 1
-      || !(e.stack === null || MARK.test(e.stack)) || (e.by !== e.number && e.stack === null) || typeof e.why !== "string"
+      || !(e.stack === null || MARK.test(e.stack)) || (e.by !== e.number && e.stack === null)
+      || !(e.gate === null || MARK.test(e.gate)) || typeof e.why !== "string"
       || !Number.isFinite(e.at) || !Number.isFinite(e.until) || e.at > now || e.until <= now || e.until > e.at + EVIDENCE_TTL) continue;
-    entries.set(e.number, { mark: e.mark, by: e.by, stack: e.stack, at: e.at, until: e.until, why: e.why.slice(0, 200) });
+    entries.set(e.number, { mark: e.mark, by: e.by, stack: e.stack, gate: e.gate, at: e.at, until: e.until, why: e.why.slice(0, 200) });
   }
   return entries;
 }
