@@ -91,6 +91,8 @@ async function fixture(t) {
     const path = url.pathname.replace(`/repos/${repo}`, "");
     requests.push(path);
     const send = (data, code = 200) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
+    // The release history (#2545): these PRs were never held or drafts.
+    if (path === "/graphql") return send({ data: { repository: { pullRequest: { releases: { nodes: [], pageInfo: { hasPreviousPage: false } } } } } });
     if (path === "/pulls") {
       if (state.listIncomplete) {
         res.setHeader("Link", `<http://127.0.0.1:${server.address().port}/repos/${repo}/unreadable>; rel="next"`);
