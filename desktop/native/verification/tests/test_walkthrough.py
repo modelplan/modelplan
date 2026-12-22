@@ -1134,6 +1134,49 @@ class NewChecks(unittest.TestCase):
         step["actions"][0]["index"] = 1
         self.assertEqual(self.one(HoverHost({"windows": [widget()]}), step)["status"], "fail")
 
+    def test_collapse_off_rechecks_ignition_position_after_moving_the_pointer(self):
+        step = next(s for s in DogfoodSeed.STEPS if s["id"] == "widget-collapse-off")
+
+        class MovingWidget(FakeHost):
+            def helper(self, *args):
+                if args[0] == "move":
+                    self.tree = {"windows": [widget(y=220)]}
+                return super().helper(*args)
+
+        host = MovingWidget({"windows": [widget()]})
+        walk = walker(host, self.out, [])
+        action = next(action for action in step["actions"] if action["op"] not in {"await", "press", "park", "wait"})
+        getattr(walk, "op_" + action["op"])(action)
+        self.assertIn(("rightclick", 28, 233), host.calls)
+        self.assertNotIn(("rightclick", 28, 113), host.calls)
+
+    def test_tile_hover_tracks_the_same_id_after_parking(self):
+        class MovingTile(FakeHost):
+            def helper(self, *args):
+                if args[0] == "move" and args[1:3] == (420, 496):
+                    moved = widget(y=220)
+                    if removed:
+                        del moved["children"][1]
+                    self.tree = {"windows": [moved]}
+                elif args[0] == "move" and args[1:3] == (28, 274):
+                    self.tree["windows"][0]["children"].append(
+                        {"id": "dock.card.text.name", "value": "A", "frame": [100, 10, 80, 20]})
+                return super().helper(*args)
+
+        step = {"actions": [{"op": "hoverTile", "index": 0}], "checks": [{"cardNamed": True}]}
+        for removed in (False, True):
+            with self.subTest(removed=removed):
+                host = MovingTile({"windows": [widget()]})
+                result = self.one(host, step)
+                if removed:
+                    self.assertEqual(result["status"], "fail")
+                    self.assertIn("target not on screen: ax:dock.subscription.a", result["reason"])
+                    self.assertFalse([call for call in host.calls if call[0] == "move" and len(call) == 4])
+                else:
+                    self.assertEqual(result["status"], "pass", result["reason"])
+                    self.assertIn(("move", 28, 274, 0.5), host.calls)
+                self.assertNotIn(("move", 28, 154, 0.5), host.calls)
+
     def test_tile_card_map_uses_the_card_from_the_hover_observation(self):
         class HoverHost(FakeHost):
             def helper(self, *args):

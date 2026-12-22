@@ -489,6 +489,12 @@ class Walkthrough:
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, *centre(self.need(action["target"])["frame"]))
 
+    def op_openWidgetMenu(self, _):
+        # Pointer movement can change the revealed widget's geometry. Use its current
+        # ignition frame for the right-click so a stale frame cannot open Finder's menu.
+        self.op_hover({"target": WIDGET_KEY, "seconds": 0})
+        self.op_click({"target": WIDGET_KEY, "button": "right"})
+
     def op_clickAlong(self, action):
         """Click the target's row `dx` points right of its left edge, on its vertical centre. A sidebar row's accessibility
         frame is only as wide as its label, so a short label (Chinese) has its centre under the always-on-top Widget."""
@@ -512,10 +518,13 @@ class Walkthrough:
     def hover_tile(self, tile):
         self.op_park(None)
         self.op_awaitAbsent({"target": CARD_NAME, "timeout": 5})
-        self.host.helper("move", *centre(tile["frame"]), 0.5)
+        # Parking can change the layout while the previous card closes. Keep the identity
+        # chosen by the step, but hover its current frame and fail if that tile went away.
+        frame = self.need("ax:" + tile["id"])["frame"]
+        self.host.helper("move", *centre(frame), 0.5)
         tree, card = self.await_observation(CARD_NAME, 5, complete=True)
         self.expected_card = tile["label"]
-        return tree, card
+        return tree, card, frame
 
     def op_hoverTile(self, action):
         """Use the reported tile frame, the same pointer route as a real hover."""
@@ -527,7 +536,7 @@ class Walkthrough:
             tile = tiles[action["index"]]
         else:
             raise WalkthroughError("tile not on screen: %s" % action["index"])
-        self.hover_tree, _ = self.hover_tile(tile)
+        self.hover_tree, _, _ = self.hover_tile(tile)
 
     def op_dragStrip(self, action):
         """Use the center of the TE title drag region in CockpitShellLayout (580 × 528)."""
@@ -645,9 +654,9 @@ class Walkthrough:
         cards = []
         self.measures["tileCards"] = cards
         for tile in tiles:
-            _, name = self.hover_tile(tile)
+            _, name, frame = self.hover_tile(tile)
             card = name.get("value")
-            cards.append({"tile": tile["label"], "frame": tile["frame"], "card": card})
+            cards.append({"tile": tile["label"], "frame": frame, "card": card})
             if card != tile["label"]:
                 raise WalkthroughError("card at tile %r shows %r" % (tile["label"], card))
         self.op_park(None)

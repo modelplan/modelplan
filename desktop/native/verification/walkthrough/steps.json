@@ -424,9 +424,7 @@
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "ax:dock.ignition",
-          "button": "right"
+          "op": "openWidgetMenu"
         },
         {
           "op": "await",
