@@ -689,29 +689,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			style.BillingHint(stdout, billing)
 		}
 	case "effort":
-		q := strings.Join(fs.Args(), " ")
-		if q == "" {
-			// No model given: the one Claude Code last reported to the status line.
-			for _, a := range quota.ReadPermitted(quotaPaths(st), time.Now()).Accounts {
-				if a.Source == "claude-code" && a.Harness != nil && a.Harness.Model != "" {
-					q, *harness = a.Harness.Model, "claude-code"
-				}
-			}
-		}
-		if q == "" {
+		view := readEffortView(st, d, strings.Join(fs.Args(), " "), *harness, time.Now())
+		if view.query == "" {
 			fmt.Fprintln(stderr, "usage: modelplan effort <model id or name>")
 			return exitUsage
 		}
-		m := d.Model(q)
+		m, measured := view.model, view.measured
 		if m == nil {
-			m = d.Match(*harness, q)
-		}
-		if m == nil {
-			fmt.Fprintf(stderr, "%s: %s\n", style.T.NotListed, q)
+			fmt.Fprintf(stderr, "%s: %s\n", style.T.NotListed, view.query)
 			return exitErr
 		}
 		tiers := d.SpeedTiers(m.ID, "")
-		measured := render.MeasuredFor(speed.Summarize(speed.Load(st.Dir), time.Now()), d, m)
 		if c.json {
 			return printJSON(stdout, struct {
 				*digest.Model
@@ -1642,35 +1630,76 @@ type historyView struct {
 	measured   []speed.Stat
 }
 
-// historyBuiltHook runs after a view is read and before its consent is checked again (tests only:
-// a Forget another process commits in that gap must not be printed over).
-var historyBuiltHook func()
+// viewBuiltHook runs after a local view is read and before its consent is checked again (tests
+// only: a Forget another process commits in that gap must not be printed over).
+var viewBuiltHook func()
 
-// readHistoryView reads the ledgers under one admission and checks the consent again as its last
-// step, so the caller prints the result and does nothing else in between. A consent change during
-// the read discards it and reads once more. After a second change, or when the consent store
-// cannot be read, the view keeps only cycles that need no reader scope. d is nil for JSON, which
-// carries no suggestion and must not claim its weekly notice.
+// readLocalView reads what a command prints from the local ledgers under one admission and checks
+// the consent again as its last step, so the caller prints the result and reads nothing more. A
+// consent change during the read discards it and reads once more. After a second change, or when
+// the consent store cannot be read, read runs with every reader off and final set: it returns only
+// what needs no reader scope.
+func readLocalView[T any](read func(admission consent.Admission, final bool) T) T {
+	return consent.BuildStable(func(admission consent.Admission) T {
+		v := read(admission, false)
+		if viewBuiltHook != nil {
+			viewBuiltHook()
+		}
+		return v
+	}, func(admission consent.Admission) T {
+		return read(consent.NewAdmission(admission.State(), consent.Off), true)
+	})
+}
+
+// admittedMeasured is the measured speed of the tools whose local history may be read now.
+func admittedMeasured(cache string, admission consent.Admission, now time.Time) []speed.Stat {
+	ledger, _, _ := speed.LegacyAdmitted(speed.Load(cache), speed.PerfLedger{}, speed.LongLedger{}, admission)
+	return speed.Summarize(ledger, now)
+}
+
+// readHistoryView: d is nil for JSON, which carries no suggestion and must not claim its weekly notice.
 func readHistoryView(st *store.Store, d *digest.Digest, now time.Time) historyView {
-	read := func(admission consent.Admission) historyView {
-		ledger, _, _ := speed.LegacyAdmitted(speed.Load(st.Dir), speed.PerfLedger{}, speed.LongLedger{}, admission)
-		return historyView{ledger: history.LoadAdmitted(st.Dir, admission), measured: speed.Summarize(ledger, now)}
-	}
 	claimed := false
-	return consent.BuildStable(func(admission consent.Admission) historyView {
-		v := read(admission)
-		if claimed { // by the discarded first read: the notice is still owed to this output
+	return readLocalView(func(admission consent.Admission, final bool) historyView {
+		v := historyView{ledger: history.LoadAdmitted(st.Dir, admission), measured: admittedMeasured(st.Dir, admission, now)}
+		switch {
+		case final:
+		case claimed: // by the discarded first read: the notice is still owed to this output
 			v.suggestion = history.ReadEffortSuggestion(st.Dir, d, now).Suggestion
-		} else {
+		default:
 			v.suggestion = history.NotifyEffortSuggestion(st.Dir, d, now)
 			claimed = v.suggestion != nil
 		}
-		if historyBuiltHook != nil {
-			historyBuiltHook()
-		}
 		return v
-	}, func(admission consent.Admission) historyView {
-		return read(consent.NewAdmission(admission.State(), consent.Off))
+	})
+}
+
+// effortView is what `effort` prints: the model asked for, or the one Claude Code last reported to
+// the status line, and its measured speed here.
+type effortView struct {
+	query    string
+	model    *digest.Model
+	measured []speed.Stat
+}
+
+func readEffortView(st *store.Store, d *digest.Digest, query, harness string, now time.Time) effortView {
+	return readLocalView(func(admission consent.Admission, _ bool) effortView {
+		v, harness := effortView{query: query}, harness
+		if v.query == "" {
+			for _, a := range quota.ReadPermitted(quota.ProductionPathsWithAdmission(st.Dir, version, admission), now).Accounts {
+				if a.Source == "claude-code" && a.Harness != nil && a.Harness.Model != "" {
+					v.query, harness = a.Harness.Model, "claude-code"
+				}
+			}
+		}
+		if v.query == "" {
+			return v
+		}
+		if v.model = d.Model(v.query); v.model == nil {
+			v.model = d.Match(harness, v.query)
+		}
+		v.measured = render.MeasuredFor(admittedMeasured(st.Dir, admission, now), d, v.model)
+		return v
 	})
 }
 

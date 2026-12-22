@@ -82,28 +82,177 @@ func TestHistoryJSONHidesForgottenClaudeCyclesWhileCleanupPending(t *testing.T) 
 	}
 }
 
-// A withdrawal another process commits while `history` runs reaches that same output, in every
-// format: no Claude cycle, measured row or suggestion is printed, and Codex's own rows stay.
-func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
-	deny := func(t *testing.T) {
-		if err := consent.Change(consent.Path(), func(s *consent.State) error {
-			return consent.Set(s, "claude", false, "", "", time.Now())
-		}); err != nil {
-			t.Fatal(err)
+// The legacy store is migrated by the first consent read of the run itself.
+var consentStores = map[string]string{"no-store": "", "legacy-store": `{"schemaVersion":1,"generation":3,"privacy":"automatic","tools":{"claude":{"allowed":true,"consentTextVersion":` +
+	itoa(consent.TextVersion) + `,"backend":"native"}}}`}
+
+func denyClaude(t *testing.T) {
+	t.Helper()
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "claude", false, "", "", time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// forgetClaude commits a Forget whose erase stays owed.
+func forgetClaude(t *testing.T) {
+	t.Helper()
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "forget-during-read", ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Forget: []string{consent.ScopeClaudeLocalHistory}},
+		consent.GrantHooks{Cleanup: func(string, bool) error { return consent.ErrBusy }})
+	if err != nil || len(receipt.CleanupPending) != 1 {
+		t.Fatalf("expected one owed erase: %+v %v", receipt, err)
+	}
+}
+
+// withdrawAt runs change before the command, after its first reading, or after every reading.
+func withdrawAt(t *testing.T, moment string, change func(*testing.T)) {
+	t.Helper()
+	if moment == "before" {
+		change(t)
+		return
+	}
+	fired := 0
+	viewBuiltHook = func() {
+		if fired++; fired == 1 {
+			change(t)
+		} else if moment == "after-every-reading" {
+			denyClaude(t)
 		}
 	}
-	forget := func(t *testing.T) {
+	t.Cleanup(func() {
+		viewBuiltHook = nil
+		if fired == 0 {
+			t.Error("the consent change never ran")
+		}
+	})
+}
+
+// forEachWithdrawal runs one command under every store, change and moment; withdrawn is false for
+// the control run without a change.
+func forEachWithdrawal(t *testing.T, formats [][]string, run func(t *testing.T, legacy string, withdraw func(), args []string, moment string, withdrawn bool)) {
+	for storeName, legacy := range consentStores {
+		for changeName, change := range map[string]func(*testing.T){"none": nil, "forget": forgetClaude, "deny": denyClaude} {
+			for _, moment := range []string{"before", "after-reading", "after-every-reading"} {
+				if change == nil && moment != "before" {
+					continue
+				}
+				for _, args := range formats {
+					t.Run(strings.Join([]string{storeName, changeName, moment, strings.Join(args, "")}, "/"), func(t *testing.T) {
+						run(t, legacy, func() {
+							if change != nil {
+								withdrawAt(t, moment, change)
+							}
+						}, args, moment, change != nil)
+					})
+				}
+			}
+		}
+	}
+}
+
+var localViewFormats = [][]string{{"--json"}, {"--lang", "en"}, {"--lang", "zh"}}
+
+// `effort` prints measured speed under the same rule as `history`.
+func TestEffortPrintsUnderTheConsentReadLast(t *testing.T) {
+	forEachWithdrawal(t, localViewFormats, func(t *testing.T, legacy string, withdraw func(), args []string, moment string, withdrawn bool) {
+		now := time.Now()
+		st, _ := claudeEffortFixture(t, now)
+		t.Setenv("MODELPLAN_READERS", "")
+		row := speed.Row{Day: now.Format("2006-01-02"), Model: "native-z", Effort: "medium", Requests: 1, OutputTokens: 100, GenMs: 1000, Turns: 1}
+		claude, codex := row, row
+		claude.Source, codex.Source = "claude-code", "codex"
+		writeFixture(t, speed.Path(st.Dir), publicationJSON(t, speed.Ledger{SchemaVersion: 1, Rows: []speed.Row{claude, codex}}))
+		if legacy != "" {
+			writeFixture(t, consent.Path(), []byte(legacy))
+		}
+		withdraw()
+		var out, stderr bytes.Buffer
+		if code := run(append(append([]string{"effort", "--offline"}, args...), "native-z"), nil, &out, &stderr); code != 0 {
+			t.Fatal(code, stderr.String())
+		}
+		claudeMark, codexMark := "▲ Claude Code", "▲ Codex"
+		if args[0] == "--json" {
+			claudeMark, codexMark = `"source": "claude-code"`, `"source": "codex"`
+		}
+		if got := strings.Contains(out.String(), claudeMark); got == withdrawn {
+			t.Errorf("Claude measurements printed = %v:\n%s", got, out.String())
+		}
+		if got, want := strings.Contains(out.String(), codexMark), moment != "after-every-reading"; got != want {
+			t.Errorf("Codex measurements printed = %v, want %v:\n%s", got, want, out.String())
+		}
+	})
+}
+
+// Without a model, `effort` uses the one Claude Code last reported: that reading is withdrawn too.
+func TestEffortForgetsTheReportedModelOnWithdrawal(t *testing.T) {
+	forEachWithdrawal(t, localViewFormats, func(t *testing.T, legacy string, withdraw func(), args []string, _ string, withdrawn bool) {
+		claudeEffortFixture(t, time.Now())
+		t.Setenv("MODELPLAN_READERS", "")
+		if legacy != "" {
+			writeFixture(t, consent.Path(), []byte(legacy))
+		}
+		input := `{"session_id":"s","model":{"id":"native-z"},"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":` + itoa(int(time.Now().Add(time.Hour).Unix())) + `}}}`
+		if code := run([]string{"statusline", "--record-only", "--offline"}, strings.NewReader(input), io.Discard, io.Discard); code != 0 {
+			t.Fatal(code)
+		}
+		withdraw()
+		var out, stderr bytes.Buffer
+		code := run(append([]string{"effort", "--offline"}, args...), nil, &out, &stderr)
+		if !withdrawn && (code != 0 || out.Len() == 0) {
+			t.Fatal("the reported model was not used", code, stderr.String())
+		}
+		if withdrawn && (code != exitUsage || out.Len() != 0) {
+			t.Fatalf("printed the withdrawn model: exit %d\n%s", code, out.String())
+		}
+	})
+}
+
+// `doctor models` lists raw model ids from the performance ledger under the same rule, and does not
+// claim that every recorded id is listed when some are withheld.
+func TestDoctorModelsPrintsUnderTheConsentReadLast(t *testing.T) {
+	forEachWithdrawal(t, localViewFormats, func(t *testing.T, legacy string, withdraw func(), args []string, moment string, withdrawn bool) {
+		now := time.Now()
+		st, _ := claudeEffortFixture(t, now)
+		t.Setenv("MODELPLAN_READERS", "")
+		if legacy != "" {
+			writeFixture(t, consent.Path(), []byte(legacy))
+		}
 		state, err := consent.EnsureStore(consent.Path())
 		if err != nil {
 			t.Fatal(err)
 		}
-		receipt, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "forget-during-history", ExpectStoreEpoch: state.StoreEpoch,
-			ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Forget: []string{consent.ScopeClaudeLocalHistory}},
-			consent.GrantHooks{Cleanup: func(string, bool) error { return consent.ErrBusy }})
-		if err != nil || len(receipt.CleanupPending) != 1 {
-			t.Fatalf("expected one owed erase: %+v %v", receipt, err)
+		session := func(source, model string) speed.PerfSession {
+			return speed.PerfSession{GrantEpoch: &speed.GrantEpoch{StoreEpoch: state.StoreEpoch, RevokedGeneration: state.Revoked[map[string]string{"claude-code": consent.ScopeClaudeLocalHistory, "codex": consent.ScopeCodexLocalHistory}[source]]},
+				Ref: "000000000000000" + itoa(len(source)%10), Source: source, Days: []speed.SessionDay{{Day: now.Format("2006-01-02"), Model: model}}}
 		}
-	}
+		writeFixture(t, speed.PerfPath(st.Dir), publicationJSON(t, speed.PerfLedger{SchemaVersion: 1, Since: now.Add(-48 * time.Hour), Rows: []speed.PerfRow{},
+			Sessions: []speed.PerfSession{session("claude-code", "claude-unlisted"), session("codex", "codex-unlisted")}}))
+		withdraw()
+		var out, stderr bytes.Buffer
+		if code := run(append([]string{"doctor", "models"}, args...), nil, &out, &stderr); code != 0 {
+			t.Fatal(code, stderr.String())
+		}
+		if got := strings.Contains(out.String(), "claude-unlisted"); got == withdrawn {
+			t.Errorf("Claude model id printed = %v:\n%s", got, out.String())
+		}
+		if got, want := strings.Contains(out.String(), "codex-unlisted"), moment != "after-every-reading"; got != want {
+			t.Errorf("Codex model id printed = %v, want %v:\n%s", got, want, out.String())
+		}
+		if strings.Contains(out.String(), "every recorded model id is listed") {
+			t.Errorf("claims a complete list over withheld ids:\n%s", out.String())
+		}
+	})
+}
+
+// A withdrawal another process commits while `history` runs reaches that same output, in every
+// format: no Claude cycle, measured row or suggestion is printed, and Codex's own rows stay.
+func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
 	formats := []struct {
 		name, claude, codex string
 		args                []string
@@ -112,14 +261,11 @@ func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
 		{"text-en", "▲ Claude Code", "▲ Codex", []string{"--lang", "en"}},
 		{"text-zh", "▲ Claude Code", "▲ Codex", []string{"--lang", "zh"}},
 	}
-	// The legacy store is migrated by the first consent read of the run itself.
-	stores := map[string]string{"no-store": "", "legacy-store": `{"schemaVersion":1,"generation":3,"privacy":"automatic","tools":{"claude":{"allowed":true,"consentTextVersion":` +
-		itoa(consent.TextVersion) + `,"backend":"native"}}}`}
-	for storeName, legacy := range stores {
+	for storeName, legacy := range consentStores {
 		for _, change := range []struct {
 			name string
 			fn   func(*testing.T)
-		}{{"none", nil}, {"forget", forget}, {"deny", deny}} {
+		}{{"none", nil}, {"forget", forgetClaude}, {"deny", denyClaude}} {
 			for _, moment := range []string{"before", "while-observing", "after-reading", "after-every-reading"} {
 				if change.fn == nil && moment != "before" {
 					continue
@@ -151,7 +297,7 @@ func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
 							if fired++; fired == 1 {
 								change.fn(t)
 							} else if moment == "after-every-reading" {
-								deny(t)
+								denyClaude(t)
 							}
 						}
 						switch {
@@ -162,8 +308,8 @@ func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
 							observeCommitHook = func(string) { fire() }
 							t.Cleanup(func() { observeCommitHook = nil })
 						default:
-							historyBuiltHook = fire
-							t.Cleanup(func() { historyBuiltHook = nil })
+							viewBuiltHook = fire
+							t.Cleanup(func() { viewBuiltHook = nil })
 						}
 						var out, stderr bytes.Buffer
 						if code := run(append([]string{"history", "--offline"}, f.args...), nil, &out, &stderr); code != 0 {
