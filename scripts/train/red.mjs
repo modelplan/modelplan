@@ -354,8 +354,14 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, capacity
       const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
       const covered = all.some((j) => replacementFor(all, j));
       const train = records.find((e) => e.sha === p.rerunSha).train;
-      const target = covered ? train.legs.find((l) => l.id != null && train.failed.some((f) => f.key === l.key))?.id : null;
-      if (covered && !target) say({ deferred: p.rerun, why: "every failed job is a hosted miss that its replacement covers" });
+      // A failure outside every named check has the physical job's name as its key, not a leg's (#2555).
+      const physical = (key) => all.filter((j) => j.name === key && j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)).at(-1)?.id;
+      const target = covered ? train.failed.map((f) => train.legs.find((l) => l.key === f.key && l.id != null)?.id ?? physical(f.key)).find(Boolean) : null;
+      if (covered && !target) {
+        // Nothing can be started again on its own: open the incident now, or this red would be deferred on every pass.
+        say({ norerun: p.rerun, why: "no failed job can be rerun without a hosted miss that its replacement covers" });
+        p.incident = { fingerprint: green + ".." + p.rerunSha, green, red: p.rerunSha, latest: records.find(isRed).sha, run: p.rerun, attempt: p.rerunAttempt, failed: train.failed };
+      }
       else if (dryRun) {
         const jobs = cache.get(p.rerun + "#" + p.rerunAttempt);
         say({ wouldRerun: p.rerun, jobs: jobs.filter((j) => ["failure", "cancelled", "timed_out"].includes(j.conclusion)).map((j) => j.name),
