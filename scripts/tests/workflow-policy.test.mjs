@@ -76,6 +76,16 @@ test("accepts hosted runners and ordinary pull_request triggers", () => {
   assert.ok(workflowProblems(`runs-on: \${{ (${GUARD}) && fromJSON('["self-hosted","macOS","ARM64","modelplan-mac"]') || 'macos-latest' }}`).length > 0);
 });
 
+test("#2499: the lander's exact pull_request_target is the only exception", () => {
+  const path = ".github/workflows/auto-merge-on-approval.yml";
+  const text = fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const rejected = "non-canonical self-hosted route or pull_request_target";
+  assert.deepEqual(workflowProblems(text, path), []);
+  assert.ok(workflowProblems(text, ".github/workflows/copy.yml").includes(rejected), "the same text at another path");
+  assert.ok(workflowProblems(text.replace("  pull_request_target:\n", "  pull_request_target: # any\n"), path).includes(rejected));
+  assert.ok(workflowProblems(text.replace("          WAKE_PR:", "          X: ${{ github.event_name == 'pull_request_target' }}\n          WAKE_PR:"), path).includes(rejected));
+});
+
 test("rejects pull_request_target in every YAML form", () => {
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:", "on: { pull_request_target: {} }",
     "on: [push, pull_request_target]", "on:\n  - pull_request_target"]) {
@@ -700,7 +710,7 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     assert.ok(text.includes(from), from);
     assert.ok(workflowProblems(text.replace(from, to), MAC_COMPILE_PATH).length > 0, `accepted: ${from} -> ${to}`);
   }
-  assert.ok(macCompileProblems(text.replace("    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
+  assert.ok(macCompileProblems(text.replace("    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository", "    if: ${{ true || github.repository")).length > 0);
 });
 
 // compile-report-403: the report job reads and posts with the modelplan-gates App token (pattern of merge-gates.yml, #1501).

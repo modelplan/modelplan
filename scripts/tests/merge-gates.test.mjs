@@ -4788,6 +4788,17 @@ function probeIf(ctx) {
   const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(String(b).toLowerCase());
   return new Function("ctx", "contains", "fromJSON", `return (${expr});`)({ vars: {}, ...ctx }, contains, JSON.parse);
 }
+test("#2499: a native approval of the current head signals the lander; any other review by the same account does not", () => {
+  const ev = (over = {}, action = "submitted", repo = "modelplan/modelplan") => ({ github: { event_name: "pull_request_review", repository: "modelplan/modelplan",
+    event: { action, changes: { body: { from: null } }, pull_request: { head: { sha: H, repo: { full_name: repo } } },
+      review: { user: { login: "someone", id: 4 }, state: "approved", commit_id: H, body: "", ...over } } } });
+  assert.equal(probeIf(ev()), true);
+  assert.equal(probeIf(ev({ commit_id: OLD })), false, "an approval of an older head");
+  assert.equal(probeIf(ev({ state: "commented" })), false);
+  assert.equal(probeIf(ev({ state: "changes_requested" })), false);
+  assert.equal(probeIf(ev({}, "edited")), false);
+  assert.equal(probeIf(ev({}, "submitted", "someone/modelplan")), false, "a fork's PR");
+});
 test("macrevb-1478-2: submit, marker-removal edit and dismissal of an App review each reach the evaluator; the withdrawn review stops counting", () => {
   const ev = (review, changes = {}) => ({ github: { event_name: "pull_request_review", event: { review, changes: { body: { from: null }, ...changes } } } });
   const body = `REVIEWER-APP: merge @ ${H} (ghsol)\n\nReview record: x`;
