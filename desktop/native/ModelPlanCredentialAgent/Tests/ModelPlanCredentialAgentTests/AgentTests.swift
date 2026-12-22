@@ -35,8 +35,7 @@ private final class FakeReader: FixedItemReading, @unchecked Sendable {
     }
     func waitUntilStarted() { XCTAssertEqual(started.wait(timeout: .now() + 1), .success) }
     var calls: [Bool] { lock.lock(); defer { lock.unlock() }; return queries }
-    func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?,
-              authorizePassword: @Sendable () async -> ItemReadTermination?) async -> ItemRead {
+    func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?) async -> ItemRead {
         performRead(query)
     }
     private func performRead(_ query: FixedItemQuery) -> ItemRead {
@@ -79,14 +78,14 @@ final class AgentTests: XCTestCase {
     func testTerminalCheckpointBeforeEnumerationMakesNoOSCall() async {
         for reason in [ItemReadTermination.canceled, .timeout] {
             let matcher = FakeMatcher([])
-            let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: true), authorize: { reason }, authorizePassword: { nil })
+            let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: true), authorize: { reason })
             XCTAssertEqual(read.termination?.outcome, reason.outcome)
             XCTAssertNil(read.status); XCTAssertNil(read.data); XCTAssertTrue(matcher.queries.isEmpty)
         }
     }
     func testRealReaderEnumeratesThenReadsExactlyOnePersistentReference() async {
         let matcher = FakeMatcher([.init(status: errSecSuccess, value: [item]), .init(status: errSecSuccess, value: tokenData as CFData)])
-        let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil }, authorizePassword: { nil })
+        let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil })
         XCTAssertEqual(read.status, errSecSuccess); XCTAssertEqual(read.data, tokenData)
         XCTAssertEqual(matcher.queries.count, 2)
         let second = matcher.queries[1]
@@ -99,25 +98,25 @@ final class AgentTests: XCTestCase {
     func testRealReaderNotFoundAndEmptyEnumerationNeverReadData() async {
         for first in [ItemMatch(status: errSecItemNotFound), .init(status: errSecSuccess, value: [[String: Any]]())] {
             let matcher = FakeMatcher([first])
-            let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil }, authorizePassword: { nil })
+            let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil })
             XCTAssertEqual(read.status, errSecItemNotFound); XCTAssertNil(read.data); XCTAssertEqual(matcher.queries.count, 1)
         }
     }
     func testRealReaderRejectsAmbiguityWithoutReadingAnyPassword() async {
         let matcher = FakeMatcher([.init(status: errSecSuccess, value: [item, item])])
-        let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil }, authorizePassword: { nil })
+        let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil })
         XCTAssertEqual(read.status, errSecDuplicateItem); XCTAssertNil(read.data); XCTAssertEqual(matcher.queries.count, 1)
     }
     func testRealReaderRejectsMalformedOrWrongServiceReference() async {
         for value in [[kSecAttrService as String: "other"], [kSecAttrService as String: "Claude Code-credentials"], [kSecAttrService as String: "Claude Code-credentials", kSecValuePersistentRef as String: Data()]] {
             let matcher = FakeMatcher([.init(status: errSecSuccess, value: [value])])
-            let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil }, authorizePassword: { nil })
+            let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: false), authorize: { nil })
             XCTAssertEqual(read.status, errSecDecode); XCTAssertNil(read.data); XCTAssertEqual(matcher.queries.count, 1)
         }
     }
     func testRealReaderItemCanDisappearBetweenEnumerationAndRead() async {
         let matcher = FakeMatcher([.init(status: errSecSuccess, value: [item]), .init(status: errSecItemNotFound)])
-        let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: true), authorize: { nil }, authorizePassword: { nil })
+        let read = await SecurityItemReader(matcher: matcher).read(.init(interactive: true), authorize: { nil })
         XCTAssertEqual(read.status, errSecItemNotFound); XCTAssertNil(read.data); XCTAssertEqual(matcher.queries.count, 2)
     }
     func testEverySecurityFailureHasNoToken() async throws {

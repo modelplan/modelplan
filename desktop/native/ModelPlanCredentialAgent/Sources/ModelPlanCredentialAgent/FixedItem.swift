@@ -66,9 +66,8 @@ public struct ItemRead: Sendable {
     public init(termination: ItemReadTermination) { status = nil; data = nil; self.termination = termination }
 }
 public protocol FixedItemReading: Sendable {
-    /// Each OS query runs off MainActor. Password retrieval also needs fresh consent.
-    func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?,
-              authorizePassword: @Sendable () async -> ItemReadTermination?) async -> ItemRead
+    /// Authorize each OS query on the same worker immediately before dispatch.
+    func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?) async -> ItemRead
 }
 /// Low-level seam for validating actual query dictionaries without a Keychain.
 public struct ItemMatch {
@@ -94,20 +93,23 @@ public struct SecurityItemReader: FixedItemReading {
         case finished(ItemRead)
     }
     private let matcher: any ItemMatching
-    private let queue = DispatchQueue(label: "ModelPlan.U7.fixed-item")
-    public init(matcher: any ItemMatching = SystemItemMatcher()) { self.matcher = matcher }
-    public func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?,
-                     authorizePassword: @Sendable () async -> ItemReadTermination?) async -> ItemRead {
+    private let queue: DispatchQueue
+    public init(matcher: any ItemMatching = SystemItemMatcher()) {
+        self.init(matcher: matcher, queue: DispatchQueue(label: "ModelPlan.U7.fixed-item"))
+    }
+    init(matcher: any ItemMatching, queue: DispatchQueue) {
+        self.matcher = matcher; self.queue = queue
+    }
+    public func read(_ query: FixedItemQuery, authorize: @escaping @Sendable () -> ItemReadTermination?) async -> ItemRead {
         let enumeration = await onQueue { [self] in enumerate(query, authorize: authorize) }
         switch enumeration {
         case .finished(let result): return result
         case .reference(let ref):
-            if let stopped = authorize() { return .init(termination: stopped) }
-            if let stopped = await authorizePassword() { return .init(termination: stopped) }
             return await onQueue { [self] in
+                let attributes = query.dataAttributes(persistentRef: ref)
                 if let stopped = authorize() { return .init(termination: stopped) }
                 // Read exactly this reference; never select the first of multiple matches.
-                let result = matcher.copyMatching(query.dataAttributes(persistentRef: ref))
+                let result = matcher.copyMatching(attributes)
                 guard result.status == errSecSuccess else { return .init(status: result.status) }
                 guard let data = result.value as? Data, data.count <= 64 * 1024 else { return .init(status: errSecDecode) }
                 return .init(status: errSecSuccess, data: data)
@@ -121,8 +123,9 @@ public struct SecurityItemReader: FixedItemReading {
     }
     private func enumerate(_ query: FixedItemQuery, authorize: @Sendable () -> ItemReadTermination?) -> Enumeration {
         // Password data is not a legal all-matches return. Enumerate only attributes/ref.
+        let attributes = query.attributes
         if let stopped = authorize() { return .finished(.init(termination: stopped)) }
-        let enumeration = matcher.copyMatching(query.attributes)
+        let enumeration = matcher.copyMatching(attributes)
         guard enumeration.status == errSecSuccess else { return .finished(.init(status: enumeration.status)) }
         guard let items = enumeration.value as? [[String: Any]] else { return .finished(.init(status: errSecDecode)) }
         guard !items.isEmpty else { return .finished(.init(status: errSecItemNotFound)) }

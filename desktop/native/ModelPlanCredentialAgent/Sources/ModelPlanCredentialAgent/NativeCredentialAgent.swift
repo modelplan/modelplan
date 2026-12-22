@@ -24,6 +24,23 @@ private final class Completion: @unchecked Sendable {
         lock.unlock(); callback?.resume(returning: value)
     }
 }
+
+/// Bridges one asynchronous engine probe to the dedicated Keychain worker.
+private final class ConsentProbe: @unchecked Sendable {
+    private let ready = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var allowed = false
+
+    func finish(_ value: Bool) {
+        lock.withLock { allowed = value }
+        ready.signal()
+    }
+
+    func wait(until deadline: DispatchTime) -> Bool? {
+        guard ready.wait(timeout: deadline) == .success else { return nil }
+        return lock.withLock { allowed }
+    }
+}
 /// The caller supplies a thread-safe delivery fence and each operation supplies fresh consent.
 /// EngineClient owns operation replay, explicit-action matching and final wire/session admission.
 /// Logical expiry does not cancel an OS call: one blocked worker retains its slot until it returns.
@@ -96,9 +113,16 @@ public final class NativeCredentialAgent: CredentialAgent, @unchecked Sendable {
             if !isCurrent(operation.delivery) { return .canceled }
             return nil
         }
-        @Sendable func passwordCheckpoint() async -> ItemReadTermination? {
+        @Sendable func queryCheckpoint() -> ItemReadTermination? {
             if let stopped = checkpoint() { return stopped }
-            let allowed = await operation.confirmConsent()
+            let remaining = ContinuousClock.now.duration(to: operation.deadline).components
+            let seconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
+            guard seconds > 0 else { return .timeout }
+            let deadline = DispatchTime.now() + seconds
+            let probe = ConsentProbe()
+            let task = Task.detached { probe.finish(await operation.confirmConsent()) }
+            defer { task.cancel() }
+            guard let allowed = probe.wait(until: deadline) else { return checkpoint() ?? .timeout }
             return checkpoint() ?? (allowed ? nil : .denied)
         }
         let timeout = Task {
@@ -113,7 +137,7 @@ public final class NativeCredentialAgent: CredentialAgent, @unchecked Sendable {
                 Task.detached { [self] in
                     defer { release() }
                     if let stopped = checkpoint() { completion.finish(outcome(stopped.outcome)); return }
-                    let result = await reader.read(query, authorize: checkpoint, authorizePassword: passwordCheckpoint)
+                    let result = await reader.read(query, authorize: queryCheckpoint)
                     if let stopped = checkpoint() { completion.finish(outcome(stopped.outcome)); return }
                     if let stopped = result.termination { completion.finish(outcome(stopped.outcome)); return }
                     guard let status = result.status else { completion.finish(outcome(.error)); return }
