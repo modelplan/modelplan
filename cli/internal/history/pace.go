@@ -10,7 +10,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -87,10 +86,10 @@ func PacePath(cache string) string { return filepath.Join(cache, "observed", "pa
 // LoadPace returns pace history admitted for the current reader scopes.
 func LoadPace(cache string) (PaceLedger, bool) {
 	l, ok := loadPace(cache)
-	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); ok && !allowed {
-		side, _ := loadFeeds(PacePath(cache))
+	if ok {
+		withdrawn := withdrawnHistory(PacePath(cache))
 		l.Cycles = slices.DeleteFunc(l.Cycles, func(c PaceCycle) bool {
-			return withdrawnCodexHistory(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
+			return withdrawn(feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
 		})
 	}
 	return l, ok

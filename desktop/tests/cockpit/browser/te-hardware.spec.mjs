@@ -866,9 +866,11 @@ test('TS-08 native range replay receives the same faint line through a scale han
   await expect(page.locator('.te-tape-more')).toBeVisible();
   const frame = () => page.evaluate(() => window.frames.at(-1).frame);
   expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  // B1: the push widens the scale and the native slider goes with it; back to now restores the user's range.
   await page.mouse.move(band.x + band.width + 25, band.y + 12);
-  expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
   await page.mouse.up();
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
   await tape.press('Escape');
   expect(await frame()).toMatchObject({ sliderPosition: 0 });
   expect((await frame()).sliderPreview).toBeUndefined();
@@ -1119,4 +1121,22 @@ test('Q-21 native locked-key hint reaches the Deck conclusion', async ({ page })
   expect(await input({ kind: 'lockedKeyHint', partId: 'key-next' })).toBe(true);
   await expect(page.locator('.te-lower [role=status]')).toHaveText(next.reason);
   expect((await lastFrame(page)).lamps).toEqual(before.lamps);
+});
+
+
+test('a page turn from the LCD returns focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  await input(keyEvent('2', ['meta']));
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});
+
+
+test('retrying a dropped page turn returns LCD focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  const turn = keyEvent('2', ['meta']);
+  expect(await input(turn, { viewRevision: 2 })).toBe(false);
+  expect(await input(turn)).toBe(true);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
 });

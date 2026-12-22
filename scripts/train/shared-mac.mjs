@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, HOSTED_RUNNER_GROUP, onHostedMac } from "../merge-gates/hosted.mjs";
 
-export const SHARED_MAC_CHECKS = "hosted-mac-checks";
-export const SHARED_MAC_EVIDENCE = "hosted-mac-evidence";
+export const SHARED_MAC_CHECKS = "hosted-mac-checks-v2";
+export const SHARED_MAC_EVIDENCE = "hosted-mac-evidence-v2";
 export const MAX_ATTEMPTS = 3;
 export const stem = (path) => path.split("/").pop().replace(/\.ya?ml$/, "");
 
-const groups = {
-  [SHARED_MAC_CHECKS]: {
+const legacyGroups = {
+  "hosted-mac-checks": {
     sequences: "sequences",
     transport: "transport",
     "verification-pointer-helper:pointer-helper": "pointer-helper",
@@ -19,11 +19,25 @@ const groups = {
     "ci:claude-code-macos": "claude-code-macos",
     "repo-checks:notices-macos": "notices-macos",
   },
-  [SHARED_MAC_EVIDENCE]: {
+  "hosted-mac-evidence": {
     "u10-candidate:candidate": "u10-candidate",
     "u14-macos:macos-skeleton": "u14-macos-skeleton",
   },
 };
+
+const groups = {
+  ...legacyGroups,
+  [SHARED_MAC_CHECKS]: {
+    "desktop:cockpit-spi-tests": "cockpit-spi-tests",
+    "official-dock:geometry": "geometry",
+    ...legacyGroups["hosted-mac-checks"],
+  },
+  [SHARED_MAC_EVIDENCE]: {
+    "desktop:app-smoke": "app-smoke",
+    ...legacyGroups["hosted-mac-evidence"],
+  },
+};
+export const SHARED_MAC_GROUP_NAMES = Object.freeze(Object.keys(groups));
 
 const originalNames = new Map([
   ...TRAIN_OWN_LEGS.map(({ key, job }) => [key, job]),
@@ -33,9 +47,13 @@ const originalNames = new Map([
   }),
 ]);
 
+export function sharedMacMembers(job) {
+  return Object.entries(groups[job] ?? {}).map(([key, step]) =>
+    [key, { job, step, original: originalNames.get(key) }]);
+}
+
 export const SHARED_MAC_LEGS = Object.freeze(Object.fromEntries(
-  Object.entries(groups).flatMap(([job, legs]) => Object.entries(legs).map(([key, step]) =>
-    [key, { job, step, original: originalNames.get(key) }]))));
+  [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].flatMap(sharedMacMembers)));
 
 // Readers keep the logical names used by earlier trains. A new shared job is
 // authoritative for its named steps. Ignore the old called jobs it supersedes
@@ -45,7 +63,7 @@ export function sharedMacJobs(jobs = []) {
   if (!shared.length) return jobs;
   const projections = shared.flatMap((j) => {
     const steps = Array.isArray(j.steps) ? j.steps : [];
-    const members = Object.values(SHARED_MAC_LEGS).filter((leg) => leg.job === j.name);
+    const members = sharedMacMembers(j.name).map(([, leg]) => leg);
     const results = members.map(({ step }) => {
       const matches = steps.filter((s) => s.name === step);
       return matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;

@@ -9,23 +9,19 @@
 // Env: GH_TOKEN (author token), GITHUB_REPOSITORY, AUTO_MERGE_ON_APPROVAL (off | on | canary:<pr>[,<pr>]),
 // AUTO_MERGE_STACKS (off | on | canary:<pr>[,<pr>]; native stacks, off when unset), RELEASE_FREEZE (off | on),
 // PR (optional: only this PR), FORCE ("true" with PR: ignore an earlier merge-queue removal at this head),
-// WAKE_HEAD (status and workflow_run events: the head the event concerns; the run evaluates only PRs
-// at that head, plus the higher priorities that could hold them, and earlier P2/P3 merge requests that a ready P0/P1
-// withdraws; a PR that leaves that head during the run is not submitted),
-// WAKE_RUN_EVENT (workflow_run: the event of the completed run; pull_request_review is an approval signal),
-// WAKE_BRANCH (workflow_run: the head branch of the completed run, which identifies the approved PR).
-// An approval wake submits only the PR it concerns, or the stack prefix that ends at it,
 // LANDER_READINESS_FILE (optional: not-ready evidence that the workflow carries between runs, evidence.mjs).
+// Every run without PR reconciles all PRs in scope, whatever event started it (#2553).
 // Each run logs its REST and GraphQL request counts (LANDER_API).
 import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { client } from "../merge-gates/github.mjs";
+import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile } from "./evidence.mjs";
-import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
+import { STACK_SWITCH, SWITCH, TRIAL_EXCLUDED_PRS, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
-    ... on StatusContext { context state creator { login } }
+    ... on StatusContext { context state creator { login ... on Bot { databaseId } } }
     ... on CheckRun { name status conclusion startedAt checkSuite { app { databaseId } } } }`;
 const ROLLUP_PAGE_INFO = "pageInfo { hasNextPage endCursor }";
 // The head commit with its first page of checks; completeRollup reads the rest.
@@ -36,7 +32,8 @@ const fields = `id number state isDraft baseRefName headRefOid isCrossRepository
   labels(first: 50) { nodes { name } }
   autoMergeRequest { enabledAt enabledBy { login } }
   ${HEAD_ROLLUP}
-  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }`;
+  timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { ${REMOVAL_FIELDS} }
+  ${RELEASE_FIELDS}`;
 export const LIST = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(states: OPEN, baseRefName: "main", first: 25, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } } }`;
 export const ONE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
@@ -66,7 +63,7 @@ export async function completeRollup(gh, vars, head, first, beforePage) {
 
 // Withdraws an auto-merge request that an earlier lander or a person enabled.
 export const DISARM = `mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { pullRequest { number } } }`;
-const SHA = /^[0-9a-f]{40}$/;
+export const withdrawAutoMerge = (gh, pr) => gh.graphql(DISARM, { id: pr.id }, { retry: false });
 const NO_RIGHTS = /resource not accessible|must have (?:write|admin)|permission|forbidden|HTTP 403/i;
 
 // Use a fixed error category for run failures and redact API diagnostics before logging per-PR errors.
@@ -127,24 +124,6 @@ function sweepFailures(out, token) {
   };
 }
 
-// The PRs an event concerns: {head, approval, branch}, all null or false for scheduled and manual runs, which carry no wake.
-// approval: only the PR of this branch, and only while GitHub shows it as approved at this head.
-// {error}: a malformed head, or an approval that names no exact branch or head; it never widens to other PRs.
-export function wakeOf(env) {
-  const event = env.GITHUB_EVENT_NAME;
-  const wake = { head: null, approval: false, branch: null };
-  if (!["status", "workflow_run"].includes(event)) return wake;
-  const head = String(env.WAKE_HEAD ?? "").trim();
-  if (head && !SHA.test(head)) return { error: "WAKE_HEAD is not a commit SHA" };
-  wake.approval = event === "workflow_run" && env.WAKE_RUN_EVENT === "pull_request_review";
-  if (wake.approval) {
-    wake.branch = String(env.WAKE_BRANCH ?? "");
-    if (!wake.branch) return { error: "the approval names no branch" };
-  }
-  if (!head && wake.approval) return { error: "the event names no head" };
-  return { ...wake, head: head || null };
-}
-
 async function reconcile(env, { gh, now, out, failures, requestCounts, store }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
@@ -158,8 +137,6 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store }) 
     out("::error::a manual run or force needs a PR number; nothing done");
     return { acted: [], failed: 1 };
   }
-  const wake = wakeOf(env);
-  if (wake.error) { out(`::error::${wake.error}; nothing done`); return { acted: [], failed: 1 }; }
   const stacks = parseSwitch(env[STACK_SWITCH]);
   if (stacks.malformed) out(`::warning::${STACK_SWITCH}="${safe(stacks.malformed)}" is not off, on or canary:<pr>; treated as off`);
   gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, requestCounts, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
@@ -170,7 +147,50 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store }) 
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.
   const { runAsync, submitMerge } = await import("./async.mjs");
   return runAsync({ gh, submit: gh.put ?? submitMerge(env, requestCounts), now, out, repo, sw, stacks, loadRequired, only, force, owner, name,
-    releaseFreeze, failures, wake: only === null ? wake.head : null, wakeApproval: wake.approval, wakeBranch: wake.branch, store });
+    releaseFreeze, failures, store });
+}
+
+// Operator entry point for starting a freeze. Disable native arming first so a verified withdrawal cannot be rearmed
+// while the freeze is active. Keep arming disabled if activation fails; retry after queued entries have drained.
+async function activateReleaseFreeze(env, { gh, out, failures }) {
+  const repo = env.GITHUB_REPOSITORY;
+  const [owner, name] = repo.split("/");
+  gh ??= client({ token: env.GH_TOKEN, repo });
+  const { trialDecision } = await import("./trial.mjs");
+  const acted = [];
+  await gh.patch("", { allow_auto_merge: false });
+  if ((await gh.get("")).allow_auto_merge !== false) throw new Error("native auto-merge still enabled");
+  const read = async number => {
+    const pr = (await gh.graphql(ONE, { owner, name, number })).repository?.pullRequest;
+    if (pr?.number !== number || !["OPEN", "CLOSED", "MERGED"].includes(pr.state) ||
+      typeof pr.isInMergeQueue !== "boolean" || !Object.hasOwn(pr, "autoMergeRequest"))
+      throw new Error("trial PR state unavailable");
+    return pr;
+  };
+  for (const number of TRIAL_EXCLUDED_PRS) {
+    try {
+      const pr = await read(number);
+      if (trialDecision(pr, { repo, trialEligible: true, releaseFreeze: true })?.action === "disarm") {
+        await withdrawAutoMerge(gh, pr);
+        acted.push({ number, action: "disarm", head: pr.headRefOid, why: "armed but freeze" });
+      }
+      const confirmed = await read(number);
+      if (pr.isInMergeQueue || confirmed.isInMergeQueue) {
+        out(`#${number}: in the merge queue; wait for it to leave before activating freeze`);
+        failures.record(number, "freeze activation", new Error("trial PR is in the merge queue"));
+      } else if (confirmed.state === "OPEN" && confirmed.autoMergeRequest !== null) {
+        failures.record(number, "freeze activation", new Error("native auto-merge request still present"));
+      }
+    } catch (e) {
+      failures.record(number, "freeze activation", e);
+    }
+  }
+  const result = failures.finish(acted);
+  if (!result.failed) {
+    await gh.patch("/actions/variables/RELEASE_FREEZE", { name: "RELEASE_FREEZE", value: "on" });
+    out("Release freeze active; native auto-merge disabled");
+  }
+  return result;
 }
 
 // The client counts every request attempt by endpoint family; everything but GraphQL is REST.
@@ -181,12 +201,13 @@ export function apiUsage(requestCounts) {
 }
 
 export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map(),
-  store = evidenceFile(env.LANDER_READINESS_FILE) } = {}) {
+  store = evidenceFile(env.LANDER_READINESS_FILE), activateFreeze = false } = {}) {
   const failures = sweepFailures(out, env.GH_TOKEN);
   try {
+    if (activateFreeze) return await activateReleaseFreeze(env, { gh, out, failures });
     const result = await reconcile(env, { gh, now, out, failures, requestCounts, store });
     if (requestCounts && parseSwitch(env[SWITCH]).mode !== "off") out(apiUsage(requestCounts));
-    if (env.GITHUB_EVENT_NAME === "schedule" && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
+    if (["status", "workflow_run", "schedule"].includes(env.GITHUB_EVENT_NAME) && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
       out("LANDER_SWEEP completed");
     return result;
   } catch (e) {
@@ -196,7 +217,7 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log,
 }
 
 async function main() {
-  const { acted, failed } = await run(process.env);
+  const { acted, failed } = await run(process.env, { activateFreeze: process.argv[2] === "--freeze" });
   if (process.env.GITHUB_STEP_SUMMARY && acted.length)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, acted.map((a) => `- #${a.number} ${a.action} @ ${a.head.slice(0, 12)}: ${safe(a.why)}\n`).join(""));
   if (failed) process.exitCode = 1;
