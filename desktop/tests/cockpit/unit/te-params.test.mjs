@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, check, TABLE_FILE, OUTPUTS } from '../../../shared/te/params/generate.mjs';
 import { readProtoParams, refreshDeclared } from '../fidelity/proto-params.mjs';
+import { readConstants } from '../fidelity/tokens-lib.mjs';
 import { DIR_ENV, assertApproved, readReference, recordedHashProblems, resolvePrototype } from '../fidelity/reference.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -148,6 +149,30 @@ test('the Metal uniform struct and the Swift packing agree on the hull slot and 
   assert.equal(fields.reduce((sum, field) => sum + Number(field[2] ?? 1), 0), number('scalarSlots') + number('colorSlots') + 4 * number('partSlots'));
   const slot = Number(/s\("uMetal", (\d+), 0, 4\)/.exec(packing)[1]);
   assert.match(shader, new RegExp('#define uMetal \\(C\\.u->' + scalars[slot] + '\\)'));
+});
+
+test('#2640: the Metal scenes are refused when the capture is not the one the table records', () => {
+  const t = table();
+  t.sceneCapture.sha256 = t.source.sha256;
+  assert.throws(() => build(t), /different snapshots/);
+});
+
+test('#2640: every design constant is read from the skin code that runs today', () => {
+  // the nightly reads these for its token comparison; a pattern left behind by a skin change makes every run incomplete
+  assert.deepEqual(Object.fromEntries(Object.entries(readConstants({ proto: false })).map(([id, c]) => [id, c.skin])), {
+    'key.press-hold-min-ms': 80, 'knob.px-per-detent': 26, 'knob.drag-start-px': 4, 'knob.hold-compare-ms': 260,
+    'knob.centre-press-radius-px': 36, 'knob.detent-hysteresis': 0.56, 'time-slider.return-ms': 60000,
+    'time-slider.unit-hours': '1,3,24', 'time-slider.drag-snaps-to-unit': false,
+  });
+});
+
+test('#2640: the reference declares no CAST89; one that declares it again is not read in silence', () => {
+  const page = shadows => 'window.TOK26={"lamp":{"on":40}}</script>float light89(vec2 n){return smoothstep(-.10,.96,facing89(n));}'
+    + 'const float WALL89=2.4, SEAL89=.8, PRINT89=2.8;const float ' + shadows + ';const float LIP89=1.85;';
+  const read = readProtoParams(page('SLOT89=2., DEPTH89=3.'));
+  assert.deepEqual(read.light89, { sunLo: -0.1, sunHi: 0.96, slot: 2, depth: 3, lip: 1.85 });
+  assert.equal(JSON.parse(refreshDeclared(table(), page('SLOT89=2., DEPTH89=3.'))).light89.cast, table().light89.cast, 'the declared cast is kept');
+  assert.throws(() => readProtoParams(page('CAST89=3.32, SLOT89=2., DEPTH89=3.')), /prototype pattern not found: SLOT89/);
 });
 
 test('D833: the sections the shell needs are in the table and in both languages', () => {
