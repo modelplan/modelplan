@@ -213,3 +213,65 @@ test("recorded connector review history preserves wait and approval outcomes", (
     }
   }
 });
+
+// #2504: the gate accepts the reviewer App's clearance of an older head's finding, so the translator must end its older
+// change request there too. Each row also states the gate's reading of the same records; the two must not drift apart.
+const olderFinding = (severity, evidence) => async () => {
+  const { loopMode = "on", resolvedBy = null, resolved = true, reply = null } = evidence;
+  const w = world([summary(head, "completed", true)], loopMode);
+  w.reviews.push({ user: REVIEWER_APP, state: "CHANGES_REQUESTED", commit_id: old, body: "CODEX-TRANSLATOR: earlier head" });
+  w.reviewComments.push({ ...finding(severity), original_commit_id: old });
+  if (reply) w.reviewComments.push({ id: 124, in_reply_to_id: 123, ...reply });
+  w.threads.push({ ...thread(resolved), resolvedBy });
+  const gate = codexReview({ head, comments: [summary(head, "completed", true)], reviewComments: w.reviewComments, threads: w.threads,
+    rule: loopMode === "on" ? "qualified" : "any", strictSummary: true });
+  return { outcome: await w.run(), gate: gate.state, writes: w.writes.length };
+};
+const author = { login: "author", databaseId: 123 };
+const appResolver = { login: "modelplan-reviewer", databaseId: REVIEWER_APP.id };
+const codexResolver = { login: "chatgpt-codex-connector", databaseId: CODEX_BOT.id };
+const cleared = { user: REVIEWER_APP, body: clearedBody(123) };
+
+test("authenticated clearance of an older-head finding approves the current head", async () => {
+  for (const [name, severity, evidence] of [
+    ["App reply, thread resolved", "P1", { resolvedBy: author, reply: cleared }],
+    ["App reply, thread still open", "P0", { resolved: false, reply: cleared }],
+    ["App reply on an advisory", "P2", { resolvedBy: author, reply: cleared }],
+    ["App resolved the thread itself", "P1", { resolvedBy: appResolver }],
+  ]) {
+    assert.deepEqual(await olderFinding(severity, evidence)(), { outcome: "APPROVE", gate: "pass", writes: 1 }, name);
+  }
+});
+
+test("an unauthenticated clearance of an older-head finding changes nothing", async () => {
+  const forged = [
+    ["author's copy of the record", { user: { login: "author", id: 123, type: "User" }, body: clearedBody(123) }],
+    ["look-alike App", { user: { ...REVIEWER_APP, id: 1 }, body: clearedBody(123) }],
+    ["record naming another finding", { user: REVIEWER_APP, body: clearedBody(456) }],
+  ];
+  for (const [name, reply] of forged) {
+    for (const [severity, resolved, expected] of [["P1", false, { outcome: "REQUEST_CHANGES", gate: "block", writes: 1 }],
+      ["P2", true, { outcome: "wait", gate: "pending", writes: 0 }]]) {
+      assert.deepEqual(await olderFinding(severity, { resolved, resolvedBy: resolved ? author : null, reply })(), expected, `${name}, ${severity}`);
+    }
+  }
+  for (const [name, severity, evidence, expected] of [
+    ["author resolved a P1", "P1", { resolvedBy: author }, ["REQUEST_CHANGES", "block", 1]],
+    ["App login with another id", "P1", { resolvedBy: { ...appResolver, databaseId: 1 } }, ["REQUEST_CHANGES", "block", 1]],
+    ["Codex resolved it: no App clearance", "P1", { resolvedBy: codexResolver }, ["wait", "pending", 0]],
+    ["author resolved an advisory", "P2", { resolvedBy: author }, ["wait", "pending", 0]],
+    ["App resolver alone on an advisory", "P2", { resolvedBy: appResolver }, ["wait", "pending", 0]],
+    ["loop unarmed: the gate accounts no clearance", "P1", { loopMode: "off", resolvedBy: author, reply: cleared }, ["wait", "pending", 0]],
+  ]) {
+    const [outcome, gate, writes] = expected;
+    assert.deepEqual(await olderFinding(severity, evidence)(), { outcome, gate, writes }, name);
+  }
+});
+
+test("one cleared older finding does not clear another open blocker", async () => {
+  const w = world([summary(head, "completed", true)], "on");
+  w.reviewComments.push({ ...finding("P1"), original_commit_id: old }, { user: REVIEWER_APP, in_reply_to_id: 123, body: clearedBody(123) },
+    { ...finding("P1"), id: 456, original_commit_id: old });
+  w.threads.push(thread(true), { firstCommentId: 456, resolved: false });
+  assert.equal(await w.run(), "REQUEST_CHANGES");
+});

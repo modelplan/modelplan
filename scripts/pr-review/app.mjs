@@ -4,7 +4,7 @@
 // only review record; the comment stays the gate's input either way (rules.mjs reads the App review as the same lane's
 // VERDICT, so both agree by construction).
 import { createHash } from "node:crypto";
-import { appCleared, codexState, findingSeverity, isCodexBot, isQualifiedResolver, resolverRule } from "../merge-gates/codex.mjs";
+import { appCleared, codexReview, codexState, findingSeverity, isCodexBot, isQualifiedResolver, resolverRule } from "../merge-gates/codex.mjs";
 import { APP_REVIEW_LANES, isShadowLane } from "../merge-gates/rules.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -88,7 +88,10 @@ export function connectorDecision({ head, comments, reviewComments, threads, loo
   // The summary names the current head. An older finding alone cannot account
   // for its unresolved flag, even if that older thread has been resolved. A
   // current-head finding can be resolved after Codex last updated the flag.
-  if (event === "APPROVE" && state.unresolved && !findings.some((c) => c.original_commit_id === head)) return null;
+  // #2504: an authenticated clearance does account for it, exactly when the
+  // merge gate passes this head on one.
+  if (event === "APPROVE" && state.unresolved && !findings.some((c) => c.original_commit_id === head) &&
+    !codexReview({ comments, reviewComments, threads, head, rule: resolverRule(loopMode), strictSummary: true }).accounted) return null;
   const fingerprint = createHash("sha256").update(JSON.stringify([head, state.unresolved, evidence.sort((a, b) => a[0] - b[0])])).digest("hex");
   return { commit_id: head, event, body: `CODEX-TRANSLATOR: ${fingerprint}\n\nCodex connector completed its review of ${head}. ${event === "APPROVE" ? "No unresolved P0/P1 findings." : "Unresolved P0/P1 findings remain."}` };
 }
