@@ -627,7 +627,7 @@ export function gptFallbackVerdict(items, head) {
 export const gptLabelled = (pr) => (pr?.labels ?? []).some((l) => l?.name === GPT_LABEL);
 
 // ---- GLM-out fallback (owner 2026-11-09: "GLM fails -> there must be a fallback; mix them") ----
-// D243: GLMREV and DESIGN no longer gate. The rules below still decide which marker the description reports.
+// D243: GLMREV no longer gates. The rules below still decide which marker the description reports.
 // While the GLM quota is out, a Claude Sonnet reviewer stands in for GLM under its own label:
 // "GLMREV (sonnet): OK|ISSUES @ <sha>". A (sonnet) pass/OK counts only
 // inside a time-boxed window (the repository variable GLM_FALLBACK_UNTIL, the GLM reset time) and only when it was
@@ -1413,6 +1413,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const g = glmVerdict(items, head, fb);
     if (g) notes.push(`GLMREV ${g}`);
   }
+  // Shadow keeps the advisory note, so a status reads as it did before enforcement; the decision itself is only logged.
+  if (designMode !== "enforce" && ["pass", "fail"].includes(designDecision)) notes.push(`DESIGN ${designDecision}`);
   // D243 step 2 (amends D2/D3/D97 at PR level): device evidence moved to the build gate; a missing or unreadable
   // Scenarios line or evidence line is reported only.
   const evidence = evidenceState(pr, items, head, tiers, { designTouching: design.touching });

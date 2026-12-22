@@ -1007,11 +1007,15 @@ async function fromEvent() {
     return refreshGroupsForPrHead(ev.inputs.queue_head);
   }
 
-  if (name === "issue_comment" && ev.issue?.pull_request && isTrusted(ev.comment?.user) &&
-      [ev.comment?.body, ev.changes?.body?.from].some((body) => typeof body === "string" && body.includes("Design-conformance review"))) {
+  // Enforced designer verdicts only; in shadow such a comment takes the batch route below, like any other. A waiting run may
+  // have been replaced by this one (merge-gates.yml: one key per PR), so nothing here depends on what this event says: the
+  // same header test as the workflow's, ignoring case, then a withdrawal and an evaluation from the live comments. This is
+  // targeted work: no rule that ends a batch early may apply to it (#2696).
+  if (designMode === "enforce" && name === "issue_comment" && ev.issue?.pull_request && isTrusted(ev.comment?.user) &&
+      [ev.comment?.body, ev.changes?.body?.from].some((body) => typeof body === "string" && /design-conformance review/i.test(body))) {
     const pr = await gh.get(`/pulls/${ev.issue.number}`);
     wake = [{ queue_head: pr.head.sha }, { batch: true }];
-    if (designMode === "enforce" && ready(pr)) {
+    if (ready(pr)) {
       const files = await filesAtPrHead(pr).catch(() => null);
       if (designTouch(files, conf, files?.length === pr.changed_files).touching) {
         await voidHeadAndGroups(pr, "designer evidence changed; re-evaluation required");

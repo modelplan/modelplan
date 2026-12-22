@@ -113,8 +113,10 @@ on:
 # comments can replace a batch (keep the predicate equal to the job's if).
 # Dispatches, schedules, lifecycle probes and recovery keep unique keys: a
 # comment batch skips recently validated heads, so it must not replace them.
-# A designer verdict comment keeps a unique key too: its run invalidates that PR
-# and its queue groups, which a later comment on another PR would not do.
+# With DESIGN_VERDICT_MODE=enforce, a designer comment has one key per PR: its run
+# withdraws and evaluates that PR and its queue groups from the comments as they
+# are then, so a later one on the same PR may replace a waiting one and no other
+# event can. In every other mode such a comment is an ordinary batch comment.
 concurrency:
   group: >-
     ${{ github.event_name == 'workflow_run' && github.event.action == 'completed'
@@ -131,16 +133,16 @@ concurrency:
     && format('merge-gates-group-{0}', github.event.workflow_run.head_sha))
     || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
     && (contains(github.event.comment.body, 'Design-conformance review') || contains(github.event.changes.body.from, 'Design-conformance review'))
-    && format('merge-gates-run-{0}', github.run_id))
+    && vars.DESIGN_VERDICT_MODE == 'enforce' && format('merge-gates-design-{0}', github.event.issue.number))
     || ((github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
     && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
     || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
     && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
-    || contains(github.event.comment.body, 'Design-conformance review') || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'REVIEW-TIER:')
+    || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
     || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
     || contains(github.event.comment.body, 'MAC-PIN-ALLOWED:') || contains(github.event.changes.body.from, 'MAC-PIN-ALLOWED:')
     || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
-    || contains(github.event.changes.body.from, 'Design-conformance review') || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
+    || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
     || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))) && 'merge-gates-batch'
     || format('merge-gates-run-{0}', github.run_id) }}
   cancel-in-progress: false
@@ -174,11 +176,11 @@ jobs:
       && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
       && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
-      || contains(github.event.comment.body, 'Design-conformance review') || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'REVIEW-TIER:')
+      || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
       || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
       || contains(github.event.comment.body, 'MAC-PIN-ALLOWED:') || contains(github.event.changes.body.from, 'MAC-PIN-ALLOWED:')
       || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
-      || contains(github.event.changes.body.from, 'Design-conformance review') || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
+      || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
       || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed' && contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
       && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped')
@@ -192,6 +194,9 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != ''
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
       && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
+      && (contains(github.event.comment.body, 'Design-conformance review') || contains(github.event.changes.body.from, 'Design-conformance review'))
+      && vars.DESIGN_VERDICT_MODE == 'enforce')
       || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
     # Split scheduled queue and PR catch-up so each retains its own budget and timeout.
     strategy:

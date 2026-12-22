@@ -472,6 +472,50 @@ test("design marker: paths, pin-only bundle updates, DESIGN lines only in design
   }
 });
 
+// Shipped files that draw or word what a user sees, found by content or kind and not by the patterns under test.
+const SWIFT_UI = /^\s*(?:@\w+\s+)?import (?:SwiftUI|AppKit|Cocoa|WebKit|WidgetKit|SceneKit|MetalKit|QuartzCore|CoreGraphics|CoreText)\b|\bNS(?:View|Window|Panel|Image|Color|Font|Menu)\b|:\s*(?:some )?View\b|\bCG(?:Context|Color)\b/m;
+// Not part of the app: tests, probes, verification and build or capture tools. Each entry must still exist.
+const NOT_SHIPPED = [
+  "desktop/native/AssemblyTests/", "desktop/native/CommunityHostTests/", "desktop/native/ContractChecks/", "desktop/native/FieldProbe/",
+  "desktop/native/PrimitiveChecks/", "desktop/native/PrimitiveProbe/", "desktop/native/RunLoopChecks/", "desktop/native/ShellChecks/", "desktop/native/ShellTests/",
+  "desktop/native/ModelPlanDock/InstrumentProof/", "desktop/native/ModelPlanDock/LogicChecks/", "desktop/native/ModelPlanDock/WindowInputProof/",
+  "desktop/native/tools/", "desktop/native/verification/", "desktop/cockpit/tools/", "desktop/tests/", "tools/",
+];
+const shippedUi = (path) => {
+  if (NOT_SHIPPED.some((dir) => path.startsWith(dir)) || /(^|\/)(Tests|WebTests|fidelity|[a-z-]*baselines|RegressionBaselines)\//.test(path) || /\.(test|spec)\.[cm]?[jt]s$|Tests?\.swift$/.test(path)) return false;
+  if (/\.swift$/.test(path)) return SWIFT_UI.test(readFileSync(join(root, path), "utf8"));
+  if (/^desktop\/cockpit\/(src|web|shared|study|prototype)\//.test(path)) return /\.(css|html|svg|[jt]s|mjs)$/.test(path);
+  return /^(desktop|codex|claude-code|clients|reader|cli)\//.test(path) && /\.(css|html|svg|woff2?|ttf|otf|tsx|jsx)$/.test(path) && !/\/testdata\//.test(path);
+};
+
+test("#2526: every shipped view, skin, style, widget and glance file needs a designer verdict, and so does a new one beside it", () => {
+  const picker = file("desktop/native/ModelPlanField/Sources/ModelPlanField/FieldFleetPickerView.swift",
+    { patch: "@@ -31,3 +31,3 @@\n-            HStack(spacing: 8) {\n+            HStack(spacing: 12) {" });
+  const result = evalPr({ files: [picker], designMode: "enforce" });
+  assert.equal(result.designDecision, "missing", "the fleet picker layout is production UI");
+  assert.equal(result.state, R.FAILURE);
+
+  const covered = (path) => R.designTouch([file(path)], conf).touching;
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean);
+  for (const dir of NOT_SHIPPED) assert.ok(tracked.some((path) => path.startsWith(dir)), `${dir} is gone: drop its exception`);
+  const ui = tracked.filter(shippedUi);
+  // The scan itself must see each kind, or an empty list would pass.
+  for (const path of [picker.filename, "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift",
+    "desktop/native/Sources/ModelPlanPrimitives/Controls.swift", "desktop/native/ModelPlanDock/Native/", "desktop/cockpit/src/skins/te/glance.ts",
+    "desktop/cockpit/prototype/prototype-theme.css", "desktop/cockpit/study/rocket-r1/engine-view.js", "codex/ui/dashboard.html"]) {
+    assert.ok(ui.some((found) => found.startsWith(path)), `the scan finds ${path}`);
+  }
+  assert.deepEqual(ui.filter((path) => !covered(path)), [], "shipped UI outside design-paths.conf");
+  const beside = new Set(ui.map((path) => `${dirname(path)}/${/\.swift$/.test(path) ? "BrandNewView.swift" : "brand-new-view" + path.slice(path.lastIndexOf("."))}`));
+  assert.deepEqual([...beside].filter((path) => !covered(path)), [], "a new view beside shipped UI");
+  assert.equal(covered("desktop/native/ModelPlanBrandNew/Sources/ModelPlanBrandNew/NewView.swift"), true, "a new native module is covered by default");
+  // Named exceptions: modules without anything a user sees.
+  for (const path of ["desktop/native/Sources/ModelPlanCore/Wire.swift", "desktop/native/ModelPlanCredentialAgent/Helper/main.swift",
+    "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/EngineStore.swift", "desktop/native/ModelPlanSelection/Sources/ModelPlanSelection/ModelSelection.swift",
+    "desktop/native/ModelPlanTEShell/tools/compare.mjs", "desktop/native/tools/package-neutral.sh", "desktop/cockpit/package-lock.json", "desktop/cockpit/generated/wire.ts",
+    "desktop/cockpit/tools/te-proto-diff.mjs", "desktop/tests/cockpit/unit/a.test.ts", "cli/internal/quota/kimi.go"]) assert.equal(covered(path), false, path);
+});
+
 test("design gate: only the pinned CLI identity file is excluded by name; other generated-looking files are reviewed", () => {
   const identity = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityConsentCLIIdentity.generated.swift";
   assert.equal(R.designTouch([file(identity)], conf).touching, false);
@@ -5845,6 +5889,138 @@ test("#2564: hold/overlap removal, ready and reopen require a fresh evaluation o
   }
 });
 
+// The workflow's own expressions, evaluated with GitHub's rules (contains and == ignore case).
+function gateRouting() {
+  const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
+  const compile = (expr) => new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON", "vars",
+    `return (${expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").trim()});`);
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
+  const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(b.toLowerCase());
+  const startsWith = (a, b) => String(a ?? "").startsWith(b);
+  const call = (fn) => (github, vars = {}) => fn(github, {}, format, contains, startsWith, JSON.parse, vars);
+  return { slot: call(compile(doc.concurrency.group)), admitted: (...a) => Boolean(call(compile(doc.jobs.gates.if))(...a)), doc };
+}
+const DESIGNER_EVENTS = (() => {
+  const pass = `Design-conformance review\nDESIGN: pass @ ${H}\nEVIDENCE: capture/123`, fail = pass.replace("pass", "fail");
+  return [["created", pass], ["edited", fail, pass], ["edited", "withdrawn", pass], ["deleted", pass], ["created", "Design-conformance review"]];
+})();
+const commentEvent = (number, action, body, from, run_id = 1) => ({ event_name: "issue_comment", run_id, repository: R.REPO, ref: "refs/heads/main",
+  event: { action, issue: { number, pull_request: {} }, comment: { user: ME, body }, changes: { body: { from: from ?? "" } } } });
+
+test("#2526: enforced designer wakes coalesce per PR and never across PRs; in shadow they are routed as on main", () => {
+  const { slot, admitted, doc } = gateRouting();
+  const enforce = { DESIGN_VERDICT_MODE: "enforce" };
+  for (const [action, body, from] of DESIGNER_EVENTS) {
+    const github = commentEvent(7, action, body, from);
+    assert.equal(admitted(github, enforce), true, `${action} ${body}`);
+    assert.equal(slot(github, enforce), "merge-gates-design-7");
+    assert.equal(slot(commentEvent(8, action, body, from), enforce), "merge-gates-design-8", "another PR has its own slot");
+    for (const vars of [{}, { DESIGN_VERDICT_MODE: "" }, { DESIGN_VERDICT_MODE: "shadow" }]) {
+      const ordinary = [body, from].some((text) => text?.includes("DESIGN:"));
+      assert.equal(admitted(github, vars), ordinary, "shadow admits what main admits");
+      assert.equal(slot(github, vars), ordinary ? "merge-gates-batch" : "merge-gates-run-1");
+    }
+  }
+  assert.equal(slot(commentEvent(7, "created", v("merge")), enforce), "merge-gates-batch", "other comments still batch");
+  const stranger = commentEvent(7, "created", "Design-conformance review");
+  stranger.event.comment.user = { login: "someone-else", id: 2 };
+  assert.equal(admitted(stranger, enforce), false);
+  assert.equal(slot(stranger, enforce), "merge-gates-run-1");
+  // Ninety events on three PRs: one running and one waiting run for each PR.
+  const slots = new Map();
+  for (let id = 1; id <= 90; id++) {
+    const [action, body, from] = DESIGNER_EVENTS[id % DESIGNER_EVENTS.length];
+    const key = slot(commentEvent(7 + id % 3, action, body, from, id), enforce);
+    const [running] = slots.get(key) ?? [];
+    slots.set(key, running ? [running, id] : [id]);
+  }
+  assert.equal([...slots.values()].flat().length, 6);
+  assert.deepEqual([...slots.values()].map((held) => held.at(-1)).sort((a, b) => a - b), [88, 89, 90], "the last event of each PR always runs");
+  assert.notEqual(doc.concurrency.queue, "max", "a newer run replaces the waiting one");
+  assert.equal(doc.concurrency["cancel-in-progress"], false, "a running evaluation is never cancelled");
+});
+
+test("#2526: a designer wake that replaces a waiting withdrawal makes the same withdrawal", async () => {
+  const { slot } = gateRouting();
+  await gateReplay(async ({ replay, pulls, statuses, first, group, refs, setRefs, intercept, headRun }) => {
+    setRefs(refs.slice(0, 1));
+    pulls[0].changed_files = 1;
+    const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
+    const veto = { ...approval, body: approval.body.replace("pass", "fail") };
+    let evidence = [];
+    intercept((path) => {
+      if (path === "/issues/7/comments") return evidence;
+      if (path.startsWith("/compare/")) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+    });
+    const writes = async (event) => {
+      statuses.clear();
+      for (const sha of [first, group]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+      const seen = [], set = statuses.set;
+      statuses.set = (sha, value) => { seen.push([sha, value.state]); return set.call(statuses, sha, value); };
+      const result = await replay(headRun, "issue_comment", event, undefined, { DESIGN_VERDICT_MODE: "enforce" });
+      statuses.set = set;
+      assert.equal(result.code, 0, result.out);
+      return seen;
+    };
+    const withdrawals = [
+      { action: "edited", comment: veto, changes: { body: { from: approval.body } }, left: [veto] },
+      { action: "deleted", comment: approval, left: [] },
+    ];
+    // The replacing event says nothing about this approval itself; the last one only mentions the header, in another case.
+    const later = [`Design-conformance review\nDESIGN: pass @ ${OLD}\nEVIDENCE: capture/124`, "The design-conformance review follows tomorrow."];
+    for (const { left, ...withdrawal } of withdrawals) {
+      evidence = left;
+      const own = await writes(withdrawal);
+      assert.deepEqual(own.slice(0, 2), [[first, R.PENDING], [group, R.PENDING]], "the approval is withdrawn before anything else");
+      assert.deepEqual(own.slice(2), [[first, R.FAILURE], [group, R.FAILURE]]);
+      for (const body of later) {
+        const next = comment(body);
+        const key = (event) => slot(commentEvent(7, event.action, event.comment.body, event.changes?.body.from), { DESIGN_VERDICT_MODE: "enforce" });
+        assert.equal(key({ action: "created", comment: next }), key(withdrawal), "the later wake replaces the waiting one");
+        evidence = [...left, next];
+        assert.deepEqual(await writes({ action: "created", comment: next }), own, `${withdrawal.action}, replaced by: ${body}`);
+      }
+    }
+  });
+});
+
+test("#2526: in shadow a designer event makes the writes of an ordinary comment batch", async () => {
+  await gateReplay(async ({ replay, pulls, statuses, requests, first, second, other, group, refs, setRefs, intercept, headRun }) => {
+    setRefs(refs.slice(0, 1));
+    pulls[0].changed_files = 1;
+    const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
+    const veto = { ...approval, body: approval.body.replace("pass", "fail") };
+    let evidence = [];
+    intercept((path) => {
+      if (path === "/issues/7/comments") return evidence;
+      if (path === `/compare/${pulls[0].base.sha}...${first}`) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+    });
+    const observe = async (event, mode) => {
+      statuses.clear();
+      for (const sha of [first, group]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+      const seen = [], set = statuses.set;
+      statuses.set = (sha, { state, description }) => { seen.push([sha, state, description]); return set.call(statuses, sha, { context: R.CONTEXT, state, description }); };
+      const result = await replay(headRun, "issue_comment", event, undefined, mode === undefined ? {} : { DESIGN_VERDICT_MODE: mode });
+      statuses.set = set;
+      assert.equal(result.code, 0, result.out);
+      return { seen, requests: [...requests].sort() };
+    };
+    for (const [event, left, text] of [
+      [{ action: "created", comment: approval }, [approval], "tier 0: gates pass; info: DESIGN pass"],
+      [{ action: "edited", comment: veto, changes: { body: { from: approval.body } } }, [veto], "tier 0: gates pass; info: DESIGN fail"],
+      [{ action: "deleted", comment: approval }, [], "tier 0: gates pass"],
+    ]) {
+      evidence = left;
+      // Main has one route for every admitted comment: the batch over all open PRs.
+      const batch = await observe({ action: "created", comment: comment(v("merge", first)) }, "shadow");
+      for (const sha of [first, second, other]) assert.ok(batch.seen.some(([seen]) => seen === sha), "the batch covers every open PR");
+      assert.ok(batch.seen.every(([, state]) => state === R.SUCCESS));
+      assert.equal(batch.seen.find(([sha]) => sha === first)[2], text, "the status text of main");
+      for (const mode of [undefined, "", "shadow", "unknown"]) assert.deepEqual(await observe(event, mode), batch, `${event.action} ${mode}`);
+    }
+  });
+});
+
 test("#2526: designer comment creation, edit and deletion refresh the PR and its live queue group", async () => {
   await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun }) => {
     setRefs(refs.slice(0, 1));
@@ -6174,12 +6350,12 @@ test("#2598: redundant PR CI completions coalesce before entering the publisher 
 test("#2638: group and admitted comment wakes coalesce without replacing independent work", () => {
   const doc = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
   const unwrap = (expr) => expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").trim();
-  const compile = (expr) => new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON", `return (${unwrap(expr)});`);
+  const compile = (expr) => new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON", "vars", `return (${unwrap(expr)});`);
   const key = compile(doc.concurrency.group), admitted = compile(doc.jobs.gates.if);
   const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
   const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(b.toLowerCase());
   const startsWith = (a, b) => String(a ?? "").startsWith(b);
-  const evaluate = (fn, github, inputs = {}) => fn(github, inputs, format, contains, startsWith, JSON.parse);
+  const evaluate = (fn, github, inputs = {}) => fn(github, inputs, format, contains, startsWith, JSON.parse, {});
   const context = (event_name, event, run_id = 1) => ({ event_name, run_id, repository: R.REPO, ref: "refs/heads/main", event });
   const slot = (github, inputs) => evaluate(key, github, inputs);
   const unique = (github, inputs) => {
@@ -6202,9 +6378,7 @@ test("#2638: group and admitted comment wakes coalesce without replacing indepen
   for (const inputs of [{ pr: "7" }, { sha: H }, { pr: "7", sha: H }, { queue_head: H }, { group_sha: H },
     { queue_recovery: "start" }, { runner_probe: true }, { wake: "1" }]) unique(dispatch, inputs);
   unique(context("schedule", {}));
-  // #2526: a designer verdict run invalidates its own PR and groups, so no other comment may replace it.
-  const designer = "Design-conformance review";
-  const markers = ["VERDICT", "REVIEWER:", "GLMREV", "DESIGN:", designer, "REVIEW-TIER:",
+  const markers = ["VERDICT", "REVIEWER:", "GLMREV", "DESIGN:", "DESIGN (sonnet):", "DESIGN-ACCEPTED", "REVIEW-TIER:",
     "VERIFIED:", "EVIDENCE-DEFERRED:", "VISUAL-ACCEPT", "MAC-PIN-ALLOWED:", "codex-review-state", "ordinary text"];
   for (const login of ["guanbear", "chatgpt-codex-connector[bot]", "someone-else"]) {
     for (const pull_request of [true, false]) for (const marker of markers) for (const action of ["created", "edited", "deleted"]) {
@@ -6213,7 +6387,7 @@ test("#2638: group and admitted comment wakes coalesce without replacing indepen
       const expected = pull_request && (login === "guanbear" && !["codex-review-state", "ordinary text"].includes(marker)
         || login === "chatgpt-codex-connector[bot]" && marker === "codex-review-state");
       assert.equal(Boolean(evaluate(admitted, github)), expected, `${login} ${marker} ${action}`);
-      if (expected && marker !== designer) assert.equal(slot(github), "merge-gates-batch");
+      if (expected) assert.equal(slot(github), "merge-gates-batch");
       else unique(github);
     }
   }
