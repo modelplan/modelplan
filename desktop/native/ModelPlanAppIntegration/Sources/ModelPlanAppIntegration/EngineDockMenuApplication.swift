@@ -2113,6 +2113,7 @@ struct StatusNoticePresentation {
         if let button = status?.button {
             let unread = teUpdateReminder != nil || (!cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
                 hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? []))
+            composition.dock.teUnread = unread
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }

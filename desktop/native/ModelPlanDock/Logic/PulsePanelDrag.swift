@@ -9,14 +9,20 @@ struct PulsePanelDrag {
     private let press: CGPoint
     private let grab: CGPoint
     private let alwaysAttached: Bool
+    /// The TE widget snaps by the gap between its carried frame and the screen edge (D26 section 14: 12 pt in,
+    /// 18 pt out); the ring dock keeps Pulse's pointer distance.
+    private let widget: Bool
     private let snapDistance: CGFloat
     private let breakDistance: CGFloat
     private var heldDisplay: String?
     private var heldEdge: DockEdge?
     private(set) var moved = false
 
-    init(press: CGPoint, placement: DockEdgePlacement, defaults: UserDefaults = .standard) {
+    init(press: CGPoint, placement: DockEdgePlacement, widget: Bool = false, defaults: UserDefaults = .standard) {
         self.press = press
+        self.widget = widget
+        let snapIn: CGFloat = widget ? DockWidgetSpec.snapInPt : 96
+        let snapOut: CGFloat = widget ? DockWidgetSpec.snapOutPt : 120
         grab = CGPoint(x: (press.x - placement.frame.minX) / placement.frame.width,
                        y: (press.y - placement.frame.minY) / placement.frame.height)
         // Test controls only: a release build ignores these keys and uses the defaults.
@@ -26,10 +32,10 @@ struct PulsePanelDrag {
             let value = defaults.double(forKey: key)
             return value.isFinite && (1...1000).contains(value) ? value : fallback
         }
-        snapDistance = threshold("ModelPlanDockSnapDistance", fallback: 96)
-        breakDistance = max(snapDistance, threshold("ModelPlanDockBreakDistance", fallback: 120))
+        snapDistance = threshold("ModelPlanDockSnapDistance", fallback: snapIn)
+        breakDistance = max(snapDistance, threshold("ModelPlanDockBreakDistance", fallback: snapOut))
         #else
-        alwaysAttached = false; snapDistance = 96; breakDistance = 120
+        alwaysAttached = false; snapDistance = snapIn; breakDistance = snapOut
         #endif
         heldDisplay = placement.displayID
         heldEdge = placement.edge
@@ -88,6 +94,7 @@ struct PulsePanelDrag {
         -> (edge: DockEdge, attached: Bool) {
         let visible = display.usableFrame
         let nearest = Self.nearest(to: pointer, visible: visible)
+        if widget, !alwaysAttached { return widgetAttachment(pointer: pointer, display: display, layouts: layouts, floating: nearest) }
         let snaps = Self.distance(from: nearest, pointer: pointer, visible: visible) <= snapDistance
         // The held rail takes precedence over another edge entering snap range at a corner.
         if !alwaysAttached, heldDisplay == display.id, let heldEdge,
@@ -103,6 +110,31 @@ struct PulsePanelDrag {
             }
         }
         return (nearest, alwaysAttached || snaps)
+    }
+
+    /// The held edge stays until its gap exceeds the break distance; otherwise the closest edge whose gap is
+    /// within the snap distance takes the widget. A frame past the edge has a negative gap and stays attached.
+    private func widgetAttachment(pointer: CGPoint, display: DockDisplayArea, layouts: [DockEdgeLayout],
+                                  floating: DockEdge) -> (edge: DockEdge, attached: Bool) {
+        let visible = display.usableFrame
+        func gap(_ edge: DockEdge) -> CGFloat? {
+            guard let layout = layouts.first(where: { $0.displayID == display.id && $0.edge == edge }) else { return nil }
+            let size = layout.expandedSize
+            let x = pointer.x - grab.x * size.width, y = pointer.y - grab.y * size.height
+            switch edge {
+            case .left: return x - visible.minX
+            case .right: return visible.maxX - (x + size.width)
+            case .bottom: return y - visible.minY
+            case .top: return visible.maxY - (y + size.height)
+            }
+        }
+        if heldDisplay == display.id, let heldEdge, let distance = gap(heldEdge), distance <= breakDistance {
+            return (heldEdge, true)
+        }
+        let closest = DockEdgeGeometry.allowedEdges.compactMap { edge in gap(edge).map { (edge: edge, gap: $0) } }
+            .min { $0.gap < $1.gap }
+        if let closest, closest.gap <= snapDistance { return (closest.edge, true) }
+        return (floating, false)
     }
 
     mutating func carry(pointer: CGPoint, display: DockDisplayArea, layouts: [DockEdgeLayout])

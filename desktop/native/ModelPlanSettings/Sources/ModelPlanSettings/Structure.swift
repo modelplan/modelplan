@@ -65,10 +65,12 @@ public struct SettingsStructure: Equatable, Sendable {
         .theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin,
         .redBelow, .yellowBelow, .sliverAlert, .magnification, .captureHiding, .dockPosition,
         .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
+        // #2608: no key sound sample ships yet; the stored choice stays, the switch returns with the samples.
+        .teKeySounds,
     ]
     public static let te = SettingsStructure(provisional: [
         .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "general", keys: [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .resetHints])]),
-        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "te", keys: [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .motion, .teRunLamp])]),
+        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "te", keys: [.teAppearance, .teContrast, .teHaptics, .teSelfTest, .motion, .teRunLamp])]),
         .init(id: "dock", title: .init("Quota Bar", "额度条"), groups: [
             .init(id: "display", keys: [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay]),
             .init(id: "sequence", title: .init("Order", "顺序"), keys: [.order]),

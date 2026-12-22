@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanSettings
+import ModelPlanShellInterface
+import XCTest
+@_spi(DockResourceChecks) import ModelPlanDock
+@testable import ModelPlanCockpitWeb
+@testable import ModelPlanAppIntegration
+
+@MainActor private final class StillSchedule: DockEdgeScheduling {
+    func arm(at deadline: TimeInterval, _ action: @escaping @MainActor () -> Void) {}
+    func cancel() {}
+}
+
+/// #2608: approved TE behaviours, one test per line.
+@MainActor final class TEApprovedBehaviourTests: XCTestCase {
+    private let base = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testReduceMotionOffKeepsTheNativeDeckMoving() throws {
+        _ = NSApplication.shared
+        func appearance(reduce: Bool) -> CockpitAppearance {
+            .init(theme: .day, locale: .en, profile: .full, reduceMotion: reduce, skin: .teSilver, teMotionOff: !reduce)
+        }
+        let deck = try NativeDeckMount(appearance: appearance(reduce: false))
+        deck.update(appearance(reduce: false))
+        deck.apply(.init(context: "motion", viewRevision: 1, lamps: [], disabled: [], currentTier: .h,
+                         a11ySummary: ""))
+        XCTAssertFalse(deck.input.knob.reduceMotion)
+        XCTAssertFalse(deck.input.lever.reduceMotion)
+        deck.update(appearance(reduce: true))
+        XCTAssertTrue(deck.input.knob.reduceMotion)
+    }
+
+    func testSteadyLampChoiceReachesTheCockpitAppearance() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("steady-lamp-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root)
+        let owner = CockpitConsoleOwner(bundle: root, settingsStore: store)
+        owner.adoptAppearance(await store.snapshot(), applied: nil)
+        XCTAssertFalse(owner.appearance.teSteadyLamp)
+        _ = try await store.update { $0.te.runLamp = .steady }
+        owner.adoptAppearance(await store.snapshot(), applied: nil)
+        XCTAssertTrue(owner.appearance.teSteadyLamp)
+    }
+
+    private func workingReading() throws -> DockInstrumentReading {
+        let end = base.addingTimeInterval(7_200)
+        var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [
+            DockQuotaWindowInput(id: "session", period: .fiveHour, label: "5h",
+                                 remainingPercent: 60, resetsAt: end, durationSeconds: 18_000),
+        ])
+        input.dataState = .fresh
+        input.working = .init(subscriptionID: "codex", bindingVerified: true, fresh: true,
+                              observedOutput: true, expiresAt: end)
+        return try DockInstrumentProjection.evaluate(input, now: base)
+    }
+
+    private func pixel(_ view: DockInstrumentView, _ point: CGPoint) throws -> NSColor {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
+            height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: view.bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        return try XCTUnwrap(bitmap.colorAt(x: Int(point.x), y: Int(point.y))?.usingColorSpace(.sRGB))
+    }
+
+    func testSteadyLampStopsTheWidgetLampBreathing() throws {
+        let reading = try workingReading()
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let layout = TEWidgetLayout(side: 56, count: 1)
+        let tile = try XCTUnwrap(layout.tiles.first)
+        let lamp = CGPoint(x: tile.maxX - 6, y: tile.minY + 6)
+        func brightness(steady: Bool, at time: TimeInterval) throws -> CGFloat {
+            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:], topMark: nil,
+                peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false, steadyLamp: steady)
+            view.teActivityTimeForChecks = time
+            return try pixel(view, lamp).redComponent
+        }
+        XCTAssertGreaterThan(try brightness(steady: false, at: 0), try brightness(steady: false, at: 2.4) + 0.2)
+        XCTAssertEqual(try brightness(steady: true, at: 0), try brightness(steady: true, at: 2.4), accuracy: 0.02)
+    }
+
+    func testWidgetTopLampIsWhiteForUnreadAndDarkWhenOffOnBothBodies() throws {
+        let reading = try workingReading()
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let layout = TEWidgetLayout(side: 56, count: 1)
+        let key = layout.topKey
+        let lamp = CGPoint(x: key.maxX - 7.5, y: key.minY + 9)
+        for dark in [false, true] {
+            try view.applyTEWidget([reading], layout: layout, dark: dark, locale: "en", marks: [:], topMark: nil,
+                peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+            XCTAssertLessThan(try pixel(view, lamp).redComponent, 0.28, "off is darker than the cap, dark=\(dark)")
+            view.setTEWidgetUnread(true)
+            XCTAssertGreaterThan(try pixel(view, lamp).greenComponent, 0.85, "unread is white, dark=\(dark)")
+            view.setTEWidgetDeckOpen(true)
+            XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.6, "the open Deck stays orange, dark=\(dark)")
+        }
+    }
+
+    func testWidgetCarrySnapsAtTwelveReleasesPastEighteenAndEscapeReturns() throws {
+        let display = DockDisplayArea(id: "A", frame: CGRect(x: 0, y: 0, width: 1400, height: 900),
+                                      visibleFrame: CGRect(x: 0, y: 70, width: 1400, height: 800))
+        let layouts = DockEdgeGeometry.allowedEdges.map { edge in
+            DockEdgeLayout(displayID: "A", edge: edge,
+                           expandedSize: edge.isHorizontal ? CGSize(width: 160, height: 80) : CGSize(width: 80, height: 160),
+                           sliverLength: 110, sliverThickness: 4, hoverRects: [])
+        }
+        var clock = 0.0
+        let controller = DockEdgeController(preference: .init(displayID: "A"), clock: { clock },
+            scheduler: StillSchedule(), read: {
+                var sample = DockEdgeEnvironment(displays: [display], layouts: layouts, primaryDisplayID: "A",
+                                                 pointer: CGPoint(x: 700, y: 400))
+                sample.presence.autoHide = false
+                return sample
+            }, position: PulseDockPositioning.resolve)
+        controller.carriesWidget = true
+        var commits: [DockEdgePreference] = []
+        controller.onCommittedPlacement = { commits.append($0) }
+        controller.start()
+        defer { controller.stop() }
+        clock += 1
+        let start = try XCTUnwrap(controller.presentation?.paintedFrame)
+        controller.dragRegions = .init(body: CGPath(rect: CGRect(origin: .zero, size: start.size), transform: nil),
+                                       excludedControls: [])
+        XCTAssertTrue(controller.beginBackgroundMove(local: CGPoint(x: 40, y: 80),
+                                                     global: CGPoint(x: start.midX, y: start.midY)))
+        // The gap between the carried frame and the right edge.
+        func carry(_ gap: CGFloat) throws -> CGFloat {
+            controller.updateBackgroundMove(global: CGPoint(x: start.midX - gap, y: start.midY))
+            return 1400 - (try XCTUnwrap(controller.presentation?.carriedFrame)).maxX
+        }
+        XCTAssertEqual(try carry(18), 0, accuracy: 0.01, "held to 18")
+        XCTAssertEqual(try carry(19), 19, accuracy: 0.01, "released past 18")
+        XCTAssertEqual(try carry(15), 15, accuracy: 0.01, "15 does not re-arm")
+        XCTAssertEqual(try carry(12), 0, accuracy: 0.01, "12 re-arms")
+        XCTAssertEqual(try carry(200), 200, accuracy: 0.01)
+        controller.cancelBackgroundMove()
+        XCTAssertEqual(controller.presentation?.paintedFrame, start, "Escape returns to the start")
+        XCTAssertTrue(commits.isEmpty)
+    }
+}
