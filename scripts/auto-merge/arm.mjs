@@ -18,7 +18,7 @@ import { client } from "../merge-gates/github.mjs";
 import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile } from "./evidence.mjs";
-import { STACK_SWITCH, SWITCH, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
+import { STACK_SWITCH, SWITCH, TRIAL_EXCLUDED_PRS, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
     ... on StatusContext { context state creator { login ... on Bot { databaseId } } }
@@ -63,6 +63,7 @@ export async function completeRollup(gh, vars, head, first, beforePage) {
 
 // Withdraws an auto-merge request that an earlier lander or a person enabled.
 export const DISARM = `mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { pullRequest { number } } }`;
+export const withdrawAutoMerge = (gh, pr) => gh.graphql(DISARM, { id: pr.id }, { retry: false });
 const NO_RIGHTS = /resource not accessible|must have (?:write|admin)|permission|forbidden|HTTP 403/i;
 
 // Use a fixed error category for run failures and redact API diagnostics before logging per-PR errors.
@@ -149,6 +150,49 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store }) 
     releaseFreeze, failures, store });
 }
 
+// Operator entry point for starting a freeze. Disable native arming first so a verified withdrawal cannot be rearmed
+// while the freeze is active. Keep arming disabled if activation fails; retry after queued entries have drained.
+async function activateReleaseFreeze(env, { gh, out, failures }) {
+  const repo = env.GITHUB_REPOSITORY;
+  const [owner, name] = repo.split("/");
+  gh ??= client({ token: env.GH_TOKEN, repo });
+  const { trialDecision } = await import("./trial.mjs");
+  const acted = [];
+  await gh.patch("", { allow_auto_merge: false });
+  if ((await gh.get("")).allow_auto_merge !== false) throw new Error("native auto-merge still enabled");
+  const read = async number => {
+    const pr = (await gh.graphql(ONE, { owner, name, number })).repository?.pullRequest;
+    if (pr?.number !== number || !["OPEN", "CLOSED", "MERGED"].includes(pr.state) ||
+      typeof pr.isInMergeQueue !== "boolean" || !Object.hasOwn(pr, "autoMergeRequest"))
+      throw new Error("trial PR state unavailable");
+    return pr;
+  };
+  for (const number of TRIAL_EXCLUDED_PRS) {
+    try {
+      const pr = await read(number);
+      if (trialDecision(pr, { repo, trialEligible: true, releaseFreeze: true })?.action === "disarm") {
+        await withdrawAutoMerge(gh, pr);
+        acted.push({ number, action: "disarm", head: pr.headRefOid, why: "armed but freeze" });
+      }
+      const confirmed = await read(number);
+      if (pr.isInMergeQueue || confirmed.isInMergeQueue) {
+        out(`#${number}: in the merge queue; wait for it to leave before activating freeze`);
+        failures.record(number, "freeze activation", new Error("trial PR is in the merge queue"));
+      } else if (confirmed.state === "OPEN" && confirmed.autoMergeRequest !== null) {
+        failures.record(number, "freeze activation", new Error("native auto-merge request still present"));
+      }
+    } catch (e) {
+      failures.record(number, "freeze activation", e);
+    }
+  }
+  const result = failures.finish(acted);
+  if (!result.failed) {
+    await gh.patch("/actions/variables/RELEASE_FREEZE", { name: "RELEASE_FREEZE", value: "on" });
+    out("Release freeze active; native auto-merge disabled");
+  }
+  return result;
+}
+
 // The client counts every request attempt by endpoint family; everything but GraphQL is REST.
 export function apiUsage(requestCounts) {
   let rest = 0, graphql = 0;
@@ -157,9 +201,10 @@ export function apiUsage(requestCounts) {
 }
 
 export async function run(env, { gh = null, now = Date.now(), out = console.log, requestCounts = gh ? null : new Map(),
-  store = evidenceFile(env.LANDER_READINESS_FILE) } = {}) {
+  store = evidenceFile(env.LANDER_READINESS_FILE), activateFreeze = false } = {}) {
   const failures = sweepFailures(out, env.GH_TOKEN);
   try {
+    if (activateFreeze) return await activateReleaseFreeze(env, { gh, out, failures });
     const result = await reconcile(env, { gh, now, out, failures, requestCounts, store });
     if (requestCounts && parseSwitch(env[SWITCH]).mode !== "off") out(apiUsage(requestCounts));
     if (["status", "workflow_run", "schedule"].includes(env.GITHUB_EVENT_NAME) && parseSwitch(env[SWITCH]).mode !== "off" && !result.failed)
@@ -172,7 +217,7 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log,
 }
 
 async function main() {
-  const { acted, failed } = await run(process.env);
+  const { acted, failed } = await run(process.env, { activateFreeze: process.argv[2] === "--freeze" });
   if (process.env.GITHUB_STEP_SUMMARY && acted.length)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, acted.map((a) => `- #${a.number} ${a.action} @ ${a.head.slice(0, 12)}: ${safe(a.why)}\n`).join(""));
   if (failed) process.exitCode = 1;
