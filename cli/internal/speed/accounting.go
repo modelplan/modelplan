@@ -18,7 +18,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,6 +48,9 @@ type usageRecord struct {
 	Replay      string `json:"replay,omitempty"`
 	Requestless bool   `json:"requestless,omitempty"`
 	Response    bool   `json:"response,omitempty"`
+	// Own: the rollout proves its own thread recorded this Codex response, so it is no fork's
+	// replay. Absent when unproven, and in records written before ownership was read.
+	Own bool `json:"own,omitempty"`
 	// Tier is the response's recorded speed tier: standard | fast | ultrafast | flex | unknown.
 	// It selects a published API price multiplier; it is not a timing sample. Records written
 	// before tiers were recorded have none, and responseTier reads that as unknown, never as
@@ -380,11 +382,13 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 	clear := LoadCleared(cache)
 	type stamped struct {
 		usageRecord
-		source string
-		epoch  *GrantEpoch
-		file   string
+		source  string
+		epoch   *GrantEpoch
+		file    string
+		session string
 	}
 	seen := map[string]stamped{}
+	owners := map[string]string{} // the first thread that claims a response as its own
 	replayAt, sideAt, replayRequestless, sideRequestless := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	sources := map[string]bool{}
 	keys := make([]string, 0, len(l.Files))
@@ -400,6 +404,15 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 				continue
 			}
 			id := usageHash(f.Source, "\x00", f.Epoch, "\x00", r.Key)
+			// A fork that carries its parent's header shares the parent's keys. Two threads that
+			// each own an equal response made two responses; an unclaimed copy joins the first.
+			if r.Own && !r.Response {
+				if owner, claimed := owners[id]; !claimed {
+					owners[id] = f.Session
+				} else if owner != f.Session {
+					id = usageHash(id, "\x00", f.Session)
+				}
+			}
 			atKey, requestlessKey := "", ""
 			if r.Replay != "" {
 				requestlessKey = usageHash(f.Source, f.Epoch, r.Replay)
@@ -422,8 +435,12 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 				}
 			}
 			old, exists := seen[id]
-			if !exists || old.Sidechain && !r.Sidechain || old.Sidechain == r.Sidechain && (r.Sum() > old.Sum() || r.Sum() == old.Sum() && old.Imported && !r.Imported) {
-				seen[id] = stamped{r, f.Source, f.Epoch, key}
+			better := !exists || old.Sidechain && !r.Sidechain || old.Sidechain == r.Sidechain && (r.Sum() > old.Sum() || r.Sum() == old.Sum() && old.Imported && !r.Imported)
+			if exists && old.session != f.Session && old.Own != r.Own {
+				better = r.Own // credit the thread that recorded it, not a copy
+			}
+			if better {
+				seen[id] = stamped{r, f.Source, f.Epoch, key, f.Session}
 			}
 			if atKey != "" {
 				replayAt[atKey] = id
@@ -507,6 +524,8 @@ type accountingParser struct {
 	latest                       string
 	compacted, emitted           map[string]bool
 	source, file, session, model string
+	header                       string // Codex: the latest session_meta id; a fork can carry its parent's after its own
+	owned                        bool   // Codex: a marker naming this thread was read; what follows is no replay
 	tier                         string // Codex: the latest thread_settings_applied service tier
 	previous                     map[string]int64
 	records                      []usageRecord
@@ -556,6 +575,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 			ThreadSettings *struct {
 				ServiceTier *string `json:"service_tier"`
 			} `json:"thread_settings"`
+			ThreadID             string           `json:"thread_id"`
 			ForkedFrom           string           `json:"forked_from_id"`
 			Source               json.RawMessage  `json:"source"`
 			Type                 string           `json:"type"`
@@ -669,6 +689,12 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		return
 	}
 	if e.Type == "session_meta" {
+		// The first header is the rollout's own. A header copied from the parent names neither
+		// this thread, its parent nor its start; it only stays in the response keys.
+		p.header = e.Payload.ID
+		if p.session != "" {
+			return
+		}
 		p.session = e.Payload.ID
 		p.started = e.Timestamp
 		parent := e.Payload.ForkedFrom
@@ -689,7 +715,12 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		}
 		return
 	}
-	if e.Type == "event_msg" && e.Payload.Type == "thread_settings_applied" {
+	settings := e.Type == "event_msg" && e.Payload.Type == "thread_settings_applied"
+	responseUsage := e.Type == "token_usage_record" || e.Type == "event_msg" && e.Payload.Type == "token_usage_record"
+	if (settings || responseUsage) && p.session != "" && e.Payload.ThreadID == p.session {
+		p.owned = true
+	}
+	if settings {
 		// ccusage codex/src/parser.rs: an event without service_tier says nothing about the tier.
 		if s := e.Payload.ThreadSettings; s != nil && s.ServiceTier != nil {
 			p.tier = codexTier(*s.ServiceTier)
@@ -703,7 +734,6 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if e.Type != "event_msg" && e.Type != "token_usage_record" {
 		return
 	}
-	responseUsage := e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record"
 	countUsage := e.Payload.Type == "token_count" && e.Payload.Info != nil
 	if e.Timestamp.IsZero() {
 		if responseUsage || countUsage {
@@ -765,10 +795,12 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if autoReview(model) {
 		model = "" // the tokens stay in the Codex total; the reviewer id is not a model
 	}
-	session := p.session
+	session := p.header
 	if session == "" {
 		session = p.file
 	}
+	own := p.owned && (e.Payload.ThreadID == "" || e.Payload.ThreadID == p.session) ||
+		p.parent == "" && p.session != "" && p.header == p.session
 	key := usageHash(session, "\x00", e.Timestamp, "\x00", model, "\x00", buckets)
 	occurrence := p.occurrences[key]
 	p.occurrences[key]++
@@ -776,7 +808,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	if e.Payload.ResponseID != "" {
 		key = usageHash("response:", e.Payload.ResponseID)
 	}
-	record := usageRecord{Key: key, At: e.Timestamp, Model: model, usageBuckets: buckets, Response: e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record", Tier: storedTier(p.tier)}
+	record := usageRecord{Key: key, At: e.Timestamp, Model: model, usageBuckets: buckets, Response: e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record", Own: own, Tier: storedTier(p.tier)}
 	if e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record" {
 		id := e.Payload.ResponseID
 		if id == "" {
@@ -869,12 +901,16 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 	if f.Source != "codex" || f.Parent == "" || f.Parent == f.Session {
 		return f.Records
 	}
-	// Only the fork's startup can be replay: records dated up to the fork instant, or in the
-	// burst that follows it. Equal counters later in the session are an independent response.
+	// Replay ends at the first record the fork is known to own, whatever its time. A rollout
+	// without ownership markers has only its startup to go by: records dated up to the fork
+	// instant, or in the burst that follows. Equal counters later are an independent response.
 	// Compaction responses neither match nor end the replay; their response ID identifies them.
 	var leading []usageBuckets
 	var last time.Time
 	for _, r := range f.Records {
+		if r.Own {
+			break
+		}
 		if r.Response {
 			continue
 		}
@@ -883,37 +919,54 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		}
 		leading, last = append(leading, r.usageBuckets), r.At
 	}
+	// back[i]: the longest proper prefix of leading that also ends at i (Knuth-Morris-Pratt), so
+	// the parent's end is matched in one pass.
+	back := make([]int, len(leading))
+	for i, n := 1, 0; i < len(leading); i++ {
+		for n > 0 && leading[i] != leading[n] {
+			n = back[n-1]
+		}
+		if leading[i] == leading[n] {
+			n++
+		}
+		back[i] = n
+	}
 	replayed, responses := 0, map[string]bool{}
 	for _, candidate := range l.Files {
 		if candidate.Source != f.Source || candidate.Session != f.Parent {
 			continue
 		}
-		var all, before []usageBuckets // the parent's ordinary usage; its part before the fork
+		// prefix: how far the replay follows the parent from its first record. tail: how much of
+		// the replay the parent's usage up to the fork ends with.
+		prefix, tail, compared := 0, 0, 0
 		for _, r := range candidate.Records {
 			if r.Response {
 				responses[r.Key] = true
 				continue
 			}
-			all = append(all, r.usageBuckets)
-			if !f.Started.IsZero() && !r.At.After(f.Started) {
-				before = append(before, r.usageBuckets)
+			if len(leading) == 0 {
+				continue
+			}
+			if compared == prefix && prefix < len(leading) && leading[prefix] == r.usageBuckets {
+				prefix++
+			}
+			compared++
+			if f.Started.IsZero() || r.At.After(f.Started) {
+				continue
+			}
+			for tail > 0 && (tail == len(leading) || leading[tail] != r.usageBuckets) {
+				tail = back[tail-1]
+			}
+			if leading[tail] == r.usageBuckets {
+				tail++
 			}
 		}
-		n := 0
-		for n < len(leading) && n < len(all) && leading[n] == all[n] {
-			n++
-		}
-		for tail := min(len(leading), len(before)); tail > n; tail-- {
-			if slices.Equal(leading[:tail], before[len(before)-tail:]) {
-				n = tail
-			}
-		}
-		replayed = max(replayed, n)
+		replayed = max(replayed, prefix, tail)
 	}
 	if replayed > 0 {
 		own := make([]usageRecord, 0, len(f.Records)-replayed)
 		for _, r := range f.Records {
-			if r.Response && responses[r.Key] {
+			if r.Response && !r.Own && responses[r.Key] {
 				continue // the parent's compaction response
 			}
 			if !r.Response && replayed > 0 {
@@ -924,7 +977,7 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		}
 		return own
 	}
-	if len(f.Records) < 2 || f.Records[0].Response || f.Records[1].Response {
+	if len(f.Records) < 2 || f.Records[0].Response || f.Records[1].Response || f.Records[0].Own || f.Records[1].Own {
 		return f.Records
 	}
 	first, second := f.Records[0].At, f.Records[1].At
@@ -933,7 +986,7 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		return f.Records
 	}
 	n := 1
-	for n < len(f.Records) && !f.Records[n].Response && !f.Records[n].At.Before(f.Records[n-1].At) && f.Records[n].At.Sub(f.Records[n-1].At) <= time.Second {
+	for n < len(f.Records) && !f.Records[n].Response && !f.Records[n].Own && !f.Records[n].At.Before(f.Records[n-1].At) && f.Records[n].At.Sub(f.Records[n-1].At) <= time.Second {
 		n++
 	}
 	return f.Records[n:]

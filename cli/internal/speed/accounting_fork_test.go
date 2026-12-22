@@ -3,8 +3,10 @@ package speed
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +61,11 @@ func forkCount(offset time.Duration, input int) string {
 	return forkLine(offset, "event_msg", fmt.Sprintf(`{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1}}}`, input))
 }
 
+// forkOwner is a settings marker naming the thread that wrote it.
+func forkOwner(offset time.Duration, thread string) string {
+	return forkLine(offset, "event_msg", fmt.Sprintf(`{"type":"thread_settings_applied","thread_id":%q,"thread_settings":{}}`, thread))
+}
+
 // forkCompaction is a compaction whose response has no token_count notice.
 func forkCompaction(offset time.Duration, id string, input int) []string {
 	return []string{
@@ -105,6 +112,33 @@ func TestAccountingForkReplay(t *testing.T) {
 		{"fork from an earlier parent response",
 			parent, []string{fork, forkCount(10*ms, 10), forkCount(time.Minute, 40)},
 			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
+		{"own marker, then an own response equal to the parent's first record",
+			parent, []string{fork, forkOwner(10*ms, "child"), forkCount(20*ms, 10)},
+			[2]int64{3, 43}, [2]int64{2, 32}, [2]int64{1, 11}},
+		{"own marker, then an own response equal to the parent's last record",
+			parent, []string{fork, forkOwner(10*ms, "child"), forkCount(20*ms, 20)},
+			[2]int64{3, 53}, [2]int64{2, 32}, [2]int64{1, 21}},
+		{"own marker between a copy and an own response that continues the match",
+			parent, []string{fork, forkOwner(10*ms, "parent"), forkCount(20*ms, 10), forkOwner(30*ms, "child"), forkCount(40*ms, 20)},
+			[2]int64{3, 53}, [2]int64{2, 32}, [2]int64{1, 21}},
+		{"own typed usage record and its notice",
+			parent, []string{fork,
+				forkLine(10*ms, "token_usage_record", `{"thread_id":"child","response_id":"resp_own","usage":{"input_tokens":10,"output_tokens":1}}`), forkCount(20*ms, 10)},
+			[2]int64{3, 43}, [2]int64{2, 32}, [2]int64{1, 11}},
+		{"own compaction response, then an own response",
+			parent, []string{fork,
+				forkLine(10*ms, "token_usage_record", `{"thread_id":"child","response_id":"resp_own","usage":{"input_tokens":50,"output_tokens":1}}`),
+				forkLine(10*ms, "compacted", `{"compaction_response_id":"resp_own"}`), forkCount(20*ms, 10)},
+			[2]int64{4, 94}, [2]int64{2, 32}, [2]int64{2, 62}},
+		{"own burst after the marker, no parent match",
+			parent, []string{fork, forkOwner(10*ms, "child"), forkCount(20*ms, 40), forkCount(30*ms, 50)},
+			[2]int64{4, 124}, [2]int64{2, 32}, [2]int64{2, 92}},
+		{"copied burst without a parent match ends at the own marker",
+			parent, []string{fork, forkCount(10*ms, 40), forkCount(20*ms, 50), forkOwner(30*ms, "child"), forkCount(40*ms, 60)},
+			[2]int64{3, 93}, [2]int64{2, 32}, [2]int64{1, 61}},
+		{"parent's header copied into the fork",
+			parent, []string{fork, forkMeta(5*ms, "parent", "grandparent"), forkCount(10*ms, 10), forkCount(20*ms, 20), forkOwner(30*ms, "child"), forkCount(40*ms, 10)},
+			[2]int64{3, 43}, [2]int64{2, 32}, [2]int64{1, 11}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			day, parentUsed, childUsed := forkUsage(t, tc.parent, tc.child)
@@ -112,5 +146,95 @@ func TestAccountingForkReplay(t *testing.T) {
 				t.Fatalf("[responses tokens]: day %v, parent %v, child %v; want %v, %v, %v", day, parentUsed, childUsed, tc.day, tc.parentUsed, tc.childUsed)
 			}
 		})
+	}
+}
+
+// Forks that carry the parent's header can write equal responses at the same instant. Each belongs
+// to the thread that recorded it; a copy no thread claims is still the same response.
+func TestAccountingForkSiblingsKeepOwnResponses(t *testing.T) {
+	file := func(session, header, owner string) usageFile {
+		p := newAccountingParser("codex", session)
+		lines := []string{forkMeta(0, session, "parent"), forkMeta(0, header, "")}
+		if session == header {
+			lines = lines[1:]
+		}
+		if owner != "" {
+			lines = append(lines, forkOwner(0, owner))
+		}
+		for _, line := range append(lines, forkCount(time.Minute, 10)) {
+			p.line(0, 0, []byte(line))
+		}
+		return usageFile{Source: "codex", Session: usageHash(p.session), Parent: p.parent, Started: p.started, Records: p.records}
+	}
+	first, second := file("first", "parent", "first"), file("second", "parent", "second")
+	copied := first
+	copied.Records = append([]usageRecord(nil), first.Records...)
+	root := file("parent", "parent", "")
+	unclaimed := file("unclaimed", "parent", "")
+	for _, tc := range []struct {
+		name  string
+		files map[string]usageFile
+		want  map[string]int
+	}{
+		{"siblings", map[string]usageFile{"a": first, "b": second}, map[string]int{"a": 1, "b": 1}},
+		{"parent without markers", map[string]usageFile{"a": root, "b": second}, map[string]int{"a": 1, "b": 1}},
+		{"two logs of one thread", map[string]usageFile{"a": first, "b": copied}, map[string]int{"a": 1}},
+		{"unclaimed copy read first", map[string]usageFile{"a": unclaimed, "b": first, "c": second}, map[string]int{"b": 1, "c": 1}},
+		{"unclaimed copy read last", map[string]usageFile{"a": first, "b": second, "c": unclaimed}, map[string]int{"a": 1, "b": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := t.TempDir()
+			if err := os.MkdirAll(filepath.Dir(accountingPath(cache)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := saveAccounting(cache, accountingLedger{Version: 1, Files: tc.files}); err != nil {
+				t.Fatal(err)
+			}
+			rows, _, sessions := accountingRowsBySession(cache)
+			requests, want := 0, 0
+			for _, r := range rows {
+				requests += r.ObservedRequests
+			}
+			for key := range tc.files {
+				want += tc.want[key]
+				if len(sessions[key]) != tc.want[key] {
+					t.Errorf("log %s has %d responses, want %d", key, len(sessions[key]), tc.want[key])
+				}
+			}
+			if requests != want {
+				t.Errorf("daily responses = %d, want %d", requests, want)
+			}
+		})
+	}
+}
+
+// The one-pass match finds what comparing every length finds, also when counters repeat.
+func TestAccountingForkMatchesLongestReplay(t *testing.T) {
+	random := rand.New(rand.NewSource(1))
+	for range 5000 {
+		usage := func(n int, at time.Time, step time.Duration) (records []usageRecord, inputs []int64) {
+			for i := range n {
+				input := int64(1 + random.Intn(2))
+				inputs = append(inputs, input)
+				records = append(records, usageRecord{At: at.Add(time.Duration(i) * step), usageBuckets: usageBuckets{Input: input}})
+			}
+			return records, inputs
+		}
+		history, parent := usage(random.Intn(9), forkAt.Add(-time.Hour), time.Minute)
+		replay, child := usage(1+random.Intn(9), forkAt, time.Millisecond)
+		want := 0
+		for n := 1; n <= min(len(parent), len(child)); n++ {
+			if slices.Equal(child[:n], parent[:n]) || slices.Equal(child[:n], parent[len(parent)-n:]) {
+				want = n
+			}
+		}
+		if want == 0 {
+			continue // the leading-burst rule decides
+		}
+		f := usageFile{Source: "codex", Session: "child", Parent: "parent", Started: forkAt, Records: replay}
+		l := accountingLedger{Files: map[string]usageFile{"p": {Source: "codex", Session: "parent", Records: history}}}
+		if got := len(replay) - len(withoutForkReplay(f, l)); got != want {
+			t.Fatalf("parent %v, child %v: %d records taken as replay, want %d", parent, child, got, want)
+		}
 	}
 }
