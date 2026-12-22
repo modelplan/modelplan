@@ -206,8 +206,12 @@ extension ProcessEngineClient {
            let expired = try? WireCredentialResult(operationId: result.operationId, outcome: .loginExpired) {
             result = expired // The token expired between the native read and the callback. Send only the reason.
         }
+        if result.outcome == .temporarilyUnavailable, !capabilities.contains(Self.credentialRecovery),
+           let plain = try? WireCredentialResult(operationId: result.operationId, outcome: .error) {
+            result = plain // An older engine refuses the typed outcome; it gets the one it always had.
+        }
         guard result.operationId == worker.operation,
-              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired"].contains(result.outcome.rawValue),
+              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired", "temporarily_unavailable"].contains(result.outcome.rawValue),
               result.outcome != .loginExpired || provider == "claude",
               (result.outcome.rawValue == "ok" ? validCredentialToken(result) : result.accessToken == nil && result.expiresAt == nil) else {
             sendCredentialOutcome(worker.operation, outcome: "error")

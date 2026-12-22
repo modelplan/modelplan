@@ -116,7 +116,7 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(read.status, errSecItemNotFound); XCTAssertNil(read.data); XCTAssertEqual(matcher.queries.count, 2)
     }
     func testEverySecurityFailureHasNoToken() async throws {
-        for (status, expected) in [(errSecUserCanceled, WireCredentialOutcome.canceled), (errSecAuthFailed, .denied), (errSecItemNotFound, .notFound), (errSecInteractionNotAllowed, .interactionRequired), (errSecDecode, .error)] {
+        for (status, expected) in [(errSecUserCanceled, WireCredentialOutcome.canceled), (errSecAuthFailed, .denied), (errSecItemNotFound, .notFound), (errSecInteractionNotAllowed, .interactionRequired), (errSecNotAvailable, .temporarilyUnavailable), (errSecInDarkWake, .temporarilyUnavailable), (errSecDecode, .error)] {
             let reader = FakeReader(status, data: tokenData)
             let result = await NativeCredentialAgent(reader: reader, isCurrent: { _ in true }).handle(try operation())
             XCTAssertEqual(result.outcome, expected); XCTAssertNil(result.accessToken)
