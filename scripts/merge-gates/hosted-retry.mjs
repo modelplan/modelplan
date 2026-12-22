@@ -132,11 +132,10 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
   // The evaluator and GUI deferral use sparse checkouts without train code.
   const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
   const { replacementFor } = await import("../train/fallback.mjs");
-  const { retriedName } = await import("../train/shared-mac.mjs");
   const eligible = misses.filter((j) => {
-    // A replacement already ran this leg, in any attempt of this run: its result stands and the leg never runs again. A leg
-    // that missed twice in one attempt reruns its first job only. With MAC_POOL_INVENTORY off only the miss budget counts.
-    if (retriedName(j.name) || switchOn && replacementFor(attempts.flat(), j)) return false;
+    // A replacement already ran this leg, in any attempt of this run: its result stands and the leg never runs again.
+    // With MAC_POOL_INVENTORY off only the miss budget counts.
+    if (switchOn && replacementFor(attempts.flat(), j)) return false;
     const limit = SHARED_MAC_GROUP_NAMES.includes(j.name) ? MAX_ATTEMPTS : 2;
     const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
     return confirmed.length < limit;

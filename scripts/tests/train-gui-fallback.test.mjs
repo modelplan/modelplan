@@ -282,24 +282,24 @@ test("#2507: a shared Mac waits for its last hosted attempt without holding back
   assert.ok(fallbackPlan({ run: r, jobs: [job], history: [], notes: new Set([job.id]) }).includes("dock-contracts") && fallbackPlan({ run: r, jobs: [job], history: [], notes: new Set([job.id]) }).includes("geometry"));
 });
 
-const NEUTRAL = "hosted-macos-distribution / neutral-build", AGAIN = "hosted-macos-distribution-retry / neutral-build";
-// Both misses of one attempt, recovered inside it. capacity: what readCapacity confirms.
-function sameAttempt({ again = {}, owner = {} } = {}) {
+const NEUTRAL = "hosted-macos-distribution / neutral-build";
+// A miss recovered inside its attempt. capacity: what readCapacity confirms.
+function sameAttempt({ owner = {} } = {}) {
   const r = trainRun(A, { conclusion: "failure" });
-  const jobs = jobsOf(r, "owner").map((j) => ([U11, NEUTRAL].includes(j.name) ? missed(j) : j));
+  const jobs = jobsOf(r, "owner").map((j) => (j.name === U11 ? missed(j) : j));
   const first = (name) => jobs.find((j) => j.name === name);
-  jobs.push({ ...first(U11), ...NONGUI, id: id++, name: OWNER_U11, conclusion: "success", ...owner }, { ...first(NEUTRAL), ...HOSTED, id: id++, name: AGAIN, conclusion: "success", ...again });
+  jobs.push({ ...first(U11), ...NONGUI, id: id++, name: OWNER_U11, conclusion: "success", ...owner });
   return { r, jobs };
 }
 
-test("#2507: with other trains waiting, misses are recovered inside the first attempt and green moves", async () => {
+test("#2507: with other trains waiting, a miss is recovered inside the first attempt and green moves", async () => {
   const { r, jobs } = sameAttempt(), waiting = trainRun(B, { status: "pending", conclusion: null });
   const gh = github({ trains: [waiting, r], jobs: { [r.id]: jobs, [waiting.id]: [] } }), get = gh.get;
   gh.runJobs = async () => jobs;
   gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
   gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : jobs, complete: true });
   const { retryTrainAcquisition: retry } = await import("../merge-gates/hosted-retry.mjs");
-  assert.equal((await retry({ gh })).pending, false, "both misses have a replacement: the train retry has nothing to start");
+  assert.equal((await retry({ gh })).pending, false, "the miss has a replacement: the train retry has nothing to start");
   assert.deepEqual(gh.writes, []);
   const out = await publish({ gh, app: null, git: line(B, A, G), now: NOW });
   const mine = out.records.find((e) => e.sha === A);
@@ -307,35 +307,20 @@ test("#2507: with other trains waiting, misses are recovered inside the first at
   assert.deepEqual(gh.writes.filter(([, c]) => c.head_sha === A).map(([, c]) => [c.name, c.conclusion]), [["train-ok", "success"]]);
 });
 
-test("#2507: the record of a second neutral-build start from an earlier train still counts either way", () => {
-  const { r, jobs } = sameAttempt();
-  const verdict = (again) => {
-    const t = sameAttempt({ again });
-    const v = trainVerdict({ run: t.r, jobs: t.jobs, sha: A, capacity: { notes: new Set(t.jobs.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["u11-native"]) } });
-    return [v.state, v.failed.map((f) => [f.key, f.cls])];
-  };
-  const key = "macos-distribution:neutral-build";
-  assert.deepEqual(verdict(), ["pass", []]);
-  assert.deepEqual(verdict({ conclusion: "failure" }), ["fail", [[key, "product"]]]);
-  assert.deepEqual(verdict(missed({})), ["unverified", [[key, "not-acquired"]]], "missed twice: neutral, never green");
-  assert.deepEqual(verdict({ conclusion: "skipped" }), ["unverified", [[key, "not-acquired"]]]);
-  const real = jobs.map((j) => (j.name === NEUTRAL ? { ...j, ...HOSTED, conclusion: "failure", steps: [{ name: "Build", conclusion: "failure" }] } : j));
-  assert.deepEqual(judge(r, real).failed.map((f) => [f.key, f.cls]).filter(([k]) => k === key), [[key, "product"]], "a job that ran and failed is never replaced");
-});
-
-test("#2568: a missed shared evidence job leaves neutral-build not acquired, and nothing starts it a second time", () => {
-  const r = trainRun(A, { conclusion: "failure" });
-  const miss = missed({ ...HOSTED, id: id++, name: "hosted-mac-evidence-v3", head_sha: A, run_id: r.id, run_attempt: 1, status: "completed" });
-  const failed = trainVerdict({ run: r, jobs: [miss], sha: A, switchOn: true, capacity: { notes: new Set([miss.id]), tasks: new Set() } }).failed;
-  for (const key of ["macos-distribution:neutral-build", "desktop:app-smoke"]) {
-    assert.deepEqual(failed.filter((f) => f.key === key).map((f) => f.cls), ["not-acquired"], key);
-  }
+test("#2568: two acquisition misses with a newer train waiting: the shared job is retried by the batch rule", async () => {
+  // The jobs GitHub would leave unstarted: the shared evidence job and every other train job that would build neutral-build.
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
-  assert.deepEqual(Object.values(jobs).filter((j) => j.uses === "./.github/workflows/macos-distribution.yml"), []);
-  assert.ok(!Object.keys(jobs).some((key) => /hosted-retry|-retry$/.test(key)));
+  const names = ["hosted-mac-evidence-v3", ...Object.entries(jobs).filter(([, j]) => j.uses === "./.github/workflows/macos-distribution.yml").map(([key]) => key + " / neutral-build")];
+  const r = trainRun(A, { conclusion: "failure" }), waiting = trainRun(A, { status: "pending", conclusion: null });
+  const misses = names.map((name) => missed({ ...HOSTED, id: id++, name, head_sha: A, run_id: r.id, run_attempt: 1, status: "completed" }));
+  const posts = [];
+  const gh = { all: async () => [r, waiting], runJobs: async () => misses, post: async (path) => { posts.push(path); },
+    get: async (path) => (path === "/git/ref/heads/main" ? { object: { sha: A } } : [{ message: NOT_ACQUIRED }]) };
+  assert.equal((await retryTrainAcquisition({ gh })).pending, true);
+  assert.deepEqual(posts, [`/actions/runs/${r.id}/rerun-failed-jobs`]);
 });
 
-// Attempt 1: u11-native and neutral-build missed and their replacements ran; app-smoke missed too. Attempt 2 reran app-smoke.
+// Attempt 1: u11-native missed and its replacement ran; app-smoke missed too. Attempt 2 reran app-smoke.
 function laterAttempt({ smoke }) {
   const { r, jobs } = sameAttempt(), other = "hosted-desktop / app-smoke";
   const one = jobs.map((j) => (j.name === other ? missed(j) : j));
@@ -361,7 +346,6 @@ test("#2507: a replacement record counts in every later attempt, also when the h
     return [v.state, v.failed.map((f) => [f.key, f.cls])]; };
   assert.deepEqual(verdict([]), ["pass", []]);
   assert.deepEqual(verdict([U11]), ["pass", []], "u11-native missed again: the owner result of attempt 1 stands");
-  assert.deepEqual(verdict([NEUTRAL]), ["unverified", [["macos-distribution:neutral-build", "not-acquired"]]], "no owner task: a missed leg stays not acquired");
 });
 
 // One leg over several attempts; every other leg passed in attempt 1. steps: per attempt "pass", "fail", "miss", "owner" (a miss
@@ -405,20 +389,19 @@ test("#2507: with the switch off an owner fallback of an earlier attempt counts 
 });
 
 test("#2507: a train passes only when the replacement of its missed leg passed", () => {
-  const state = ({ again, owner, extra = [] } = {}) => {
-    const { r, jobs } = sameAttempt({ again, owner }), items = [...jobs, ...extra];
+  const state = ({ owner, extra = [] } = {}) => {
+    const { r, jobs } = sameAttempt({ owner }), items = [...jobs, ...extra];
     return trainVerdict({ run: r, jobs: items, sha: A, capacity: { notes: new Set(items.filter((j) => !j.runner_name).map((j) => j.id)), tasks: new Set(["u11-native"]) } }).state;
   };
   assert.equal(state(), "pass");
   assert.equal(state({ owner: { conclusion: "failure" } }), "fail", "the replacement failed");
-  assert.equal(state({ again: missed({}) }), "unverified", "the second start missed too");
   assert.equal(state({ extra: [{ id: id++, name: "hosted-ci / cli", head_sha: A, run_attempt: 1, status: "completed", conclusion: "failure", runner_name: "x", labels: ["ubuntu-latest"] }] }), "fail", "any other failed job");
 });
 
 test("#2507: the red rerun starts one failed leg, never a miss that its replacement covered", async () => {
   const rerun = async (withMiss) => {
     const { r, jobs } = sameAttempt(), failing = jobs.find((j) => j.name === POLICY.legs[0].job);
-    const items = (withMiss ? jobs : jobs.filter((j) => ![AGAIN, OWNER_U11].includes(j.name)).map((j) => ([U11, NEUTRAL].includes(j.name) ? { ...j, ...HOSTED, conclusion: "success" } : j)))
+    const items = (withMiss ? jobs : jobs.filter((j) => j.name !== OWNER_U11).map((j) => (j.name === U11 ? { ...j, ...HOSTED, conclusion: "success" } : j)))
       .map((j) => (j === failing ? { ...j, conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] } : j));
     const gh = github({ trains: [r], jobs: { [r.id]: items } }), all = gh.all;
     gh.all = async (path, ...rest) => (path.startsWith("/issues?") ? [] : all(path, ...rest));
@@ -435,7 +418,7 @@ test("#2507: the red rerun starts one failed leg, never a miss that its replacem
 
 test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or one incident, never silence", async () => {
   const CHECKS = "hosted-mac-checks-v2";
-  // neutral-build missed and its replacement passed. Every named check of the shared Mac passed, then the job failed in cleanup.
+  // u11-native missed and its replacement passed. Every named check of the shared Mac passed, then the job failed in cleanup.
   const world = (over = {}) => {
     const { r, jobs } = sameAttempt(), members = Object.values(SHARED_MAC_LEGS).filter((l) => l.job === CHECKS);
     const shared = { ...HOSTED, id: id++, run_id: r.id, name: CHECKS, head_sha: A, run_attempt: 1, status: "completed", conclusion: "failure",

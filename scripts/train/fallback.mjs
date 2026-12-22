@@ -2,7 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
-import { MAX_ATTEMPTS, retriedName, sharedMacJobs, stem } from "./shared-mac.mjs";
+import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 export { stem };
 
 import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
@@ -29,7 +29,6 @@ export const fallbackName = (leg) => "train-fallback (" + leg + ") / "
 
 const hosted = [
   ...HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
-    key: stem(workflow) + ":" + key,
     match: (job) => hostedMatch(job, "hosted-" + stem(workflow), name),
     task: FALLBACK_LEGS[stem(workflow) + ":" + key],
   })),
@@ -39,13 +38,13 @@ const hosted = [
 
 // The fallback task of a hosted train job, by its jobs-API name; undefined when that job has none.
 export const fallbackTask = (name) => hosted.find((leg) => leg.match({ name }))?.task;
-// The job that already ran a never-started hosted job's work in this train run: its second hosted start or its owner task,
+// The job that already ran a never-started hosted job's work in this train run: its owner task,
 // in the attempt of the miss or any later one. jobs: raw job records of every attempt read so far. null: nothing ran it.
 export function replacementFor(jobs, missed) {
   if (!unstarted(missed)) return null;
   const task = fallbackTask(missed.name);
-  return jobs.find((x) => x.status === "completed" && x.conclusion !== "skipped" && x.runner_name && x.run_id === missed.run_id && x.head_sha === missed.head_sha
-    && (retriedName(x.name) === missed.name || (task && x.name === fallbackName(task)))) ?? null;
+  return (task && jobs.find((x) => x.status === "completed" && x.conclusion !== "skipped" && x.runner_name && x.run_id === missed.run_id && x.head_sha === missed.head_sha
+    && x.name === fallbackName(task))) || null;
 }
 const matching = (jobs, leg) => jobs.filter(leg.match);
 export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
