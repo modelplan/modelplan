@@ -102,7 +102,7 @@ import ModelPlanResources
                 #endif
                 let client = ProcessEngineClient(configuration: configuration, makeCredentialAgent: { isCurrent in
                     credentialReader.map { NativeCredentialAgent(reader: $0, isCurrent: isCurrent) }
-                }, readerKeyAgent: readerKeyVault, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
+                }, makeReaderKeyAgent: { isCurrent in readerKeyVault?.agent(isCurrent: isCurrent) }, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
                 coordinator.bind(client:client) // borrowed; hiding cockpit must not stop Dock/Settings.
                 coordinator.currentDate = deadlineNow
                 coordinator.scopeMemory = FileCockpitScopeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-scope.json"))

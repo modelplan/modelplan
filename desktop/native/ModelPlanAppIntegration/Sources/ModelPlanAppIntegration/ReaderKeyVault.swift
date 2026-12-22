@@ -29,7 +29,7 @@ protocol ReaderKeyItems: Sendable {
 
 /// P2-54: ModelPlan's own pasted keys in the login Keychain, one item per provider. The app alone holds
 /// them; the engine asks for one per read over `credentials/request` (ADR 0003) and keeps no copy.
-@MainActor public final class ReaderKeyVault: CredentialAgent {
+@MainActor public final class ReaderKeyVault {
     /// Where the item is written: only under a signing identity that stays the same across updates. The
     /// item's access list names that identity, so an ad-hoc build would lose the key with every new build.
     /// Such a build keeps the engine's 0600 file; it still answers for an item that is already there.
@@ -61,8 +61,8 @@ protocol ReaderKeyItems: Sendable {
 
     nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { Self.current(provider, in: $0).item } }
 
-    /// The second item name of a provider. A replacement of an unreadable item is written under the free
-    /// name, so the old item stays until the new one was read back.
+    /// The second item name of a provider. A replacement is written under the free name, so the old item
+    /// stays until the new one was read back.
     private nonisolated static func spare(_ provider: String) -> String { provider + ".replacement" }
     /// The item in use and its name: the readable one, else the one that is there. A provider's own name
     /// goes first: with two readable items, the other one is a replacement that was never finished.
@@ -80,27 +80,42 @@ protocol ReaderKeyItems: Sendable {
         await run { items in
             let (account, before) = Self.current(provider, in: items)
             if before == .key(key) { return before }
-            if case .unreadable = before {
+            switch before {
+            case .key:
+                return Self.replace(account, with: key, for: provider, in: items) ? before : nil
+            case .unreadable:
                 guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items) else { return nil }
                 return .absent // the old item cannot be put back
+            case .absent:
+                if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) { return before }
+                _ = items.delete(account)
+                return nil
             }
-            if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) { return before }
-            Self.restore(before, account, in: items)
-            return nil
         }
     }
-    /// The new item is written and read back under the free name; only then is the unreadable one deleted.
-    /// On any failure the old item is still there and the new one is taken back.
+    /// The new item is written and read back under the free name; only then is the old one deleted. An item in
+    /// use is never written over: on any failure it is still there, and the new one is taken back.
     private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems) -> Bool {
         let free = old == provider ? spare(provider) : provider
-        // `current` read the other name already: a key there would be in use, so it is absent or unreadable.
-        if old == provider, case .unreadable = items.read(free) { return false }
+        switch items.read(free) {
+        case .absent: break
+        case .key, .unreadable:
+            // Left by a replacement that never finished. It is cleared only while the item in use can be read.
+            guard case .key = items.read(old), gone(items.delete(free)) else { return false }
+        }
         if items.write(key, for: free) == errSecSuccess, items.read(free) == .key(key), gone(items.delete(old)) { return true }
         _ = items.delete(free)
         return false
     }
     nonisolated func restore(_ before: ReaderKeyItem, for provider: String) async {
-        await run { Self.restore(before, Self.current(provider, in: $0).account, in: $0) }
+        await run { items in
+            let (account, now) = Self.current(provider, in: items)
+            switch before {
+            case .key(let key): if now != before { _ = Self.replace(account, with: key, for: provider, in: items) }
+            case .absent: _ = items.delete(account)
+            case .unreadable: break
+            }
+        }
     }
     /// True when no item is left.
     nonisolated func forget(_ provider: String) async -> Bool {
@@ -108,20 +123,28 @@ protocol ReaderKeyItems: Sendable {
     }
 
     private nonisolated static func gone(_ status: OSStatus) -> Bool { status == errSecSuccess || status == errSecItemNotFound }
-    private nonisolated static func restore(_ before: ReaderKeyItem, _ account: String, in items: any ReaderKeyItems) {
-        switch before {
-        case .key(let key): _ = items.write(key, for: account)
-        case .absent: _ = items.delete(account)
-        case .unreadable: break
-        }
-    }
 
-    /// The engine's background read. It names a provider and that provider's own scope, nothing else.
-    public nonisolated func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
+    /// The engine's side of the vault. `isCurrent` is the engine client's own delivery fence: it turns false when
+    /// consent changes. There is no way to answer the engine without it.
+    public nonisolated func agent(isCurrent: @escaping @Sendable (EngineDeliveryContext) -> Bool) -> any CredentialAgent {
+        ReaderKeyAgent(vault: self, isCurrent: isCurrent)
+    }
+    /// The engine's background read. It names a provider and that provider's own scope, nothing else. The read may
+    /// wait in the queue, so whether it is still wanted is asked there, right before and after each item access.
+    fileprivate nonisolated func answer(_ operation: EngineCredentialOperation,
+                                        isCurrent: @escaping @Sendable (EngineDeliveryContext) -> Bool) async -> WireCredentialResult {
         let request = operation.request
         var outcome = WireCredentialOutcome.error
         if ProcessEngineClient.isOwnKey(request), !request.interactive {
-            switch await read(request.provider) {
+            let cancellation = ReaderKeyCancellation()
+            let stopped: @Sendable () -> WireCredentialOutcome? = {
+                if cancellation.isCanceled || !isCurrent(operation.delivery) { return .canceled }
+                return ContinuousClock.now >= operation.deadline ? .timeout : nil
+            }
+            let item = await withTaskCancellationHandler {
+                await run { Self.current(request.provider, in: AuthorizedReaderKeyItems(items: $0, stopped: stopped)).item }
+            } onCancel: { cancellation.cancel() }
+            switch item {
             case .key(let key):
                 if let result = try? WireCredentialResult(operationId: request.operationId, outcome: .ok, accessToken: key) { return result }
             case .absent: outcome = .notFound
@@ -130,6 +153,33 @@ protocol ReaderKeyItems: Sendable {
         }
         return try! WireCredentialResult(operationId: request.operationId, outcome: outcome) // no token: nothing to reject
     }
+}
+
+private struct ReaderKeyAgent: CredentialAgent {
+    let vault: ReaderKeyVault
+    let isCurrent: @Sendable (EngineDeliveryContext) -> Bool
+    func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
+        await vault.answer(operation, isCurrent: isCurrent)
+    }
+}
+private final class ReaderKeyCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var canceled = false
+    var isCanceled: Bool { lock.withLock { canceled } }
+    func cancel() { lock.withLock { canceled = true } }
+}
+/// Items for one authorized read: nothing is touched, and nothing read is passed on, once it was stopped.
+private struct AuthorizedReaderKeyItems: ReaderKeyItems {
+    let items: any ReaderKeyItems
+    let stopped: @Sendable () -> WireCredentialOutcome?
+    func read(_ provider: String) -> ReaderKeyItem {
+        if let outcome = stopped() { return .unreadable(outcome) }
+        let item = items.read(provider)
+        if let outcome = stopped() { return .unreadable(outcome) }
+        return item
+    }
+    func write(_ key: String, for provider: String) -> OSStatus { errSecNoAccessForItem }
+    func delete(_ provider: String) -> OSStatus { errSecNoAccessForItem }
 }
 
 /// The real items: generic passwords, this device only, no access group.

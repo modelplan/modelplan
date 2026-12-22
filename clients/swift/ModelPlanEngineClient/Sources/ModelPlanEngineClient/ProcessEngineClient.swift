@@ -129,16 +129,16 @@ public actor ProcessEngineClient: EngineClient {
         self.credentialAgent = credentialAgent; self.readerKeyAgent = readerKeyAgent; self.consumer = consumer
         self.runtime = ClientRuntime()
     }
-    /// Construct the agent with this client's own synchronous delivery fence, without retaining the client.
+    /// Construct the agents with this client's own synchronous delivery fence, without retaining the client.
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
                 makeCredentialAgent: (@escaping @Sendable (EngineDeliveryContext) -> Bool) -> (any CredentialAgent)?,
-                readerKeyAgent: (any CredentialAgent)? = nil,
+                makeReaderKeyAgent: (@escaping @Sendable (EngineDeliveryContext) -> Bool) -> (any CredentialAgent)? = { _ in nil },
                 consumer: any EngineClientEventConsumer) {
         let authority = DeliveryAuthority()
         self.deliveryAuthority = authority
         self.configuration = configuration; self.floor = initialFloor
         self.credentialAgent = makeCredentialAgent { authority.isCurrent($0) }
-        self.readerKeyAgent = readerKeyAgent
+        self.readerKeyAgent = makeReaderKeyAgent { authority.isCurrent($0) }
         self.consumer = consumer; self.runtime = ClientRuntime()
     }
     init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
