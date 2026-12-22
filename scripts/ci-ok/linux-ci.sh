@@ -62,6 +62,18 @@ case "$check" in
     # One package limit covers all five repetitions; cmd/modelplan alone takes minutes per pass.
     go test -count=5 -timeout 30m "$@"
     ;;
+  cockpit)
+    npm ci --prefix desktop/cockpit --ignore-scripts
+    npm run check --prefix desktop/cockpit
+    npm test --prefix desktop/cockpit
+    ;;
+  cockpit-webkit)
+    (cd desktop/cockpit && npx playwright install --with-deps webkit)
+    npm run test:webkit --prefix desktop/cockpit
+    ;;
+  cockpit-stress)
+    npm run test:webkit --prefix desktop/cockpit -- --repeat-each=5
+    ;;
   codex-matrix)
     bash scripts/ci-ok/linux-ci.sh codex-tests
     bash scripts/ci-ok/linux-ci.sh codex-drift

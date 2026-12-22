@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Local push preflight (D481): runs only the cheap checks that matter for the diff against origin/main, one at a time,
 // and on success writes <git-common-dir>/preflight/<HEAD sha>.ok for the push guard.
-//   node scripts/preflight.mjs [--strict] [--all-webkit] [--stress] [--pr-body <file>] [--te-proto-diff[=strict]]
+//   node scripts/preflight.mjs [--cloud] [--strict] [--all-webkit] [--stress] [--pr-body <file>] [--te-proto-diff[=strict]]
 // Hosted CI remains the evidence; this stamp is for the push guard.
 // Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
 // third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
@@ -14,6 +14,9 @@
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
 // Go checks run on CI's Go 1.24 (GOTOOLCHAIN under a newer Go). Go, app-contract and plugin, data and skill changes also run
 // their ci.yml commands through scripts/ci-ok/linux-ci.sh. --stress (or a timing/flake fix) repeats the selected tests 5 times.
+// --cloud (D913, cloud attempts only, never guessed from the environment) replaces the narrow D891 selection: full Go vet and
+// tests, every affected route contract and all canaries for Go changes, and the full behaviour WebKit suite for cockpit
+// changes. A check that cannot run is reported UNAVAILABLE, never passed.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -88,6 +91,10 @@ export const CI_GO_TOOLCHAIN = "go1.24.13";
 // The canary packages of linux-ci.sh; a local run takes only the changed ones.
 const CANARY_DIRS = ["internal/testenv", "internal/quota", "internal/connections", "cmd/modelplan"];
 
+// What the cloud preflight treats as a cockpit change: the paths u11-cockpit.yml watches in the queue, the shared cockpit
+// sources and the workflow itself.
+export const CLOUD_COCKPIT_PATHS = /^(desktop\/(cockpit|tests\/cockpit|shared|official-visuals|third-party\/fonts)\/|schema\/app-cli\/|source-policy\.json$|scripts\/(check-source-policy|check-visual-pack|workflow-policy|check-porthole-pack|check-font-pack|visual-pack-format|merge-gates\/visual)\.mjs$|\.github\/workflows\/u11-cockpit\.yml$)/;
+
 // The environment for the Go checks, from `go version` output: GOTOOLCHAIN (fetched once) under another Go that can switch
 // (1.21+). Empty for a local 1.24, and for an older or unreadable Go, which runs as it is.
 export function goCheckEnv(versionOutput) {
@@ -130,9 +137,9 @@ export function checkOutcome(step, result) {
   if (stepSkip(step, output)) return "unavailable";
   // go test can exit zero without running the named test, so a route contract also needs its pass event.
   if (result.status === 0) return !step.mustPass || replayPassed(result.stdout, step.mustPass) ? "passed" : "failed";
-  if (/^--- FAIL:|^not ok |^✖ |panic:|AssertionError|error TS\d+/m.test(output)) return "failed";
+  if (/^--- FAIL:|^not ok |^✖ |^\s+\d+ (?:failed|flaky)\b|panic:|AssertionError|error TS\d+/m.test(output)) return "failed";
   if (result.error?.code === "ENOENT" || result.status === 127 ||
-      /module lookup disabled by GOPROXY|(?:https?:.*(?:dial tcp|i\/o timeout|TLS handshake timeout|403 Forbidden|502 Bad Gateway|connection refused))|(?:ENETUNREACH|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ETIMEDOUT)|npm (?:ERR!|error) code E(?:403|502)|Executable doesn't exist at|Host system is missing dependencies|toolchain not available|go: download go1\.\d+|UNAVAILABLE: toolchain|checksums\.txt (?:403|429|5\d\d)|UND_ERR_CONNECT_TIMEOUT/i.test(output)) return "unavailable";
+      /module lookup disabled by GOPROXY|(?:https?:.*(?:dial tcp|i\/o timeout|TLS handshake timeout|403 Forbidden|502 Bad Gateway|connection refused))|(?:ENETUNREACH|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ETIMEDOUT)|npm (?:ERR!|error) code E(?:403|502)|Executable doesn't exist at|Download failed: server returned code (?:403|407|429|5\d\d)|Host system is missing dependencies|toolchain not available|go: download go1\.\d+|UNAVAILABLE: toolchain|checksums\.txt (?:403|429|5\d\d)|UND_ERR_CONNECT_TIMEOUT/i.test(output)) return "unavailable";
   return "failed";
 }
 
@@ -166,7 +173,7 @@ function routeContractChecks({ id, test }) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, goEnv = {}, stress = false }) {
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, goEnv = {}, stress = false, cloud = false }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -174,7 +181,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   const changedSet = new Set(changed);
   const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
 
-  if (changed.some((f) => f.startsWith("desktop/cockpit/") || f.startsWith(COCKPIT_UNIT))) {
+  if (!cloud && changed.some((f) => f.startsWith("desktop/cockpit/") || f.startsWith(COCKPIT_UNIT))) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
     // build cannot fail and a stale ignored build cannot pass.
     const cockpit = "desktop/cockpit";
@@ -223,7 +230,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       .sort();
     nodeTest("GUI map tests", guiTests);
   }
-  if (allWebkit || changed.some((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f) || f.startsWith(BROWSER))) {
+  if (!cloud && (allWebkit || changed.some((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f) || f.startsWith(BROWSER)))) {
     const related = relatedWebkitSpecs(changed, browserSpecs)
       .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
     // --all-webkit: every spec CI runs (minus the frozen rocket ones), not only the related ones.
@@ -244,7 +251,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   // The hosted runner's input check for every affected route, the ones left to CI included. It selects from its own
   // --no-renames diff against base, so the old path of a renamed fixture counts.
   if (base) checks.push({ name: "reader route inputs", kind: "run", cmd: "node", args: ["scripts/merge-gates/route-contracts.mjs", "--inputs-only", "--base", base] });
-  const routes = localRouteContracts(changed);
+  const routes = cloud ? { run: [], ci: 0 } : localRouteContracts(changed);
   if (routes.run.length) {
     if (goAvailable) checks.push(...routes.run.flatMap(routeContractChecks).map((c) => ({ ...c, env: goEnv })));
     else checks.push({ name: "reader route contracts", kind: "note", skipped: true, note: `Go is unavailable; hosted CI runs ${routes.run.length} reader route contract(s): ${routes.run.map(({ id }) => id).join(", ")}` });
@@ -252,7 +259,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   if (routes.ci) checks.push({ name: "reader route contracts", kind: "note", note: `CI will run ${routes.ci} affected route contract(s) not run here (shared files changed, or more than ${ROUTE_CAP} routes)` });
   const goFiles = changed.filter((f) => f.startsWith("cli/") && f.endsWith(".go"));
   const goModChanged = changed.some((f) => f === "cli/go.mod" || f === "cli/go.sum");
-  if (goModChanged || goFiles.length) {
+  if (!cloud && (goModChanged || goFiles.length)) {
     if (goAvailable) {
       const dirOf = (f) => posix.relative("cli", posix.dirname(f)) || ".";
       const changedDirs = new Set(goFiles.map(dirOf));
@@ -271,11 +278,25 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   const ciScript = changed.some((f) => f === "scripts/ci-ok/linux-ci.sh" || f === ".github/workflows/ci.yml");
   const workflows = ciScript || changed.some((f) => f.startsWith(".github/workflows/"));
   const goSource = goModChanged || goFiles.length > 0;
-  for (const [name, key, wanted] of [["release source guard", "releaseguard", goSource || ciScript],
-    ["real-binary app contract", "app-contract", goSource || ciScript || changed.some((f) => f === "Makefile" || f.startsWith("schema/app-cli/"))]]) {
-    if (!wanted) continue;
-    if (goAvailable) checks.push(linuxCheck(name, key, { env: goEnv }));
-    else checks.push({ name, kind: "note", skipped: true, note: "go is not on PATH; CI runs it" });
+  const contractInput = changed.some((f) => f === "Makefile" || f.startsWith("schema/app-cli/"));
+  const shared = (name, key, options = {}) => (goAvailable ? checks.push(linuxCheck(name, key, { env: goEnv, ...options }))
+    : checks.push({ name, kind: "note", skipped: true, note: "go is not on PATH; CI runs it" }));
+  if (!cloud) {
+    if (goSource || ciScript) shared("release source guard", "releaseguard");
+    if (goSource || ciScript || contractInput) shared("real-binary app contract", "app-contract");
+  } else if (workflows || changed.some((f) => f.startsWith("cli/") || /^go\.work(\.sum)?$/.test(f) || f === "Makefile") || findRouteContracts(changed).length) {
+    // D913: the full ci.yml commands, through the script CI runs.
+    shared("reader route contracts", "routes", { env: { ...goEnv, ROUTE_BASE: base ?? "" } });
+    shared("go vet and test (full suite)", "go-tests", { perPackage: true });
+    shared("reader canaries", "canaries", { perPackage: true });
+    shared("release source guard", "releaseguard");
+    shared("real-binary app contract", "app-contract");
+    if (stress) shared("Go timing stress (5 repetitions)", "go-stress", { args: ["./..."], perPackage: true });
+  } else if (contractInput) shared("real-binary app contract", "app-contract");
+  if (cloud && (allWebkit || changed.some((f) => CLOUD_COCKPIT_PATHS.test(f)))) {
+    checks.push(nodeMatrixCheck("cockpit types and unit tests", "cockpit", 22));
+    checks.push({ ...nodeMatrixCheck("cockpit full WebKit suite", "cockpit-webkit", 22), timeoutMs: 2 * GO_STEP_TIMEOUT_MS });
+    if (stress) checks.push({ ...nodeMatrixCheck("WebKit timing stress (5 repetitions)", "cockpit-stress", 22), timeoutMs: 10 * GO_STEP_TIMEOUT_MS });
   }
   if (workflows || changed.some((f) => f.startsWith("codex/"))) {
     for (const major of [22, 24]) checks.push(nodeMatrixCheck(`Codex plugin Node ${major}`, "codex-matrix", major));
@@ -451,6 +472,7 @@ async function main() {
   const goVersion = spawnSync("go", ["version"], { encoding: "utf8" });
   const goAvailable = goVersion.status === 0;
   const goEnv = goCheckEnv(goVersion.stdout);
+  const cloud = process.argv.includes("--cloud");
   const userModules = resolve(root, "desktop/cockpit/node_modules");
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
   const ran = [];
@@ -481,7 +503,8 @@ async function main() {
   await withSnapshotAsync(root, head, async (snap) => {
     // Reuse the user's installed cockpit dependencies read-only through a symlink; never mutate the user's tree.
     const snapModules = resolve(snap, "desktop/cockpit/node_modules");
-    if (existsSync(resolve(userModules, "typescript")) && !existsSync(snapModules)) symlinkSync(userModules, snapModules);
+    // Not in cloud mode: its `npm ci` would empty the user's directory through the link.
+    if (!cloud && existsSync(resolve(userModules, "typescript")) && !existsSync(snapModules)) symlinkSync(userModules, snapModules);
     const list = (dir, ok) => (existsSync(resolve(snap, dir)) ? readdirSync(resolve(snap, dir)).filter(ok).map((f) => `${dir}${f}`) : []);
     const cockpitTests = Object.fromEntries(
       list(COCKPIT_UNIT, (f) => f.endsWith(".test.mjs")).map((t) => [t, importedPaths(t, readFileSync(resolve(snap, t), "utf8"))]),
@@ -496,7 +519,7 @@ async function main() {
     const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, base, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null, goEnv, stress: process.argv.includes("--stress") || /timing|flak|race|timeout/i.test(git(["log", "--format=%s", `${base}..${head}`], root)) });
+    const checks = selectChecks({ changed, base, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null, goEnv, cloud, stress: process.argv.includes("--stress") || /timing|flak|race|timeout/i.test(git(["log", "--format=%s", `${base}..${head}`], root)) });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {
@@ -541,7 +564,7 @@ async function main() {
   if (strict && skipped.length) { rmSync(resolve(common, "preflight", `${head}.ok`), { force: true }); console.error(`preflight: --strict and ${skipped.length} check(s) skipped; no stamp written`); return 1; }
   const dir = resolve(common, "preflight");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(resolve(dir, `${head}.ok`), `${STAMP_HEADER}\n${ran.join("\n")}\n${skipped.map((n) => `skipped: ${n}`).join("\n")}${skipped.length ? "\n" : ""}`);
+  writeFileSync(resolve(dir, `${head}.ok`), `${STAMP_HEADER}\n${ran.join("\n")}\n${skipped.map((n) => `${cloud ? "unavailable" : "skipped"}: ${n}`).join("\n")}${skipped.length ? "\n" : ""}`);
   console.log(`preflight: all ${ran.length} check(s) passed; stamp ${resolve(dir, `${head}.ok`)}`);
   return 0;
 }

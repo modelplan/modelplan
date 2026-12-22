@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, checkOutcome, stampAllows, CI_GO_TOOLCHAIN, goCheckEnv, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, checkOutcome, stampAllows, CI_GO_TOOLCHAIN, CLOUD_COCKPIT_PATHS, goCheckEnv, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
@@ -504,6 +504,70 @@ test("Go checks use CI's Go 1.24 under another Go 1.21 or newer", () => {
   for (const asIs of ["go version go1.24.2 linux/amd64", "go version go1.20.14 linux/amd64", "", undefined]) assert.deepEqual(goCheckEnv(asIs), {});
 });
 
+// ---- D913: the cloud preflight (--cloud) runs the full Linux CI commands; local runs keep D891 ----
+test("D913: Go changes select all shared CLI CI checks, even for module-only changes", () => {
+  for (const path of ["cli/internal/quota/a.go", "cli/go.mod", "cli/go.sum"]) {
+    const steps = selectChecks({ changed: [path], goAvailable: true, cloud: true });
+    for (const key of ["routes", "go-tests", "canaries", "releaseguard", "app-contract"]) {
+      assert.ok(steps.some(step => step.args?.[1] === key), key);
+    }
+    assert.ok(!steps.some(step => step.cmd === "go"), "no narrow local Go step in the cloud");
+    assert.ok(selectChecks({ changed: [path], cloud: true }).some(step => step.name === "go vet and test (full suite)" && step.skipped));
+  }
+});
+
+test("D913: cloud cockpit changes select types, unit tests and the full behaviour WebKit suite", () => {
+  for (const path of ["desktop/cockpit/src/a.ts", "desktop/tests/cockpit/browser/a.spec.mjs", "desktop/cockpit/package-lock.json"]) {
+    const steps = selectChecks({ changed: [path], cloud: true });
+    assert.deepEqual(linuxKeys(steps).filter((key) => key.startsWith("cockpit")), ["cockpit", "cockpit-webkit"], path);
+    assert.ok(!steps.some((step) => step.name === "webkit spec" || step.name.startsWith("cockpit unit tests")), path);
+  }
+  const script = read("../ci-ok/linux-ci.sh");
+  for (const key of ["cockpit-webkit", "cockpit-stress"]) {
+    const command = script.match(new RegExp(`^  ${key}\\)\\n([\\s\\S]*?)^    ;;`, "m"))[1];
+    assert.match(command, /npm run test:webkit --prefix desktop\/cockpit/);
+    assert.doesNotMatch(command, /test:rocket|--project=rocket/);
+  }
+});
+
+test("D913: the cloud cockpit suite applies wherever u11-cockpit.yml runs it", () => {
+  const watched = read("../../.github/workflows/u11-cockpit.yml").match(/^ *QUEUE_PATHS: (.+)$/m)[1];
+  const samples = watched.replace(/^\^\(|\)$/g, "").split("|").map((p) => p.replace(/\\/g, "").replace(/\$$/, "").replace(/\/$/, "/x"));
+  assert.ok(samples.length > 10, watched);
+  for (const path of samples) {
+    assert.match(path, new RegExp(watched));
+    assert.match(path, CLOUD_COCKPIT_PATHS);
+  }
+  assert.doesNotMatch("docs/x.md", CLOUD_COCKPIT_PATHS);
+});
+
+test("D913: a ci.yml change in the cloud runs every command ci.yml calls, plugin and workflow matrices included", () => {
+  const called = [...new Set([...read("../../.github/workflows/ci.yml").matchAll(/run: bash scripts\/ci-ok\/linux-ci\.sh ([\w-]+)/g)].map((m) => m[1]))];
+  const selected = linuxKeys(selectChecks({ changed: [".github/workflows/ci.yml"], goAvailable: true, cloud: true }))
+    .flatMap((key) => (key === "codex-matrix" ? ["codex-tests", "codex-drift"] : [key]));
+  assert.deepEqual(called.filter((key) => !selected.includes(key)), []);
+});
+
+test("D913: cloud timing stress runs the full Go and WebKit suites with room for five repetitions", () => {
+  const steps = selectChecks({ changed: ["cli/internal/quota/a.go", "desktop/cockpit/src/a.ts"], goAvailable: true, stress: true, cloud: true });
+  assert.ok(linuxKeys(steps).includes("go-stress ./..."));
+  const once = steps.find((c) => c.name === "cockpit full WebKit suite");
+  const five = steps.find((c) => c.name === "WebKit timing stress (5 repetitions)");
+  assert.ok(five.timeoutMs >= 5 * once.timeoutMs);
+});
+
+test("D913: the full scope needs cloud mode; a local run keeps the D891 selection", () => {
+  const local = selectChecks({ changed: ["cli/internal/quota/a.go", "desktop/cockpit/web/cockpit.css"], goAvailable: true });
+  assert.ok(!linuxKeys(local).some((key) => /^(routes|go-tests|cockpit)/.test(key)));
+  assert.ok(local.some((c) => c.name === "go test (changed packages)"));
+});
+
+test("D913: a blocked browser download is unavailable and a failing WebKit spec is failed, never passed", () => {
+  const blocked = `Error: Download failed: server returned code 403 body 'request blocked'. URL: https://cdn.playwright.dev/webkit.zip\nFailed to install browsers`;
+  assert.equal(checkOutcome({}, { status: 1, stderr: blocked }), "unavailable");
+  assert.equal(checkOutcome({}, { status: 1, stdout: "Error: connect ECONNREFUSED 127.0.0.1:4173\n  1 failed\n" }), "failed");
+});
+
 // A throwaway repository holding preflight, its gates, the registry and every registered input. `go` is a stand-in that
 // passes whichever test is asked for, as the real replay does while another case of the route is left.
 function routeRepo(t) {
@@ -528,7 +592,7 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   git("add", "-A");
   git("commit", "-qm", "base");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
+  const preflight = (...args) => spawnSync(process.execPath, ["scripts/preflight.mjs", ...args], { cwd: dir, env, encoding: "utf8" });
   return { dir, bin, env, git, preflight };
 }
 
@@ -576,7 +640,7 @@ function newerGoRepo(t, { fetchFails = false } = {}) {
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node
 const a = process.argv.slice(2);
 if (a[0] === "version") { console.log("go version go1.27.5 linux/amd64"); process.exit(0); }
-require("node:fs").appendFileSync(${JSON.stringify(join(dir, "go-calls.log"))}, process.env.GOTOOLCHAIN + " " + a[0] + "\\n");
+require("node:fs").appendFileSync(${JSON.stringify(join(dir, "go-calls.log"))}, process.env.GOTOOLCHAIN + " " + a.join(" ") + "\\n");
 if (${fetchFails}) { console.error("go: download go1.24.13: golang.org/toolchain@v0.0.1: Forbidden"); process.exit(1); }
 `);
   return repo;
@@ -597,6 +661,51 @@ test("preflight writes no stamp when CI's Go cannot be fetched", (t) => {
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /UNAVAILABLE  go test \(changed packages\)/);
   assert.equal(existsSync(join(dir, ".git/preflight", `${git("rev-parse", "HEAD").trim()}.ok`)), false);
+});
+
+test("D913: preflight --cloud runs the full Go suite that a local run leaves to CI", (t) => {
+  const { dir, preflight } = newerGoRepo(t);
+  const commands = (...args) => {
+    rmSync(join(dir, "go-calls.log"), { force: true });
+    const r = preflight(...args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return readFileSync(join(dir, "go-calls.log"), "utf8").trim().split("\n").map((l) => l.split(" ").slice(1).join(" "));
+  };
+  const local = commands();
+  assert.ok(local.includes("vet ./internal/demo"), local.join("\n"));
+  assert.ok(!local.includes("test ./..."));
+  const cloud = commands("--cloud");
+  assert.ok(cloud.includes("vet ./...") && cloud.includes("test ./..."), cloud.join("\n"));
+});
+
+test("D913: in the cloud an unavailable WebKit suite is recorded as unavailable and the user's modules survive", (t) => {
+  const { dir, bin, git, preflight } = routeRepo(t);
+  const write = (path, text, mode) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text, { mode }); };
+  // Stand-ins: `npm exec ... -- cmd` runs cmd; the script loses WebKit's download, and its cockpit step replaces dependencies.
+  writeFileSync(join(bin, "npm"), `#!/usr/bin/env node
+const a = process.argv.slice(2), i = a.indexOf("--");
+process.exit(require("node:child_process").spawnSync(a[i + 1], a.slice(i + 2), { stdio: "inherit" }).status);
+`, { mode: 0o755 });
+  write("scripts/ci-ok/linux-ci.sh", `case $1 in
+  cockpit) rm -rf desktop/cockpit/node_modules/typescript ;;
+  cockpit-webkit) echo "Error: Download failed: server returned code 403 body 'request blocked'" >&2; exit 1 ;;
+esac
+`);
+  write(".gitignore", "node_modules/\n");
+  write("desktop/cockpit/web/a.css", "a {}\n");
+  git("add", "-A");
+  git("commit", "-qm", "cockpit");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  write("desktop/cockpit/web/a.css", "b {}\n");
+  git("commit", "-qam", "edit");
+  write("desktop/cockpit/node_modules/typescript/keep", "mine\n");
+  const r = preflight("--cloud");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /UNAVAILABLE  cockpit full WebKit suite:/);
+  assert.doesNotMatch(r.stdout, /PASS  cockpit full WebKit suite:/);
+  const stamp = readFileSync(join(dir, ".git/preflight", `${git("rev-parse", "HEAD").trim()}.ok`), "utf8");
+  assert.match(stamp, /^unavailable: cockpit full WebKit suite:/m);
+  assert.equal(existsSync(join(dir, "desktop/cockpit/node_modules/typescript/keep")), true);
 });
 
 test("unit tests use fixtures for GitHub and merge queue state (#2341)", () => {
