@@ -14,6 +14,8 @@
 // withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
+// #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
+export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 // Native stacks have their own switch with the same grammar; off (or unset) leaves every stacked PR alone.
 export const STACK_SWITCH = "AUTO_MERGE_STACKS";
