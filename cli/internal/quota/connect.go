@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Which reader serves each optional quota provider. ~/.config/modelplan/connections.json (optional,
@@ -461,10 +462,7 @@ func ForgetToolGuarded(p Paths, tool string, guard consent.EraseGuard) error {
 	return forgetTool(p, tool, true, false, "", "")
 }
 
-// cleanupLockWait bounds how long an erase waits for the quota-history and ledger locks. Their other
-// holders (the engine's own activity observer and history writers) keep them only briefly, so a try-lock
-// that gave up at the first contention made every retry of an owed erasure lose the same race
-// (engine Drive U3-shared-revoke-receipt, startup-cleanup-not-retried).
+// cleanupLockWait bounds how long an erase waits for live quota and ledger writers.
 var cleanupLockWait = 2 * time.Second
 
 // acquireCleanupLocks takes the observed/*.lock files and the speed ledger locks together. A round that
@@ -474,12 +472,7 @@ func acquireCleanupLocks(cache, observed string, names []string, wait time.Durat
 	for _, name := range names {
 		path := filepath.Join(observed, name)
 		locks = append(locks, func() (func(), bool) {
-			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-			if err != nil {
-				return nil, false
-			}
-			f.Close()
-			return func() { os.Remove(path) }, true
+			return consent.TryCacheLock(path)
 		})
 	}
 	locks = append(locks, func() (func(), bool) { return speed.LockLedgersForCleanup(cache) })
@@ -558,7 +551,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	removeReader := false
 	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
 		if _, err := os.Stat(readerFile); err == nil {
-			unlock, ok := lockFile(readerFile+".lock", time.Now(), time.Minute)
+			unlock, ok := consent.TryCacheLock(readerFile + ".lock")
 			if !ok {
 				return errors.New("another provider read is running")
 			}
@@ -573,7 +566,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		openCodeRefs = openCodeStoreStampedRefs(p.Cache)
 	}
 	if identity || len(openCodeRefs) > 0 {
-		unlock, ok := lockFile(filepath.Join(observed, "subscriptions.lock"), time.Now(), 10*time.Second)
+		unlock, ok := consent.TryCacheLock(filepath.Join(observed, "subscriptions.lock"))
 		if !ok {
 			return errors.New("identity cleanup busy")
 		}
@@ -821,6 +814,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
 		keys = []string{"rows"}
 	}
+	if name == "imported.json" {
+		keys = []string{"rows", "projects"} // the per-day project sums go with the rows (HIST-IMP-10)
+	}
 	if name == "perf.json" {
 		keys = []string{"rows", "shed", "sessions", "hourly", "live"}
 	}
@@ -844,13 +840,8 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 					continue
 				}
 				id = strings.TrimPrefix(strings.TrimPrefix(id, "native:"), "codexbar:")
-				switch id {
-				case "claude-code":
-					id = "claude"
-				case "zcode":
-					id = "zai"
-				case "opencode":
-					id = "opencodego"
+				if canonical := toolid.LedgerTool(id); canonical != "" {
+					id = canonical
 				}
 			}
 			if id != tool {
@@ -934,13 +925,8 @@ func dropToolLedgerState(doc map[string]json.RawMessage, tool string, legacy map
 		}
 		for key := range stores {
 			source, _, _ := strings.Cut(key, ":")
-			switch source {
-			case "claude-code":
-				source = "claude"
-			case "zcode":
-				source = "zai"
-			case "opencode":
-				source = "opencodego"
+			if canonical := toolid.LedgerTool(source); canonical != "" {
+				source = canonical
 			}
 			if source == tool {
 				delete(stores, key)

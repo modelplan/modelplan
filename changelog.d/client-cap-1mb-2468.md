@@ -1,0 +1,1 @@
+The CLI, the public reader and the Codex plugin now accept a client component up to 1 MB raw (was 250 kB), so a larger publication no longer stops updates; the pointer, manifest and other object limits, the integrity checks and the storage-envelope size guard are unchanged.

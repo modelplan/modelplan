@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 // Invariant: with identity references off (MODELPLAN_IDENTITY=off) no account key is kept, so windows kept from
@@ -32,8 +33,8 @@ func TestCodexBarIdentityOffNeverCarriesWindowsAcrossAnAccountSwitch(t *testing.
 			}
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "helper")
-			t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "")
-			script := "#!/bin/sh\n" + fakeConfigMetadata(t) + `
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", "")
+			script := "#!/bin/sh\n[ ! -f \"$HOME/.modelplan-test-tool-env\" ] || . \"$HOME/.modelplan-test-tool-env\"\n" + fakeConfigMetadata(t) + `
 case "$MODELPLAN_TEST_LIFECYCLE_FAILURE" in
 timeout)
   printf '[{"provider":"%s","error":{"code":4}}]\n' "$2"
@@ -54,7 +55,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 			if first == nil || len(first.Providers) != 1 || len(first.Providers[0].Windows) == 0 || first.Providers[0].SubscriptionRef != "" {
 				t.Fatalf("fixture needs account A's windows with no account reference: %+v", first)
 			}
-			t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", tc.failure)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_LIFECYCLE_FAILURE", tc.failure)
 			if err := RefreshCodexBar(context.Background(), p, bin, cbNow.Add(time.Minute)); err != nil {
 				t.Fatal(err)
 			}

@@ -24,7 +24,10 @@ import ModelPlanTEWindowLayout
 
     func isCurrent(for editor: SettingsEditor) -> Bool { inputs == Self.inputs(for: editor) }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence) throws {
+    /// Where the window is now; a rebuilt preview takes over this place.
+    var frame: CGRect { window.frame }
+
+    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil, openPane: ((String) -> Void)? = nil) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -40,10 +43,19 @@ import ModelPlanTEWindowLayout
             return english ? title.english : title.chinese
         }
         let frame = try TEWindowFrame(surface: surface, finish: dark ? .black : .silver, navigationTitles: names)
+        frame.onSelectSection = { section in
+            if let pane = sections[section], pane == "about" || pane == "diagnostics" { openPane?(pane) }
+        }
         window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
         let titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
         frame.setBodyHeight(475 - titleHeight, reduceMotion: true)
         window.center()
+        // The previous window's place, as long as its title bar can still be reached; a display that is gone keeps the centre.
+        let titleBar = CGRect(x: 0, y: window.frame.height - titleHeight, width: window.frame.width, height: titleHeight)
+        if let previousFrame, let placed = CockpitScreenSelection.replayFrame(origin: previousFrame.origin, size: window.frame.size,
+                                                                              screens: CockpitScreenSelection.system(), handle: titleBar) {
+            window.setFrameOrigin(placed.origin)
+        }
         self.presence = presence
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in

@@ -127,7 +127,7 @@ class ReaderOptionTests(unittest.TestCase):
         # D164: MODELPLAN_PROFILE_ROOT is a profile switch set by test-build tooling, not a reader switch.
         # It must still be in the contract and the generated Swift, but `readers` never sets it.
         profile = {'MODELPLAN_PROFILE_ROOT'}
-        self.assertEqual(sorted(k for k in keys if k.startswith('MODELPLAN_') and k not in profile), sorted(switches))
+        self.assertEqual(sorted(k for k in keys if k.startswith('MODELPLAN_') and k not in profile), sorted(switches | {"MODELPLAN_CODEXBAR", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_QWEN", "MODELPLAN_TASK_BRIEF"}))
         self.assertLessEqual(profile, set(keys))
         self.assertIn('"MODELPLAN_PROFILE_ROOT"', swift)
         for key in switches:

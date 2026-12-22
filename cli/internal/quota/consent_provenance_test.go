@@ -105,22 +105,28 @@ func TestCompletedCapturesRequireFreshReadAfterRegrantOrReset(t *testing.T) {
 				initial, _ := consent.Load(consent.Path())
 				stamp := initial.CaptureStamp(scope)
 				entry := codexbarEntry{Admission: stamp, Provider: provider, Status: "ok", ObservedAt: now, Windows: []Window{{Kind: "five_hour", ObservedAt: now, UsedPercent: &percent}}}
-				p := ProductionPaths(cache, "1.0.0")
-				if kind == "managed" {
-					g := p.ReaderAccess.Grants[provider]
-					profile := g.Profiles[0]
-					s := &readerState{SchemaVersion: 1, Provider: provider, GrantKey: readerHash(cache, provider+":grant", g.Generation), NextAttemptAt: now.Add(time.Hour), Entries: []readerEntry{{Admission: stamp, ProfileKey: readerHash(cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile), Status: "ok", Account: &Account{Source: provider, ObservedAt: now, Windows: entry.Windows}}}}
-					if err := saveReaderState(cache, s); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					raw, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{entry}})
-					os.MkdirAll(filepath.Dir(nativePath(cache)), 0700)
-					if err := writeAtomic(nativePath(cache), raw); err != nil {
-						t.Fatal(err)
+				initialPaths := ProductionPaths(cache, "1.0.0")
+				seedOldCapture := func() {
+					t.Helper()
+					if kind == "managed" {
+						g := initialPaths.ReaderAccess.Grants[provider]
+						profile := g.Profiles[0]
+						s := &readerState{SchemaVersion: 1, Provider: provider, GrantKey: readerHash(cache, provider+":grant", g.Generation), NextAttemptAt: now.Add(time.Hour), Entries: []readerEntry{{Admission: stamp, ProfileKey: readerHash(cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile), Status: "ok", Account: &Account{Source: provider, ObservedAt: now, Windows: entry.Windows}}}}
+						if err := saveReaderState(cache, s); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						raw, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{entry}})
+						if err := os.MkdirAll(filepath.Dir(nativePath(cache)), 0700); err != nil {
+							t.Fatal(err)
+						}
+						if err := writeAtomic(nativePath(cache), raw); err != nil {
+							t.Fatal(err)
+						}
 					}
 				}
-				if report := ReadPermitted(p, now); len(report.Accounts) != 1 {
+				seedOldCapture()
+				if report := ReadPermitted(initialPaths, now); len(report.Accounts) != 1 {
 					t.Fatal("valid initial capture missing", report.Accounts)
 				}
 				if err := reserveReaderAttempt(cache, provider, now.Add(time.Hour)); err != nil {
@@ -154,7 +160,20 @@ func TestCompletedCapturesRequireFreshReadAfterRegrantOrReset(t *testing.T) {
 				if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil {
 					t.Fatal(err)
 				}
-				p = ProductionPaths(cache, "1.0.0")
+				if lifecycle == "deny-regrant" {
+					if !consent.Capture().CleanupPending(scope) {
+						t.Fatal("regrant lost the scoped cleanup obligation")
+					}
+					if err := consent.RetryCleanup(consent.Path(), func(id string, forget bool, guard consent.EraseGuard) error {
+						return EraseScopeGuarded(Paths{Cache: cache}, id, forget, guard)
+					}); err != nil || consent.Capture().CleanupPending(scope) {
+						t.Fatalf("scoped cleanup did not finish: %v", err)
+					}
+					// Put the old capture back so this tests provenance after admission resumes,
+					// even if stale data is restored from an independent cache or backup.
+					seedOldCapture()
+				}
+				p := ProductionPaths(cache, "1.0.0")
 				if report := ReadPermitted(p, now); len(report.Accounts) != 0 {
 					t.Fatal("old completed capture resurrected", report.Accounts)
 				}

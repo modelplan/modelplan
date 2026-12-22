@@ -3,12 +3,14 @@ package speed
 import (
 	"encoding/json"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Clearing a tool's local history (quota.EraseScope) removes everything the ledgers kept about
@@ -76,15 +78,14 @@ func MarkCleared(cache, tool string, now time.Time) error {
 	return write(ClearedPath(cache), append(b, '\n'))
 }
 
-// clearedDBs: the agent database of each tool that keeps one, with its ledger source and the
+// clearedDBs: the agent database of each tool that keeps one, with the
 // query for its highest row.
 var clearedDBs = map[string]struct {
-	source string
-	path   func(home string) string
-	top    string
+	path func(home string) string
+	top  string
 }{
-	"zai":        {"zcode", ZCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM model_usage`},
-	"opencodego": {"opencode", OpenCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM session_message`},
+	"zai":        {ZCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM model_usage`},
+	"opencodego": {OpenCodeDB, `SELECT COALESCE(MAX(rowid), 0) FROM session_message`},
 }
 
 // MarkClearedDB records how far the tool's agent database went when its history was cleared: its
@@ -103,7 +104,7 @@ func MarkClearedDB(cache, home, tool string) error {
 		db.Close()
 	}
 	if p, ok := LoadPerf(cache); ok {
-		rows = max(rows, p.Stores[d.source+":"+fileKey(path)].RowID)
+		rows = max(rows, p.Stores[toolid.LedgerSource(tool)+":"+fileKey(path)].RowID)
 	}
 	c := LoadCleared(cache)
 	if c.Newer {
@@ -129,8 +130,7 @@ func (c Cleared) dbRows(source string) int64 { return c.DBRows[sourceTool(source
 
 // sourceTool: the consent tool id of a ledger source (claude-code → claude, zcode → zai, …).
 func sourceTool(source string) string {
-	if scope := sourceScope(source); scope != "" {
-		tool, _, _ := strings.Cut(scope, ".")
+	if tool := toolid.LedgerTool(source); tool != "" {
 		return tool
 	}
 	return source

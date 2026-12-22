@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCopilotReceiptsAndRecordedCredits(t *testing.T) {
@@ -108,6 +109,35 @@ func TestCopilotOTelCopiesAcrossFiles(t *testing.T) {
 			row := r.Rows[0]
 			if row.Model != "test-model" || copilotNum(row.Calls) != 2 || copilotNum(row.Input) != 112 || row.RecordedCostUSD != nil {
 				t.Fatalf("wrong deduplicated usage: %+v", row)
+			}
+		})
+	}
+}
+
+func TestCopilotReceiptAndOTelSharedResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, receiptService, spanService string
+		wantCalls, wantInput              int64
+	}{
+		{"conflicting service IDs", "request-1", "request-2", 2, 112},
+		{"matching service IDs", "request-1", "request-1", 1, 100},
+		{"missing receipt service ID", "", "request-2", 1, 100},
+		{"missing span service ID", "request-1", "", 1, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			root := filepath.Join(home, "session-state")
+			fixtureFile(t, filepath.Join(root, "session-1", "events.jsonl"), fmt.Sprintf(`{"type":"session.usage_record","id":"receipt","timestamp":"2026-10-23T09:01:00Z","data":{"usage":{"model":"test-model","inputTokens":100,"outputTokens":10,"accounting":{"sourceSessionId":"session-1","sequence":1},"serviceRequestId":%q,"apiCallId":"response-1"}}}`+"\n", tc.receiptService))
+			sec := time.Date(2026, time.October, 23, 9, 1, 1, 0, time.UTC).Unix()
+			fixtureFile(t, filepath.Join(home, "otel", "spans.jsonl"), fmt.Sprintf(`{"type":"span","traceId":"trace-1","spanId":"span-1","name":"chat test-model","endTime":[%d,0],"attributes":{"gen_ai.operation.name":"chat","gen_ai.conversation.id":"session-1","gen_ai.response.model":"test-model","gen_ai.response.id":"response-1","github.copilot.service_request_id":%q,"gen_ai.usage.input_tokens":12,"gen_ai.usage.output_tokens":1}}`+"\n", sec, tc.spanService))
+
+			r := RefreshHistory(context.Background(), "copilot", root, t.TempDir(), historyTestAccess(t), testNow)
+			if r.Availability != "ok" || len(r.Rows) != 1 || r.Rows[0].Model != "test-model" {
+				t.Fatalf("unexpected shared response report: %+v", r)
+			}
+			row := r.Rows[0]
+			if calls, input := copilotNum(row.Calls), copilotNum(row.Input); calls != tc.wantCalls || input != tc.wantInput {
+				t.Fatalf("got %d calls and %d input tokens, want %d calls and %d input tokens", calls, input, tc.wantCalls, tc.wantInput)
 			}
 		})
 	}

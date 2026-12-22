@@ -138,7 +138,7 @@ func TestPluginOptionalNullThroughHandler(t *testing.T) {
 }
 
 func TestCredentialNonSuccessNullPresenceMatchesSwiftAndSchema(t *testing.T) {
-	for _, outcome := range []wire.CredentialOutcome{wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError} {
+	for _, outcome := range []wire.CredentialOutcome{wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError, wire.OutcomeLoginExpired} {
 		for _, field := range []string{"accessToken", "expiresAt"} {
 			t.Run(string(outcome)+"/"+field, func(t *testing.T) {
 				c := startClient(t, Config{Backend: newMemoryBackend()})
@@ -161,5 +161,18 @@ func TestCredentialNonSuccessNullPresenceMatchesSwiftAndSchema(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// #2145: expired Keychain evidence crosses as a closed, token-free outcome.
+func TestExpiredCredentialOutcomeIsTokenFree(t *testing.T) {
+	result := wire.CredentialResult{OperationID: "synthetic", Outcome: wire.CredentialOutcome("login_expired")}
+	if !validCredential(result) {
+		t.Fatal("expired sign-in outcome was rejected")
+	}
+	token := "synthetic-token"
+	result.AccessToken = &token
+	if validCredential(result) {
+		t.Fatal("expired outcome admitted a credential")
 	}
 }

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -75,7 +76,7 @@ class FakeMac:
         if check and result.returncode:
             if args[0] == 'security':
                 raise devid.StageError(f'security {args[1]} failed (exit {result.returncode}): {result.stderr}')
-            raise devid.StageError(f'{Path(args[0]).name} failed')
+            raise devid.StageError(f'{Path(args[0]).name} failed: {result.stderr}')
         return result
 
     def code_path(self, args):
@@ -105,7 +106,7 @@ class FakeMac:
                     path.write_bytes(body + b'|SIG:devid-' + self.team.encode())
                 self.signed.append(path); return Result()
             if '--verify' in args:
-                return Result()
+                return Result() if self.code_path(args).exists() else Result(1, stderr='missing code')
             if '--entitlements' in args:
                 return Result(stdout=self.entitlements.decode())
             if args[1].startswith('-d'):
@@ -144,6 +145,8 @@ class FakeMac:
             return Result()
         if tool == 'ditto':
             if '-x' in args:
+                source = Path(Path(args[-2]).read_bytes().decode().removeprefix('PK-synthetic-zip:'))
+                shutil.copytree(source, Path(args[-1]) / source.name, symlinks=True)
                 return Result()
             Path(args[-1]).write_bytes(b'PK-synthetic-zip:' + str(args[-2]).encode()); return Result()
         if tool == 'xcrun' and args[1] == 'notarytool':
@@ -593,6 +596,45 @@ class Notarization(unittest.TestCase):
         self.assertLess(order.index(['xcrun', 'stapler', 'staple']), order.index(['xcrun', 'stapler', 'validate']))
         self.assertTrue(any(c[0] == 'spctl' and '-vv' in c for c in mac.calls))
         self.assertTrue(any(c[:5] == ['codesign', '--verify', '--deep', '--strict', '--verbose=2'] for c in mac.calls))
+        archive = str(self.output / 'ModelPlan-arm64.zip')
+        create = mac.calls.index(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(self.app), archive])
+        extract, verify_app, verify_main, assess = mac.calls[create + 1:]
+        self.assertEqual(extract[:-1], ['ditto', '-x', '-k', archive])
+        extracted_app = Path(extract[-1]) / self.app.name
+        verify = ['codesign', '--verify', '--deep', '--strict', '--verbose=4']
+        self.assertEqual(verify_app, verify + [str(extracted_app)])
+        self.assertEqual(verify_main, verify + [str(extracted_app / 'Contents/MacOS/ModelPlan')])
+        self.assertEqual(assess, ['spctl', '--assess', '--type', 'execute', str(extracted_app)])
+        self.assertFalse(extracted_app.parent.exists())
+
+    def test_failed_archive_check_leaves_no_receipt_or_checksum(self):
+        mac = FakeMac(self.app)
+        self.signed(mac)
+        for check, command in (
+            ('extract', ['ditto', '-x', '-k']),
+            ('app signature', ['codesign', '--verify', '--deep', '--strict', '--verbose=4', 'ModelPlan.app']),
+            ('executable signature', ['codesign', '--verify', '--deep', '--strict', '--verbose=4', 'ModelPlan']),
+            ('Gatekeeper', ['spctl', '--assess', '--type', 'execute', 'ModelPlan.app']),
+        ):
+            with self.subTest(check=check):
+                output = Path(tempfile.mkdtemp(dir=self.root)) / 'out'
+                mac = FakeMac(self.app)
+                dispatch = mac.dispatch
+
+                def fail_check(args, input):
+                    actual = args[:3] if args[0] == 'ditto' else args[:-1] + [Path(args[-1]).name]
+                    if actual == command:
+                        return Result(1, stderr='synthetic archive check failure')
+                    return dispatch(args, input)
+
+                with patch.object(mac, 'dispatch', side_effect=fail_check):
+                    with self.assertRaisesRegex(devid.StageError, 'synthetic archive check failure'):
+                        devid.notarize_app(self.app, output, trusted_env(), self.root, mac, pin_file=self.pin)
+                self.assertTrue((output / 'ModelPlan-arm64.zip').is_file())
+                self.assertFalse((output / 'build-receipt.json').exists())
+                self.assertFalse((output / 'SHA256SUMS').exists())
+                extract = next(c for c in mac.calls if c[:3] == ['ditto', '-x', '-k'])
+                self.assertFalse(Path(extract[-1]).exists())
 
     def test_rejected_notarization_leaves_no_archive_or_receipt(self):
         for status in ('Invalid', 'Rejected', 'In Progress'):
@@ -925,20 +967,21 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
         self.assertIn('--draft', jobs['feed'])
         # CR-1796701374: nothing is uploaded to the update host by CI; the owner uploads the reviewed draft by hand.
-        self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
+        self.assertEqual(set(jobs), {'candidate', 'build', 'sign', 'feed'})
         self.assertNotIn('R2_', self.workflow)
         self.assertNotIn('secrets: inherit', self.workflow)
         self.assertNotIn('toJSON(secrets', self.workflow)
         self.assertNotIn('set -x', self.workflow)
 
-    def test_every_job_is_gated_to_main_or_a_release_tag_on_hosted_macos(self):
+    def test_every_job_is_gated_to_main_and_uses_its_hosted_runner(self):
         for name, text in self.jobs().items():
             with self.subTest(job=name):
                 condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
                 for needle in ("github.repository == 'modelplan/modelplan'", "github.event_name == 'workflow_dispatch'",
                                "github.ref == 'refs/heads/main'"):
                     self.assertIn(needle, condition)
-                self.assertRegex(text, r'\n    runs-on: macos-\d+|\n    runs-on: macos-latest')
+                runner = 'ubuntu-latest' if name == 'candidate' else r'macos-(?:\d+|latest)'
+                self.assertRegex(text, rf'(?m)^    runs-on: {runner}$')
                 self.assertNotIn('self-hosted', text)
 
     def test_keychain_is_always_deleted_and_checkouts_hold_no_credentials(self):
@@ -965,7 +1008,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('        default: false\n', on[on.index('owner_test:'):])
         jobs = self.jobs()
         # #1393 adds the feed job (D531); it never runs for an owner test package (R1393-6, D625).
-        self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
+        self.assertEqual(set(jobs), {'candidate', 'build', 'sign', 'feed'})
         self.assertIn('--owner-test-parts', jobs['build'])
         self.assertIn('--owner-test', jobs['sign'])
         self.assertNotIn('owner-test', jobs['feed'])

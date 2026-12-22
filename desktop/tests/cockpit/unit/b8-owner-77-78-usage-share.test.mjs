@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {usageRows,tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {card} from '../../../cockpit/study/rocket-r1/fader-view.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/faders.js';
 
 globalThis.document??={documentElement:{}};

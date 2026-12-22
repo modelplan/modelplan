@@ -229,25 +229,39 @@ func (s *RefreshScheduler) WithholdFirstFailures(in *rows.Input, cache string) {
 	defer s.mu.Unlock()
 	for i := range in.Profiles {
 		p := &in.Profiles[i]
-		if p.LatestAttempt != rows.AttemptResultFailed || p.LastFailure == nil || p.ObservedAt == nil || !hasValue(in.Accounts, p) ||
+		if p.LatestAttempt != rows.AttemptResultFailed || p.LastFailure == nil || p.ObservedAt == nil ||
 			p.LoginChanged || p.GenerationChanged || !withholdable(p.LastFailure.Code) ||
 			!readFailureRecord(cache, p.ToolID).Withheld {
 			continue
 		}
-		p.LatestAttempt, p.LastFailure = rows.AttemptResultSucceeded, nil
-		p.WithinFreshness = p.FreshUntil != nil && in.Now.Before(*p.FreshUntil)
+		kept := *p
+		kept.LatestAttempt, kept.LastFailure = rows.AttemptResultSucceeded, nil
+		kept.WithinFreshness = p.FreshUntil != nil && in.Now.Before(*p.FreshUntil)
+		// A timestamp alone is no reading, and then the cause is the only thing left to say (D202).
+		if showsValue(in, kept) {
+			*p = kept
+		}
 	}
 }
 
-// hasValue: the profile's account holds something the row can show, a window or a balance. A
-// timestamp alone is no reading, and the cause is the only thing left to say (D202).
-func hasValue(accounts []rows.AccountInput, p *rows.ProfileState) bool {
-	for _, a := range accounts {
-		if a.ToolID != p.ToolID || a.ProfileKey != p.ProfileKey {
-			continue
+// showsValue asks the row builder whether p's row would show a percentage, a balance or a reset
+// card count, so the builder's own deadlines apply. The probe holds only p and its accounts;
+// permission is checked by the real build.
+func showsValue(in *rows.Input, p rows.ProfileState) bool {
+	probe := rows.Input{Now: in.Now, ConsentGeneration: 1,
+		Catalogue: []rows.CatalogueEntry{{ToolID: p.ToolID, Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: p.ToolID, State: rows.ConsentAllowed, Generation: 1}},
+		Profiles:  []rows.ProfileState{p}}
+	for _, a := range in.Accounts {
+		if a.ToolID == p.ToolID && a.DeclaredPlanID == p.DeclaredPlanID && a.ProfileKey == p.ProfileKey {
+			probe.Accounts = append(probe.Accounts, a)
 		}
-		if len(a.Windows) > 0 || a.Credits != nil && a.Credits.Balance != nil {
-			return true
+	}
+	for _, row := range rows.Build(probe).Rows {
+		for _, a := range row.Accounts {
+			if a.ValueState != rows.ValueStateNone {
+				return true
+			}
 		}
 	}
 	return false

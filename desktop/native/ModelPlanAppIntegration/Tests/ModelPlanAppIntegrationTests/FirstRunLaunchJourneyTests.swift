@@ -27,19 +27,24 @@ private actor LaunchEngine: EngineClient {
     }
     func start() async throws -> EngineDeliveryContext {
         if failStart { throw EngineClientError.notReady }
-        if !released { await withCheckedContinuation { gate = $0 } }
-        // A stop while the handshake is pending ends that start, as a real engine stop does.
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            if !released { await withCheckedContinuation { gate = $0 } }
+            try Task.checkCancellation()
+        } onCancel: {
+            Task { await self.stop() }
+        }
         if stoppedWhileGated { stoppedWhileGated = false; throw CancellationError() }
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.consentChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: facts), delivery: context)))
+        if !holdRows { try await deliverRows() }
         return context
     }
     func retry() async throws -> EngineDeliveryContext { try await start() }
     /// macrevb-881-3: resume a pending start so lifecycle teardown (stopAndWait) can finish.
     func stop() async { if let pending = gate { gate = nil; stoppedWhileGated = true; pending.resume() } }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion {
-        if !holdRows { try await deliverRows() }
-        return .init(requestID: .string("fr-rows"))
+        .init(requestID: .string("fr-rows"))
     }
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("fr-facts")) }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
@@ -83,7 +88,7 @@ private actor LaunchEngine: EngineClient {
     }
     private struct Launch { let app: EngineDockMenuApplication; let engine: LaunchEngine; let profile: URL }
     private func make(profile: URL? = nil, tools: Bool = true, holdRows: Bool = false, failStart: Bool = false, emptyRows: Bool = false,
-                      present: Set<String> = ["/h/.codex"], locale: String = "en-US",
+                      present: Set<String> = ["/h/.codex"], locale: String = "en-US", prepares: Bool = true,
                       recoveryNotices: (@MainActor (SettingsRecoveryNotice.Message) -> Void)? = nil) async throws -> Launch {
         let profile = profile ?? FileManager.default.temporaryDirectory.appendingPathComponent("first-run-launch-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -99,16 +104,20 @@ private actor LaunchEngine: EngineClient {
             }, activateSettings: {})
         app.firstRunPresence = FirstRunPresenceDetector(home: "/h", searchDirectories: []) { present.contains($0) }
         if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
-        await app.prepare()
+        if prepares { await app.prepare() }
         addTeardownBlock { @MainActor in
             for window in self.firstRunWindows() { window.close() }
             await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close()
         }
         return Launch(app: app, engine: try XCTUnwrap(holder.engine), profile: profile)
     }
-    private func startLifecycle(_ app: EngineDockMenuApplication) {
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
-                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+    private func startLifecycle(_ app: EngineDockMenuApplication, local: NotificationCenter = NotificationCenter(),
+                                displayIDs: @escaping @MainActor () -> Set<UInt32> = { [1] }, preparing: Bool = false) {
+        app.startLifecycle(workspace: NotificationCenter(), local: local, lockEvents: NotificationCenter(),
+                           displayIDs: displayIDs, onConsole: { true }, displaysAsleep: { _ in false }, preparing: preparing)
+    }
+    private func widgetIsPainted(_ app: EngineDockMenuApplication) -> Bool {
+        app.composition.dock.edgePresentation?.paintedFrame != nil
     }
     private func wait(seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line, _ predicate: @escaping @MainActor () -> Bool) async throws {
         let end = ContinuousClock.now + .seconds(seconds)
@@ -128,10 +137,17 @@ private actor LaunchEngine: EngineClient {
     }
 
     func testWindowComesBeforeTheReaderThenRowsFillInAndDoneOpensWithTheHandshake() async throws {
-        let launch = try await make()
+        // The order of applicationDidFinishLaunching: the OS observer first, then preparation, the guide and the reader.
+        let launch = try await make(prepares: false)
         let app = launch.app
+        startLifecycle(app, preparing: true)
+        XCTAssertTrue(app.settingsAvailable, "the OS gate is open before the saved setup mark is read")
+        await app.startEngineAlongsidePreparation()
+        await app.prepare()
+        XCTAssertFalse(widgetIsPainted(app), "restoring the settings does not bring the Quota Gauges before the guide")
         XCTAssertTrue(firstRunWindows().isEmpty)
         await app.beginSetupAtLaunch()
+        XCTAssertFalse(widgetIsPainted(app), "no Quota Gauges beside the guide")
         // The reader has not been asked anything yet, and the page is already up with the local check's row.
         let window = try XCTUnwrap(firstRunWindows().first, "FR-9-09: the window is shown before the reader is ready")
         XCTAssertTrue(app.setupActive)
@@ -159,6 +175,42 @@ private actor LaunchEngine: EngineClient {
         XCTAssertNil(app.pendingFirstWidget)
         let grants = await launch.engine.recordedGrants()
         XCTAssertEqual(grants.count, 1, "Done is the one consent request")
+    }
+
+    /// A display change closes and reopens the OS gate. Neither one during preparation nor one beside the guide brings
+    /// the widget before Done, and a second press of Done asks for nothing more.
+    func testDisplayChangesBeforeDoneKeepTheWidgetAwayAndDoneTwiceIsOneConsent() async throws {
+        let launch = try await make(prepares: false)
+        let app = launch.app
+        let local = NotificationCenter()
+        var displays: Set<UInt32> = [1, 2]
+        func change(to next: Set<UInt32>) async throws {
+            displays = next
+            local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            XCTAssertFalse(app.settingsAvailable, "removing a display closes the OS gate")
+            try await wait { app.settingsAvailable }
+        }
+        startLifecycle(app, local: local, displayIDs: { displays }, preparing: true)
+        await app.startEngineAlongsidePreparation()
+        try await change(to: [1])
+        await app.prepare()
+        XCTAssertFalse(widgetIsPainted(app), "a gate reopened during preparation does not show the widget")
+        await app.beginSetupAtLaunch()
+        startLifecycle(app)
+        await launch.engine.release()
+        try await wait { !app.lifecyclePaused }
+        displays = [1, 3]
+        local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        try await change(to: [1])
+        try await wait { !app.lifecyclePaused && self.firstRunWindows().count == 1 }
+        XCTAssertFalse(widgetIsPainted(app), "a gate reopened beside the guide does not show the widget")
+        let window = try XCTUnwrap(firstRunWindows().first)
+        let done = try XCTUnwrap(find("firstRun.done", in: window, as: NSButton.self))
+        try await wait { done.isEnabled }
+        done.performClick(nil); done.performClick(nil)
+        try await wait { !app.setupActive && self.widgetIsPainted(app) }
+        let grants = await launch.engine.recordedGrants()
+        XCTAssertEqual(grants.count, 1, "Done twice is one consent request")
     }
 
     /// SWIFT-03 (invariant: an unreadable settings document never puts an existing installation back into first run).
@@ -327,8 +379,13 @@ private actor LaunchEngine: EngineClient {
         await editor.reload()
         let fresh = try XCTUnwrap(editor.snapshot)
         _ = try await editor.completeFirstRun(options: .init(preferences: fresh.preferences), action: .done, host: .popup, expectedRevision: fresh.revision)
-        let again = try await make(profile: first.profile)
+        let again = try await make(profile: first.profile, prepares: false)
+        startLifecycle(again.app, preparing: true)
+        await again.app.startEngineAlongsidePreparation()
+        await again.app.prepare()
         await again.app.beginSetupAtLaunch()
+        startLifecycle(again.app); await again.engine.release()
+        try await wait { !again.app.lifecyclePaused && self.widgetIsPainted(again.app) }
         XCTAssertTrue(firstRunWindows().isEmpty, "a returning user never sees first run")
         XCTAssertFalse(again.app.setupActive)
         XCTAssertTrue(try menuTitles(again.app).contains("Time range"), "the normal menu (MENU-50)")

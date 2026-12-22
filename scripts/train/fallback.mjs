@@ -5,8 +5,9 @@ import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hos
 import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 export { stem };
 
-import { capacityNotes, isCapacityMiss, unstarted } from "../merge-gates/hosted-retry.mjs";
-export { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
+import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
+export { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
+export { unstarted };
 
 // GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
 export const FALLBACK_LEGS = Object.freeze({
@@ -36,7 +37,8 @@ const hosted = [
 ];
 
 const matching = (jobs, leg) => jobs.filter(leg.match);
-export { capacityNotes, isCapacityMiss };
+export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
+export const isCapacityMiss = (job, notes) => confirmedMiss(job, notes, unstarted);
 
 export function fallbackPlan({ run, jobs, history, notes }) {
   const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
@@ -98,8 +100,9 @@ async function main() {
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
   const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true });
-  console.log(JSON.stringify({ run: id, attempt, fallback: [...tasks] }));
-  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify([...tasks]) + "\nattempt=" + attempt + "\n");
+  const selected = [...tasks];
+  console.log(JSON.stringify({ run: id, attempt, fallback: selected }));
+  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nattempt=" + attempt + "\n");
 }
 
 if (import.meta.url === "file://" + process.argv[1]) await main();

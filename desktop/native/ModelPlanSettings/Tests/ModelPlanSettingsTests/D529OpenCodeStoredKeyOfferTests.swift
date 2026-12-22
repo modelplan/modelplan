@@ -95,6 +95,15 @@ import ModelPlanWire
         }
     }
 
+    func testMissingStoreConsentIsActionableWithHistoryGrant() throws {
+        let controller = controller()
+        let original = try facts(paths(store: "unset"))
+        let route = try WireReaderRouteFact(route: "stored-key", scope: store, consent: "unset", presence: "present", admitted: false, reason: "consent_required")
+        controller.receiveAcceptedFacts(try WireConsentFacts(readerRoutes: [route], consentTextVersion: original.consentTextVersion, scopes: original.scopes))
+        XCTAssertEqual(controller.openCodeStoredKeyOffer(forTool: "opencodego")?.scope, store)
+        XCTAssertEqual(controller.requestOpenCodeStoredKey(forTool: "opencodego", allow: true)?.intent.allowIDs, [store])
+    }
+
     func testTheSettingsRowShowsTheOfferAndTheStorePathCanBeWithdrawn() throws {
         let controller = controller()
         controller.receiveAcceptedFacts(try facts(paths(store: "unset")))

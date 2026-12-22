@@ -3,7 +3,7 @@
 // browser specs; it works on any Playwright page (the PR shard's spec and the nightly runner share it), with the clock fixed and Reduce Motion on.
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
-import { FIXTURES } from '../fidelity/fixtures.mjs';
+import { FIXTURES, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 
 const running = FIXTURES.normal.skin.mut;
 const CANARY = 'CANARY-PROJ';
@@ -32,6 +32,7 @@ const exhausted = (data, reset) => { for (const w of data.projection.rows[0].acc
 
 /** Every audited situation. mut gets the scene's data after the shared "four plans, all readable" base. */
 export const SCENARIOS = {
+  ...PROVIDER_SCENARIOS,
   normal: { label: 'four plans, all readable', ...FIXTURES.normal.skin },
   'pending-consent': { label: 'detected tools waiting for consent', scene: 'default', mut: d => {
     const data = withCanary(running(d), ['codex', 'claude', 'cursor', 'gemini']);

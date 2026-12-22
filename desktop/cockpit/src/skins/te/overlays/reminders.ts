@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { cautionItems, type CautionItem } from '../../../caution.js';
-import { unreadableCause, unreadableCauseKey } from '../../../../study/rocket-r1/alert-sentence.js';
+import { reminderUnreadIDs } from '../../../caution-ack.js';
+import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
@@ -10,9 +11,10 @@ import { escapeHTML as html } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
-  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true)
+  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
+    c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
-  const unreadIDs = [...new Set(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []))];
+  const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
@@ -118,9 +120,10 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const listed = reminders.filter(item => item.kind !== 'stale' || item.failure);
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  return `<section data-role="te-reminder-list">${listed.length || pending.length ?
+  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}</span></li>` : '';
+  return `<section data-role="te-reminder-list">${listed.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>
-    <ul class="te-reminders">${reminderRows(c, listed, now)}${pendingRows}</ul>` :
+    <ul class="te-reminders">${update}${reminderRows(c, listed, now)}${pendingRows}</ul>` :
     `<h2><span>${reminderWords.noReminders}</span><small>${reminderWords.hide}</small></h2>`}</section>`;
 }

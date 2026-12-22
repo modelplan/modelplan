@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCautionMemory} from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
-import {isUnreadable} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
+import {isUnreadable} from '../../../cockpit/shared/runtime/alert-sentence.js';
 
 const T0=Date.parse('2026-11-18T12:00:00Z'),H=3600000,WEEK=7*24*H;
 const ref='0000000000000001',win='weekly:604800:main:main',key=JSON.stringify([ref,win]),reset=T0+2*24*H;

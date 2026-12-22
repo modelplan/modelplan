@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"sort"
 	"testing"
 	"time"
 
@@ -55,10 +56,7 @@ func TestD702CockpitPublicationReplay(t *testing.T) {
 		{Day: now.Local().Format("2006-01-02"), Source: "codex", Model: "d702-model", ObservedRequests: 1,
 			GrantEpoch: &speed.GrantEpoch{StoreEpoch: state.StoreEpoch}, TokenKinds: speed.TokenKinds{InputTokens: &input, CacheReadTokens: &zero, CacheWriteTokens: &zero}},
 	}})
-	load := func() (*digest.Digest, error) {
-		d, _, err := publication.LoadShared(st)
-		return d, err
-	}
+	load := func() (*digest.Digest, store.State, error) { return publication.LoadSharedWindows(st) }
 	backend, err := appserver.NewSharedBackend(appserver.SharedConfig{
 		Offline: true, ResetPublication: load,
 		Detect:  func() detect.Report { return detect.Report{} },
@@ -80,7 +78,7 @@ func TestD702CockpitPublicationReplay(t *testing.T) {
 		Accounts: []rows.Account{{ValueState: rows.ValueStateRetained, SubscriptionRef: &ref}}}}}
 	check := func(wantUSD float64, wantPriceDate string, wantStale bool) {
 		t.Helper()
-		d, err := load()
+		d, _, err := load()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,4 +144,98 @@ func TestD702CockpitPublicationReplay(t *testing.T) {
 	}
 	save(client, now)
 	check(3, "2026-11-21", false)
+}
+
+func TestCockpitDetailsKeepsViewPublication(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	first := newPublicationFixture(t, nil)
+	saveFixture(t, st, first, store.State{CheckedAt: time.Now()})
+	backend, err := appserver.NewSharedBackend(appserver.SharedConfig{
+		Offline:          true,
+		ResetPublication: func() (*digest.Digest, store.State, error) { return publication.LoadSharedWindows(st) },
+		Detect:           func() detect.Report { return detect.Report{} },
+		Paths:            func(a consent.Admission) quota.Paths { return quota.Paths{Cache: st.Dir, Admission: &a} },
+		Cleanup:          func(string, bool, consent.EraseGuard) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := backend.Get(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The publisher replaces the cache after the engine has built the view.
+	second := newPublicationFixture(t, func(doc map[string]json.RawMessage) { doc["extra"] = json.RawMessage(`true`) })
+	saveFixture(t, st, second, store.State{CheckedAt: time.Now()})
+	got, err := (sharedCockpit{}).cockpitDetails(appserver.WithCockpitPublicationStateForTest(context.Background()), view, queries.CockpitAdmission{Stamp: view.Stamp}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Publication == nil || got.Publication.PublicationID != first.id {
+		t.Fatalf("details publication = %+v, want view revision %s", got.Publication, first.id)
+	}
+}
+
+func TestCockpitPublicationCacheStates(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_CACHE", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := appserver.NewSharedBackend(appserver.SharedConfig{
+		Offline: true, ResetPublication: func() (*digest.Digest, store.State, error) { return publication.LoadSharedWindows(st) },
+		Detect:  func() detect.Report { return detect.Report{} },
+		Paths:   func(a consent.Admission) quota.Paths { return quota.Paths{Cache: st.Dir, Admission: &a} },
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string, verified bool) {
+		t.Helper()
+		view, err := backend.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := (sharedCockpit{}).cockpitDetails(appserver.WithCockpitPublicationStateForTest(context.Background()), view, queries.CockpitAdmission{Stamp: view.Stamp}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got.PublicationState) != want || (got.Publication != nil) != verified || (len(view.PublicModels) > 0) != verified {
+			t.Fatalf("want %s, verified %t; got %s, publication present %t, model count %d", want, verified, got.PublicationState, got.Publication != nil, len(view.PublicModels))
+		}
+		sort.Strings(view.Scopes)
+		data, err := (sharedCockpit{}).ReadCockpit(appserver.WithCockpitPublicationStateForTest(context.Background()), queries.CockpitAdmission{Stamp: view.Stamp, View: &view, Scopes: append([]string{}, view.Scopes...)})
+		if err != nil || string(data.Projection.PublicationState) != want {
+			t.Fatalf("projection cache status = %s, %v; want %s", data.Projection.PublicationState, err, want)
+		}
+		legacy, err := (sharedCockpit{}).cockpitDetails(context.Background(), view, queries.CockpitAdmission{Stamp: view.Stamp}, nil)
+		if err != nil || legacy.PublicationState != "" {
+			t.Fatalf("legacy response includes new field: %s, %v", legacy.PublicationState, err)
+		}
+	}
+	check("absent", false)
+	fixture := newPublicationFixture(t, nil)
+	saveFixture(t, st, fixture, store.State{CheckedAt: time.Now().Add(-72 * time.Hour)})
+	check("stale", true)
+	saveFixture(t, st, fixture, store.State{CheckedAt: time.Now()})
+	check("current", true)
+	if err := os.WriteFile(st.ObjectPath(fixture.objectHash), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("rejected", false)
 }
