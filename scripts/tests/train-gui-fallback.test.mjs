@@ -276,10 +276,12 @@ function sameAttempt({ again = {}, owner = {} } = {}) {
 test("#2507: with other trains waiting, misses are recovered inside the first attempt and green moves", async () => {
   const { r, jobs } = sameAttempt(), waiting = trainRun(B, { status: "pending", conclusion: null });
   const gh = github({ trains: [waiting, r], jobs: { [r.id]: jobs, [waiting.id]: [] } }), get = gh.get;
+  gh.runJobs = async () => jobs;
   gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
   gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [r] : jobs, complete: true });
   const { retryTrainAcquisition: retry } = await import("../merge-gates/hosted-retry.mjs");
-  assert.equal((await retry({ gh })).pending, false, "the train retry never runs behind a waiting train");
+  assert.equal((await retry({ gh })).pending, false, "both misses have a replacement: the train retry has nothing to start");
+  assert.deepEqual(gh.writes, []);
   const out = await publish({ gh, app: null, git: line(B, A, G), now: NOW });
   const mine = out.records.find((e) => e.sha === A);
   assert.deepEqual([mine.state, mine.train.failed, mine.train.attempt], ["pass", [], 1]);

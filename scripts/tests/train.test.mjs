@@ -1093,7 +1093,7 @@ test("#2430: a failed pool selector does not invalidate scoped evidence; any oth
   const items = [...jobs(r).map((j) => j.name === "plan" ? { ...j, steps: [step("Scope selection: affected"), step("Scope families: " + familyTokens([...NATIVE_SMOKE]))] } : j),
     job("hosted-repo-checks / result"), job("hosted-ci / result")];
   const state = (...extra) => trainVerdict({ run: r, jobs: [...items, ...extra], sha: A }).state;
-  for (const name of ["nongui-pool / pick", "nongui-pool / inventory / read"]) for (const c of ["failure", "cancelled", "timed_out"]) assert.equal(state(job(name, c)), "scoped-pass", name + " " + c);
+  for (const name of ["nongui-pool / pick", "nongui-pool / inventory / read", "fallback-inventory / read"]) for (const c of ["failure", "cancelled", "timed_out"]) assert.equal(state(job(name, c)), "scoped-pass", name + " " + c);
   assert.equal(state(job("nongui-pool / pick", "failure"), job("hosted-ci / cli", "failure")), "scoped-fail", "another job failed as well");
   assert.equal(state(), "scoped-fail", "the failure has no recorded job");
   assert.equal(state(job("nongui-pool-x / pick", "failure")), "scoped-fail", "only the selector");

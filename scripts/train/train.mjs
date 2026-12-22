@@ -79,7 +79,7 @@ export function allLegs(policy = POLICY, shared = false) {
 }
 
 // Jobs that only choose a runner. When one fails, its leg runs hosted (#2430) and is judged on its own record.
-const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool)(?: \/ .+)?$/;
+const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool|fallback-inventory)(?: \/ .+)?$/;
 const OK = new Set(["success", "skipped", "neutral"]);
 
 // --- one train run ---------------------------------------------------------------------------------------------------

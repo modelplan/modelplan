@@ -511,7 +511,7 @@ jobs:
         run: node scripts/train/fallback.mjs
 
   # #2507: neutral-build packages the app, so it has no owner task. One confirmed miss starts it once more on a hosted Mac
-  # in this attempt, because the retry of a whole train waits until no other train is open.
+  # in this attempt, because the retry of a train starts only after the whole attempt ended.
   hosted-macos-distribution-retry:
     name: hosted-macos-distribution-retry
     needs: select-fallback

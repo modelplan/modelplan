@@ -135,6 +135,8 @@ without jobs is not evidence of anything.
   lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
   `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
   requests, merge groups and other branches skip the read, so their selectors pick hosted.
+- **Lost inventory.** With the switch on, a read that failed, timed out or never started leaves a warning on the run (job
+  `warn` in `runner-inventory.yml`). It fails nothing by itself: the selectors treat every owner pool as unavailable.
 - **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted, except
   that the main train's two GUI legs go straight to the owner GUI Mac (#2507).
 - **Proof before the switch.** Dispatch `runner inventory proof` on `main`. It reads the live list and prints what each selector
@@ -411,7 +413,8 @@ The fallback runs only while the live runner inventory shows an idle non-GUI own
 the miss stays with the hosted retry, and the selector logs why. A shared job waits for its last hosted attempt, because some of its checks
 have no owner task.
 
-Both recoveries run inside the same attempt, because the retry of a whole train waits until no other train is open.
+Both recoveries run inside the same attempt, because the retry of a train starts only after the whole attempt ended,
+and behind a waiting train only when every failed job is a miss to retry (#2562).
 `neutral-build` packages the app and has no owner task, so one confirmed miss starts it once more on a hosted Mac
 (`hosted-macos-distribution-retry`). Non-GUI legs always start hosted.
 

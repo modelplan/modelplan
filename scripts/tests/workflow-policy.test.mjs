@@ -1274,9 +1274,34 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
   for (const [file, text] of workflows()) {
     const { doc } = parseWorkflowYaml(text);
     if (!doc?.on || !Object.hasOwn(doc.on, "pull_request")) continue;
-    // #2545: the probe cancels on its only job, after the job condition, so an event that starts no job cancels nothing.
+    // #2564: lifecycle wakes are independent so an intervening release cannot cancel invalidation.
     const probe = file === "merge-gates-probe.yml";
-    if (probe) assert.deepEqual([doc.concurrency, Object.keys(doc.jobs)], [undefined, ["probe"]], file);
+    if (probe) {
+      assert.deepEqual([doc.concurrency, Object.keys(doc.jobs)], [undefined, ["probe", "invalidate"]], file);
+      assert.match(doc.jobs.probe.concurrency.group, /github\.run_id/);
+      assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], false);
+      assert.equal(doc.jobs.invalidate.concurrency, undefined);
+      // #2570: owner-approved write permissions belong only to this inline,
+      // checkout-free invalidator. Pin the execution surface and reviewed script.
+      assert.deepEqual(Object.keys(doc).sort(), ["jobs", "name", "on", "permissions"]);
+      assert.deepEqual(doc.permissions, {});
+      assert.equal(doc.jobs.probe.permissions, undefined);
+      const invalidate = doc.jobs.invalidate;
+      assert.deepEqual(invalidate.permissions, { "pull-requests": "write", contents: "write" });
+      assert.deepEqual(Object.keys(invalidate).sort(), ["if", "permissions", "runs-on", "steps", "timeout-minutes"]);
+      assert.equal(invalidate["runs-on"], "ubuntu-latest");
+      assert.equal(invalidate["timeout-minutes"], 2);
+      assert.equal(invalidate.steps.length, 1);
+      const step = invalidate.steps[0];
+      assert.deepEqual(Object.keys(step).sort(), ["env", "name", "run"]);
+      assert.equal(step.name, "Remove queue admission and disable auto-merge");
+      assert.deepEqual(step.env, {
+        GH_TOKEN: "${{ github.token }}",
+        PR_ID: "${{ github.event.pull_request.node_id }}",
+      });
+      assert.equal(stepRunHash(step.run), "d6999f50283367f3", "only the reviewed inline GraphQL script may run");
+      continue;
+    }
     const concurrency = probe ? doc.jobs.probe.concurrency : doc.concurrency;
     assert.ok(concurrency, file);
     assert.match(concurrency.group, /github\.event\.pull_request\.number/, file);

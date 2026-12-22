@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolUnavailable } from "../ci-pool/select.mjs";
+import { compileRunProblem } from "../pr-review/sol.mjs";
 import { POOLS, readInventory } from "../ci-pool/inventory.mjs";
 import { parseWorkflowYaml, runnerInventoryProblems, workflowProblems } from "../workflow-policy.mjs";
 import { alertText, collectDeferrals, lastGreenNightly, prOfQueueBranch } from "../ci-pool/deferrals.mjs";
@@ -159,6 +160,44 @@ test("#2430: live selection is off by default, and an untrusted event never read
     assert.equal(env.RUNNER_INVENTORY, "${{ needs." + source + ".outputs.inventory }}", name);
     assert.doesNotMatch(JSON.stringify(jobs[picker]), /POOL_STATE/, name);
   }
+});
+
+test("#2585: an inventory failure preserves a successful compile proof, but required job failures do not", () => {
+  const doc = (name) => parseWorkflowYaml(read(".github/workflows/" + name)).doc;
+  const jobs = doc("mac-compile.yml").jobs;
+  const inventoryJob = doc("runner-inventory.yml").jobs.read;
+  const repo = "modelplan/modelplan", sha = "a".repeat(40);
+  const run = { repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml",
+    head_branch: "main", event: "workflow_run", display_title: `mac-compile ${sha}`, status: "completed" };
+  // A failed job with continue-on-error does not fail the enclosing workflow.
+  const proof = (failed, conclusion) => compileRunProblem({ ...run,
+    conclusion: conclusion === "failure" && failed["continue-on-error"] === true ? "success" : conclusion }, repo, sha, 7);
+  assert.equal(decide({ ...base, label: "modelplan-compile", inventory: null, jobs: [] }).pool, "hosted");
+  assert.equal(proof(inventoryJob, "failure"), null, "the hosted compile can vouch after the read fails");
+  for (const id of ["plan", "compile", "compile-hosted", "report"]) {
+    assert.equal(proof(jobs[id], "failure"), "the mac-compile run is failure", id);
+    assert.equal(proof(jobs[id], "cancelled"), "the mac-compile run is cancelled", id);
+  }
+});
+
+test("#2507: a lost inventory warns while the switch is on, and only then", () => {
+  const file = ".github/workflows/runner-inventory.yml", text = read(file), { warn } = parseWorkflowYaml(text).doc.jobs;
+  const applies = new Function("vars", "needs", "cancelled", "contains", `return (${warn.if.slice(3, -2)});`);
+  const warns = (result, inventory, value = "on", cancelled = false) => applies({ MAC_POOL_INVENTORY: value }, { read: { result, outputs: { inventory } } }, () => cancelled, (s, part) => s.includes(part));
+  const good = JSON.stringify({ at: 1, pools: { "modelplan-mac-gui": { online: 0, idle: 0 } } }), failed = JSON.stringify({ at: 1, error: "runner group 3: HTTP 401" });
+  // continue-on-error reports a failed read as success without an output; a timeout is cancelled.
+  for (const [result, inventory] of [["success", ""], ["failure", ""], ["cancelled", ""], ["success", failed]]) {
+    assert.equal(warns(result, inventory), true, result + " " + inventory);
+    assert.equal(warns(result, inventory, ""), false, "switch off: " + result);
+  }
+  assert.equal(warns("success", good), false, "an offline pool is not a lost inventory");
+  assert.equal(warns("skipped", ""), false, "an untrusted event never reads it");
+  assert.equal(warns("cancelled", "", "on", true), false, "the whole run was cancelled");
+  assert.deepEqual([warn.needs, warn["continue-on-error"], warn.environment, warn.steps.length], ["read", true, undefined, 1]);
+  assert.match(warn.steps[0].run, /^echo "::warning::[^"$`]+"$/);
+  const leak = text.replace("    needs: read\n", "    needs: read\n    environment: runner-inventory\n");
+  assert.notEqual(leak, text);
+  assert.notDeepEqual(runnerInventoryProblems(leak, file), [], "the warning never gets the token's environment");
 });
 
 test("#2430: every caller of a local workflow grants what its nested jobs ask for", () => {
