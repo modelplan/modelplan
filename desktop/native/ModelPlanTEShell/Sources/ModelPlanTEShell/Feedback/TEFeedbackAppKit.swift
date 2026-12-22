@@ -22,6 +22,18 @@ public final class TEAppKitHaptics: TEHapticPerforming {
 /// latency for every cue, so the feedback center stays silent.
 public final class TEBundledSoundPlayer: TESoundPlaying {
   private var sounds: [String: NSSound] = [:]
+#if DEBUG
+  var debugPreviewsSystemSounds = false {
+    didSet {
+      if debugPreviewsSystemSounds && !oldValue {
+        previewPress = NSSound(named: .init("Tink"))
+        previewRelease = NSSound(named: .init("Pop"))
+      }
+    }
+  }
+  private var previewPress: NSSound?
+  private var previewRelease: NSSound?
+#endif
 
   public init(bundle: Bundle = .main, pressSamples: Int = TEFeedbackParameters().pressSamples) {
     for name in (1...max(1, pressSamples)).map({ "te-press-\($0)" }) + ["te-release"] {
@@ -41,11 +53,24 @@ public final class TEBundledSoundPlayer: TESoundPlaying {
     }
   }
 
+  private func sound(for cue: TESoundCue) -> NSSound? {
+    let bundled = sounds[key(cue)]
+#if DEBUG
+    if bundled == nil && debugPreviewsSystemSounds {
+      switch cue {
+      case .press: return previewPress
+      case .release: return previewRelease
+      }
+    }
+#endif
+    return bundled
+  }
+
   /// Samples are preloaded, so a present sample starts at once.
-  public func startLatencyMs(for cue: TESoundCue) -> Double? { sounds[key(cue)] == nil ? nil : 0 }
+  public func startLatencyMs(for cue: TESoundCue) -> Double? { sound(for: cue) == nil ? nil : 0 }
 
   public func play(_ cue: TESoundCue) {
-    guard let s = sounds[key(cue)] else { return }
+    guard let s = sound(for: cue) else { return }
     s.stop()
     s.play()
   }

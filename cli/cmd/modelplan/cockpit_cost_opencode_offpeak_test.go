@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
@@ -102,6 +103,7 @@ func TestCockpitCostPricesOpenCodeDeepSeekByRequestTime(t *testing.T) {
 			t.Fatalf("%s: usd %v priced %d unpriced %d, want %v / 2000000 / 0", name, usd, priced, unpriced, want)
 		}
 	}
+	assertOpenCodeUsageSlotPrice(t, view, models, windows, want)
 }
 
 func TestCockpitCostPricesOpenCodeDeepSeekFallbackTariffByRequestTime(t *testing.T) {
@@ -119,6 +121,40 @@ func TestCockpitCostPricesOpenCodeDeepSeekFallbackTariffByRequestTime(t *testing
 	d := c.Daily[0]
 	if math.Abs(d.EstimatedUsd-(0.3+0.15)) > 1e-9 || d.PricedTokens != 2_000_000 || d.UnpricedTokens != 0 {
 		t.Fatalf("daily = %+v, want 0.45 USD with every token priced", d)
+	}
+	assertOpenCodeUsageSlotPrice(t, view, models, windows, 0.3+0.15)
+}
+
+func assertOpenCodeUsageSlotPrice(t *testing.T, view speed.PerfView, models []digest.Model, windows []digest.MultiplierWindow, want float64) {
+	t.Helper()
+	if len(view.Ledger.Sessions) != 1 || len(view.Ledger.Sessions[0].Days) != 1 || len(view.Ledger.Sessions[0].Days[0].Slots) != 2 {
+		t.Fatalf("expected the observer to retain peak and off-peak buckets: %+v", view.Ledger.Sessions)
+	}
+	const ref = "opencode-account"
+	view.Ledger.Sessions[0].SubscriptionRef = ref
+	for _, kind := range []string{"recorded slots", "legacy whole source row"} {
+		t.Run(kind, func(t *testing.T) {
+			if kind == "legacy whole source row" {
+				view.Ledger.Sessions[0].Days[0].Slots = nil
+			}
+			usage := cockpitUsage(view, map[string]bool{"opencode": true}, map[string][]wire.CockpitAccount{ref: nil}, false, models, nil, windows...)
+			if usage.Today.Bindings == nil || len(*usage.Today.Bindings) != 1 {
+				t.Fatalf("expected the retained subscription binding: %+v", usage.Today)
+			}
+			binding := (*usage.Today.Bindings)[0]
+			if binding.SubscriptionRef == nil || *binding.SubscriptionRef != ref || binding.CostUsd == nil ||
+				math.Abs(*binding.CostUsd-want) > 1e-9 || binding.PricedTokens != 2_000_000 {
+				t.Fatalf("binding = %+v, want %v USD and 2000000 priced tokens", binding, want)
+			}
+		})
+	}
+	// An older session cannot borrow another session's source-level time slots.
+	view.Ledger.Rows[0].ObservedRequests++
+	usage := cockpitUsage(view, map[string]bool{"opencode": true}, map[string][]wire.CockpitAccount{ref: nil}, false, models, nil, windows...)
+	for _, binding := range *usage.Today.Bindings {
+		if binding.SubscriptionRef != nil && (binding.CostUsd != nil || binding.PricedTokens != 0) {
+			t.Fatalf("ambiguous source slots supplied a subscription price: %+v", binding)
+		}
 	}
 }
 

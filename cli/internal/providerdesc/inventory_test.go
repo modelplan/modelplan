@@ -5,12 +5,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
-	"slices"
 )
 
 func TestProviderDescriptorInventory(t *testing.T) {
@@ -30,6 +33,7 @@ func TestProviderDescriptorInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	scopes, sources := map[string]string{}, map[string]string{}
+	countSources, routeOwners := map[string]string{}, map[string]string{}
 	ids := map[string]bool{}
 	for _, p := range doc.Providers {
 		if ids[p.ID] || toolid.Canonical(p.ID) != p.ID {
@@ -56,6 +60,22 @@ func TestProviderDescriptorInventory(t *testing.T) {
 			}
 			sources[s] = p.ID
 		}
+		for _, source := range p.CountSources {
+			if countSources[source] != "" {
+				t.Errorf("duplicate count source %s", source)
+			}
+			countSources[source] = p.ID
+		}
+		for _, route := range p.RouteIDs {
+			if routeOwners[route] != "" {
+				t.Errorf("duplicate provider route %s", route)
+			}
+			routeOwners[route] = p.ID
+		}
+		if p.ID == "deepseek" && (p.Capabilities["balance"].Support != providerdesc.Supported ||
+			p.Capabilities["quotaWindows"].Support != providerdesc.Unsupported) {
+			t.Error("DeepSeek should declare a balance and no quota windows")
+		}
 	}
 	scopeFacts := map[string]providerdesc.Scope{}
 	for _, s := range doc.Scopes {
@@ -75,6 +95,15 @@ func TestProviderDescriptorInventory(t *testing.T) {
 			t.Errorf("missing or misowned ledger %s", s)
 		}
 	}
+	countProviders := localusage.HistoryProviders()
+	if len(countSources) != len(countProviders) {
+		t.Error("count source inventory size drift")
+	}
+	for _, source := range countProviders {
+		if countSources[source] != toolid.Canonical(source) {
+			t.Errorf("missing or misowned count source %s", source)
+		}
+	}
 	registryData, err := os.ReadFile("../quota/routes.registry.json")
 	if err != nil {
 		t.Fatal(err)
@@ -89,13 +118,33 @@ func TestProviderDescriptorInventory(t *testing.T) {
 	for _, r := range doc.Routes {
 		routes[r.ID] = r
 	}
-	if len(routes) != len(registry.Routes) {
+	if len(routes) != len(registry.Routes) || len(routeOwners) != len(registry.Routes) {
 		t.Fatal("route count drift")
 	}
 	for _, r := range registry.Routes {
 		want := providerdesc.Route{ID: r.ID, Owner: r.Reader, Adapter: r.Adapter, Scope: r.Scope, ConfigSource: r.ConfigSource}
-		if routes[r.ID] != want {
+		if routes[r.ID] != want || routeOwners[r.ID] != r.Reader || scopes[r.Scope] != r.Reader {
 			t.Errorf("route metadata drift %s", r.ID)
+		}
+	}
+}
+
+func TestProviderDescriptorRowTitles(t *testing.T) {
+	providers := providerdesc.All().Providers
+	input := rows.Input{Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	for _, provider := range providers {
+		input.Catalogue = append(input.Catalogue, rows.CatalogueEntry{
+			ToolID: provider.ID, Detected: true, ReaderExists: true,
+		})
+	}
+	projection := rows.Build(input)
+	if len(projection.Rows) != len(providers) {
+		t.Fatalf("got %d rows for %d providers", len(projection.Rows), len(providers))
+	}
+	for i, row := range projection.Rows {
+		provider := providers[i]
+		if row.ID != provider.ID || row.Name.EN != provider.EN || row.Name.ZH != provider.ZH {
+			t.Errorf("row %d: got %s (%+v), want %s (%s, %s)", i, row.ID, row.Name, provider.ID, provider.EN, provider.ZH)
 		}
 	}
 }

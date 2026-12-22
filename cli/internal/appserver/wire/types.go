@@ -109,8 +109,9 @@ type RowsSnapshot struct {
 // RowsProjection excludes consent context, which belongs only in Envelope.
 // The standalone desktop projection retains its independent legacy contract.
 type RowsProjection struct {
-	ResetEvents *[]rows.ResetEvent `json:"resetEvents,omitempty" null:"forbidden"`
-	Unread      *UnreadState       `json:"unread,omitempty" null:"forbidden"`
+	PublicationState PublicationCacheState `json:"publicationState,omitempty" null:"forbidden"`
+	ResetEvents      *[]rows.ResetEvent    `json:"resetEvents,omitempty" null:"forbidden"`
+	Unread           *UnreadState          `json:"unread,omitempty" null:"forbidden"`
 	// Forecasts is present only for a client that negotiated cockpitForecastV1, so the App can
 	// notify while the cockpit is closed.
 	Forecasts   *[]CockpitForecast `json:"forecasts,omitempty" schema:"maxItems=128" null:"forbidden"`
@@ -126,7 +127,8 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	api := len(sourceEnabled) > 6 && sourceEnabled[6]       // after the fallback flag (D544 follows resetEventFallbackV1)
 	deadlines := len(sourceEnabled) > 7 && sourceEnabled[7] // Q1 windowDeadlinesV1 follows apiAccountsV1
 	display := len(sourceEnabled) > 8 && sourceEnabled[8]   // Q2 quotaDisplayV1 follows windowDeadlinesV1
-	result := project(value, expose, members, today, api, deadlines, display)
+	refill := len(sourceEnabled) > 9 && sourceEnabled[9]
+	result := project(value, expose, members, today, api, deadlines, display, refill)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -175,7 +177,7 @@ func ProjectResetEventLinks(events []rows.ResetEvent, enabled bool) []rows.Reset
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
@@ -183,9 +185,9 @@ func Project(value rows.Projection) RowsProjection {
 // the plain balance-only account it showed before. Without windowDeadlinesV1 (Q1) the per-window and
 // per-wallet display deadlines and next-change instants are removed, for the same reason. Without
 // quotaDisplayV1 (Q2) the rows and accounts lose their display object.
-func project(value rows.Projection, expose, members, today, api, deadlines, display bool) RowsProjection {
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display {
+	if expose && members && today && api && deadlines && display && refill {
 		return result
 	}
 	for i := range result.Rows {
@@ -200,6 +202,9 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 			account := &result.Rows[i].Accounts[j]
 			if !today {
 				account.Today = nil
+			}
+			if !refill {
+				account.WidgetRefill = nil
 			}
 			if !display {
 				account.QuotaDisplay = nil
@@ -260,10 +265,21 @@ type FirstRunUsage struct {
 	AfterDone   *rows.Text           `json:"afterDone,omitempty" null:"coalesced"`
 }
 
+// ReaderRouteFact contains only reviewed route and permission metadata.
+type ReaderRouteFact struct {
+	Route    string `json:"route" schema:"pattern=^(pasted-key|saved-login|history|api-key|stored-key)$"`
+	Scope    string `json:"scope" schema:"pattern=^[a-z0-9_.]+$,maxLength=96"`
+	Consent  string `json:"consent" schema:"pattern=^(unset|granted|denied|outdated)$"`
+	Presence string `json:"presence" schema:"pattern=^(present|absent|unknown)$"`
+	Admitted bool   `json:"admitted"`
+	Reason   string `json:"reason" schema:"pattern=^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$"`
+}
+
 type ConsentFacts struct {
-	TextVersion   int            `json:"consentTextVersion"`
-	Scopes        []ConsentScope `json:"scopes"`
-	FirstRunUsage *FirstRunUsage `json:"firstRunUsage,omitempty" null:"coalesced"`
+	ReaderRoutes  []ReaderRouteFact `json:"readerRoutes,omitempty" schema:"maxItems=8" null:"coalesced"`
+	TextVersion   int               `json:"consentTextVersion"`
+	Scopes        []ConsentScope    `json:"scopes"`
+	FirstRunUsage *FirstRunUsage    `json:"firstRunUsage,omitempty" null:"coalesced"`
 }
 
 type ConsentGrantParams struct {

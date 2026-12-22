@@ -3,17 +3,17 @@ import AppKit
 import ModelPlanCockpitWeb
 import ModelPlanSettings
 
-/// The one rule for how the TE appearance setting (`te.appearance`) picks day or night on a native surface: day is
-/// light, night is dark, system follows macOS. The widget and Glance both read it here. The Deck gets the same result
-/// through `deckSkin` (day is silver, night is black, system is the page's own follow of macOS). The settings skin
-/// (teSilver / teBlack) is not read: the Deck ignores it while it draws the TE deck, so no surface may disagree.
+/// Translate the TE appearance preference to the Deck skin. All three surfaces resolve that skin through `teTheme`.
 enum TEAppearanceRule {
-    static func isDark(_ appearance: SettingsTheme, systemIsDark: @autoclosure () -> Bool) -> Bool {
+    static func deckSkin(_ appearance: SettingsTheme) -> CockpitAppearance.Skin {
         switch appearance {
-        case .day: return false
-        case .night: return true
-        case .system: return systemIsDark()
+        case .day: return .teSilver
+        case .night: return .teBlack
+        case .system: return .teSystem
         }
+    }
+    static func isDark(_ appearance: SettingsTheme, systemIsDark: @autoclosure () -> Bool) -> Bool {
+        deckSkin(appearance).teTheme(systemIsDark: systemIsDark()) == .night
     }
     static func systemIsDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua

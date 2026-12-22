@@ -2,9 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
+import { reminderUnreadIDs } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
-import { appearance,capture,commands,pageId,sessionId,source,shell } from '../fixture.mjs';
+import { appearance,capture,rawCommands as commands,pageId,sessionId,source,shell } from '../fixture.mjs';
 function fixture() {
   const events=[],calls=[];let retained=null,id=100;
   const view={clear(){retained=null;calls.push('clear');},render(data){retained=data;calls.push('render');},nextDeadline(){return null;},tick(now){calls.push(['tick',now]);},configure(){calls.push('configure');},updateAppearance(){calls.push('appearance');},shell(){calls.push('shell');},active(v){calls.push('active:'+v);},dispose(){calls.push('dispose');}};
@@ -636,3 +637,25 @@ for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
     assert.deepEqual(f.retained(), data);
   });
 }
+
+test('D667: one update offer is included once in the shared unread report and acknowledged by identity', () => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const ordinary = 'a'.repeat(32);
+  assert.deepEqual(reminderUnreadIDs([ordinary, ordinary], offer), [ordinary, offer]);
+  assert.deepEqual(reminderUnreadIDs([ordinary, offer], offer), [ordinary, offer]);
+  const f = fixture();
+  assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer}), source), true);
+  assert.equal(f.bridge.action('teAcknowledgeUpdate', offer), true);
+  assert.equal(f.events.at(-1).key, offer);
+  assert.equal(f.events.at(-1).action, 'teAcknowledgeUpdate');
+  assert.deepEqual(reminderUnreadIDs([ordinary]), [ordinary]);
+});
+
+test('D831: the read flag of an offered update is a boolean on the appearance message', () => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const f = fixture();
+  assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: true}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: 'yes'}), source), false);
+});

@@ -64,6 +64,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify PR stack and undeclared dependencies
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'synchronize') }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          main=$(git rev-parse refs/remotes/origin/main)
+          # The trusted checker becomes available on main after its introduction.
+          checker=$(git ls-tree "$main" -- scripts/merge-gates/native-stacks.mjs)
+          if [ -z "$checker" ]; then
+            echo '::notice::The trusted stack checker is awaiting its introduction on main.'
+            exit 0
+          fi
+          trusted=$(mktemp -d "$RUNNER_TEMP/pr-stack.XXXXXX")
+          git archive "$main" scripts/merge-gates | tar -xf - -C "$trusted"
+          node "$trusted/scripts/merge-gates/native-stacks.mjs" "$PR_NUMBER" "$PR_HEAD"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -72,7 +90,6 @@ jobs:
       - name: Install PyYAML for the workflow policy
         run: python3 -m pip install --disable-pip-version-check pyyaml==6.0.2
       - uses: actions/setup-go@v5
-        if: steps.scope.outputs.notices == 'true'
         with:
           go-version: '1.24'
           cache-dependency-path: cli/go.sum
@@ -83,6 +100,9 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
+      - name: Provider literal inventory and shrink-only baseline
+        if: ${{ !cancelled() }}
+        run: node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --check-inventory
       - name: "source-policy: i18n pairs (D18)"
         if: ${{ !cancelled() }}
         run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
@@ -127,6 +147,9 @@ jobs:
       - name: "source-policy: merge-gates tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates.test.mjs
+      - name: "source-policy: native stack gate tests"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/merge-gates-native-stacks.test.mjs
       # D507 amendment (owner 2026-12-04, row D563): the pinned source-selection functions and the owner-Mac freshness agent's
       # tests (Linux; the agent itself runs only on an owner Mac). Pins are checked offline always; when a PR touches
       # a pin (registry, reference map) or a privacy rule (docs/readers, consent), the pinned bodies are also fetched at their
@@ -147,9 +170,12 @@ jobs:
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
-      - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
+      - name: "final.mjs verdict tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/ci-ok.test.mjs
+      - name: "source-policy: native CI result producers"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/ci-result-producers.test.mjs scripts/tests/draft-proof.test.mjs
       - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/queue-mac.test.mjs
@@ -159,9 +185,15 @@ jobs:
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
+      - name: "source-policy: Mac pool selector and runner inventory (#2430)"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/pool-select.test.mjs
       - name: "source-policy: main train evidence and green ref (D587 WP2)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train.test.mjs
+      - name: "source-policy: hosted macOS capacity while trains wait"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/train-capacity.test.mjs
       - name: "source-policy: red train attribution and revert (D587 WP3)"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/train-red.test.mjs
@@ -265,21 +297,21 @@ jobs:
           TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
           rm -rf .tmp/notices
 
-  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It runs unless the run was cancelled (a superseded run reports skipped, never a failed result; linux-ok still fails a newest cancelled run) and is
-  # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
-  # needs every job of this workflow except the macOS legs (mac-tail, notices-macos), which linux-ok reads directly until WP3.2 gives them to mac-ok (scripts/ci-ok/checks.json producers).
+  # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
+    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'repo-checks result' || 'repo-checks result (non-admission)' }}
     needs: [checks]
-    if: ${{ !cancelled() }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/ci-ok
       - name: Every expected job ended as expected
-        if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-

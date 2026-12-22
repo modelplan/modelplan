@@ -1,8 +1,9 @@
 name: desktop
+# Issue #2459 pin placeholder: replace every trusted-mac SHA below after the new callee lands and is approved.
 # A dispatch with pr=<N> names the run after the PR (the runs API carries no inputs; the coordinator finds the run by
 # this title). With sha=<head> too it is the PR GUI leg (D481), titled "desktop PR GUI #<N> @ <sha>": modelplan-gates
-# binds the run to the PR head through this title. Empty for every other run, so GitHub's default title stays.
-run-name: "${{ inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', inputs.pr, inputs.sha) || inputs.pr && format('desktop PR #{0} merged with main', inputs.pr) || '' }}"
+# binds the run to the PR head through this title. PR runs identify whether ready work was deferred.
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', inputs.pr, inputs.sha) || inputs.pr && format('desktop PR #{0} merged with main', inputs.pr) || '' }}"
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   workflow_call:
@@ -10,7 +11,6 @@ on:
     branches: [main]
     paths: ["desktop/**", "codex/ui/**", "codex/lib/**", "codex/cli-pin.json", "cli/internal/snapshot/**", "cli/internal/digest/**", "cli/internal/desktopcontract/**", "cli/internal/contracttest/**", "schema/**", "testdata/contract-v1/**", ".github/workflows/desktop.yml"]
   pull_request:
-    paths: ["desktop/**", "codex/ui/**", "codex/lib/**", "codex/cli-pin.json", "cli/internal/snapshot/**", "cli/internal/digest/**", "cli/internal/desktopcontract/**", "cli/internal/contracttest/**", "schema/**", "testdata/contract-v1/**", ".github/workflows/desktop.yml", "!**/*.md"]
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
@@ -41,7 +41,7 @@ on:
         type: boolean
         default: false
       gui_pool:
-        description: Where the GUI-native job runs (default follows the MAC_CI_GUI_POOL variable)
+        description: "Where the GUI-native job runs (default: live selection, or hosted while MAC_CI_GUI_POOL is hosted; owner-mac skips the availability check)"
         type: choice
         options: [default, hosted, owner-mac]
         default: default
@@ -124,7 +124,7 @@ jobs:
   # the queue's GUI legs to the owner's GUI Mac and native-headless hosted (D246 reverted);
   # app-smoke stays on a hosted Mac (it launches the packaged AppKit app).
   queue-scope:
-    if: ${{ github.event_name == 'merge_group' }}
+    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -139,14 +139,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         env:
-          BASE: ${{ github.event.merge_group.base_sha }}
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+          EVENT: ${{ github.event_name }}
           QUEUE_PATHS: ^(desktop/|codex/ui/|codex/lib/|codex/cli-pin\.json$|cli/internal/snapshot/|cli/internal/digest/|cli/internal/desktopcontract/|cli/internal/contracttest/|schema/|testdata/contract-v1/|\.github/workflows/desktop\.yml$)
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
         run: |
           set -eu
+          full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
           paths_changed() {
@@ -157,6 +161,14 @@ jobs:
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
+          if [ "$EVENT" = pull_request ]; then
+            if paths_changed "$BASE" "$QUEUE_PATHS" ':(exclude,glob)**/*.md'; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
           # The required smoke follows this candidate's own diff, even in train mode or when the PR tree can be reused.
           if paths_changed "$BASE" "$MAC_PATHS" ':(exclude,glob)**/*.md'; then
             echo "smoke_mac=true" >> "$GITHUB_OUTPUT"
@@ -196,8 +208,8 @@ jobs:
           if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
             && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ]; then
             reuse=true
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
-          elif queue_paths_changed; then
+          fi
+          if queue_paths_changed || [ "$full_ci" = true ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes desktop paths: running checks on the group commit"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no desktop path"
@@ -280,7 +292,8 @@ jobs:
   # the scarce hosted Macs: docs, markdown and other Linux-only desktop changes skip them.
   # merge_group, push, schedule and workflow_dispatch never read this job and keep the full suite.
   pr-scope:
-    if: ${{ github.event_name == 'pull_request' }}
+    needs: queue-scope
+    if: ${{ github.event_name == 'pull_request' && needs.queue-scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -307,7 +320,7 @@ jobs:
 
   native-partition:
     needs: [queue-scope, pr-ref]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}
     # Static rules for the GUI/headless split of the native XCTest suite, on Linux, before any Mac
     # job: a class may run on the ordinary Mac runner only if its source uses no window server.
     runs-on: ubuntu-latest
@@ -317,7 +330,7 @@ jobs:
         with:
           ref: ${{ inputs.pr && needs.pr-ref.outputs.sha || '' }}
       - name: Fetch main for the trusted Rocket exclusions
-        run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+        run: git fetch --no-tags --depth=1 origin +main:refs/remotes/origin/main
       - run: python3 -m unittest discover -s desktop/native/tools/ci -p 'test_*.py' -v
       - run: python3 desktop/native/tools/ci/native_test_partition.py check
 
@@ -354,7 +367,7 @@ jobs:
 
   cockpit-pins:
     needs: [queue-scope, pr-ref]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}
     # Cockpit admission pins are never committed (D69): they are generated from the canonical build wherever the
     # App is compiled (package-neutral.sh, U11 native). On every PR head, main push and merge-queue group, build
     # both editions twice from this tree, require byte-identical output, check the reserved-visuals register, and
@@ -386,7 +399,7 @@ jobs:
 
   cockpit-spi-tests:
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The ModelPlanCockpitWeb test classes (or test methods) behind #if MODELPLAN_TEST_ONLY_SPI are not compiled
     # by the pinned trusted-mac.yml U11 job, which runs `swift test` without the flag. Compile and run them here on a
     # hosted Mac, only those classes. test_spi_gated_tests_run.py (native-partition) fails if a gated class is in no workflow.
@@ -410,8 +423,17 @@ jobs:
           npm run build --prefix desktop/cockpit
           npm run build:official --prefix desktop/cockpit
           python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      - name: Build the fixture-enabled reader journey engine
+        run: go -C cli build -tags modelplan_reader_journey -o "$RUNNER_TEMP/modelplan-reader-journey" ./cmd/modelplan
       - name: Require the bundled Glance page to render the engine reply
         timeout-minutes: 15
+        env:
+          MODELPLAN_READER_JOURNEY_CLI: ${{ runner.temp }}/modelplan-reader-journey
+          MODELPLAN_READER_JOURNEY_REGISTRY: ${{ github.workspace }}/cli/internal/quota/routes.registry.json
         shell: bash
         run: |
           set -o pipefail
@@ -420,7 +442,7 @@ jobs:
           # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
           swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/resource-lookup-build" --jobs 2
           swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests)" 2>&1 | tee "$log"
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
             || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
@@ -428,13 +450,15 @@ jobs:
           # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
             || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
+            || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
 
   app-smoke:
     permissions:
       contents: read
       actions: read
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The actual Apple silicon Community bundle, with no secrets, live reader or displayed UI.
     runs-on: macos-latest
     timeout-minutes: 25
@@ -694,10 +718,16 @@ jobs:
 
   # Owner 2026-12-02: the GUI leg uses both pools at once. This picks owner-mac (native) when an owner GUI Mac
   # runner is online and idle, else hosted (native-hosted + native-owner-gui), instead of every run queueing for the owner Macs.
-  # MAC_CI_GUI_POOL or gui_pool forces a pool. Job counts use the read-only Actions token.
+  # Only the gui_pool=owner-mac dispatch input selects the owner pool without a live inventory entry (maintenance);
+  # MAC_CI_GUI_POOL can force hosted only. Job counts use the read-only Actions token.
   # Work already queued on an owner Mac cannot be moved independently of its workflow.
-  gui-pool:
+  gui-inventory:
     needs: [gui-scope, gui-defer]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
+    uses: ./.github/workflows/runner-inventory.yml
+
+  gui-pool:
+    needs: [gui-scope, gui-defer, gui-inventory]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -728,10 +758,11 @@ jobs:
           OWNER_GUI_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_CI_GUI == 'enabled' && ((github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *')) && (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
           OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           LABEL: modelplan-mac-gui
+          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
           OWNER_VALUE: owner-mac
           CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
-          FORCE: ${{ inputs.gui_pool || vars.MAC_CI_GUI_POOL }}
+          FORCE: ${{ inputs.gui_pool == 'owner-mac' && 'owner-mac' || (inputs.gui_pool == 'hosted' || vars.MAC_CI_GUI_POOL == 'hosted') && 'hosted' || '' }}
           GUI_CLASSES: ${{ needs.gui-scope.outputs.classes }}
           EVENT_NAME: ${{ github.event_name }}
           HOSTED_CAP: ${{ vars.MAC_CI_HOSTED_GUI_CAP || '2' }}
@@ -808,7 +839,7 @@ jobs:
       matrix:
         os:
         - macos-latest
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native
       os: ${{ matrix.os }}
@@ -829,7 +860,7 @@ jobs:
       matrix:
         os:
         - macos-15
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-hosted-gui
       os: ${{ matrix.os }}
@@ -842,7 +873,7 @@ jobs:
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-owner-gui
       os: macos-latest
@@ -850,10 +881,11 @@ jobs:
 
   nongui-pool:
     needs: pr-scope
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.pr-scope.outputs.mac == 'true' }}
+    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.pr-scope.outputs.mac == 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha)) }}
     permissions:
       contents: read
       actions: read
+      checks: read
     uses: ./.github/workflows/nongui-pool.yml
 
   # D524 (owner 2026-11-30): in the merge queue it runs once per group window, on the group head, like the GUI leg: a
@@ -868,17 +900,16 @@ jobs:
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer, nongui-pool]
-    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || (needs.queue-scope.outputs.run == 'true' && needs.pr-scope.outputs.mac == 'true')) && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-headless
       os: macos-latest
-      # Until the reviewed pin is refreshed, the current callee ignores this input for native-headless.
       fallback_attempt: ${{ needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt || '' }}
 
   runner-probe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_ci_probe && github.actor_id == '11829005' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: ${{ inputs.mac_ci_probe_mode == 'gui' && 'gui-probe' || 'probe' }}
       os: macos-latest
@@ -951,3 +982,29 @@ jobs:
           path: ${{ env.MODELPLAN_PERF_OUT }}
           if-no-files-found: warn
           retention-days: 14
+
+  # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
+  result:
+    name: desktop result
+    needs: [queue-scope, native-partition, cockpit-pins]
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Check expected job conclusions
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECT: >-
+            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
+            "native-partition": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "cockpit-pins": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs

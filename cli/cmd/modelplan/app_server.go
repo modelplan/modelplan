@@ -66,7 +66,7 @@ func newAppServer(ctx context.Context, options appServerOptions) (*appserver.Ser
 // scheduler and transport. The ordinary constructor uses nil.
 type appServerSources struct {
 	History          func(appserver.Backend, queries.HistorySource) queries.HistorySource
-	ResetPublication func(func() (*digest.Digest, error)) func() (*digest.Digest, error)
+	ResetPublication func(func() (*digest.Digest, store.State, error)) func() (*digest.Digest, store.State, error)
 	// Clock paces history discovery (the idle-work gates' test clock); nil is time.Now.
 	Clock func() time.Time
 	// Built receives the shared backend and scheduler the server was built from.
@@ -99,9 +99,8 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	detectTools := func() detect.Report { return detection(st) }
 	// D238: tool ids only; a read-only engine keeps the ledger in memory.
 	seen := detect.NewSeenLedger(filepath.Join(st.Dir, "detected-tools.json"), options.ReadOnly)
-	loadResetPublication := func() (*digest.Digest, error) {
-		d, _, err := publication.LoadShared(st)
-		return d, err
+	loadResetPublication := func() (*digest.Digest, store.State, error) {
+		return publication.LoadSharedWindows(st)
 	}
 	if sources.ResetPublication != nil {
 		loadResetPublication = sources.ResetPublication(loadResetPublication)
@@ -130,11 +129,10 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			}
 		},
 		ResetPublication: loadResetPublication, // read only in the ordinary constructor (WP-17)
-		ResetFallback: func(has func(string) bool) []json.RawMessage {
+		ResetFallback: func(d *digest.Digest, state store.State, err error, has func(string) bool) []json.RawMessage {
 			if options.Offline || options.ReadOnly {
 				return nil
 			}
-			d, state, err := publication.LoadShared(st)
 			return aihot.Records(aihotfallback.Needed(d, aihotfallback.OwnState(state, appPublicationBase()), err, time.Now()), has)
 		},
 		// A05: the staleness transition and each feed's retry deadline wake an idle engine.
@@ -188,12 +186,17 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["history/query"] = history
-		var cockpitSource queries.CockpitSource = sharedCockpit{backend: shared, cache: st.Dir, publicationStore: st}
+		var cockpitSource queries.CockpitSource = sharedCockpit{backend: shared, cache: st.Dir}
 		cockpit, err := queries.CockpitHandler(queries.CockpitConfig{State: shared, Source: cockpitSource})
 		if err != nil {
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st)})
+		if err != nil {
+			return nil, func() {}, err
+		}
+		handlers["surfaces/query"] = nativeForms
 		scheduler = appserver.NewRefreshScheduler(ctx, appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, NetworkChanged: netproxy.Default.Refresh, CredentialHold: func(provider string) (bool, time.Time) {
 			if server == nil {
 				return false, time.Time{}

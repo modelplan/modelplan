@@ -3,27 +3,25 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { client } from '../merge-gates/github.mjs';
-import { allLegs, GITHUB_ACTIONS_APP_ID, parseExternal, POLICY, trustedPublisherRun } from './train.mjs';
-import { AFFECTED_FAMILIES } from './scope-policy.mjs';
+import { GITHUB_ACTIONS_APP_ID, parseExternal, POLICY, trustedPublisherRun } from './train.mjs';
+import { familyTokens, NATIVE_SMOKE, TRAIN_FAMILIES } from './scope-policy.mjs';
+import { FAMILY_PATHS } from './scope-paths.mjs';
+import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS } from './shared-mac.mjs';
 
 const SHA = /^[a-f0-9]{40}$/;
 const DOCS = new Set(['README.md', 'README.zh-CN.md', 'cli/README.md', 'docs/install-beta.md', 'docs/mac-beta-install.md', 'docs/mac-beta-install.zh-CN.md']);
 // Workflow and local action inputs of the train, including nested callers and proof publication.
 export const TRAIN_GITHUB_PATHS = new Set([
   ...['ci', 'desktop', 'mac-compile', 'mac-tail', 'macos-distribution', 'nongui-pool', 'official-dock',
-    'repo-checks', 'train', 'train-ok', 'trusted-mac', 'u10-candidate', 'u11-native', 'u14-engine-drive',
+    'repo-checks', 'runner-inventory', 'train', 'train-ok', 'trusted-mac', 'u10-candidate', 'u11-native', 'u14-engine-drive',
     'u4-swift-wire'].map((name) => '.github/workflows/' + name + '.yml'),
   ...['claude-code-macos', 'dock-contracts', 'engine-drive', 'fake-contract', 'notices-macos', 'pointer-helper',
     'reset-checkout', 'sequences', 'swift-decoder', 'transport', 'u10-candidate', 'u14-macos-skeleton',
-    'universal-helper'].map((name) => '.github/actions/train-mac/' + name + '/action.yml'),
+    'universal-helper', 'cockpit-spi-tests', 'geometry', 'app-smoke'].map((name) => '.github/actions/train-mac/' + name + '/action.yml'),
 ]);
-const SMOKE = AFFECTED_FAMILIES.filter((key) => key !== 'ci:claude-code-macos');
-const FULL = allLegs(undefined, true).map((leg) => leg.key).sort();
-// Deliberately narrow allowlist. Anything outside known paths requires the full train.
-const FAMILIES = [
-  { path: /^claude-code\/(hooks|commands|tests)\//, keys: ['ci:claude-code-macos'] },
-];
-const SENSITIVE = /(?:^|\/)(?:build[^/]*|release[^/]*|[^/]*(?:lock|dependency|dependencies|credential|engine|wire|pin)[^/]*|package(?:\.json|\.swift|\.resolved)|go\.(?:mod|sum))(?:\/|$)/i;
+const FULL = TRAIN_FAMILIES;
+const SENSITIVE = /(?:^|\/)(?:build[^/]*|release[^/]*|[^/]*(?:dependency|dependencies|credential|engine|wire)[^/]*|package(?:\.json|\.swift|\.resolved)|go\.(?:mod|sum))(?:\/|$)/i;
+const LOCK_OR_PIN = /(?:^|[\/._-])(?:locks?|lockfile|pins?)(?=$|[\/._-])/i;
 
 export function readForcedFull() {
   try { return JSON.parse(readFileSync(new URL('./scope-forced-full.json', import.meta.url), 'utf8')); }
@@ -89,13 +87,15 @@ export function planScope({ sha, green, paths, now, fullPassedAt, event, attempt
     if (typeof path !== 'string' || TRAIN_GITHUB_PATHS.has(path)) return full('sensitive or uncertain path');
     if (DOCS.has(path) || path === 'CHANGELOG.md' || /^changelog\.d\/[^/]+$/.test(path)
         || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) || path.startsWith('.github/actions/')) continue;
-    if (SENSITIVE.test(path) || path.startsWith('.github/')) return full('sensitive or uncertain path');
-    const family = FAMILIES.find((entry) => entry.path.test(path));
-    if (!family) return full('unmapped path');
-    for (const key of family.keys) selected.add(key);
+    if (SENSITIVE.test(path) || LOCK_OR_PIN.test(path) || path.startsWith('.github/')) return full('sensitive or uncertain path');
+    const families = FAMILY_PATHS.filter((entry) => entry.path.test(path));
+    if (!families.length) return full('unmapped path');
+    for (const { keys } of families) for (const key of keys) selected.add(key);
   }
   if (!selected.size) return result('inert', 'documentation or non-train workflows only', []);
-  return result('affected', 'mapped changes plus native smoke', [...new Set([...selected, ...SMOKE])].sort());
+  const families = [...new Set([...selected, ...NATIVE_SMOKE])].sort();
+  if (families.length === FULL.length) return full('mapped changes reach every family');
+  return result('affected', 'mapped changes plus native smoke', families);
 }
 
 function git(args, cwd) {
@@ -139,5 +139,14 @@ if (import.meta.url === 'file://' + process.argv[1]) {
   const line = JSON.stringify({ ...plan, mode: process.env.TRAIN_SCOPE_PLANNER === 'on' ? 'active' : 'shadow', executionScope: actual });
   console.log(line);
   if (summary) appendFileSync(summary, '\n### Main train scope\n\n```json\n' + line + '\n```\n');
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'scope=' + actual + '\n');
+  if (process.env.GITHUB_OUTPUT) {
+    const families = actual === 'affected' ? plan.families : [];
+    const hasSharedJob = (job) => families.some((key) => SHARED_MAC_LEGS[key]?.job === job);
+    appendFileSync(process.env.GITHUB_OUTPUT, [
+      'families=' + familyTokens(families),
+      'mac_checks=' + hasSharedJob(SHARED_MAC_CHECKS),
+      'mac_evidence=' + hasSharedJob(SHARED_MAC_EVIDENCE),
+      'scope=' + actual, '',
+    ].join('\n'));
+  }
 }

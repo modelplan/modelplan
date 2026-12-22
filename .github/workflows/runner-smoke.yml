@@ -60,7 +60,7 @@ jobs:
         # own commit (the dispatch ref is main, checked above), never a branch spelled differently. Tags are refs/tags/.
         ref: ${{ startsWith(inputs.ref, 'refs/tags/') && inputs.ref || github.sha }}
     - name: Fetch main for the trusted Rocket exclusions
-      run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+      run: git fetch --no-tags --depth=1 origin +main:refs/remotes/origin/main
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
