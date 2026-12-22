@@ -164,10 +164,13 @@ jobs:
     #   the result, and every later event re-reads all comments anyway.
     # - workflow_run: completions of listed PR, queue and same-repository branch workflows. Manual branch
     #   runs can count as PR CI even when their event has no PR list. Skipped probes have no gate evidence.
+    # - decide (#2696): a completed PR check whose head no ready PR has takes no slot. Only its explicit answer filters: without
+    #   one (not asked, failed, lost runner) the job runs. !cancelled() lets it run when decide is skipped or failed.
     # A skipped run posts nothing: the required `modelplan-gates` status is a commit status this job writes, so
     # skipping leaves the head's last evaluated state (or no status, which blocks), never a pass.
+    needs: decide
     if: >-
-      ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+      ${{ ((github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
       && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
       && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
@@ -189,7 +192,8 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != ''
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
       && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))
-      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+      && needs.decide.outputs.idle != 'true' && !cancelled() }}
     # Split scheduled queue and PR catch-up so each retains its own budget and timeout.
     strategy:
       fail-fast: false
@@ -298,3 +302,41 @@ jobs:
         with:
           path: .merge-gates-pr-evaluations.json
           key: ${{ steps.evaluation_times.outputs.cache-primary-key }}
+
+  # #2696: decided before the publisher slot. A completed PR check of a head that belongs only to draft or closed PRs, or that
+  # its PR has already replaced, can change no gate, so gates is skipped (the run then concludes success, which
+  # merge-gates-wake ignores).
+  # Never asked here: the probe's lifecycle runs. opened, synchronize, reopened, ready_for_review, edited and unlabeled evaluate
+  # a PR that starts to matter; closed, converted_to_draft and a hold label withdraw an earlier success. The event does not say
+  # which of them it was, so all keep the slot, as do reviews, comments, groups, queue heads, dispatches and schedules.
+  # Fail open: idle is "true" only for a complete, well-formed answer. A stale one is corrected by the lifecycle run or the schedule.
+  # One request per run from the workflow token's budget (1000 an hour for the repository), none from the gates App's.
+  decide:
+    if: >-
+      ${{ github.event_name == 'workflow_run' && github.event.action == 'completed'
+      && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_sha
+      && !startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml')
+      && !(github.event.workflow_run.conclusion == 'skipped' && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      idle: ${{ steps.head.outputs.idle }}
+    steps:
+      - id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The read the evaluator starts from. An empty list proves nothing, and 100 entries may have another page.
+          pulls=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls?per_page=100") || exit 0
+          idle=$(jq -r --arg head "$HEAD_SHA" '
+            type == "array" and length > 0 and length < 100
+            and all(.[]; (.head.sha | test("^[0-9a-f]{40}$"))
+              and (.state == "closed" or (.state == "open" and (.draft | type) == "boolean")))
+            and all(.[]; .state == "closed" or .draft or .head.sha != $head)' <<< "$pulls") || exit 0
+          echo "idle=$idle" >> "$GITHUB_OUTPUT"
+          echo "head $HEAD_SHA: no ready PR = ${idle:-unknown}"
