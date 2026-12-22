@@ -65,6 +65,9 @@ type Window struct {
 	// disputed: another open session reports other numbers that cannot be ordered against these
 	// (claude_shared_reading.go). Memory only; the window is then never called surplus.
 	disputed bool
+	// fromSession: the reading came from a Claude Code session, which repeats it while idle. Once it
+	// is stale it is never called surplus either. Memory only.
+	fromSession bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -753,7 +756,7 @@ func evalWindow(w *Window, now time.Time) {
 		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
 		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case w.RunsOutInMinutes == nil && !w.disputed && rem >= timeLeft+PaceMargin && rem >= 5:
+	case w.RunsOutInMinutes == nil && !w.disputed && !(w.fromSession && w.Stale) && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"

@@ -931,3 +931,68 @@ print(json.dumps({w["kind"]: w["usedPercent"] for w in accounts[0]["windows"]}))
 		t.Fatalf("status line gives one account's windows under another: %s", got)
 	}
 }
+
+// Formal review round 1, (1): the age of a reading is the age of the last response, not of a render.
+func TestRepeatedReadingAgesAndLosesItsSurplus(t *testing.T) {
+	python, _ := exec.LookPath("python3")
+	root, _ := filepath.Abs("../../../skills/model-plan/scripts/quota.py")
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(33*time.Hour), now.Add(40*time.Hour)
+	s.render("only", 39, -1)
+	s.render("only", 40, -1)
+	answered := s.at
+	if w := s.window("weekly"); w.Pace != "surplus" {
+		t.Fatalf("fixture pace %s", w.Pace)
+	}
+	for i := 0; i < 70; i++ {
+		s.render("only", 40, -1)
+	}
+	as, _ := readClaudeCode(s.cache, "only", s.at)
+	Evaluate(&as[0], s.at)
+	w := as[0].Windows[0]
+	if !w.ObservedAt.Equal(answered) || !as[0].ObservedAt.Equal(answered) || !w.Stale || !as[0].Stale {
+		t.Fatalf("70 repeats: window %s stale %v, account %s stale %v; the last response was at %s", w.ObservedAt, w.Stale, as[0].ObservedAt, as[0].Stale, answered)
+	}
+	if w.Pace == "surplus" || as[0].Headroom == "spend" {
+		t.Fatalf("an old reading still gives surplus: %s, %s", w.Pace, as[0].Headroom)
+	}
+	line := Account{Source: "claude-code", Harness: &Harness{}, ObservedAt: s.at, Windows: []Window{{Kind: "weekly", UsedPercent: ptr(40.0)}}}
+	AttachRecent(s.cache, &line)
+	Evaluate(&line, s.at)
+	if !line.Stale || line.Headroom == "spend" {
+		t.Fatalf("status line: stale %v, headroom %s", line.Stale, line.Headroom)
+	}
+	if python != "" {
+		raw, err := exec.Command(python, "-B", "-c", `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+now = q.parse_time(sys.argv[3])
+a = q.read_claude_code(sys.argv[2], "", now)[0][0]
+q.eval_window(a["windows"][0], now)
+print(a["observedAt"] == a["windows"][0]["observedAt"], a["windows"][0].get("stale"), a["windows"][0]["pace"])`, root, s.cache, s.at.Format(time.RFC3339)).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(raw)) != "True True on_track" {
+			t.Fatalf("Python reader: %s %v", raw, err)
+		}
+	}
+	// A response after hours of repeats: its step is not a rise since the last repeat.
+	s.render("only", 60, -1)
+	if w := s.window("weekly"); *w.UsedPercent != 60 || !w.ObservedAt.Equal(s.at) || w.RunsOutInMinutes != nil {
+		t.Fatalf("after the response: %+v runs out %v", w, deref(w.RunsOutInMinutes))
+	}
+}
+
+// Formal review round 1, (3): any unresolved disagreement withholds surplus, however small.
+func TestSmallUnresolvedDisagreementWithholdsSurplus(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("a", 40, 30)
+	s.render("unseen", 39, 30)
+	s.want("one point apart", 40, 30)
+	if w := s.window("weekly"); w.Pace == "surplus" {
+		t.Fatal("surplus while two sessions disagree by a point")
+	}
+	s.render("a", 41, 30)
+	if w := s.window("weekly"); w.Pace != "surplus" {
+		t.Fatalf("pace %s after a response settled it", w.Pace)
+	}
+}

@@ -277,6 +277,7 @@ func AttachRecent(cache string, a *Account) {
 	}
 	_, shared := s.windowsFor(s.SessionKey, endpoint)
 	a.Windows = append([]Window{}, shared...)
+	a.ObservedAt = answeredAt(shared, a.ObservedAt)
 }
 
 // content is the snapshot without its observation times and history.
@@ -343,7 +344,7 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 		}
 	}
 	pool, shared := s.windowsFor(SessionKey(session), a.Harness.Endpoint)
-	a.ObservedAt, a.Windows = pool.ObservedAt, shared
+	a.ObservedAt, a.Windows = answeredAt(shared, pool.ObservedAt), shared
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}

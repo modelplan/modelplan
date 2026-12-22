@@ -17,7 +17,7 @@ import (
 // each session last reported and since when, and:
 //
 //   - a session whose numbers changed is current: its reading is adopted, up or down;
-//   - a session repeating its numbers only confirms the shared reading when they agree;
+//   - a session repeating its numbers changes nothing, not even the reading's age when they agree;
 //   - a session seen for the first time is adopted when its numbers can only be newer (a later
 //     reset, or more used in the same cycle), and otherwise waits, unproven, for its next response.
 
@@ -189,6 +189,20 @@ func (s ccSnapshot) windowsFor(key, endpoint string) (ccPool, []Window) {
 	return p, p.shared()
 }
 
+// answeredAt is when the newest of ws was reported by a response, else at.
+func answeredAt(ws []Window, at time.Time) time.Time {
+	if len(ws) == 0 {
+		return at
+	}
+	newest := ws[0].ObservedAt
+	for _, w := range ws {
+		if w.ObservedAt.After(newest) {
+			newest = w.ObservedAt
+		}
+	}
+	return newest
+}
+
 func (s ccSnapshot) reading(key, endpoint string) *ccSessionReading {
 	want := ccSessionReading{Key: key, Endpoint: SessionKey(endpoint)}
 	for i := range s.Readings {
@@ -217,7 +231,7 @@ func (p ccPool) shared() []Window {
 	out := append([]Window(nil), p.Windows...)
 	for i := range out {
 		out[i].Origin = "local_history" // PRIV-09: the status-line snapshot (Origin is not saved)
-		out[i].disputed = p.Conflict
+		out[i].disputed, out[i].fromSession = p.Conflict, true
 		out[i].recent = append([]Sample(nil), p.recent[out[i].Kind]...)
 		out[i].recent = trueSamples(out[i]) // a snapshot saved before readings were settled
 	}
@@ -397,7 +411,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	for _, kind := range []string{"five_hour", "weekly", "spend"} {
 		cur, w := windowOf(base.Windows, kind), windowOf(own, kind)
 		ev := base.Evidence[kind]
-		take := false
+		take, agree := false, false
 		switch {
 		case w == nil:
 			// A session without this window (no response yet) says nothing about
@@ -431,7 +445,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			}
 			ev = ccEvidence{Since: ev.Since}
 		case reportedUsage(*w).same(reportedUsage(*cur)):
-			take = current
+			take, agree = fresh, !fresh // a repeat is no response: the reading keeps its age
 		case fresh:
 			take = !expired(w.ResetsAt, now) || expired(cur.ResetsAt, now)
 		case repeat:
@@ -448,6 +462,11 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		if take {
 			out = *w
 			u := reportedUsage(out)
+			if cur != nil && rise(reportedUsage(*cur), u) > PaceMargin {
+				// Repeats since the last response said nothing about use, so a large step to this one
+				// is a rise over the whole time between the two, not a burst since the last repeat.
+				older.recent = slices.DeleteFunc(slices.Clone(older.recent), func(x Sample) bool { return x.At.After(cur.ObservedAt) })
+			}
 			if cur == nil || !u.same(reportedUsage(*cur)) {
 				fell := cur != nil && u.below(reportedUsage(*cur))
 				if fell && rise(u, reportedUsage(*cur)) >= recentMinRise {
@@ -463,7 +482,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			}
 		} else {
 			out = *cur
-			if w != nil && !repeat && !fresh {
+			if w != nil && !repeat && !fresh && !agree {
 				// First seen repeating an old value, as after an update from a version that
 				// recorded it: what it left in the history goes too.
 				older.recent = withoutValue(older, *w).recent
@@ -473,7 +492,13 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			ev.Since, ev.FirstSeen = seen, false // a new response vouches for the numbers it leaves unchanged too
 		}
 		out.recent = nil
-		out.recent = trueSamples(withHistory(out, older))
+		kept := out
+		kept.ObservedAt = seen // repeats stay in the history, for the day rate, after the reading's own time
+		out.recent = withHistory(kept, older).recent
+		if n := len(out.recent); agree && seen.Sub(out.ObservedAt) >= sampleEvery && (n == 0 || seen.Sub(out.recent[n-1].At) >= sampleEvery) && out.UsedPercent != nil {
+			out.recent = append(out.recent, Sample{At: seen, Used: *out.UsedPercent, ResetsAt: out.ResetsAt})
+		}
+		out.recent = trueSamples(out)
 		evidence[kind] = ev
 		shared = append(shared, out)
 	}
@@ -566,8 +591,7 @@ func canOnlyBeNewer(w, cur Window, ev ccEvidence, now time.Time) bool {
 	return reportedUsage(cur).below(reportedUsage(w))
 }
 
-// disputes: an open session's unproven numbers differ from the shared ones by enough to change
-// what the pace says.
+// disputes: an open session's unproven numbers differ from the shared ones, by however little.
 func disputes(r ccSessionReading, shared []Window, ref string, now time.Time) bool {
 	if !r.Unproven || now.Sub(r.ObservedAt) > ccSessionLive || r.Ref != "" && ref != "" && r.Ref != ref {
 		return false
@@ -578,7 +602,7 @@ func disputes(r ccSessionReading, shared []Window, ref string, now time.Time) bo
 			continue
 		}
 		s := reportedUsage(w)
-		if s.Used == nil || !sameOrUnknownCycle(u.ResetsAt, s.ResetsAt) || math.Abs(*u.Used-*s.Used) > PaceMargin {
+		if s.Used == nil || !sameOrUnknownCycle(u.ResetsAt, s.ResetsAt) || *u.Used != *s.Used {
 			return true
 		}
 	}
