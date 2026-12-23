@@ -52,6 +52,8 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     /// Every item name that was read, in order.
     var readAccounts: [String] { lock.withLock { accounts } }
     func duringRead(_ work: @escaping @Sendable () -> Void) { lock.withLock { onRead = work } }
+    private var onWrite: (@Sendable () -> Void)?
+    func duringWrite(_ work: @escaping @Sendable () -> Void) { lock.withLock { onWrite = work } }
     private func note(_ work: String, _ account: String) { journal.add(account == spare ? work + " spare" : work) }
 
     func read(_ account: String) -> ReaderKeyItem {
@@ -63,6 +65,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     }
     func write(_ key: String, for account: String) -> OSStatus {
         note("write", account)
+        lock.withLock { onWrite }?()
         return lock.withLock {
             guard blocked[account] == nil else { return errSecAuthFailed }
             keys[account] = spoilsWrites && key == keyA ? "fake-spoiled" : key
@@ -83,6 +86,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
 private actor VaultEngine: EngineClient {
     enum Refusal { case none, refused, noAnswer, movedElsewhere }
     private let store: EngineStore, journal: Journal
+    nonisolated let live = LiveConsent()
     private(set) var fileKey: String?
     private(set) var inKeychain = false
     private var handed = false, refusal = Refusal.none
@@ -125,7 +129,7 @@ private actor VaultEngine: EngineClient {
     private func envelope<T: Codable & Sendable>(_ value: T) throws -> WireEnvelope<T> {
         try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: value)
     }
-    nonisolated func isCurrent(_ value: EngineDeliveryContext) -> Bool { value.sessionID == "synthetic-vault" }
+    nonisolated func isCurrent(_ value: EngineDeliveryContext) -> Bool { value.sessionID == "synthetic-vault" && live.isCurrent }
     func supportsCapability(_ capability: String) async -> Bool { ["reader_key", "readerKeyVaultV1"].contains(capability) }
     func start() async throws -> EngineDeliveryContext { context }
     func stop() async {}
@@ -221,6 +225,51 @@ private actor VaultEngine: EngineClient {
         XCTAssertNil(s.items.key("zai"))
         let left = await s.engine.fileKey
         XCTAssertEqual(left, keyA)
+    }
+    /// Consent is withdrawn after the handoff, while the move waits in the vault's queue: no item is read or written.
+    func testConsentWithdrawnWhileTheMoveIsQueuedTouchesNoItem() async throws {
+        let s = setup(fileKey: keyA, item: keyB), vault = s.vault, backend = s.backend
+        let gate = s.items.holdNextRead()
+        async let other = vault.read("opencodego") // occupies the queue
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async { gate.entered.wait(); done.resume() }
+        }
+        let move = Task { await backend.moveFileKeys() }
+        try await Task.sleep(for: .milliseconds(100)) // the key was handed over and the move is queued
+        XCTAssertTrue(s.journal.take().contains("readerkey/handoff"))
+        s.engine.live.revoke()
+        gate.release.signal()
+        _ = await other
+        await move.value
+        XCTAssertFalse(s.items.readAccounts.contains("zai"), "a protected item was read")
+        let journal = s.journal.take()
+        XCTAssertFalse(journal.contains { $0.hasPrefix("write") || $0.hasPrefix("delete") || $0 == "readerkey/moved" })
+        XCTAssertEqual(s.items.key("zai"), keyB)
+        let left = await s.engine.fileKey
+        XCTAssertEqual(left, keyA)
+    }
+    func testConsentWithdrawnDuringTheMoveTakesTheNewItemBackWithoutReadingIt() async {
+        let s = setup(fileKey: keyA), live = s.engine.live
+        s.items.duringWrite { live.revoke() }
+        await s.backend.moveFileKeys()
+        XCTAssertEqual(s.journal.take(), ["readerkey/handoff", "read", "read spare", "write", "delete"])
+        XCTAssertNil(s.items.key("zai"))
+        let left = await s.engine.fileKey
+        XCTAssertEqual(left, keyA)
+    }
+    /// A refusal often means that consent is gone, so undoing the move reads nothing.
+    func testARefusedMoveIsUndoneWithoutAnotherRead() async {
+        let fresh = setup(fileKey: keyA)
+        await fresh.engine.refuse(.refused)
+        await fresh.backend.moveFileKeys()
+        XCTAssertEqual(fresh.journal.take(), ["readerkey/handoff", "read", "read spare", "write", "read", "readerkey/moved", "delete"])
+        let replaced = setup(fileKey: keyA, item: keyB)
+        await replaced.engine.refuse(.refused)
+        await replaced.backend.moveFileKeys()
+        XCTAssertEqual(replaced.journal.take(), ["readerkey/handoff", "read", "read spare", "write spare", "read spare", "delete",
+                                                 "readerkey/moved", "write spare"])
+        let held = await replaced.vault.read("zai")
+        XCTAssertEqual(held, .key(keyB))
     }
     func testARefusedMoveKeepsTheItemWhenTheFileNoLongerHoldsTheKey() async {
         let s = setup(fileKey: keyA)
