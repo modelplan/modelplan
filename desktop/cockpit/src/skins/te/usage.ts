@@ -159,6 +159,7 @@ export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows:
     const members = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id &&
       data?.subscriptions.some(sub => sub.subscriptionRef === row.id)).map(row => row.id));
     const observed = new Map<string, UsageCount>();
+    const hadInput = new Set<string>();
     const output = window.bindings.some(binding => !binding.tokens.complete &&
       (binding.subscriptionRef === null || members.has(binding.subscriptionRef)));
     for (const binding of window.bindings) {
@@ -168,11 +169,16 @@ export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows:
       add(count, { tokens: output ? binding.tokens.output : binding.tokens.total,
         priced: cost ? binding.pricedTokens : 0, usd: cost ? binding.costUsd ?? 0 : 0 });
       observed.set(ref, count);
+      if (binding.tokens.total > 0) hadInput.add(ref);
     }
-    // Bound observations are real usage even if the range summary carried a zero.
-    for (const [id, count] of observed) if (count.tokens > 0) values.set(id, {
-      tokens: count.tokens, unit: output ? 'output' : 'total', usd: count.priced > 0 ? count.usd : null,
-    });
+    // Bound observations are real usage even if the range summary carried a zero. Where the page counts output
+    // tokens, a zero output also replaces a total-token summary, which must not be read as output.
+    for (const [id, count] of observed) {
+      const summary = values.get(id);
+      if (!count.tokens && !(output && summary?.unit === 'total')) continue;
+      values.set(id, { tokens: count.tokens, unit: output ? 'output' : 'total', usd: count.priced > 0 ? count.usd : null,
+        ...(!count.tokens && (hadInput.has(id) || !!summary?.tokens) ? { used: true } : {}) });
+    }
     return values;
   }
   if (!history?.subscriptions.some(binding => !reported.has(binding.subscriptionRef))) return values;

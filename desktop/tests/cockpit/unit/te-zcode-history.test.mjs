@@ -238,3 +238,31 @@ test('#2590 retained Usage figures carry their delivery date', () => {
   assert.match(view.top, /data-role="reading-number">1\.9/);
   assert.match(heading(view), /data-role="te-usage-retained">As of /);
 });
+
+test('#2590 a bound zero-output observation never keeps a total-token figure under output tokens', async () => {
+  const { subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const observed = (ref, total, output, complete = true) => ({ ...binding(ref, total, ref), tokens: { total, output, complete } });
+  const column = (data, locale, range) => renderHomeUsage({ appearance: { locale }, range, model: { data }, rows: allRows },
+    true, now).column(allRows[0]);
+  // The second subscription's incomplete counts switch the whole page to output tokens. The first had input only,
+  // whether or not its range summary counted it.
+  for (const summary of [1000, 0]) {
+    const data = allData([reading(summary), reading(500)],
+      [observed('account-0', 1000, 0), observed('account-1', 500, 500, false)]);
+    for (const [range, key] of [['today', 'today'], ['7d', '7d'], ['30d', '30d']]) {
+      const value = subscriptionUsageTotals(data, allRows, range, now, 'en', true).get('account-0');
+      assert.deepEqual([value.tokens, value.unit], [0, 'output']);
+      const view = allUsage(data, key);
+      assert.match(view.top, /data-reading-value="0" data-reading-unit="output:"/);
+      assert.equal(rowSum(view), 500);
+      assert.equal(heading(view), '500 output tokens');
+      for (const [locale, unit, unused] of [['en', 'output', /None on this Mac/], ['zh-CN', '输出', /本机未用/]]) {
+        assert.ok(column(data, locale, range).includes(`>0 <sup>${unit}</sup>`));
+        assert.doesNotMatch(column(data, locale, range), unused, 'input tokens were used');
+      }
+    }
+  }
+  // With nothing observed at all, the zero still says so.
+  const idle = allData([reading(0), reading(500)], [observed('account-0', 0, 0), observed('account-1', 500, 500, false)]);
+  assert.match(column(idle, 'en', '7d'), /None on this Mac/);
+});

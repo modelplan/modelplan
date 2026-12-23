@@ -52,7 +52,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number, n
       ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
       (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
         estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
-        usage.tokens === 0 ? '<small class="te-home-line-two" title="' + html(words.unusedRangeTitle) + '">' + html(words.unusedRange) + '</small>' : '');
+        usage.tokens === 0 && !usage.used ? '<small class="te-home-line-two" title="' + html(words.unusedRangeTitle) + '">' + html(words.unusedRange) + '</small>' : '');
   }
 
   function detail(row: QuotaRow) {

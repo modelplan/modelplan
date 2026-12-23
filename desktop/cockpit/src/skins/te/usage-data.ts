@@ -43,7 +43,8 @@ export function usageNumber(tokens: number) {
   return [String(value), units[index][1]] as const;
 }
 
-export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number | null };
+/** `used`: use was observed although the figure shown is zero (input without output), so it is not an unused range. */
+export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number | null; used?: true };
 
 // D794: Go sums each subscription's usage per range and says whether it was measured; the page only displays it.
 // (Cell placement and scoped-window replacement stay in the web until the architecture refactor moves them to Go.)
