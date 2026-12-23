@@ -9,10 +9,7 @@ enum CockpitFieldFleet {
   /// D86: published plan ids carry the tool's vendor prefix (openai-plus, claude-max-5x); a harness reports only "plus".
   static let planPrefixes: [String: String] = ["codex": "openai", "claude": "claude"]
   /// src/session-binding.ts toolDevelopers.
-  static let toolDevelopers: [String: String] = [
-    "codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai",
-    "minimax": "minimax", "qwen": "alibaba",
-  ]
+  static let toolDevelopers = ProviderIdentity.toolDevelopers
   /// Match the cockpit's verified identities and numbered fallback identities over dock rows.
   private static func members(_ data: WireCockpitData) -> [(String, RowsRow, RowsAccount)] {
     let verified = Set(data.subscriptions.map(\.subscriptionRef))

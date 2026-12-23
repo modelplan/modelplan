@@ -5,7 +5,9 @@
 import { all } from "./queue-removals.mjs";
 import { GATE_APP, queueHold, removalsAt } from "./decide.mjs";
 import { readQueue } from "../merge-gates/gui-defer.mjs";
-import { readCapacityOnly } from "../merge-gates/hosted-retry.mjs";
+import { classifyHostedCapacity } from "../merge-gates/hosted-retry.mjs";
+import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
+export { MAC_PATHS } from "../merge-gates/queue-mac.mjs";
 import { FILE_LIST_LIMIT, prPaths } from "../merge-gates/rules.mjs";
 
 const OK = new Set(["success", "skipped", "neutral"]);
@@ -13,10 +15,7 @@ const GATE = { context: "modelplan-gates", login: "modelplan-gates[bot]", id: GA
 // How the group gate words a verdict whose reason is the missing Mac (queue-mac.mjs queueSmokeLayout, rules.mjs ciState).
 const MAC_VERDICT = /^group (?:native-smoke |failed: )hosted Mac infrastructure: /;
 
-// desktop.yml's MAC_PATHS (a test keeps them equal): a change here needs a hosted Mac in its merge group. The lander's
-// checkout holds scripts/ only, so it cannot read the workflow.
-export const MAC_PATHS = /^(desktop\/(native|cockpit|official-visuals|third-party)\/|desktop\/package(-lock)?\.json$|clients\/swift\/|codex\/cli-pin\.json$|schema\/app-cli\/|testdata\/contract-v1\/|cli\/go\.(mod|sum)$|cli\/internal\/(snapshot|digest|desktopcontract|contracttest)\/|(^|\/)Package\.(swift|resolved)$|\.github\/workflows\/(desktop|trusted-mac)\.yml$)/;
-export const needsMac = (files) => files.length >= FILE_LIST_LIMIT || prPaths(files).some((path) => !path.endsWith(".md") && MAC_PATHS.test(path));
+export const needsMac = (files) => files.length >= FILE_LIST_LIMIT || touchesSmokeScope(prPaths(files));
 
 // Whether every failed job of a removed group is a confirmed missing hosted Mac. runs: every merge-group run of that commit.
 // Commit statuses are the other way a group fails, so none but the gate's own may have failed, and the gate must have
@@ -26,7 +25,11 @@ async function onlyMacMissing(gh, { group, runs }) {
     if (!runs.length || runs.some((run) => run.status !== "completed")) return false;
     const failed = runs.filter((run) => !OK.has(run.conclusion));
     if (!failed.length) return false;
-    for (const run of failed) if (!await readCapacityOnly(gh, await gh.runJobs(run))) return false;
+    for (const run of failed) {
+      const judged = { ...run };
+      await classifyHostedCapacity(gh, judged, await gh.runJobs(run));
+      if (!judged.hostedCapacityOnly) return false;
+    }
     const newest = new Map();
     // GitHub lists commit statuses newest first.
     for (const status of await all(gh, `/commits/${group}/statuses`)) if (!newest.has(status.context)) newest.set(status.context, status);

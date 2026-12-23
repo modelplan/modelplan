@@ -2872,8 +2872,13 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     const path = `.github/workflows/${f}`;
     assert.deepEqual(workflowProblems(readFileSync(join(root, path), "utf8"), path), [], path);
   }
+  const ciText = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
   for (const path of [...R.QUEUE_WORKFLOWS, ".github/workflows/merge-gates-probe.yml"]) {
-    assert.match(readFileSync(join(root, path), "utf8"), /^  merge_group:\s*$/m, `${path} must run for queue groups`);
+    const own = /^  merge_group:\s*$/m.test(readFileSync(join(root, path), "utf8"));
+    // #2312: ci.yml calls every other queue workflow in a group. A trigger of its own too would mix the two layouts.
+    const called = ciText.includes(`\n    uses: ./${path}\n    with:\n      queue_run: `);
+    assert.equal(own !== called, true, `${path} must run for queue groups in exactly one way`);
+    assert.equal(own, /\/(?:ci|merge-gates-probe)\.yml$/.test(path), path);
   }
   // merge_group has no paths filter: queue-scope must decide with the same list as pull_request, or a
   // group could skip a Mac check its PR run would have needed. native-headless must wait for that decision.
@@ -4524,7 +4529,7 @@ test("D488 gate: a deferred GUI leg passes only with a verified covering run", (
 // mainRules: the text of main's scripts/merge-gates/rules.mjs the defer reads (default: this checkout's, which carries
 // the D488 marker); a function gets the call count; null = unreadable.
 const NEW_RULES = readFileSync(join(root, "scripts/merge-gates/rules.mjs"), "utf8");
-function stubGh({ queues, runs = () => [], jobs = {}, compare = {}, graphqlFail = 0, mainRules = NEW_RULES }) {
+function stubGh({ queues, runs = () => [], ciRuns = () => [], jobs = {}, compare = {}, graphqlFail = 0, mainRules = NEW_RULES }) {
   let rulesReads = 0;
   let poll = 0, gfails = 0;
   const calls = [];
@@ -4539,6 +4544,7 @@ function stubGh({ queues, runs = () => [], jobs = {}, compare = {}, graphqlFail 
     all: async (path) => {
       calls.push(path);
       if (/\/workflows\/desktop\.yml\/runs\?event=merge_group/.test(path)) return runs(poll);
+      if (/\/workflows\/ci\.yml\/runs\?event=merge_group/.test(path)) return ciRuns(poll);
       const m = /\/runs\/(\d+)\/jobs/.exec(path);
       if (m) { const j = jobs[m[1]]; if (typeof j === "function") return j(poll); if (!j) throw new Error("404"); return j; }
       throw new Error(`unexpected ${path}`);

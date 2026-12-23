@@ -6,14 +6,35 @@ name: desktop
 run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', inputs.pr, inputs.sha) || inputs.pr && format('desktop PR #{0} merged with main', inputs.pr) || '' }}"
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
   workflow_call:
+    inputs:
+      queue_run:
+        description: "Merge group only: ci.yml's shared scope decision for this workflow (true or false)"
+        type: string
+      queue_smoke_mac:
+        description: "The same decision for native-smoke"
+        type: string
+      queue_gui:
+        description: "The same decision for the GUI share"
+        type: string
+      queue_hosted:
+        description: "The same decision for the hosted macOS legs"
+        type: string
+      queue_headless:
+        description: "The same decision for native-headless"
+        type: string
+    # What each job behind this workflow's result ended as; ci.yml's result job judges them in a merge group.
+    outputs:
+      native-partition:
+        value: ${{ jobs.native-partition.result }}
+      cockpit-pins:
+        value: ${{ jobs.cockpit-pins.result }}
   push:
     branches: [main]
     paths: ["desktop/**", "codex/ui/**", "codex/lib/**", "codex/cli-pin.json", "cli/internal/snapshot/**", "cli/internal/digest/**", "cli/internal/desktopcontract/**", "cli/internal/contracttest/**", "schema/**", "testdata/contract-v1/**", ".github/workflows/desktop.yml"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  merge_group:
-    types: [checks_requested]
   # D169: the whole GUI share once a night on main (skipped when a nightly at main's head already passed or is running).
   schedule:
     - cron: "23 9 * * *"
@@ -123,8 +144,10 @@ jobs:
   # because a PR's own GUI run covers only the classes related to its change. trusted-mac.yml routes
   # the queue's GUI legs to the owner's GUI Mac and native-headless hosted (D246 reverted);
   # app-smoke stays on a hosted Mac (it launches the packaged AppKit app).
+  # Under ci.yml's shared scope this job is skipped, and its other name keeps it out of the gate's local scope records.
   queue-scope:
-    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group' }}
+    name: ${{ inputs.queue_run && 'queue-scope (shared)' || 'queue-scope' }}
+    if: ${{ ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -249,7 +272,8 @@ jobs:
   native-smoke:
     needs: queue-scope
     # Keep the standard draft guard for workflow-policy.mjs, even though the event guard excludes PRs.
-    if: ${{ github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.queue-scope.outputs.smoke_mac == 'true' }}
+    # !cancelled() && !failure(): under ci.yml's shared scope the queue-scope job above is skipped.
+    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.queue-scope.outputs.smoke_mac == 'true' || inputs.queue_smoke_mac == 'true') }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -320,7 +344,7 @@ jobs:
 
   native-partition:
     needs: [queue-scope, pr-ref]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
     # Static rules for the GUI/headless split of the native XCTest suite, on Linux, before any Mac
     # job: a class may run on the ordinary Mac runner only if its source uses no window server.
     runs-on: ubuntu-latest
@@ -367,7 +391,7 @@ jobs:
 
   cockpit-pins:
     needs: [queue-scope, pr-ref]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
     # Cockpit admission pins are never committed (D69): they are generated from the canonical build wherever the
     # App is compiled (package-neutral.sh, U11 native). On every PR head, main push and merge-queue group, build
     # both editions twice from this tree, require byte-identical output, check the reserved-visuals register, and
@@ -399,7 +423,7 @@ jobs:
 
   cockpit-spi-tests:
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true' || inputs.queue_hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The ModelPlanCockpitWeb test classes (or test methods) behind #if MODELPLAN_TEST_ONLY_SPI are not compiled
     # by the pinned trusted-mac.yml U11 job, which runs `swift test` without the flag. Compile and run them here on a
     # hosted Mac, only those classes. test_spi_gated_tests_run.py (native-partition) fails if a gated class is in no workflow.
@@ -459,7 +483,7 @@ jobs:
       actions: read
       checks: read
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true' || inputs.queue_hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The actual Apple silicon Community bundle, with no secrets, live reader or displayed UI.
     runs-on: macos-latest
     timeout-minutes: 25
@@ -586,7 +610,7 @@ jobs:
   # green one for a ready PR whose paths map to a class (scripts/merge-gates/rules.mjs prGuiState).
   gui-scope:
     needs: queue-scope
-    if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && ((github.event_name == 'workflow_dispatch' && (inputs.gui || inputs.sha != '')) || (github.event_name == 'merge_group' && needs.queue-scope.outputs.gui == 'true') || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && ((github.event_name == 'workflow_dispatch' && (inputs.gui || inputs.sha != '')) || (github.event_name == 'merge_group' && (needs.queue-scope.outputs.gui == 'true' || inputs.queue_gui == 'true')) || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -911,7 +935,7 @@ jobs:
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer, nongui-pool]
-    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || (needs.queue-scope.outputs.run == 'true' && needs.pr-scope.outputs.mac == 'true')) && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
+    if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true' || inputs.queue_headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || ((needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && needs.pr-scope.outputs.mac == 'true')) && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-headless
@@ -999,7 +1023,7 @@ jobs:
     name: desktop result
     needs: [queue-scope, native-partition, cockpit-pins]
     # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
-    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') }}
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

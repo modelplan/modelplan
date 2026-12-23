@@ -20,6 +20,7 @@
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { client } from "./github.mjs";
+import { queueFamilyRun, queueRunSources } from "./queue-mac.mjs";
 import { DESKTOP_WORKFLOW, GUI_COVER_MARKER, GUI_COVER_TITLE, SUCCESS, coverCandidate, coverGuiState, queuePrOf } from "./rules.mjs";
 
 // The exact line main's rules.mjs must carry before any group defers (rules.mjs GUI_COVER_MARKER).
@@ -52,13 +53,15 @@ export function queuePosition(entries, { pr, sha }) {
   return { found: true, position: mine.position, tail: later.length === 0, later: later.map((e) => e.pullRequest?.number), laterEntries: later };
 }
 
-// A later merge_group desktop run whose commit contains `sha` and whose GUI leg is green. `contained` caches the
+// A later merge_group run that holds the desktop jobs (desktop.yml's own, or the ci.yml run that calls it) and whose commit contains `sha` and whose GUI leg is green. `contained` caches the
 // (immutable) compare answers per commit; read errors skip a candidate for this round.
 export async function findCover({ gh, repo, sha, runId, sinceMs, contained = new Map(), log = () => {}, seen = [] }) {
-  const runs = await gh.all(`/actions/workflows/${DESKTOP_WORKFLOW.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
+  const runs = [];
+  for (const source of queueRunSources(DESKTOP_WORKFLOW))
+    runs.push(...await gh.all(`/actions/workflows/${source.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100));
   seen.length = 0; seen.push(...runs);
   for (const r of runs) {
-    if (!coverCandidate(r, { repo, runId, groupSha: sha })) continue;
+    if (!coverCandidate({ ...r, path: DESKTOP_WORKFLOW }, { repo, runId, groupSha: sha })) continue;
     // macrev2-1467-1: the whole covering run must be green, not only its listed jobs (its Linux jobs can fail independently).
     if (r.status !== "completed" || r.conclusion !== "success") continue;
     if (!(Date.parse(r.created_at) >= sinceMs)) continue;
@@ -72,7 +75,9 @@ export async function findCover({ gh, repo, sha, runId, sinceMs, contained = new
     let jobs;
     try { jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
     catch (e) { log(`jobs of ${r.id}: ${String(e).slice(0, 120)}`); continue; }
-    const leg = coverGuiState(jobs);
+    const view = queueFamilyRun(r, jobs, DESKTOP_WORKFLOW);
+    if (!view) { log(`run ${r.id} holds no proven desktop jobs`); continue; }
+    const leg = coverGuiState(view.jobs);
     if (leg.state === SUCCESS) return r;
     log(`run ${r.id} (#${queuePrOf(r.head_branch)}) contains this group: ${leg.why}`);
   }
