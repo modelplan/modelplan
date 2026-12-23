@@ -442,6 +442,35 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
   }
 });
 
+// A published model nobody used may be offered to the selected account. A model the account is shown as having used may not.
+test('unbound Codex usage is not on the account’s Models page, while its unused catalogue model may be', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const provider = SCENARIOS['provider-codex-unbound'].provider;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const judged = fixture => {
+    const data = engineProviders()[fixture].display;
+    const keys = modelKeys(data, quotaRows(data, now), 'today', now, false, true, true);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    let chart;
+    try { chart = modelMap(keys, keys[0], null, false, 'en').html; } finally { globalThis.document = originalDocument; }
+    const facts = {
+      keys: keys.map(key => key.model.name),
+      chart: [...chart.matchAll(/<title>([^<]* · [^<]*)<\/title>/g)].map(match => match[1]),
+      chartSummary: chart.match(/aria-label="([^"]*)"/)[1],
+      usedMarks: (chart.match(/<circle[^>]*class="(?:current|used-model)"/g) ?? []).length,
+    };
+    assert.ok(facts.keys.includes(provider.modelName) && facts.chart.length, fixture + ' draws the model');
+    return judge({ ...clean(), provider: facts }, ctx({ view: { kind: 'deck', page: 3, range: 'today', scope: 0 },
+      who: who({ withData: { ref: 'member', quota: true, usage: 0, unbound: 9300, explicitBinding: true } }), expect: { provider, variant: 'unbound' } }));
+  };
+  assert.deepEqual(judged('codex-unbound'), []);
+  // The same check on the bound reading, where the account has used the model, still reports it.
+  assert.deepEqual(judged('codex-bound').map(violation => violation.detail), ['Models privacy: Codex has no matching rendered data']);
+});
+
 // Missing and provisional recommendations come from the publication producer.
 // A missing recommendation cannot gain a star; a provisional tier retains its
 // flag and remains visible within its own model's ladder.
