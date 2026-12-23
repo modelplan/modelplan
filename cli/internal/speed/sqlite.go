@@ -596,11 +596,13 @@ func (l *PerfLedger) liveDB(source string, r dbRow, now time.Time) {
 	}
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, last)
-	var qs []request
+	var qs, open []request
 	if r.end > 0 {
 		qs = []request{q}
+	} else {
+		open = []request{{cfg: cfg, end: at}}
 	}
-	l.setLive(fileKey(source+":"+r.session), source, liveProbe{cfg: cfg, start: at, last: last, running: r.end <= 0, requests: qs, cwd: r.cwd, np: r.np}, "", now)
+	l.setLive(fileKey(source+":"+r.session), source, liveProbe{cfg: cfg, start: at, last: last, running: r.end <= 0, requests: qs, asked: open, cwd: r.cwd, np: r.np}, "", now)
 }
 func nullCount(n sql.NullInt64) *int64 {
 	if !n.Valid || n.Int64 < 0 {
