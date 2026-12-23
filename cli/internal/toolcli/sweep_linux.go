@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -48,6 +49,15 @@ func killTagged(tag string) {
 // answers the reads.
 var procFile = os.ReadFile
 
+// ownEnviron is the environment this process started with, as its children show it before their exec.
+var ownEnviron = sync.OnceValue(func() []byte {
+	env, _ := os.ReadFile("/proc/self/environ")
+	return env
+})
+
+// forkNoExec is the kernel's PF_FORKNOEXEC in the flags of /proc/<pid>/stat: forked, no exec yet.
+const forkNoExec = 0x40
+
 // readEnviron reads the environment of process pid. Inside execve it reads empty: the new program
 // has its memory before the kernel has recorded the environment there, and Start returns in that
 // time (issue #2754). The kernel records the program's code and stack addresses after the
@@ -56,10 +66,14 @@ var procFile = os.ReadFile
 // exec, and a code address of 1 means only that the kernel refused that look (proc(5)). Otherwise the
 // read is repeated until the deadline. A process without memory (a kernel thread, a zombie) is not
 // waited for.
+//
+// Before that, a child of this process still runs on this process's memory and shows this process's
+// environment; Start can return in that time too (issue #2824). So our own environment, read from our
+// own child, is no more final than an empty one, and not at all while the child has made no exec.
 func readEnviron(pid string, deadline time.Time) ([]byte, error) {
 	for before := ""; ; time.Sleep(time.Millisecond) {
 		env, err := procFile("/proc/" + pid + "/environ")
-		if err != nil || len(env) > 0 || time.Now().After(deadline) {
+		if err != nil || len(env) > 0 && !bytes.Equal(env, ownEnviron()) || time.Now().After(deadline) {
 			return env, err
 		}
 		stat, err := procFile("/proc/" + pid + "/stat")
@@ -70,6 +84,14 @@ func readEnviron(pid string, deadline time.Time) ([]byte, error) {
 		// the name.
 		f := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
 		if len(f) < 26 || string(f[20]) == "0" {
+			return env, nil
+		}
+		if string(f[1]) == strconv.Itoa(os.Getpid()) { // field 4 (ppid)
+			if flags, _ := strconv.ParseUint(string(f[6]), 10, 64); flags&forkNoExec != 0 { // field 9
+				before = ""
+				continue
+			}
+		} else if len(env) > 0 {
 			return env, nil
 		}
 		image := ""

@@ -39,21 +39,32 @@ func TestSweepStopsAWorkerStillInExec(t *testing.T) {
 // Issue #2824: one look at the recorded code address does not make the next empty read final. The
 // reads are answered in the order a slow exec can give them.
 func TestEmptyReadIsNotTrustedAfterOneLook(t *testing.T) {
-	stat := func(code, stack string) string {
+	stat := func(code, stack string, own ...string) string {
 		f := make([]string, 50)
 		for i := range f {
 			f[i] = "0"
 		}
 		f[20], f[23], f[25] = "4096", code, stack // fields 23, 26 and 28
+		if len(own) > 0 {
+			f[1], f[6] = strconv.Itoa(os.Getpid()), own[0] // fields 4 and 9: our own child, its flags
+		}
 		return "7 (sleep) " + strings.Join(f, " ")
 	}
 	const env = "TAG=1\x00"
+	parent := string(ownEnviron())
+	if parent == "" {
+		t.Fatal("this process has no environment to show")
+	}
 	for name, reads := range map[string][]string{
 		// The kernel refused the first look and printed 1 for the code address.
 		"refused look": {"", stat("1", "0"), "", stat("0", "0"), env},
 		// The first program finished its exec and started another before the next read.
 		"second exec": {"", stat("4096", "900"), "", stat("0", "0"), env},
 		"other image": {"", stat("4096", "900"), "", stat("4096", "700"), env},
+		// Our own child has not begun its exec: it shows this process's environment and addresses.
+		"before exec": {parent, stat("65536", "900", "4194368"), parent, stat("65536", "900", "4194368"), env},
+		// The exec ends between the two reads, so the environment read before it is out of date.
+		"exec after the read": {parent, stat("4096", "700", "4194304"), env},
 	} {
 		t.Run(name, func(t *testing.T) {
 			old := procFile
