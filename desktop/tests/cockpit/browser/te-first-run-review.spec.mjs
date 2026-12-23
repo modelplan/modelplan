@@ -232,3 +232,19 @@ test('P2-44 a history-pending tool on an empty list opens its Subscriptions row'
     expect(await sent()).toEqual(['antigravity']);
   }
 });
+
+test('P2-44 "Subscriptions › Connect…" opens the general screen, not the first found tool’s row', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const sent = () => page.evaluate(() => window.sent.filter(item => item.action?.startsWith('openSettings')).map(({ action, key }) => ({ action, key })));
+  for (const form of ['deck', 'glance']) {
+    await quota(page, form, true, 'en');
+    await page.getByRole('button', { name: 'Subscriptions › Connect…' }).click();
+    expect(await sent()).toEqual([{ action: 'openSettingsSubscriptions', key: undefined }]);
+    await page.evaluate(() => { window.sent = []; });
+    await page.getByRole('button', { name: 'Connect Codex ⏎' }).click();
+    expect(await sent()).toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
+  }
+});

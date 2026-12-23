@@ -172,6 +172,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     }
     c.actions.action(intent);
   }
+  // "Another tool, or an API key": always the general screen, never one found tool's row.
+  else if (action === 'all-subscriptions') c.actions.action('openSettingsSubscriptions');
   else if (action === 'subscriptions') {
     const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
     const tool = consentTool(c)?.id ?? selected?.row.id ?? first?.id;
