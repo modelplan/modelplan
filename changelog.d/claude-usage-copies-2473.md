@@ -1,0 +1,1 @@
+Claude Code token totals no longer count the zeroed copy that auto-compact leaves in a continued transcript, or the parent messages that an Agent SDK fork repeats, and the stated cache-write total is now used over the duration split. Totals already recorded from a transcript that has not changed since stay until they age out.

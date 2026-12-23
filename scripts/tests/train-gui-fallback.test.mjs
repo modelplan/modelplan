@@ -581,7 +581,7 @@ test("#2507: a reserved release candidate opens the incident at once", async () 
   assert.match(out.bodies[1].body, /release candidate without owner evidence/);
   assert.deepEqual((await sweep([[r, "owner"]], { candidates: [dispatch] })).writes, [], "exact owner proof");
   for (const over of [{ display_title: "train-ok" }, { conclusion: "failure" }, { head_branch: "x" }, { created_at: new Date(NOW - 25 * 3600_000).toISOString() }]) assert.deepEqual(candidateShas([{ ...dispatch, ...over }], NOW), []);
-  assert.match(read(".github/workflows/train-ok.yml"), /^run-name: \$\{\{ inputs\.candidate_sha && format\('train-ok candidate \{0\}', inputs\.candidate_sha\) \|\| 'train-ok' \}\}$/m);
+  assert.match(read(".github/workflows/train-ok.yml"), /^run-name: \$\{\{ inputs\.candidate_sha && format\('train-ok candidate \{0\}', inputs\.candidate_sha\) \|\| inputs\.train_run_id && format\('train-ok train \{0\} attempt \{1\}', inputs\.train_run_id, inputs\.train_attempt\) \|\| 'train-ok' \}\}$/m);
 });
 
 test("#2507: only a full train with passing GUI legs on owner hardware resolves the incident", async () => {

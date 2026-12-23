@@ -212,6 +212,7 @@
         "keychain_not_found",
         "keychain_confirmation_needed",
         "keychain_unavailable",
+        "keychain_temporarily_unavailable",
         "other"
       ]
     },

@@ -59,7 +59,7 @@ func validCredential(p wire.CredentialResult) bool {
 	switch p.Outcome {
 	case wire.OutcomeOK:
 		return p.AccessToken != nil && len(*p.AccessToken) > 0 && len(*p.AccessToken) <= 64<<10 && (p.ExpiresAt == nil || p.ExpiresAt.After(time.Now()))
-	case wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError, wire.OutcomeLoginExpired:
+	case wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError, wire.OutcomeLoginExpired, wire.OutcomeTemporarilyUnavailable:
 		return p.AccessToken == nil && p.ExpiresAt == nil
 	default:
 		return false
@@ -312,12 +312,13 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 			}()
 		}
 	}
+	recovery := s.clientCapabilities[CapabilityCredentialRecoveryV1]
 	valid := ok && op.session == s.session && op.stamp == s.view.Stamp && time.Now().Before(op.expires)
 	s.mu.Unlock()
 	if !valid {
 		return ProtocolError{wire.CodeCredentialRejected}
 	}
-	if p.Outcome == wire.OutcomeLoginExpired && op.need.Provider != "claude" {
+	if p.Outcome == wire.OutcomeLoginExpired && op.need.Provider != "claude" || p.Outcome == wire.OutcomeTemporarilyUnavailable && !recovery {
 		op.reject()
 		return ProtocolError{wire.CodeCredentialRejected}
 	}

@@ -58,6 +58,12 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(try permits("claude", "account_usage.saved_login", keychain: .allow))
     }
 
+    /// Issue #2157: only a client that can answer a credential request declares its temporary outcome.
+    func testCredentialRecoveryIsDeclaredWithCredentials() {
+        XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains(ProcessEngineClient.credentialRecovery))
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains(ProcessEngineClient.credentialRecovery))
+    }
+
     func testDeclaredCapabilitiesHaveNoDuplicates() {
         let list = ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true)
         XCTAssertEqual(list.count, Set(list).count)

@@ -12,6 +12,7 @@ package tokenacct
 import (
 	"database/sql"
 	"encoding/json"
+	"slices"
 )
 
 type openCodeTokens struct {
@@ -22,6 +23,33 @@ type openCodeTokens struct {
 	Cache     json.RawMessage `json:"cache"`
 }
 
+type openCodeCache struct {
+	Read  json.RawMessage `json:"read"`
+	Write json.RawMessage `json:"write"`
+}
+
+// A cache field of another shape reads as no cache (jsonl::lenient_object).
+func (t openCodeTokens) cache() openCodeCache {
+	var c openCodeCache
+	_ = json.Unmarshal(t.Cache, &c)
+	return c
+}
+
+// OpenCodeTokensUnreadable reports a recorded tokens value in which
+// OpenCodeTokens can read no count at all. A recorded zero is a count, and a
+// message without tokens records nothing.
+func OpenCodeTokensUnreadable(raw string) bool {
+	if !present(json.RawMessage(raw)) {
+		return false
+	}
+	var t openCodeTokens
+	if json.Unmarshal([]byte(raw), &t) != nil {
+		return true
+	}
+	cache := t.cache()
+	return !slices.ContainsFunc([]json.RawMessage{t.Input, t.Output, t.Reasoning, t.Total, cache.Read, cache.Write}, isCount)
+}
+
 // OpenCodeTokens converts an OpenCode message's tokens object to buckets:
 // input, output, cache and reasoning as stored. The emitter's total is
 // independent because its unexplained remainder has no billable category.
@@ -30,12 +58,7 @@ func OpenCodeTokens(raw string) (Buckets, int64, bool) {
 	if !present(json.RawMessage(raw)) || json.Unmarshal([]byte(raw), &t) != nil {
 		return Buckets{}, 0, false
 	}
-	var cache struct {
-		Read  json.RawMessage `json:"read"`
-		Write json.RawMessage `json:"write"`
-	}
-	// A cache field of another shape reads as no cache (jsonl::lenient_object).
-	_ = json.Unmarshal(t.Cache, &cache)
+	cache := t.cache()
 	b := Buckets{Input: u64(t.Input), Output: u64(t.Output), CacheRead: u64(cache.Read), CacheWrite: u64(cache.Write), Reasoning: u64(t.Reasoning)}
 	b.Total = b.Sum()
 	reportedTotal := u64(t.Total)

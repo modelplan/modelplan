@@ -317,7 +317,7 @@ func TestAMigratedKeyIsTestedAndRefreshedForEachProviderAndRegion(t *testing.T) 
 
 func TestKeychainFailuresSendNothingAndKeepTheEntry(t *testing.T) {
 	for status, want := range map[string]string{"denied": "keychain_not_found", "canceled": "keychain_not_found", "not_found": "keychain_not_found",
-		"interaction_required": "keychain_not_found", "timeout": "timeout", "error": "timeout", "app_required": "timeout", "ok": "keychain_not_found"} {
+		"interaction_required": "keychain_not_found", "timeout": "timeout", "error": "timeout", "app_required": "timeout", "temporarily_unavailable": "timeout", "ok": "keychain_not_found"} {
 		t.Run(status, func(t *testing.T) {
 			isolateHome(t)
 			ks := &keyServer{body: zaiOKBody}

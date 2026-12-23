@@ -20,7 +20,7 @@ Claude's login on the owner's Mac exists only in the Keychain. The CLI read it t
 - **App read.** The app reads only the fixed item with Security.framework, off the main thread, with a bounded wait. Cancel and deny are normal interactive states and never become a permanent latch.
 - **Credential operation.**
   - The server sends `credentials/request` with an operation id, the scope, the consent generation and an `interactive` flag. `interactive` is true only after an explicit Settings action.
-  - The app answers with `credentials/result`: an outcome (`ok`, `canceled`, `denied`, `not_found`, `interaction_required`, `timeout`, `error`), plus the token when the outcome is `ok`.
+  - The app answers with `credentials/result`: an outcome (`ok`, `canceled`, `denied`, `not_found`, `interaction_required`, `timeout`, `error`, and with `credentialRecoveryV1` also `temporarily_unavailable`, #2157), plus the token when the outcome is `ok`.
   - Go rejects a result for an operation it no longer has open.
   - Background operations never prompt.
   - The token appears only in that one field. It never goes through argv, env, logs, diagnostics, errors, the web page or disk, and no refresh token is ever sent.

@@ -535,6 +535,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `keychainCanceled`
     case `keychainNotFound`
     case `keychainUnavailable`
+    case `keychainTemporarilyUnavailable`
     case `keychainConfirmationNeeded`
     case `loginExpired`
     case `runtimeMissing`
@@ -598,6 +599,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "keychain_canceled": self = .`keychainCanceled`
         case "keychain_not_found": self = .`keychainNotFound`
         case "keychain_unavailable": self = .`keychainUnavailable`
+        case "keychain_temporarily_unavailable": self = .`keychainTemporarilyUnavailable`
         case "keychain_confirmation_needed": self = .`keychainConfirmationNeeded`
         case "login_expired": self = .`loginExpired`
         case "runtime_missing": self = .`runtimeMissing`
@@ -663,6 +665,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`keychainCanceled`: return "keychain_canceled"
         case .`keychainNotFound`: return "keychain_not_found"
         case .`keychainUnavailable`: return "keychain_unavailable"
+        case .`keychainTemporarilyUnavailable`: return "keychain_temporarily_unavailable"
         case .`keychainConfirmationNeeded`: return "keychain_confirmation_needed"
         case .`loginExpired`: return "login_expired"
         case .`runtimeMissing`: return "runtime_missing"
@@ -5867,6 +5870,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
     case `timeout`
     case `error`
     case `loginExpired`
+    case `temporarilyUnavailable`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -5878,6 +5882,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case "timeout": self = .`timeout`
         case "error": self = .`error`
         case "login_expired": self = .`loginExpired`
+        case "temporarily_unavailable": self = .`temporarilyUnavailable`
         default: self = .unknown(rawValue)
         }
     }
@@ -5891,6 +5896,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case .`timeout`: return "timeout"
         case .`error`: return "error"
         case .`loginExpired`: return "login_expired"
+        case .`temporarilyUnavailable`: return "temporarily_unavailable"
         case .unknown(let value): return value
         }
     }
@@ -8739,12 +8745,14 @@ public enum WireSystemSignalKind: Codable, Sendable, Equatable {
     case `wake`
     case `networkLost`
     case `networkReturned`
+    case `unlock`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
         case "wake": self = .`wake`
         case "network_lost": self = .`networkLost`
         case "network_returned": self = .`networkReturned`
+        case "unlock": self = .`unlock`
         default: self = .unknown(rawValue)
         }
     }
@@ -8753,6 +8761,7 @@ public enum WireSystemSignalKind: Codable, Sendable, Equatable {
         case .`wake`: return "wake"
         case .`networkLost`: return "network_lost"
         case .`networkReturned`: return "network_returned"
+        case .`unlock`: return "unlock"
         case .unknown(let value): return value
         }
     }

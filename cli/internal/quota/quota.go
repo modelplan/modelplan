@@ -426,7 +426,10 @@ type Paths struct {
 	// ManualKeychain (P2-54) asks the app for a pasted key it keeps in the Keychain, for one background
 	// read: the key with "ok", or a credential outcome word. nil outside the app's engine.
 	ManualKeychain func(ctx context.Context, provider string) (key, status string)
-	eraseGuard     consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// UnlockedAt: when the user last unlocked this Mac, as the app reported it to this process; zero
+	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
+	UnlockedAt time.Time
+	eraseGuard consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.

@@ -330,6 +330,63 @@
         "deck-models-no-chart-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2404-te-settings-pages": {
+      "filter": "DesignCapture2404/testHostedDesignCapture2404SettingsPages",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "general-silver.png",
+        "appearance-silver.png",
+        "quotabar-silver.png",
+        "models-silver.png",
+        "privacy-silver.png",
+        "general-en-silver.png",
+        "pressed-language-silver.png",
+        "pressed-rocker-silver.png",
+        "other-detent-silver.png",
+        "pressed-key-silver.png",
+        "focus-language-silver.png",
+        "focus-rocker-silver.png",
+        "focus-key-silver.png",
+        "disabled-silver.png",
+        "general-black.png",
+        "appearance-black.png",
+        "quotabar-black.png",
+        "models-black.png",
+        "privacy-black.png",
+        "general-en-black.png",
+        "pressed-language-black.png",
+        "pressed-rocker-black.png",
+        "other-detent-black.png",
+        "pressed-key-black.png",
+        "focus-language-black.png",
+        "focus-rocker-black.png",
+        "focus-key-black.png",
+        "disabled-black.png"
+      ],
+      "verifier": null
+    },
+    "2404-te-window-frames": {
+      "filter": "DesignCapture2404/testHostedDesignCapture2404WindowFrames",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "silver-light.png",
+        "silver-dark.png",
+        "black-light.png",
+        "black-dark.png",
+        "pressed.png",
+        "keyboard-focus.png",
+        "disabled.png"
+      ],
+      "verifier": null
     }
   }
 }
