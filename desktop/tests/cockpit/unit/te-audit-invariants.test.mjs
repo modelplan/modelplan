@@ -153,6 +153,20 @@ test('an unused published ring is not evidence that local or historic usage reac
   }
 });
 
+test('older Antigravity history is expected unassigned in Destination', () => {
+  const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
+  const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+    expect: { provider, variant: 'older-session' } });
+  const facts = { sessions: [], whereNotice: ['History can’t be linked to an account'] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, sessions: ['member'] } }, state), [{
+    invariant: 'provider-data-visible', detail: 'Destination privacy (older-session history attributed to account): Antigravity has no matching rendered data',
+  }]);
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, whereNotice: ['No sessions recorded'] } }, state), [{
+    invariant: 'provider-field-regression', detail: 'Older-session Destination attribution notice',
+  }]);
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
@@ -245,11 +259,8 @@ for (const [scenario, fixture, variant, model] of [
       assert.ok(allKeys.some(key => key.model.id === model));
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
-    if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
-    if (variant === 'imported') {
-      assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
-      if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
-    }
+    assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
+    if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, (variant === 'imported' ? 'Imported' : 'Older-session') + ' Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
