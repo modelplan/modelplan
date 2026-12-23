@@ -19,7 +19,8 @@ function list(cwd, project, baseRef) {
   const report = execFileSync(process.execPath, [
     'node_modules/@playwright/test/cli.js', 'test', '--config', '../tests/cockpit/playwright.config.mjs',
     '--list', '--reporter=json', '--project=' + project,
-  ], { cwd, env, encoding: 'utf8', maxBuffer: 1 << 26 });
+    // The report grows with every spec and passes the 1 MB default buffer.
+  ], { cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(report).suites.map(suite => suite.file).sort();
 }
 
