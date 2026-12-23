@@ -708,10 +708,14 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today
 
 // #2710: the strip says in text that peak hours are unknown, and one subscription's hatching is explained with its hours.
 test('#2710 the Deck strip writes missing peak rules and the hatched hours on screen, in English and Chinese', () => {
-  const data = engineProviders()['zcode-quota-only'].display, now = Date.parse('2026-11-04T12:00:00Z');
+  // The strip writes local hours: move the replay's UTC times to the same wall clock, so the reading and its reset
+  // stay where they were against the clocks and peak hours below in every time zone.
+  const at = hour => new Date(2026, 10, 4, hour).toISOString(), now = Date.parse(at(12));
+  const shift = now - Date.parse('2026-11-04T12:00:00Z');
+  const data = JSON.parse(JSON.stringify(engineProviders()['zcode-quota-only'].display), (_, value) =>
+    /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(Date.parse(value) + shift).toISOString() : value);
   data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [] };
   const row = data.projection.rows[0];
-  const at = hour => new Date(2026, 10, 4, hour).toISOString();
   const note = (locale, { one = true, range = 'today', strip = true, compact } = {}) => {
     const rows = quotaRows(data, now);
     const html = tapeHTML(data, rows, one ? rows[0] : undefined, Date.parse(at(8)), range, locale, value => value[locale === 'en' ? 'en' : 'zh'],
