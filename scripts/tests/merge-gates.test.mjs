@@ -441,6 +441,17 @@ test("#2526: a real designer comment counts, with and without the Markdown headi
   assert.equal(R.designVerdict(R.feed([comment(REAL_DESIGN_PASS.replace(/^## /, "### "))], []), OLD), "missing", "no other heading level");
 });
 
+test("#2526: an incomplete review of another head does not make the current one ambiguous", () => {
+  const review = (...rest) => comment(["## Design-conformance review", "", ...rest].join("\n"));
+  const current = review(`DESIGN: pass @ ${H}`, "EVIDENCE: capture/123");
+  const decide = (...old) => R.designVerdict(R.feed([...old, current], []), H);
+  assert.equal(decide(review(`DESIGN: fail @ ${OLD}`)), "pass", "no evidence line");
+  assert.equal(decide(review(`DESIGN: pass @ ${OLD}`, "EVIDENCE: one", "EVIDENCE: two")), "pass", "two evidence lines");
+  for (const [why, old] of [["no head named", review("DESIGN: fail")], ["no verdict line", review("EVIDENCE: capture/123")],
+    ["conflicting heads", review(`DESIGN: pass @ ${OLD}`, `DESIGN: fail @ ${H}`, "EVIDENCE: capture/123")],
+    ["this head without evidence", review(`DESIGN: fail @ ${H}`)]]) assert.equal(decide(old), "ambiguous", why);
+});
+
 test("design marker: paths, pin-only bundle updates, DESIGN lines only in design-conformance reviews (advisory, D243)", () => {
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Sources/View.swift")], conf).touching, true);
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Tests/ViewTests.swift")], conf).touching, false);
@@ -6043,6 +6054,22 @@ test("#2526: in shadow a designer event makes the writes of any ordinary comment
       for (const mode of [undefined, "", "shadow", "unknown"]) assert.deepEqual(await observe(event, mode), batch, `${event.action} ${mode}`);
     }
   });
+});
+
+test("#2526: only an enforced verdict replaces GitHub's patch of the pin file with a local diff", async () => {
+  const factory = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift";
+  const patch = `@@ -1,2 +1,2 @@\n-    static let webSource = "${OLD}"\n+    static let webSource = "${H}"\n context`;
+  // The fixture's commits do not hold the file, so a local diff is empty and no longer proves a pin-only change.
+  for (const [mode, decision] of [["shadow", "not-required"], ["enforce", "missing"]]) {
+    await gateReplay(async ({ replay, pulls, first, base, setRefs, intercept, headRun }) => {
+      setRefs([]);
+      pulls[0].changed_files = 1;
+      intercept((path) => (path === `/compare/${base}...${first}` ? { files: [file(factory, { patch })] } : undefined));
+      const result = await replay(headRun, "workflow_run", undefined, undefined, { DESIGN_VERDICT_MODE: mode });
+      assert.equal(result.code, 0, result.out);
+      assert.match(result.out, new RegExp(`"pr":7,"head":"${first}","designMode":"${mode}","designDecision":"${decision}"`), result.out);
+    });
+  }
 });
 
 test("#2526: designer comment creation, edit and deletion refresh the PR and its live queue group", async () => {

@@ -694,8 +694,9 @@ export function designVerdict(items, head) {
     const markers = body.filter((line) => line.trimStart().startsWith("DESIGN:"));
     const evidence = body.filter((line) => line.trimStart().startsWith("EVIDENCE:"));
     const verdict = markers.length === 1 && /^DESIGN: (pass|fail) @ ([0-9a-f]{40})$/.exec(markers[0]);
+    // A verdict that clearly names another head says nothing about this one, however it is filled in.
+    if (verdict && verdict[2] !== head) continue;
     if (!verdict || evidence.length !== 1 || !/^EVIDENCE: \S.*$/.test(evidence[0])) return "ambiguous";
-    if (verdict[2] !== head) continue;
     if (verdict[1] === "fail") return "fail";
     pass = true;
   }

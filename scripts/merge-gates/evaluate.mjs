@@ -481,8 +481,9 @@ async function filesAtPrHead(pr) {
   const { files } = await gh.get(`/compare/${base}...${head}?per_page=1`);
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
   if (files.length < 300) {
-    // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff.
-    const missing = files.filter((f) => (touchesWorkflows(prPaths([f])) && typeof f.patch !== "string") || conf.pinonly.some(({ re }) => re.test(f.filename)));
+    // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff. An enforced design
+    // verdict reads the pin file's own diff; in shadow GitHub's patch serves, so that no fetch can stop an evaluation.
+    const missing = files.filter((f) => (touchesWorkflows(prPaths([f])) && typeof f.patch !== "string") || conf.pinonly.some(({ re }) => re.test(f.filename)) && (designMode === "enforce" || typeof f.patch !== "string"));
     if (missing.length) {
       if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
       for (const f of missing) f.patch = G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", `${base}...${head}`, "--", ...prPaths([f])]);
