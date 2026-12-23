@@ -11,7 +11,7 @@ import * as G from "../merge-gates/git.mjs";
 import { recordConflicts } from "../record-wire-conflicts.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
+import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE, RATE_WAKE_NOTICE, wakeNote } from "../merge-gates/budget.mjs";
@@ -1245,7 +1245,7 @@ async function replayProducerScope(firstPaths, expected, { reason, allRun = fals
         }
       }
       jobs = jobs.flatMap((job) => {
-        if (job.name === "webkit-shard") return [1, 2, 3, 4].map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
+        if (job.name === "webkit-shard") return WEBKIT_SHARDS.map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
         if (job.name === "transport (ubuntu-latest)") return [{ ...job, name: `${job.name} / transport` }];
         if (job.name === "sequences (ubuntu-latest)") return [{ ...job, name: `${job.name} / sequences` }];
         return [job];
@@ -1290,7 +1290,7 @@ async function replayNativeSmokeRetry({ stacked = false } = {}) {
       const run = runs.find((run) => run.id === id);
       if (run) {
         const jobs = replayQueueJobs(run.path).flatMap((job) => {
-          if (job.name === "webkit-shard") return [1, 2, 3, 4].map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
+          if (job.name === "webkit-shard") return WEBKIT_SHARDS.map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
           if (job.name === "transport (ubuntu-latest)") return [{ ...job, name: `${job.name} / transport` }];
           if (job.name === "sequences (ubuntu-latest)") return [{ ...job, name: `${job.name} / sequences` }];
           return [job];
@@ -1479,7 +1479,7 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
       if (!work.length) work.push({ name: "mac-tail / defer", status: "completed", conclusion: "success" });
       if (path === ".github/workflows/macos-distribution.yml") work.push({ name: "neutral-build", status: "completed", conclusion: "success", labels: ["macos-latest"] });
       return work.flatMap((j) => {
-        const names = j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => `webkit-shard / ${n}`)
+        const names = j.name === "webkit-shard" ? WEBKIT_SHARDS.map((n) => `webkit-shard / ${n}`)
           : j.name === "transport (ubuntu-latest)" ? [`${j.name} / transport`] : j.name === "sequences (ubuntu-latest)" ? [`${j.name} / sequences`] : [j.name];
         return names.map((name) => ({ ...j, name: prefix + name }));
       });
