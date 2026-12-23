@@ -480,7 +480,7 @@ enum DockGripInk {
     public func applyTEWidget(_ rows: [DockInstrumentReading], layout: TEWidgetLayout, dark: Bool,
                               locale: String, marks: [String: NSImage], topMark: NSImage?, peakIDs: Set<String>,
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
-                              deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
+                              deckOpen: Bool, unread: Bool = false, showsPercentages: Bool = true, reduceMotion: Bool = false, steadyLamp: Bool = false,
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
                               notices: [String: DockNotice] = [:],
@@ -492,8 +492,8 @@ enum DockGripInk {
                                 retainedFailureReadAt: retainedFailureReadAt, returnTimes: returnTimes,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
-                                showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
-                                font: font, hoveredID: hoveredID, deckOpen: deckOpen)
+                                showsPercentages: showsPercentages, reduceMotion: reduceMotion, steadyLamp: steadyLamp, tapeTime: tapeTime,
+                                font: font, hoveredID: hoveredID, deckOpen: deckOpen, unread: unread)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
         registerGripRects([layout.dragStrip], art: [layout.grip])
         self.notices = notices.filter { readings[$0.key] != nil }
@@ -511,6 +511,13 @@ enum DockGripInk {
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }
         face.deckOpen = value
+        teFace = face
+        needsDisplay = true
+    }
+
+    public func setTEWidgetUnread(_ value: Bool) {
+        guard var face = teFace, face.unread != value else { return }
+        face.unread = value
         teFace = face
         needsDisplay = true
     }

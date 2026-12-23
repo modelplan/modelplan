@@ -73,6 +73,63 @@ test("the 2404 scenarios run both opt-in captures from a trusted harness and req
     .map((name) => `${name}.png`));
 });
 
+test("the widget scenarios name tests of their trusted harness, and every picture those tests write", () => {
+  const p = plan("Design-captures: 2592-te-widget-timeout, 2776-te-widget-lamp, 2794-te-widget-float", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [timeout, lamp, float] = p.scenarios;
+  for (const s of p.scenarios) {
+    assert.equal(s.harnessFiles.length, 1);
+    const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+    for (const flag of s.swiftFlags) assert.ok(harness.includes(`#if ${flag.slice(2)}\n`), flag);
+  }
+  const of = (...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), ["widget"]).map((name) => `${name}.png`);
+  const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
+  same(timeout.outputs, of(["timeout"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
+  same(lamp.outputs, of(["lamp"], ["off", "unread", "deck-open"], ["silver", "black"], ["1x", "3x"]));
+  same(float.outputs, [...of(["docked", "floating"], ["silver", "black"], ["display", "2x"]), "position-line.txt"]);
+  // The unread state exists only in #2776, so only that scenario may ask for it.
+  assert.deepEqual([timeout, lamp, float].map((s) => s.swiftFlags), [[], ["-DMODELPLAN_WIDGET_UNREAD"], []]);
+});
+
+test("the strip and face scenarios name tests of their trusted harness, and every picture those tests write", () => {
+  const p = plan("Design-captures: 2848-te-widget-strip, 2088-te-widget-face", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift";
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  for (const s of p.scenarios) {
+    assert.deepEqual(s.harnessFiles, [file]);
+    // Neither captured pull request needs a call main lacks.
+    assert.deepEqual(s.swiftFlags, []);
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  }
+  const [strip, face] = p.scenarios;
+  const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
+  const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
+  same(strip.outputs, of("strip", ["rest", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
+});
+
+test("the Glance fallback plate scenario names a test of its trusted harness, and every picture that test writes", () => {
+  const p = plan("Design-captures: 2365-te-glance-fallback-plate", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [s] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2365.swift";
+  assert.deepEqual(s.harnessFiles, [file]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [type, method] = s.filter.split("/");
+  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  // The switch to the plate without the material exists only in #2780, so this scenario asks for it.
+  assert.deepEqual(s.swiftFlags, ["-DMODELPLAN_GLANCE_FALLBACK_KEYS"]);
+  assert.ok(harness.includes(`#if ${s.swiftFlags[0].slice(2)}\n`));
+  assert.deepEqual(s.outputs, ["silver", "black"].flatMap((finish) => ["1x", "keys-8x"].map((size) => `glance-fallback-plate-${finish}-${size}.png`)));
+});
+
 // Runs the workflow's capture step with stubbed tools for a non-2417 PR that lists both scenarios.
 import { spawnSync } from "node:child_process";
 import os from "node:os";

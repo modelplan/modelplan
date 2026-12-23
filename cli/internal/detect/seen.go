@@ -55,7 +55,8 @@ type seenFile struct {
 
 // SeenLedger remembers which tools were present the first time this Mac's engine looked (the
 // first-run baseline, which the first-run chooser already offered) and which appeared later
-// (D238). It stores logical tool ids only and reads nothing from any tool.
+// (D238). It stores logical tool ids only and reads nothing from any tool. A tool detected for
+// its history alone is not installed: it is neither baseline nor later (#2893).
 type SeenLedger struct {
 	path     string
 	readOnly bool
@@ -75,6 +76,13 @@ func NewSeenLedger(path string, readOnly bool) *SeenLedger {
 func (l *SeenLedger) Observe(r Report) map[string]bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	tools := make([]Tool, 0, len(r.Tools))
+	for _, t := range r.Tools {
+		if !t.historyOnly {
+			tools = append(tools, t)
+		}
+	}
+	r.Tools = tools
 	changed := false
 	if !l.loaded {
 		l.loaded = true

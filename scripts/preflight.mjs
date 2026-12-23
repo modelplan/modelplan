@@ -11,6 +11,8 @@
 // Every affected reader route has its registered inputs checked. Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
 // affected through shared files, and routes past the cap, are counted in a "CI will run" note (ci.yml runs every affected one).
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
+// Cheap repository checks CI runs, each selected by its inputs (#2872): the provider literal inventory (needs go), the native test
+// partition check (python3), the workflow policy tests (PyYAML) and the label rules. A missing tool is a recorded SKIP.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -31,6 +33,17 @@ const GUI_MAP_PATHS = [/^desktop\/native\/.*\.swift$/, /^desktop\/native\/tools\
 const GENERIC_NAMES = new Set(["index.html", "main.ts", "package.json"]);
 // Inputs of scripts/third-party-notices.py; the same list repo-checks.yml scopes its notices step by.
 export const NOTICE_INPUTS = /^(desktop|cli|clients|LICENSES)\/|^go\.work(\.sum)?$|(^|\/)Package\.(swift|resolved)$|^\.github\/workflows\/(release|repo-checks)\.yml$|^scripts\/third-party-notices\.py$|^scripts\/tests\/test_third_party_notices\.py$/;
+// The same scripts repo-checks.yml (provider literals, workflow policy), ci.yml (label rules) and desktop.yml (partition) run.
+const PROVIDER_LITERAL_TEST = `${COCKPIT_UNIT}provider-literal-baseline.test.mjs`;
+const PARTITION_SCRIPT = "desktop/native/tools/ci/native_test_partition.py";
+const WORKFLOW_TEST = "scripts/tests/workflow-policy.test.mjs";
+const LABEL_TEST = "scripts/tests/lbl-coverage.test.mjs";
+const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selections leave these to their own steps
+// What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
+const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
+const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/(native-test-partition\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
+const WORKFLOW_INPUTS = /^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
+const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
 const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
 
 // Which WebKit specs relate to the changed files, best first. Score 3: the spec itself changed. 2: it imports a changed
@@ -122,7 +135,7 @@ function routeContractChecks({ id, test }) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null }) {
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -169,16 +182,37 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     scriptRelated = Object.keys(scriptTests)
       .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
       .sort();
-    nodeTest("script tests for changed files", scriptRelated);
+    nodeTest("script tests for changed files", scriptRelated.filter((t) => !OWN_STEP_TESTS.includes(t)));
   }
+  let guiTests = [];
   if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
     // The GUI map test plus every script test that reads the map; tests the check above already runs are not run twice.
-    const guiTests = Object.keys(scriptTests)
+    guiTests = Object.keys(scriptTests)
       .filter((t) => t === "scripts/tests/gui-test-map.test.mjs" || scriptTests[t].includes("gui-test-map"))
       .filter((t) => !scriptRelated.includes(t))
       .sort();
-    nodeTest("GUI map tests", guiTests);
+    nodeTest("GUI map tests", guiTests.filter((t) => !OWN_STEP_TESTS.includes(t)));
   }
+  const touches = (inputs) => changed.some((f) => inputs.test(f));
+  // Also run when the name or GUI-map selection above picked the test.
+  const picked = (test) => scriptRelated.includes(test) || guiTests.includes(test);
+  const skip = (name, note) => checks.push({ name, kind: "note", skipped: true, note });
+  if (touches(PROVIDER_LITERAL_INPUTS)) {
+    const name = "provider literal inventory";
+    if (goAvailable) checks.push({ name, kind: "run", cmd: "node", args: [PROVIDER_LITERAL_TEST, "--check-inventory"], ...(base ? { env: { PROVIDER_LITERAL_BASE: base } } : {}) });
+    else skip(name, "provider literal inventory needs go, which is not on PATH; CI runs it");
+  }
+  if (touches(PARTITION_INPUTS)) {
+    const name = "native test partition";
+    if (pythonAvailable) checks.push({ name, kind: "run", cmd: "python3", args: [PARTITION_SCRIPT, "check"] });
+    else skip(name, "native test partition check needs python3, which is not on PATH; CI runs it");
+  }
+  if (touches(WORKFLOW_INPUTS) || picked(WORKFLOW_TEST)) {
+    const name = "workflow policy tests";
+    if (yamlAvailable) checks.push({ name, kind: "run", cmd: "node", args: ["--test", WORKFLOW_TEST], env: { MODELPLAN_REQUIRE_YAML: "1" } });
+    else skip(name, "workflow policy tests need PyYAML (python3 -m pip install pyyaml==6.0.2), which is not installed; CI runs them");
+  }
+  if (touches(LABEL_INPUTS) || picked(LABEL_TEST)) checks.push({ name: "label rules", kind: "run", cmd: "node", args: ["--test", LABEL_TEST] });
   if (allWebkit || changed.some((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f) || f.startsWith(BROWSER))) {
     const related = relatedWebkitSpecs(changed, browserSpecs)
       .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
@@ -222,12 +256,12 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     } else checks.push({ name: "go", kind: "note", note: "Go files or module metadata changed; Go checks run in CI (go is not on PATH)" });
   }
   if (teProtoDiff) {
-    // Opt-in (--te-proto-diff[=strict] or TE_PROTO_DIFF=1|strict): renders the D24 prototype and the built TE cockpit side by side and writes
+    // Opt-in (--te-proto-diff[=strict] or TE_PROTO_DIFF=1|strict): renders the approved design reference and the built TE cockpit side by side and writes
     // a report. A missing prototype page is a recorded SKIP; strict also fails on unexplained differences. docs: desktop/cockpit/README.md.
     const cockpit = "desktop/cockpit";
     if (!cockpitDepsInstalled && !checks.some((c) => c.name === "cockpit dependencies")) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
     checks.push({ name: "te-proto-diff", kind: "run", cmd: "node", args: [`${cockpit}/tools/te-proto-diff.mjs`, ...(teProtoDiff === "strict" ? ["--strict"] : []), ...(teProtoDiffOut ? ["--out", teProtoDiffOut] : [])],
-      timeoutMs: 1800000, skipWhen: /te-proto-diff: SKIP/, skipNote: "te-proto-diff: prototype page not found (set TE_PROTO_HTML or pass --proto); step skipped" });
+      timeoutMs: 1800000, skipWhen: /te-proto-diff: SKIP/, skipNote: "te-proto-diff: prototype page not found (set TE_PROTO_DIR to the directory of the approved reference); step skipped" });
   }
   checks.push({ name: "swift", kind: "note", note: "Swift is never checked here (not available on Linux); it runs in Mac CI" });
   return checks;
@@ -429,7 +463,7 @@ async function main() {
     const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, base, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
+    const checks = selectChecks({ changed, base, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, yamlAvailable: spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {

@@ -792,7 +792,7 @@ test("macrevb-1540-1: an authenticated App clearance of the last scoped-out bloc
   assert.equal(armedGate(selfRes.w), "block", "author-resolved P1 stays a blocker");
   // An unreadable thread read with an App record still cannot be told apart from a forged read of the replies: replies are REST, so the record stands.
   const ok = scopeCutAtF();
-  ok.w.reply(ok.p1, clearedBody(ok.p1, "cut"), APP);
+  ok.w.reply(ok.p1, clearedBody(ok.p1, "cut", F), APP);
   assert.equal(armedGate(ok.w), "pass");
   assert.equal(codexReview({ comments: ok.w.comments, reviewComments: ok.w.reviewComments, threads: null, head: F, rule: "qualified" }).state, "pass", "the reply record does not depend on the thread read");
 });

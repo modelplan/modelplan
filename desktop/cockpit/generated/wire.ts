@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 6098a9ba7ca47aacb17e394941ef99225dccf703cd7b691921c60325a54fb44d
+// Schema SHA-256: 3e4f91729fb930df8401f608abe0fc4108f2fd89fd8fa8e861bd0a83eb4f7174
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -184,6 +184,7 @@ export type WireCockpitEffortComparison = {
 
 export type WireCockpitEffortComparisons = {
   readonly "fallbackLadders"?: ReadonlyArray<WireCockpitEffortLadder>;
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
   readonly "publicationId": string;
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
@@ -324,6 +325,7 @@ export type WireCockpitPublicationModel = {
 };
 
 export type WireCockpitQueryParams = {
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
 };
 
@@ -790,6 +792,7 @@ export type WireUnreadState = {
 
 export type WireWidgetRefill = {
   readonly "at": string;
+  readonly "fromEmpty"?: boolean;
   readonly "windowId": string;
 };
 
@@ -1809,6 +1812,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 256,
         "type": "array"
       },
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "ladders": {
         "items": {
           "$ref": "#/$defs/CockpitEffortLadder"
@@ -2521,6 +2534,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitQueryParams": {
     "additionalProperties": false,
     "properties": {
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "redBelow": {
         "enum": [
           10,
@@ -5044,6 +5067,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "at": {
         "format": "date-time",
         "type": "string"
+      },
+      "fromEmpty": {
+        "type": "boolean"
       },
       "windowId": {
         "maxLength": 160,

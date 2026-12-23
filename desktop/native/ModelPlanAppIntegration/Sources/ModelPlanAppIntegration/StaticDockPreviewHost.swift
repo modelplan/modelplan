@@ -260,9 +260,16 @@ struct DockHelpInteraction: Equatable {
     var teGlanceOpen = false {
         didSet { if oldValue != teGlanceOpen { updateTEKeyLamp() } }
     }
+    /// The menu-bar dot's unread answer; the widget's top lamp shows the same.
+    var teUnread = false {
+        didSet { if oldValue != teUnread { updateTEKeyLamp() } }
+    }
     private var teWindowOpen: Bool { ignitionCockpitState != .closed || teGlanceOpen }
     private func updateTEKeyLamp() {
-        for view in [dockView] + alternateViews { view.setTEWidgetDeckOpen(teWindowOpen) }
+        for view in [dockView] + alternateViews {
+            view.setTEWidgetDeckOpen(teWindowOpen)
+            view.setTEWidgetUnread(teUnread)
+        }
     }
     private func applyIgnitionLabel() {
         let text = ignitionCockpitState.text.value(preferences.language)
@@ -752,6 +759,7 @@ struct DockHelpInteraction: Equatable {
     }
     private var appearanceDisplay: DockDisplayArea?
     private var cardID: String?
+    private var hoverSafeArea = DockHoverSafeArea()
     private var cardPresentedRevision: UInt64?, cardPresentedGeneration: UInt64?
     private var fallbackCardLeaveTask: Task<Void, Never>?
     private var interactionController: DockInteractionController?
@@ -870,7 +878,13 @@ struct DockHelpInteraction: Equatable {
         var result = value; result.pressedOutside = pressedOutside && !(cardHasKeyboardFocus || focusedID != nil)
         result.orderCatalogue = orderCatalogue
         if usesTEWidget {
-            if focusedID == nil { result.hoverDelay = cardID == nil ? 0.3 : 0.12 }
+            hoverSafeArea.sample(env.pointer)
+            if focusedID == nil {
+                // #2608: heading for the open card across another cell waits longer before switching.
+                let towardsCard = env.cardFrame.map { hoverSafeArea.protects(card: $0) } == true
+                result.hoverDelay = cardID == nil ? DockWidgetSpec.hoverOpen
+                    : towardsCard ? DockWidgetSpec.triangleMax : DockWidgetSpec.hoverSwitch
+            }
             result.leaveDelay = 0.25
         }
         // G3-114 (Pulse `.onChange(of: placement.isDragging)` deselects): a carry, ring or body, closes the card.
@@ -1606,6 +1620,11 @@ struct DockHelpInteraction: Equatable {
     func resumeFromLifecycle() { lifecycleSuspended = false }
     /// Whether the widget may be on screen now (checks only).
     var presentationPermittedForChecks: Bool { permitted && !lifecycleSuspended }
+    /// The widget is on screen while the lifecycle holds it (checks only).
+    var presentationSuspendedForChecks: Bool { permitted && lifecycleSuspended }
+    /// #2587: why the lifecycle holds the widget; without one the menu says only that readings are paused.
+    var suspensionReason: (() -> SettingsText?)?
+    private var statedSuspension: SettingsText { suspensionReason?() ?? EngineRowsText.paused }
     public func setPresentationAllowed(_ allowed: Bool) {
         guard !retired else { return }
         inputGeneration &+= 1
@@ -1802,8 +1821,9 @@ struct DockHelpInteraction: Equatable {
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
-                                   deckOpen: teWindowOpen, showsPercentages: oriented.showPercentages,
+                                   deckOpen: teWindowOpen, unread: teUnread, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                   steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt,
                                    // The engine counts from now, so a previewed time writes no return time.
@@ -1998,6 +2018,7 @@ struct DockHelpInteraction: Equatable {
         } else {
             controller = DockEdgeController(preference: preference, policy: policy, read: read, position: PulseDockPositioning.resolve)
         }
+        controller.carriesWidget = usesTEWidget
         controller.onScheduledSample = { [weak self] in
             guard let self, self.permitted, !self.retired else { return }
             self.pointerSurface.sampleNow()
@@ -2604,7 +2625,7 @@ struct DockHelpInteraction: Equatable {
         let closePlugin = ringID.flatMap(pluginCloseItem)
         if let closePlugin { items.append(closePlugin); items.append(.init(title: nil)) }
         if lifecycleSuspended {
-            items.append(.init(title: EngineRowsText.paused.value(preferences.language)))
+            items.append(.init(title: statedSuspension.value(preferences.language)))
             items.append(.init(title: nil))
         } else if cockpitEntryEnabled {
             items.append(.init(title: english ? "Open Deck" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
@@ -2976,9 +2997,12 @@ struct DockHelpInteraction: Equatable {
     public var emptyStationReason: (() -> String?)?
     /// G3-136: the empty ring's card, one line saying why there is no data. Only while no subscription has a ring.
     public func emptyCardContent() throws -> DockCardContent? {
-        guard !retired, model?.inputs.isEmpty ?? true, let reason = emptyStationReason?(), !reason.isEmpty else { return nil }
-        // Master spec §3.4 (D474): with no good reading at all the card says what to do, and its button opens Subscriptions.
+        guard !retired, model?.inputs.isEmpty ?? true else { return nil }
         let language = preferences.language
+        // #2587: while the lifecycle holds the widget, that is why the ring is empty, not any one reader.
+        let stated = lifecycleSuspended ? statedSuspension.value(language) : emptyStationReason?()
+        guard let reason = stated, !reason.isEmpty else { return nil }
+        // Master spec §3.4 (D474): with no good reading at all the card says what to do, and its button opens Subscriptions.
         let noReading = reason == WidgetCardText.noReadingYet.value(language)
         var rows = [DockCardRow(id: "empty-reason", kind: .event, label: "", value: reason)]
         if noReading { rows.append(DockCardRow(id: "empty-hint", kind: .footnote, label: "", value: WidgetCardText.noReadingYetHint.value(language))) }

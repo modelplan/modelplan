@@ -1511,6 +1511,24 @@ test('D703: only verified recent activity lights a steady lamp in Reduce Motion'
   expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('none');
 });
 
+test('#2608 line 3: the steady activity lamp choice stops the running lamp from breathing, and breathing brings it back', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, 'day');
+  const data = readings();
+  const account = data.projection.rows[0].accounts[0];
+  account.activity = [{ subscriptionRef: account.subscriptionRef, sessionRef: '00000000000000a1',
+    bindingVerified: true, phase: 'model', recordAt: '2026-11-04T11:58:00Z', expiresAt: '2026-11-04T12:09:00Z' }];
+  expect(await receive('display', { data })).toBe(true);
+  const lamp = page.getByRole('button', { name: /1 · Codex/ }).locator('.te-running-lamp');
+  const animation = () => lamp.evaluate(node => getComputedStyle(node).animationName);
+  expect(await animation()).toBe('te-breathe');
+  expect(await receive('appearance', { ...appearance, teSteadyLamp: true })).toBe(true);
+  expect(await animation()).toBe('none');
+  expect(await lamp.evaluate(node => getComputedStyle(node).opacity)).toBe('1');
+  expect(await receive('appearance', { ...appearance, teSteadyLamp: false })).toBe(true);
+  expect(await animation()).toBe('te-breathe');
+});
+
 test('TE empty quota offers the real Subscriptions action', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
@@ -2157,6 +2175,77 @@ test.describe('P2-58 Deck forecasts', () => {
     }
   });
 
+  for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2时22分后恢复']]) {
+  test(`D759 #2629: a preview on a forecast reads it down to the quarter hour; an exact reset keeps its minutes (${locale})`, async ({ page }) => {
+    const data = runOutReadings();
+    data.details.forecasts[0].runsOutAt = '2026-11-04T14:52:00Z';
+    data.projection.rows[0].accounts[0].windows[0].resetsAt = '2026-11-04T17:07:00Z';
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true },
+      shell: { ...shell, range: 'today' } });
+    expect(await receive('display', { data })).toBe(true);
+    const plate = page.locator('.te-tape-preview .te-tape-plate'), ruler = page.locator('.te-tape-ruler-plate');
+    const conclusion = page.locator('.te-lower h2'), voice = page.locator('[data-role=te-tape-voice]');
+    const step = async name => page.locator(`[data-act=tape-${name}]`).click();
+    const codex = page.getByRole('row').filter({ hasText: 'Codex' });
+    // The plate's time and the row's countdown add up to the real reset.
+    const addsUpToReset = async () => {
+      await expect.soft(codex).toContainText(left);
+      const [, hour, minute] = (await plate.textContent()).match(/^(\d\d):(\d\d)$/);
+      const [, hours, minutes] = (await codex.textContent()).match(/(\d+)(?:h |时)(\d+)(?:m|分后恢复)/);
+      expect.soft((+hour + +hours) * 60 + +minute + +minutes).toBe(17 * 60 + 7);
+    };
+    for (let count = 0; count < 8 && !(await conclusion.textContent()).includes(badge); count++) await step('next');
+    for (let count = 0; count < 8 && !(await conclusion.textContent()).includes(runsOut); count++) await step('next');
+    await expect(conclusion).toContainText(runsOut);
+    await expect.soft(plate).toHaveText('14:45');
+    await expect.soft(ruler).toHaveText('14:45');
+    await expect.soft(conclusion).toHaveAttribute('title', new RegExp(`^${badge} 14:45 `));
+    await expect.soft(voice).toContainText('14:45');
+    await addsUpToReset();
+
+    await step('next');
+    await expect(plate).toHaveText('17:07');
+    await expect(voice).toContainText('17:07');
+
+    // A held drag that snaps to the forecast reads the same.
+    await page.keyboard.press('Escape');
+    await expect(plate).toHaveCount(0);
+    const band = await page.locator('.te-tape-overlay').boundingBox();
+    await page.mouse.move(band.x + band.width * (172 / 1440), band.y + 12);
+    await page.mouse.down();
+    await expect(conclusion).toContainText(runsOut);
+    await expect.soft(plate).toHaveText('14:45');
+    await addsUpToReset();
+    await page.mouse.up();
+    await expect.soft(plate).toHaveText('14:45');
+    await expect.soft(voice).toContainText('14:45');
+    await addsUpToReset();
+  });
+  }
+
+  for (const [locale, badge, left] of [['en', 'Preview', 'Resets in 3h 8m'], ['zh-CN', '预演', '3时8分后恢复']]) {
+    test(`D759 #2629: a forecast less than a quarter hour ahead keeps its own minute in the preview (${locale})`, async ({ page }) => {
+      // The fixture's readings, moved so that they are still current at 14:50.
+      const data = JSON.parse(JSON.stringify(runOutReadings())
+        .replaceAll('2026-11-04T11:55:00Z', '2026-11-04T14:45:00Z')
+        .replaceAll('2026-11-04T13:00:00Z', '2026-11-04T18:00:00Z'));
+      data.details.forecasts[0].runsOutAt = '2026-11-04T14:52:00Z';
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true },
+        shell: { ...shell, range: 'today' } });
+      await page.clock.setFixedTime(new Date('2026-11-04T14:50:00Z'));
+      expect(await receive('display', { data })).toBe(true);
+      await page.locator('[data-act=tape-next]').click();
+      const conclusion = page.locator('.te-lower h2');
+      await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCount(1);
+      // Rounded down it would read 14:45, which has already passed.
+      await expect.soft(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('14:52');
+      await expect.soft(page.locator('.te-tape-ruler-plate')).toHaveText('14:52');
+      await expect.soft(conclusion).toHaveAttribute('title', new RegExp(`^${badge} 14:52 `));
+      await expect.soft(page.locator('[data-role=te-tape-voice]')).toContainText('14:52');
+      await expect.soft(page.getByRole('row').filter({ hasText: 'Codex' })).toContainText(left);
+    });
+  }
+
   for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
     for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
       test(`D895 x51: weekly run-out and empty usage fit (${finish}, ${language})`, async ({ page }) => {
@@ -2421,5 +2510,37 @@ test('Antigravity unset history offers confirmation on Usage and Models', async 
     await panel.getByRole('button', { name: 'Allow history…', exact: true }).click();
     expected.push('antigravity');
     expect(await requests()).toEqual(expected);
+  }
+  // #2709: in both finishes the sentence stands 8 pt off its key, on one centre line.
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+    const [sentence, key] = await Promise.all(['p', 'button'].map(part => panel.locator('.te-focused-consent ' + part).boundingBox()));
+    expect(key.x - sentence.x - sentence.width).toBeCloseTo(8, 0);
+    expect(key.y + key.height / 2).toBeCloseTo(sentence.y + sentence.height / 2, 0);
+  }
+});
+
+// #2709: "Allow local history in Settings" has a key that opens that tool's Settings row.
+test('a history notice that names Settings opens Settings from Usage and Models', async ({ page }) => {
+  const { receive } = await open(page);
+  const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+  const data = fixtures['antigravity-quota-only'].display;
+  const entity = { entities: 0, top: [], totalObservedOutputTokens: 0 };
+  const ranking = { attribution: 'source', measure: 'observed-output-tokens', recent7d: entity, recent30d: entity };
+  data.history = { version: 1, coverage: 'unavailable', dailyFrom: null, recordingSince: null, cycles: [], daily: [], hourly: [],
+    sources: [], subscriptions: [], models: ranking, tools: ranking, projects: { recent7d: [], recent30d: [] },
+    providerHistory: [{ tool: 'antigravity', availability: 'consent_required' }] };
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true }] })).toBe(true);
+  await page.getByRole('button', { name: /Antigravity/ }).first().click();
+  const screen = page.locator('[data-role=te-screen]');
+  let pressed = 0;
+  for (const name of ['Usage', 'Models']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await screen.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+    pressed++;
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'openSettingsRow').map(m => m.key)))
+      .toEqual(Array(pressed).fill('antigravity'));
   }
 });
