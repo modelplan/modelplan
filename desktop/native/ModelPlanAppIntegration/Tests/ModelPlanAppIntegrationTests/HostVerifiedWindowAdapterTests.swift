@@ -172,22 +172,27 @@ import ModelPlanSettings
     }
 
     /// b8-owner-63: while the engine reconnects under the same consent the cache keeps its content although its source is
-    /// no longer current, so the widget is never blanked; once the hold ends, the currency check withdraws it as before.
-    func testHeldCacheKeepsItsContentWhileTheEngineReconnects() throws {
+    /// no longer current. #2157 L4: it is marked stale, ends at its admitted deadline and a cleared cache stays empty.
+    func testHeldCacheKeepsItsContentStaleUntilItsDeadline() throws {
         let until = now.addingTimeInterval(10)
         let checked = try HostVerifiedWindowAdapter.candidate(.init(content: fixture(),
             deadline: .scheduled(until, hasUnknownDeadline: false),
             verifiedWindows: [proof(until: until)], evaluatedAt: now, sourceToken: 1),
             sourceIsCurrent: { $0 == 1 })
-        let cache = HostPairedContentCache(); var withdrawals = 0, held = true
-        cache.isCurrent = { false }; cache.isHeld = { held }; cache.onStale = { withdrawals += 1 }
+        let cache = HostPairedContentCache(); var withdrawals = 0
+        cache.isCurrent = { false }; cache.onStale = { withdrawals += 1 }
+        func context(_ date: Date) -> DockContentContext { .init(snapshot: nil, diagnostics: .init(), now: date) }
         cache.install(checked.value, evaluatedAt: now)
-        let context = DockContentContext(snapshot: nil, diagnostics: .init(), now: now)
-        XCTAssertFalse(cache.makeContent(context).snapshot.inputs.isEmpty, "held: the rings stay")
+        XCTAssertTrue(cache.hold(at: now))
+        let held = cache.makeContent(context(now.addingTimeInterval(9)))
+        XCTAssertEqual(held.snapshot.inputs.map(\.dataState), [.stale], "held: the rings stay, marked stale")
         XCTAssertEqual(withdrawals, 0)
-        held = false
-        XCTAssertTrue(cache.makeContent(context).snapshot.inputs.isEmpty, "the hold ended: the stale source is withdrawn")
-        XCTAssertEqual(withdrawals, 1)
+        XCTAssertTrue(cache.makeContent(context(until)).snapshot.inputs.isEmpty, "its deadline ends the hold")
+        XCTAssertTrue(cache.makeContent(context(now)).snapshot.inputs.isEmpty, "an earlier clock brings nothing back")
+        XCTAssertFalse(cache.hold(at: now), "a cleared cache is never held")
+        cache.install(checked.value, evaluatedAt: now)
+        XCTAssertTrue(cache.hold(at: now))
+        XCTAssertTrue(cache.makeContent(context(now.addingTimeInterval(-1))).snapshot.inputs.isEmpty, "clock rollback withdraws")
     }
 
     func testCacheReturnsOnlyRevalidatedSynchronousReplacement() throws {

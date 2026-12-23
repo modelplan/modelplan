@@ -1,0 +1,30 @@
+name: macOS publication check
+# #2755: a signed update can wait as a draft, or the live feed can still serve the previous build, while every check is
+# green. Daily, read-only: prints one publication record per signed build and fails when a step is past its deadline
+# (desktop/native/update/README.md). It uploads and publishes nothing; publication stays a manual step of the owner.
+on:
+  schedule:
+    - cron: "37 7 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: macos-publication-check
+  cancel-in-progress: false
+jobs:
+  check:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop/native/tools/distribution
+      - name: Compare every signed build with the live files and GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 desktop/native/tools/distribution/update_publish.py publication | tee -a "$GITHUB_STEP_SUMMARY"

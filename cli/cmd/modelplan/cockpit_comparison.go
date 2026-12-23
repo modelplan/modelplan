@@ -19,6 +19,8 @@ import (
 const (
 	cockpitComparisonBudget = 96 << 10
 	cockpitComparisonModels = 32
+	// cockpitFallbackLadderMax is the wire's limit on FallbackLadders.
+	cockpitFallbackLadderMax = 256
 )
 
 type comparisonEntry struct {
@@ -181,6 +183,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 		})
 		sort.Slice(out.FallbackLadders, func(i, j int) bool { return out.FallbackLadders[i].Model < out.FallbackLadders[j].Model })
 		if b, err := json.Marshal(out); err == nil && len(b) <= cockpitComparisonBudget {
+			addUnusedFallbackLadders(out, published, listed, len(b))
 			return out
 		}
 		switch {
@@ -274,12 +277,19 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 			scopes[scope] = map[string]*comparisonEntry{}
 		}
 	}
-	for _, lists := range []map[string]map[string]*comparisonEntry{scopes, liveOnly} {
-		for scope, entries := range lists {
-			for _, entry := range entries {
-				if entry.model != nil {
-					entry.latest = evidence.current(scope, entry.key, entry.lastAt)
-				}
+	for scope, entries := range scopes {
+		for _, entry := range entries {
+			if entry.model != nil {
+				entry.latest = evidence.current(scope, entry.key, entry.lastAt)
+			}
+		}
+	}
+	// No day is recorded here, and a live record's lastAt can be a completion after midnight, so nothing outdates the
+	// newest request.
+	for scope, entries := range liveOnly {
+		for _, entry := range entries {
+			if entry.model != nil {
+				entry.latest = evidence.current(scope, entry.key, time.Time{})
 			}
 		}
 	}
@@ -358,4 +368,34 @@ func cockpitEffortLadder(m *digest.Model, current string) wire.CockpitEffortLadd
 			CostTarget: c.CostTarget, CostRatio: c.CostRatio, TimeCurrent: c.TimeCurrent, TimeTarget: c.TimeTarget, SpeedRatio: c.SpeedRatio})
 	}
 	return out
+}
+
+// addUnusedFallbackLadders gives the models no scope lists (a subscription's unused models, which the client draws as
+// hollow rings and can select) the same comparison against their baseline, so a client never has to compute one:
+// only Go knows the within-model chain. They follow the scoped ladders and take only what is left of the budget, in
+// the publication's order; a model that does not fit keeps bare detents on the client. size is the encoded size of out.
+func addUnusedFallbackLadders(out *wire.CockpitEffortComparisons, published *digest.Digest, listed map[string]*digest.Model, size int) {
+	have := map[string]bool{}
+	for _, l := range out.FallbackLadders {
+		have[l.Model] = true
+	}
+	added := false
+	for i := range published.Models {
+		m := &published.Models[i]
+		if listed[m.ID] != m || have[m.ID] || len(m.Efforts) == 0 || len(out.FallbackLadders) >= cockpitFallbackLadderMax {
+			continue
+		}
+		ladder := cockpitFallbackLadder(m)
+		b, err := json.Marshal(ladder)
+		if err != nil || size+len(b)+1 > cockpitComparisonBudget {
+			continue
+		}
+		size += len(b) + 1
+		have[m.ID] = true
+		out.FallbackLadders = append(out.FallbackLadders, ladder)
+		added = true
+	}
+	if added {
+		sort.Slice(out.FallbackLadders, func(i, j int) bool { return out.FallbackLadders[i].Model < out.FallbackLadders[j].Model })
+	}
 }

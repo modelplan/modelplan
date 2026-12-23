@@ -39,3 +39,40 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+  # #2507: the main train's deferred owner GUI evidence. Keeps one TRAIN-OWNER-DEFERRED issue and, once a GUI Mac is back,
+  # starts one full train on the newest main commit. It shares this schedule so no further timer is needed.
+  gui-inventory:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on'
+    uses: ./.github/workflows/runner-inventory.yml
+  owner-evidence:
+    needs: gui-inventory
+    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # #2756: the backstop of train.yml's last job, which normally starts train-ok.yml.
+      - name: Start train-ok for a finished train without an evaluation
+        run: node scripts/train/start-publisher.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # A failed start above does not hide the owner-evidence obligation.
+      - if: ${{ !cancelled() }}
+        run: node scripts/train/owner-evidence.mjs
+        env:
+          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
+          GITHUB_TOKEN: ${{ github.token }}

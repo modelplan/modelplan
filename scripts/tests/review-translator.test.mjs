@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 
 const head = "a".repeat(40), old = "b".repeat(40), repo = "modelplan/modelplan";
 const at = "2026-12-19T17:00:00Z";
-const summary = (sha = head, status = "completed", unresolved = false) => ({ user: CODEX_BOT, created_at: at, body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: sha, status, has_any_findings: unresolved, has_unresolved_findings: unresolved } })} -->` });
+const summary = (sha = head, status = "completed", unresolved = false, any = unresolved) => ({ user: CODEX_BOT, created_at: at, body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: sha, status, has_any_findings: any, has_unresolved_findings: unresolved } })} -->` });
 const finding = (severity) => ({ id: 123, user: CODEX_BOT, original_commit_id: head, body: `[${severity}] finding` });
 const thread = (resolved = false) => ({ firstCommentId: 123, resolved });
 const decide = (overrides = {}) => connectorDecision({ head, comments: [summary()], reviewComments: [], threads: [], ...overrides });
@@ -20,20 +20,20 @@ test("translator decision table and connector identity", () => {
   for (const severity of ["P0", "P1", "P2", "P3"]) {
     const evidence = { comments: [summary(head, "completed", true)], reviewComments: [finding(severity)], threads: [thread()] };
     assert.equal(decide(evidence).event, ["P0", "P1"].includes(severity) ? "REQUEST_CHANGES" : "APPROVE");
-    assert.equal(decide({ ...evidence, threads: [thread(true)] }).event, "APPROVE");
+    assert.equal(decide({ ...evidence, comments: [summary()], threads: [thread(true)] }).event, "APPROVE");
   }
   for (const evidence of [{ comments: [] }, { comments: [summary(old)] }, { comments: [summary(head, "running")], reviewComments: [finding("P1")], threads: [thread()] }, { comments: [{ ...summary(), user: { ...CODEX_BOT, id: 1 } }] }, { comments: [{ ...summary(), body: "<!-- codex-pull-request-review-summary --> invalid" }] }, { threads: null }, { comments: [summary(head, "completed", true)] }, { reviewComments: [finding("P1")] }, { reviewComments: [finding("unknown")], threads: [thread()] }]) {
     assert.equal(decide(evidence), null);
   }
 });
 
-test("unresolved summary requires readable current-head findings before approval", () => {
+test("an unresolved summary needs findings the gate can account for before approval", () => {
   const comments = [summary(head, "completed", true)];
   const older = { ...finding("P1"), original_commit_id: old };
   assert.equal(decide({ comments, reviewComments: [older], threads: [thread(true)] }), null);
   assert.equal(decide({ comments, reviewComments: [older], threads: [{ ...thread(true), outdated: true }] }), null);
   assert.equal(decide({ comments, reviewComments: [finding("P2")], threads: [thread(), { firstCommentId: 456, resolved: false }] }), null, "a missing root may conceal another finding");
-  assert.equal(decide({ comments, reviewComments: [finding("P1")], threads: [thread(true)] }).event, "APPROVE", "current-head finding resolved after the summary");
+  assert.equal(decide({ comments, reviewComments: [finding("P1")], threads: [thread(true)] }), null, "a blocker resolved while Codex still flags it is the gate's pending");
 });
 
 function world(comments = [summary()], loopMode = "off") {
@@ -66,15 +66,19 @@ test("native review publication is idempotent, even after dismissal, and never r
 });
 
 test("P1 opened, resolved, reopened at the same head replaces the effective approval", async () => {
-  const w = world([summary(head, "completed", true)]);
+  const flagged = summary(head, "completed", true), comments = [flagged];
+  const w = world(comments);
   w.reviewComments.push(finding("P1"));
   w.threads.push(thread());
   assert.equal(await w.run(), "REQUEST_CHANGES");
   assert.equal(await w.run(), "duplicate");
   w.threads[0].resolved = true;
+  assert.equal(await w.run(), "wait", "resolved, but Codex still flags it");
+  comments[0] = summary(head, "completed", false, true);
   assert.equal(await w.run(), "APPROVE");
   assert.equal(await w.run(), "duplicate");
   w.threads[0].resolved = false;
+  comments[0] = flagged;
   assert.equal(await w.run(), "REQUEST_CHANGES");
   assert.equal(await w.run(), "duplicate");
   assert.deepEqual(w.reviews.map((r) => r.state), ["CHANGES_REQUESTED", "APPROVED", "CHANGES_REQUESTED"]);
@@ -160,11 +164,13 @@ test("early wake before authoritative evidence arrives is recovered by a later r
 
 
 test("a dismissed latest approval stays dismissed after an earlier change request", async () => {
-  const w = world([summary(head, "completed", true)]);
+  const comments = [summary(head, "completed", true)];
+  const w = world(comments);
   w.reviewComments.push(finding("P1"));
   w.threads.push(thread());
   assert.equal(await w.run(), "REQUEST_CHANGES");
   w.threads[0].resolved = true;
+  comments[0] = summary(head, "completed", false, true);
   assert.equal(await w.run(), "APPROVE");
   w.reviews[1].state = "DISMISSED";
   assert.equal(await w.run(), "duplicate");
@@ -174,14 +180,18 @@ test("a dismissed latest approval stays dismissed after an earlier change reques
 });
 
 test("armed translator rejects unqualified clearance and accepts authenticated clearance", async () => {
-  const w = world([summary(head, "completed", true)], "on");
+  const flagged = summary(head, "completed", true), comments = [flagged];
+  const w = world(comments, "on");
   w.reviewComments.push(finding("P1"));
   w.threads.push({ ...thread(true), resolvedBy: { login: "author", databaseId: 123 } });
   assert.equal(await w.run(), "REQUEST_CHANGES");
   w.threads[0].resolvedBy = { login: CODEX_BOT.login, databaseId: 123 };
   assert.equal(await w.run(), "duplicate");
   w.threads[0].resolvedBy.databaseId = CODEX_BOT.id;
+  assert.equal(await w.run(), "wait", "a qualified resolver is not the App's clearance of a flagged summary");
+  comments[0] = summary(head, "completed", false, true);
   assert.equal(await w.run(), "APPROVE");
+  comments[0] = flagged;
   w.threads[0].resolvedBy = null;
   assert.equal(await w.run(), "REQUEST_CHANGES");
   w.reviewComments.push({ user: { ...REVIEWER_APP, id: 1 }, in_reply_to_id: 123, body: clearedBody(123) });
@@ -208,8 +218,111 @@ test("recorded connector review history preserves wait and approval outcomes", (
       threads: record.threads.map((t) => ({ ...t, firstCommentId: t.comments[0].databaseId })) };
     for (const loopMode of ["on", "off"]) {
       const event = connectorDecision({ ...evidence, loopMode })?.event ?? "wait";
-      assert.equal(event, number === "1515" ? "APPROVE" : "wait", `PR ${number}, ${loopMode}`);
+      // 1507: an older head's open P2 under a set flag, which the gate passes.
+      assert.equal(event, ["1507", "1515"].includes(number) ? "APPROVE" : "wait", `PR ${number}, ${loopMode}`);
       if (event === "APPROVE") assert.equal(codexReview({ ...evidence, strictSummary: true }).state, "pass");
     }
   }
+});
+
+// #2504: the gate accepts the reviewer App's clearance of an older head's finding, so the translator must end its older
+// change request there too. Each row also states the gate's reading of the same records; the two must not drift apart.
+const olderFinding = (severity, evidence) => async () => {
+  const { loopMode = "on", resolvedBy = null, resolved = true, reply = null } = evidence;
+  const w = world([summary(head, "completed", true)], loopMode);
+  w.reviews.push({ user: REVIEWER_APP, state: "CHANGES_REQUESTED", commit_id: old, body: "CODEX-TRANSLATOR: earlier head" });
+  w.reviewComments.push({ ...finding(severity), original_commit_id: old });
+  if (reply) w.reviewComments.push({ id: 124, in_reply_to_id: 123, ...reply });
+  w.threads.push({ ...thread(resolved), resolvedBy });
+  const gate = codexReview({ head, comments: [summary(head, "completed", true)], reviewComments: w.reviewComments, threads: w.threads,
+    rule: loopMode === "on" ? "qualified" : "any", strictSummary: true });
+  return { outcome: await w.run(), gate: gate.state, writes: w.writes.length };
+};
+const author = { login: "author", databaseId: 123 };
+const appResolver = { login: "modelplan-reviewer", databaseId: REVIEWER_APP.id };
+const codexResolver = { login: "chatgpt-codex-connector", databaseId: CODEX_BOT.id };
+const cleared = { user: REVIEWER_APP, body: clearedBody(123) };
+
+test("authenticated clearance of an older-head finding approves the current head", async () => {
+  for (const [name, severity, evidence] of [
+    ["App reply, thread resolved", "P1", { resolvedBy: author, reply: cleared }],
+    ["App reply, thread still open", "P0", { resolved: false, reply: cleared }],
+    ["App reply on an advisory", "P2", { resolvedBy: author, reply: cleared }],
+    ["App resolved the thread itself", "P1", { resolvedBy: appResolver }],
+    ["no clearance needed: an open advisory the gate passes", "P2", { resolved: false }],
+  ]) {
+    assert.deepEqual(await olderFinding(severity, evidence)(), { outcome: "APPROVE", gate: "pass", writes: 1 }, name);
+  }
+});
+
+test("an unauthenticated clearance of an older-head finding changes nothing", async () => {
+  const forged = [
+    ["author's copy of the record", { user: { login: "author", id: 123, type: "User" }, body: clearedBody(123) }],
+    ["look-alike App", { user: { ...REVIEWER_APP, id: 1 }, body: clearedBody(123) }],
+    ["record naming another finding", { user: REVIEWER_APP, body: clearedBody(456) }],
+  ];
+  for (const [name, reply] of forged) {
+    for (const [severity, resolved, expected] of [["P1", false, { outcome: "REQUEST_CHANGES", gate: "block", writes: 1 }],
+      ["P2", true, { outcome: "wait", gate: "pending", writes: 0 }]]) {
+      assert.deepEqual(await olderFinding(severity, { resolved, resolvedBy: resolved ? author : null, reply })(), expected, `${name}, ${severity}`);
+    }
+  }
+  for (const [name, severity, evidence, expected] of [
+    ["author resolved a P1", "P1", { resolvedBy: author }, ["REQUEST_CHANGES", "block", 1]],
+    ["App login with another id", "P1", { resolvedBy: { ...appResolver, databaseId: 1 } }, ["REQUEST_CHANGES", "block", 1]],
+    ["Codex resolved it: no App clearance", "P1", { resolvedBy: codexResolver }, ["wait", "pending", 0]],
+    ["author resolved an advisory", "P2", { resolvedBy: author }, ["wait", "pending", 0]],
+    ["App resolver alone on an advisory", "P2", { resolvedBy: appResolver }, ["wait", "pending", 0]],
+    ["loop unarmed: the gate accounts no clearance", "P1", { loopMode: "off", resolvedBy: author, reply: cleared }, ["wait", "pending", 0]],
+  ]) {
+    const [outcome, gate, writes] = expected;
+    assert.deepEqual(await olderFinding(severity, evidence)(), { outcome, gate, writes }, name);
+  }
+});
+
+test("one cleared older finding does not clear another open blocker", async () => {
+  const w = world([summary(head, "completed", true)], "on");
+  w.reviewComments.push({ ...finding("P1"), original_commit_id: old }, { user: REVIEWER_APP, in_reply_to_id: 123, body: clearedBody(123) },
+    { ...finding("P1"), id: 456, original_commit_id: old });
+  w.threads.push(thread(true), { firstCommentId: 456, resolved: false });
+  assert.equal(await w.run(), "REQUEST_CHANGES");
+});
+
+test("a current-head P1 the connector resolved, still flagged by Codex, is not approved", async () => {
+  const w = world([summary(head, "completed", true)], "on");
+  w.reviewComments.push(finding("P1"));
+  w.threads.push({ ...thread(true), resolvedBy: { login: "chatgpt-codex-connector", databaseId: CODEX_BOT.id } });
+  assert.equal(codexReview({ head, comments: [summary(head, "completed", true)], reviewComments: w.reviewComments, threads: w.threads, strictSummary: true }).state, "pending");
+  assert.equal(await w.run(), "wait");
+  assert.equal(w.writes.length, 0);
+});
+
+// Holds before and after the gate starts accounting a resolved advisory at the head (#2575): the translator follows.
+test("a resolved finding Codex still flags gets the gate's verdict", () => {
+  const resolvers = [{ login: "author", databaseId: 123 }, { login: "chatgpt-codex-connector", databaseId: CODEX_BOT.id }];
+  for (const severity of ["P0", "P1", "P2", "P3"]) for (const loopMode of ["on", "off"]) for (const resolvedBy of resolvers) {
+    const evidence = { head, comments: [summary(head, "completed", true)], reviewComments: [finding(severity)], threads: [{ ...thread(true), resolvedBy }] };
+    const gate = codexReview({ ...evidence, rule: loopMode === "on" ? "qualified" : "any", strictSummary: true }).state;
+    const expected = { pass: "APPROVE", block: "REQUEST_CHANGES" }[gate];
+    assert.equal(connectorDecision({ ...evidence, loopMode })?.event, expected, `${severity}, ${loopMode}, ${resolvedBy.login}`);
+    if (["P0", "P1"].includes(severity)) assert.notEqual(gate, "pass");
+  }
+});
+
+// Known gap, in the gate: a CODEX-CLEARED record names a finding and no head, so it still explains the flag after a
+// later push. This records what gate and translator do today; binding a clearance to a head changes it here too.
+test("known gap: a clearance given before a later push still passes the new head, in gate and translator", async () => {
+  const mid = "c".repeat(40), comments = [summary(mid, "completed", true)];
+  const w = world(comments, "on");
+  w.pr.head.sha = mid;
+  w.reviewComments.push({ ...finding("P1"), original_commit_id: old }, { id: 124, in_reply_to_id: 123, user: REVIEWER_APP, body: clearedBody(123) });
+  w.threads.push({ ...thread(true), resolvedBy: { login: "author", databaseId: 123 } });
+  const gate = (sha) => codexReview({ head: sha, comments, reviewComments: w.reviewComments, threads: w.threads, strictSummary: true }).state;
+  assert.equal(gate(mid), "pass", "cleared at the current head");
+  assert.equal(await w.run(), "APPROVE");
+  w.pr.head.sha = head;
+  comments[0] = summary(head, "completed", true);
+  assert.equal(gate(head), "pass", "the same record, now stale");
+  assert.equal(await w.run(), "APPROVE");
+  assert.deepEqual(w.writes.map((x) => x.body.commit_id), [mid, head]);
 });

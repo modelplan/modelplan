@@ -3,7 +3,7 @@ import Foundation
 import ModelPlanWire
 
 /// What the app saw happen to this Mac. The engine alone decides what it means for reads (D791).
-public enum EngineSystemSignal: Sendable { case wake, networkLost, networkReturned }
+public enum EngineSystemSignal: Sendable { case wake, networkLost, networkReturned, unlock }
 
 extension ProcessEngineClient {
     /// Kept while no engine runs: the engine stops for a sleep, so the next `initialize` carries it. An older report
@@ -16,6 +16,9 @@ extension ProcessEngineClient {
         case .networkLost, .networkReturned:
             guard networkChangedAt.map({ instant > $0 }) ?? true else { return }
             networkChangedAt = instant; networkLost = signal == .networkLost
+        case .unlock:
+            guard unlockedAt.map({ instant > $0 }) ?? true else { return }
+            unlockedAt = instant
         }
         sendSystemSignals()
     }
@@ -23,6 +26,9 @@ extension ProcessEngineClient {
     /// quiet time.
     func launchSignals() throws -> [WireSystemSignal]? {
         announcedWake = wokeAt; announcedLoss = networkLost
+        // The unlock is never in `initialize`: an engine that does not know the kind refuses the whole handshake.
+        // `sendSystemSignals` reports it to each new engine once the handshake says that the engine takes it.
+        announcedUnlock = nil
         var signals: [WireSystemSignal] = []
         if let wokeAt { signals.append(try WireSystemSignal(kind: .wake, agoMs: Self.age(wokeAt))) }
         if networkLost, let networkChangedAt { signals.append(try WireSystemSignal(kind: .networkLost, agoMs: Self.age(networkChangedAt))) }
@@ -34,6 +40,10 @@ extension ProcessEngineClient {
         if let wokeAt, announcedWake != wokeAt { announcedWake = wokeAt; send(.wake, since: wokeAt) }
         if let networkChangedAt, announcedLoss != networkLost {
             announcedLoss = networkLost; send(networkLost ? .networkLost : .networkReturned, since: networkChangedAt)
+        }
+        // After the wake, so the engine's quiet time is in place before a retry may go early.
+        if let unlockedAt, announcedUnlock != unlockedAt, capabilities.contains(Self.credentialRecovery) {
+            announcedUnlock = unlockedAt; send(.unlock, since: unlockedAt)
         }
     }
     private func send(_ kind: WireSystemSignalKind, since instant: ContinuousClock.Instant) {

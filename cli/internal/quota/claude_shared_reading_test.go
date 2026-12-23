@@ -1164,6 +1164,60 @@ func TestChangedSpendLimitIsANewResponse(t *testing.T) {
 	want("the amount moved within one percent", 90.4, 200)
 }
 
+// Issue 2649: the limit moves the used share too, so a higher share alone does not make the numbers of
+// a session never seen before newer than the shared ones.
+func TestUnseenSessionNeverRestoresAnEarlierSpendLimit(t *testing.T) {
+	type report struct {
+		session     string
+		used, limit float64
+		cycle       int // months after the first reset
+	}
+	for _, c := range []struct {
+		name       string
+		reports    []report
+		used, of   float64
+		noPercents bool
+	}{
+		{"small raise", []report{{"a", 90, 100, 0}, {"a", 90, 101, 0}, {"unseen", 90, 100, 0}}, 90, 101, false},
+		{"small raise, unseen session repeats", []report{{"a", 90, 100, 0}, {"a", 90, 101, 0}, {"unseen", 90, 100, 0}, {"unseen", 90, 100, 0}}, 90, 101, false},
+		{"small raise, less used under the old limit", []report{{"a", 90, 100, 0}, {"a", 90, 101, 0}, {"unseen", 89.5, 100, 0}}, 90, 101, false},
+		{"small raise, dollars only", []report{{"a", 90, 100, 0}, {"a", 90, 101, 0}, {"unseen", 90, 100, 0}}, 90, 101, true},
+		{"large raise", []report{{"a", 90, 100, 0}, {"a", 90, 200, 0}, {"unseen", 90, 100, 0}}, 90, 200, false},
+		{"small lowering", []report{{"a", 90, 100, 0}, {"a", 90, 99, 0}, {"unseen", 90, 100, 0}}, 90, 99, false},
+		{"large lowering", []report{{"a", 45, 100, 0}, {"a", 45, 50, 0}, {"unseen", 45, 100, 0}}, 45, 50, false},
+		{"known session repeats the old limit", []report{{"idle", 90, 100, 0}, {"a", 90, 100, 0}, {"a", 90, 101, 0}, {"idle", 90, 100, 0}}, 90, 101, false},
+		{"known session's next response", []report{{"a", 90, 100, 0}, {"a", 90, 101, 0}, {"unseen", 90, 100, 0}, {"unseen", 90, 102, 0}}, 90, 102, false},
+		{"unseen session, more used under another limit", []report{{"a", 90, 100, 0}, {"unseen", 95, 101, 0}}, 95, 101, false},
+		{"unseen session, more used under the same limit", []report{{"a", 90, 100, 0}, {"unseen", 90.5, 100, 0}}, 90.5, 100, false},
+		{"unseen session after the reset", []report{{"a", 90, 100, 0}, {"unseen", 1, 101, 1}}, 1, 101, false},
+		{"old limit from before the reset", []report{{"a", 90, 100, 0}, {"a", 1, 101, 1}, {"unseen", 90, 100, 0}}, 1, 101, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSharedReading(t)
+			s.endpoint = "https://gateway.example/v1"
+			for _, r := range c.reports {
+				s.at = s.at.Add(time.Minute)
+				limit := map[string]any{"used_usd": r.used, "limit_usd": r.limit, "resets_at": s.weekly.AddDate(0, r.cycle, 0).Unix(), "period": "monthly"}
+				if !c.noPercents {
+					limit["used_percentage"] = r.used / r.limit * 100
+				}
+				raw, _ := json.Marshal(map[string]any{"session_id": r.session, "model": map[string]string{"id": "synthetic"}, "rate_limits": map[string]any{"spend_limit": limit}})
+				var in StatuslineInput
+				if err := json.Unmarshal(raw, &in); err != nil {
+					t.Fatal(err)
+				}
+				in.Endpoint = s.endpoint
+				if err := RecordClaudeCode(s.cache, in, s.at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if w := s.window("spend"); w == nil || w.UsedUSD == nil || w.LimitUSD == nil || *w.UsedUSD != c.used || *w.LimitUSD != c.of {
+				t.Fatalf("shared spend window = %+v, want %v of %v", w, c.used, c.of)
+			}
+		})
+	}
+}
+
 // Issue 2560, first item: the account changes while only another endpoint renders. On main the old
 // account's windows were overwritten then, so they must not survive here.
 func TestAccountSwitchSeenFromAnotherEndpointVoidsTheOldWindows(t *testing.T) {
