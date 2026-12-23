@@ -89,22 +89,26 @@ func ReaderKeyHandlers(c ReaderKeyConfig) map[string]Handler {
 		return h
 	}
 	return map[string]Handler{
-		"readerkey/handoff": vault(Handler{Timeout: 30 * time.Second, Handle: func(_ context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
+		// The one reply that carries a key. It is private: it keeps the stamp its read was admitted with and is
+		// checked against the live consent up to the write. Unscoped, because an empty answer names no scope.
+		"readerkey/handoff": vault(Handler{Timeout: 30 * time.Second, Private: true, Unscoped: true, Handle: func(_ context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
 			p, err := params[wire.ReaderKeyParams](raw)
 			provider := string(p.Provider)
 			if err != nil || p.Key != "" || !quota.ManualKeyProvider(provider) {
 				return Reply{}, ProtocolError{wire.CodeInvalidParams}
 			}
 			result := wire.ReaderKeyHandoff{SchemaVersion: 1, Provider: p.Provider, Region: wire.ReaderKeyRegionNone}
+			var scopes []string
 			mu.Lock()
 			defer mu.Unlock()
 			if _, once := handed[provider]; !once && !c.ReadOnly && !c.Offline {
 				if k, ok, err := quota.FileManualKey(c.Dir, provider); err == nil && ok {
 					handed[provider] = k.Digest()
 					result.Region, result.Key = wireRegion(k.Region), k.Key
+					scopes = []string{manualKeyScopes[provider]}
 				}
 			}
-			return Reply{Stamp: stamp, Data: result, Receipt: true}, nil
+			return Reply{Stamp: stamp, Scopes: scopes, Data: result}, nil
 		}}),
 		"readerkey/moved": vault(handler(func(_ context.Context, p wire.ReaderKeyParams, _ string) wire.ReaderKeyOutcome {
 			mu.Lock()
