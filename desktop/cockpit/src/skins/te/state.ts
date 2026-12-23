@@ -9,9 +9,11 @@ import { teCopy, teCountdown } from '../../strings/te/common.js';
 import type { RedBelow } from '../../threshold.js';
 import type { TEHardware, TELegend } from './hardware.js';
 import type { TEForm } from './index.js';
+import type { LockReason } from './input.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
 import type { TapeState } from './tape-push.js';
+import type { TapeNote } from './tape.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import { mountTETour } from './tour.js';
 
@@ -92,9 +94,10 @@ export interface TE extends TapeState {
   tapeLastRead: number;
   widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
-  lockHint: string;
+  /** Both transient messages are kept as identifiers and worded at paint time, so they follow the language (CKP-10). */
+  lockHint: LockReason | '';
   lockHintTimer: Animation | undefined;
-  note: string;
+  note: TapeNote | null;
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
   models: ModelKey[];
@@ -135,7 +138,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
-    tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: '', noteTimer: undefined,
+    tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
     rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,
