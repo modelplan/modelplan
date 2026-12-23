@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
@@ -59,6 +60,14 @@ func link(t *testing.T, target, path string) {
 
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
+// cleared: dir holds nothing but consent's lock files, or is gone.
+func cleared(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	return !slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return e.Name() != "consent.json.lock" && e.Name() != "consent.json.readers.lock"
+	})
+}
+
 func apply(t *testing.T) {
 	t.Helper()
 	plan, err := New()
@@ -80,7 +89,7 @@ func TestLinksInsideAreNotFollowed(t *testing.T) {
 	link(t, filepath.Join(h, "outside"), filepath.Join(h, dataDir(t, h), "observed"))
 	link(t, single, filepath.Join(h, dataDir(t, h), "nested", "state.json"))
 	apply(t)
-	if exists(filepath.Join(h, ".config", "modelplan")) || exists(filepath.Join(h, dataDir(t, h))) {
+	if !cleared(filepath.Join(h, ".config", "modelplan")) || exists(filepath.Join(h, dataDir(t, h))) {
 		t.Error("ModelPlan's folders are still there")
 	}
 	if !exists(outside) || !exists(single) {
@@ -180,6 +189,111 @@ func TestBusyReaderRemovesNothing(t *testing.T) {
 	}
 }
 
+// A reset keeps the identity of consent's lock files. A reader that waits through the reset is
+// admitted only when everything is gone, and while it holds the lock no second reader gets one
+// from a recreated file.
+func TestLockFilesKeepTheirIdentity(t *testing.T) {
+	h := home(t)
+	old := goos
+	goos = "darwin"
+	defer func() { goos = old }()
+	config := filepath.Join(h, ".config", "modelplan")
+	settings, data := put(t, config, "consent.json"), put(t, h, dataDir(t, h), "state.json")
+	put(t, h, "Library", "Preferences", "ai.modelplan.app.plist")
+	locks := []string{put(t, config, "consent.json.lock"), put(t, config, "consent.json.readers.lock")}
+	before := make([]os.FileInfo, len(locks))
+	for n, lock := range locks {
+		info, err := os.Stat(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[n] = info
+	}
+	plan, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plan.Items[0].Contents; !slices.Equal(got, []string{"consent.json"}) {
+		t.Errorf("the list names %v", got)
+	}
+
+	type admission struct {
+		unlock func()
+		err    error
+		left   bool
+	}
+	admitted := make(chan admission, 1)
+	if _, err := plan.Apply(func(string) error { // called in the middle of the removal
+		if _, err := consent.ReaderLock(); !errors.Is(err, consent.ErrBusy) {
+			t.Errorf("a reader was admitted during the reset: %v", err)
+		}
+		go func() {
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				unlock, err := consent.ReaderLock()
+				if err == nil || time.Now().After(deadline) {
+					admitted <- admission{unlock, err, exists(settings) || exists(data)}
+					return
+				}
+			}
+		}()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reader := <-admitted
+	if reader.err != nil {
+		t.Fatal(reader.err)
+	}
+	defer reader.unlock()
+	if reader.left {
+		t.Error("the waiting reader was admitted before the removal finished")
+	}
+	if unlock, err := consent.ReaderLock(); err == nil {
+		unlock()
+		t.Error("two readers hold the reader lock at the same time")
+	}
+	for n, lock := range locks {
+		if info, err := os.Stat(lock); err != nil || !os.SameFile(before[n], info) {
+			t.Errorf("%s is not the same file after the reset: %v", filepath.Base(lock), err)
+		}
+	}
+	if !cleared(config) {
+		t.Error("settings were left")
+	}
+}
+
+// What an earlier reset left (the lock files) is nothing to remove, but still keeps readers out
+// while data is removed. A link with a lock's name is not one.
+func TestOnlyLockFilesLeft(t *testing.T) {
+	h := home(t)
+	config := filepath.Join(h, ".config", "modelplan")
+	put(t, config, "consent.json.readers.lock")
+	if plan, err := New(); err != nil || len(plan.Items) != 0 {
+		t.Fatalf("%+v %v", plan, err)
+	}
+	data := put(t, h, dataDir(t, h), "state.json")
+	plan, err := New()
+	if err != nil || len(plan.Items) != 1 {
+		t.Fatalf("%+v %v", plan, err)
+	}
+	unlock, err := consent.ReaderLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := plan.Apply(nil)
+	unlock()
+	if !errors.Is(err, consent.ErrBusy) || len(removed) != 0 || !exists(data) {
+		t.Errorf("beside a reader: removed %v, %v", removed, err)
+	}
+	outside := put(t, h, "outside")
+	link(t, outside, filepath.Join(config, "consent.json.lock"))
+	apply(t)
+	if exists(data) || exists(filepath.Join(config, "consent.json.lock")) || !exists(outside) {
+		t.Error("the data or the link was left, or the link was followed")
+	}
+}
+
 // The Mac app's places, and only those that carry ModelPlan's name or identifiers.
 func TestMacAppPlaces(t *testing.T) {
 	h := home(t)
@@ -199,12 +313,12 @@ func TestMacAppPlaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cleared []string
-	if _, err := plan.Apply(func(p string) error { cleared = append(cleared, filepath.Base(p)); return nil }); err != nil {
+	var emptied []string
+	if _, err := plan.Apply(func(p string) error { emptied = append(emptied, filepath.Base(p)); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"ai.modelplan.app.plist", "org.modelplan.community.swift.scaffold.plist"}; !slices.Equal(cleared, want) {
-		t.Errorf("cleared %v", cleared)
+	if want := []string{"ai.modelplan.app.plist", "org.modelplan.community.swift.scaffold.plist"}; !slices.Equal(emptied, want) {
+		t.Errorf("cleared %v", emptied)
 	}
 	for _, f := range gone {
 		if exists(f) {
@@ -321,7 +435,7 @@ func TestResetAfterAChangedProfile(t *testing.T) {
 	put(t, root, "engine", "cache", "state.json")
 	t.Setenv("MODELPLAN_PROFILE_ROOT", root)
 	apply(t)
-	if exists(filepath.Join(root, "engine", "config")) || exists(filepath.Join(root, "engine", "cache")) || !exists(settings) {
+	if !cleared(filepath.Join(root, "engine", "config")) || exists(filepath.Join(root, "engine", "cache")) || !exists(settings) {
 		t.Fatal("the reset did not stay in the selected profile")
 	}
 	link(t, filepath.Dir(outside), filepath.Join(root, "engine", "cache"))

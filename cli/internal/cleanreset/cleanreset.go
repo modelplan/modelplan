@@ -83,6 +83,36 @@ func knownCacheEntry(name string) bool {
 	return slices.ContainsFunc(cacheEntries, func(p string) bool { ok, _ := filepath.Match(p, name); return ok })
 }
 
+// keptLock: name is one of consent's lock files in the settings folder. They carry no settings, and
+// every client finds them by path: removing one lets a client that has it open and a client that
+// recreates it hold "the" lock at the same time (consent/lock_unix.go). So a reset leaves them. Only
+// a plain file is such a lock; a link with its name is unlinked like any other.
+func keptLock(dir, name string) bool {
+	base := filepath.Base(consent.Path())
+	if name != base+".lock" && name != base+".readers.lock" {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(dir, name))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// lockReaders keeps readers out while a reset removes. Without a settings folder there is no
+// permission to read under and no lock to share, and the reset does not create one.
+func lockReaders() (func(), error) {
+	dir := filepath.Dir(consent.Path())
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return func() {}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s %w", dir, ErrLink)
+	}
+	return consent.ReaderLockWait()
+}
+
 // goos is a test seam for the Mac app's places.
 var goos = runtime.GOOS
 
@@ -198,6 +228,7 @@ func (i *Item) inspect() (bool, error) {
 	var foreign []string
 	for _, e := range entries {
 		switch {
+		case i.Kind == Settings && keptLock(i.Path, e.Name()):
 		case !i.shared || knownCacheEntry(e.Name()):
 			i.Contents = append(i.Contents, e.Name())
 		case e.Name() != ".DS_Store": // Finder's own file: neither ours nor a sign of someone's data
@@ -220,7 +251,7 @@ func (i *Item) inspect() (bool, error) {
 			return nil
 		})
 	}
-	return !i.shared || len(i.Contents) > 0, nil
+	return !i.shared && i.Kind != Settings || len(i.Contents) > 0, nil
 }
 
 // HasSavedKeys: the plan removes API keys the user pasted into ModelPlan.
@@ -234,8 +265,9 @@ func (p Plan) HasSavedKeys() bool {
 // otherwise keep serving (and may write back) the values of a file that was only deleted.
 type clearDefaults func(plist string) error
 
-// Apply removes the plan's items and nothing else. It returns the paths that are gone; on an error
-// the rest is still there and the reset can be run again.
+// Apply removes the plan's items and nothing else. It returns the paths that were cleared; the
+// settings folder itself stays, with consent's lock files. On an error the rest is still there and
+// the reset can be run again.
 func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 	items := slices.Clone(p.Items)
 	// Check every place again before the first removal: the user may have taken a while to answer.
@@ -252,21 +284,26 @@ func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 		}
 		removed = append(removed, item.Path)
 	}
+	// Every capture holds this lock while it commits a reading. It is held until the last removal, so
+	// a waiting reader is admitted only to the finished first-run profile.
+	unlock, err := lockReaders()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	settings := slices.IndexFunc(items, func(i Item) bool { return i.Kind == Settings })
-	unlock := func() {}
+	clearSettings := func() error {
+		dir := items[settings].Path
+		return removeEntries(dir, func(name string) bool { return !keptLock(dir, name) })
+	}
 	if settings >= 0 {
-		// Every capture holds this lock while it commits a reading.
-		if unlock, err = consent.ReaderLockWait(); err != nil {
-			return nil, err
-		}
-		// consent.json first; the lock files stay until the lock is released.
+		// consent.json first: without it nothing is permitted to read.
 		dir := items[settings].Path
 		err := removeEntries(dir, func(name string) bool { return name == "consent.json" })
 		if err == nil {
-			err = removeEntries(dir, func(name string) bool { return !strings.HasSuffix(name, ".lock") })
+			err = clearSettings()
 		}
 		if err != nil {
-			unlock()
 			return nil, fmt.Errorf("%s: %w", dir, err)
 		}
 	}
@@ -291,9 +328,8 @@ func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 			done(item, remove(item.Path))
 		}
 	}
-	unlock()
 	if settings >= 0 {
-		done(items[settings], remove(items[settings].Path))
+		done(items[settings], clearSettings()) // again: a client may have written a setting meanwhile
 	}
 	return removed, errors.Join(failed...)
 }

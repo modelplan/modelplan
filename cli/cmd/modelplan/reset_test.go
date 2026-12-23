@@ -105,7 +105,14 @@ func TestResetReturnsTheProfileToFirstRun(t *testing.T) {
 			if code != 0 || !strings.Contains(out, resetTexts["en"].done) || strings.Index(out, config) > strings.Index(out, resetTexts["en"].done) {
 				t.Fatalf("exit %d: %s %s", code, out, errOut)
 			}
-			for _, gone := range []string{config, cache, filepath.Join(home, ".cache/modelplan-claude-code"), filepath.Join(home, ".cache/modelplan-codex")} {
+			// Only consent's two lock files stay: every client finds them by path.
+			left, _ := os.ReadDir(config)
+			for _, e := range left {
+				if e.Name() != "consent.json.lock" && e.Name() != "consent.json.readers.lock" {
+					t.Errorf("left %s in the settings folder", e.Name())
+				}
+			}
+			for _, gone := range []string{cache, filepath.Join(home, ".cache/modelplan-claude-code"), filepath.Join(home, ".cache/modelplan-codex")} {
 				if present(gone) {
 					t.Errorf("left %s", gone)
 				}
