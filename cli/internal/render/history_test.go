@@ -36,9 +36,15 @@ func TestHistoryListsWeeksAndSummarisesFiveHourCycles(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	b.Reset()
-	Style{T: EN}.History(&b, history.Ledger{}, nil, "/c/observed/cycles.json", now)
-	if !strings.Contains(b.String(), "Nothing recorded yet") {
-		t.Errorf("empty = %s", b.String())
+	// An empty ledger may be withheld history, so the text must not claim that nothing was recorded.
+	for _, x := range []struct {
+		text      Text
+		want, not string
+	}{{EN, "No quota history to show", "yet"}, {ZH, "没有可显示的额度记录", "还没有"}} {
+		b.Reset()
+		Style{T: x.text}.History(&b, history.Ledger{}, nil, "/c/observed/cycles.json", now)
+		if !strings.Contains(b.String(), x.want) || strings.Contains(b.String(), x.not) {
+			t.Errorf("empty = %s", b.String())
+		}
 	}
 }

@@ -1,0 +1,1 @@
+Commands that print local speed data or quota history (`history`, `effort`, `doctor models`) check reader consent again right before they print. If a tool's history is revoked or forgotten, also while the command runs, its usage windows, measured speed, model ids and suggestions are no longer shown, in JSON or text. An empty list no longer claims that nothing was ever recorded.

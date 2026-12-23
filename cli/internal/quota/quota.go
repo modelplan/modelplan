@@ -544,6 +544,8 @@ type displayReading struct {
 	endpoint            string
 	backing             map[string]ccEvidence
 	disputed, unordered bool
+	// carried: a window shared before stays instead of the render's.
+	carried bool
 }
 
 type displayAttempt struct {
@@ -637,8 +639,8 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 func decideSessionReport(previous displayReading, attempt displayAttempt, now time.Time) displayReading {
 	evidence := attempt.sessions
 	report, seen := evidence.report, attempt.observedAt
-	// Numbers reported under another subscription are not this one's.
-	current := report.Ref == "" || evidence.subscription == "" || report.Ref == evidence.subscription
+	// Another account's numbers, or ones reported before any account was known, are not this one's.
+	current := evidence.subscription == "" || report.Ref == evidence.subscription
 	result := displayReading{endpoint: attempt.endpoint, windows: []Window{}, backing: map[string]ccEvidence{}}
 	for _, kind := range ccKinds {
 		cur, w := windowOf(previous.windows, kind), windowOf(attempt.windows, kind)
@@ -665,7 +667,7 @@ func decideSessionReport(previous displayReading, attempt displayAttempt, now ti
 				continue
 			}
 		case cur == nil:
-			// current is false for the previous subscription's numbers, repeated after the change.
+			// current is false for numbers of another or an unknown account, repeated under this one.
 			take = current
 			if ev.Dropped && !fresh {
 				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
@@ -717,7 +719,7 @@ func decideSessionReport(previous displayReading, attempt displayAttempt, now ti
 				ev.Since, ev.FirstSeen = report.Since, said == saidFirstSight && report.Key != ""
 			}
 		} else {
-			out = *cur
+			out, result.carried = *cur, true
 			if w != nil && said == saidFirstSight && !agree {
 				// First seen repeating an old value, as after an update from a version that
 				// recorded it: what it left in the history goes too.

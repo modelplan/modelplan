@@ -154,7 +154,7 @@ const ccPoolsKept = 3
 // pools lists the saved shared readings, the latest writer's first.
 func (s ccSnapshot) pools() []ccPool {
 	top := ccPool{Endpoint: s.Harness.Endpoint, ObservedAt: s.ObservedAt, Ref: s.WindowsRef, Windows: s.Windows, Evidence: s.Evidence, Conflict: s.Conflict, recent: s.Recent}
-	if s.Evidence == nil && s.Identity != nil && top.Endpoint == "" {
+	if top.Ref == "" && !s.Unbound && s.Identity != nil && top.Endpoint == "" {
 		top.Ref = s.Identity.Ref // saved before windows carried their own
 	}
 	out := []ccPool{top}
@@ -207,6 +207,17 @@ func (s ccSnapshot) windowsFor(key, endpoint string) (ccPool, []Window) {
 		ws[i].fromSession, ws[i].disputed = true, p.Conflict || otherAccount
 	}
 	return p, ws
+}
+
+// binding is the subscription p's windows are returned with: the account they were recorded under,
+// while it is the signed-in one. The signed-in account meters nothing on a custom endpoint, and a
+// reading that names no account is nobody's: neither inherits it.
+func (s ccSnapshot) binding(p ccPool) *Binding {
+	id := s.Identity
+	if p.Endpoint != "" || id == nil || id.Ref == "" || p.Ref != id.Ref || IdentityOff() {
+		return nil
+	}
+	return &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
 }
 
 // endpointOf is the endpoint of a session whose harness entry is gone, from its newest reading. ok is
@@ -420,7 +431,10 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	}
 	snap.WindowsRef = ref
 	if ref == "" && endpoint == "" {
-		snap.WindowsRef = base.Ref // the account cannot be read just now; the windows are still its
+		// The account cannot be read just now. The windows are still its, and so is what is reported
+		// meanwhile: numbers without an account would pass for the next one's after a switch.
+		ref = base.Ref
+		snap.WindowsRef = ref
 	}
 
 	reading := ccSessionReading{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Since: seen, Ref: ref, Windows: usage, Endpoint: SessionKey(endpoint)}
@@ -482,6 +496,10 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		sessions: &sessionEvidence{said: said, report: reading, others: others, subscription: ref}},
 		now, displayBoundary{accountChanged: switched})
 	reading.Unproven = reading.Unproven || decided.unordered
+	if base.Ref == "" && decided.carried && !fresh {
+		// Recorded before any account was known; only a response under this one binds them.
+		snap.WindowsRef, snap.Unbound = "", ref != ""
+	}
 	if reading.Key != "" {
 		others, reading.Key = makeRoom(others, reading, mine != nil, now)
 	}

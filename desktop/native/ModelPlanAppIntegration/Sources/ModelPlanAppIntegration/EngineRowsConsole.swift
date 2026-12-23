@@ -42,8 +42,10 @@ import ModelPlanSettings
     var isClosing: Bool { get }
     /// D695: the Deck window's frame while shown, so an entry knows which display it is on.
     var deckFrame: CGRect? { get }
-    /// D695: a TE entry found the Deck already visible here; its edge flashes (300 ms) and nothing moves.
-    func flashEdge()
+    /// #2624: another window lies over a part of the Deck; a press then brings it to the front instead of closing it.
+    var isOverlapped: Bool { get }
+    /// #2624: the open Deck comes to its place on the app's target display.
+    func goHome()
 }
 public extension EngineRowsConsoleSurface {
     func show(fromStatusItem: Bool) { show() }
@@ -56,7 +58,8 @@ public extension EngineRowsConsoleSurface {
     var isVisibleToUser: Bool { isShowing && isInFront }
     var isClosing: Bool { false }
     var deckFrame: CGRect? { nil }
-    func flashEdge() {}
+    var isOverlapped: Bool { false }
+    func goHome() {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
     var tourAnchorFrames: [String: CGRect] { [:] }
     func refreshTourAnchors() {}

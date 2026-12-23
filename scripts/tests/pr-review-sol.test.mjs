@@ -1658,7 +1658,7 @@ test("app-review.mjs: re-reads the head, submits once as the App, checks the aut
     const u = req.url.split("?")[0];
     res.setHeader("content-type", "application/json");
     if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
-    if (req.method === "GET" && u === `/repos/${repo}/pulls/7/reviews`) return res.end(JSON.stringify(state.reviews));
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7/reviews`) { if (state.moveTo) state.head = state.moveTo; return res.end(JSON.stringify(state.reviews)); }
     if (req.method === "POST" && u === `/repos/${repo}/pulls/7/reviews`) {
       let b = ""; req.on("data", (d) => (b += d));
       return req.on("end", () => {
@@ -1694,6 +1694,10 @@ test("app-review.mjs: re-reads the head, submits once as the App, checks the aut
     const moved = await run(appJob({ verdict: "block" }));
     assert.equal(moved.code, 0, moved.log);
     assert.equal(state.posted.length, 1, "a moved head gets no review");
+    Object.assign(state, { head: H, moveTo: OLD });
+    const late = await run(appJob({ verdict: "block" }));
+    assert.deepEqual([late.code, state.posted.length], [0, 1], "nor does a head that moves during the duplicate lookup");
+    state.moveTo = null;
     state.head = H;
     assert.notEqual((await run(appJob({ head: OLD }))).code, 0, "the job's head must be the step's reviewed head");
     assert.notEqual((await run(null)).code, 0, "no job file");
