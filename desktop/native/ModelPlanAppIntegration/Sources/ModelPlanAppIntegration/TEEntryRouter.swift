@@ -115,10 +115,12 @@ enum TESurfaceRule {
         case .pointAtCell(let id):
             return TESurfaceDecision(surface: .card, content: .subscription(id), place: .besideTheCell)
         case .markClick:
+            // The Glance may stand on another display, so a covered Deck here is decided first.
+            if case .here(covered: true) = open.deck { return raise(nil) }
             if open.glance { return .nothing }
             switch open.deck {
             case .closed, .onAnotherDisplay: return glance
-            case .here(let covered): return covered ? raise(nil) : .nothing
+            case .here: return .nothing
             }
         case .widgetTopKey:
             guard case .here(let covered) = open.deck else { return deck(.all, .deckPlace) }

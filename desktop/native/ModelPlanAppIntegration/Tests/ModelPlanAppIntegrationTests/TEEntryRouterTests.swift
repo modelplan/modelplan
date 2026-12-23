@@ -77,6 +77,10 @@ import XCTest
             rows.append(Case(row: .coveredDeck, entry: entry, open: state(covered, a), decision: decision(.deck, scope, .unmoved, front: true),
                              effects: [.raiseDeck(scope: scope)], back: [(entry, [.closeDeck])], after: state(here, scope ?? a)))
         }
+        // The same with the Glance open on another display: the Glance goes, the Deck here comes to the front.
+        rows.append(Case(row: .coveredDeck, entry: .markClick, open: state(glance: true, covered, a),
+                         decision: decision(.deck, nil, .unmoved, front: true), effects: [.closeGlance, .raiseDeck(scope: nil)],
+                         back: [(.markClick, [.closeDeck])], after: state(here, a)))
         // 9. The Deck stays open.
         for deck in [here, covered, other] {
             rows.append(Case(row: .clickElsewhere, entry: .glanceDismiss, open: state(deck), decision: nil, effects: []))
@@ -276,6 +280,19 @@ import XCTest
         entry.handle(.markClick, display: left)
         XCTAssertEqual(entry.handle(.glanceOpenMember("a"), display: left), [.closeGlance, .moveDeck(scope: Self.a)])
         assertOneVisiblePerDisplay(world, entry)
+    }
+    /// The Glance is open on one display and the Deck lies covered on the other: the mark there raises the Deck first.
+    func testTheMarkRaisesACoveredDeckWhileTheGlanceIsOpenOnAnotherDisplay() {
+        for fully in [false, true] {
+            let world = World(); world.deckShowing = true; world.deckVisible = !fully; world.deckOverlapped = !fully
+            world.deckDisplay = left
+            let entry = coordinator(world)
+            XCTAssertEqual(entry.handle(.markClick, display: right), [.showGlance(offersDeck: true)], "fully \(fully)")
+            XCTAssertEqual(entry.handle(.markClick, display: left), [.closeGlance, .raiseDeck(scope: nil)], "fully \(fully)")
+            XCTAssertTrue(world.deckShowing, "fully \(fully)")
+            XCTAssertFalse(entry.glanceOpen)
+            XCTAssertEqual(entry.handle(.markClick, display: left), [.closeDeck], "fully \(fully)")
+        }
     }
     /// A keyboard entry names no display: the Deck counts as here and is never pulled over.
     func testAnUnknownDisplayCountsAsTheDecks() {
