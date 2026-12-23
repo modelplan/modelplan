@@ -432,7 +432,7 @@ const deck = (locale, rows, selected, extra = {}) =>
   conclusions(stub(locale, rows, { scope: selected?.id ?? 'all', ...extra }), selected, rows, now, false);
 
 test('#2708: the page of one expired subscription names it as out of date', () => {
-  for (const [locale, text] of [['en', 'Codex reading is out of date'], ['zh-CN', 'Codex 读数已过期']]) {
+  for (const [locale, text] of [['en', 'Codex reading is out of date'], ['zh-CN', 'Codex 读数过期']]) {
     const old = expiredRow('codex', 'Codex');
     for (const rows of [[old], [old, other('claude', 'Claude Code')]]) assert.equal(headingOf(deck(locale, rows, old)), text);
   }
@@ -441,7 +441,7 @@ test('#2708: the page of one expired subscription names it as out of date', () =
 test('#2708: the Glance names the out-of-date subscriptions, also when every reading is old', () => {
   for (const [locale, one, two, general] of [
     ['en', 'Codex reading is out of date', 'Codex, Claude Code readings are out of date', 'Readings are out of date'],
-    ['zh-CN', 'Codex 读数已过期', 'Codex、Claude Code 读数已过期', '读数已过期']]) {
+    ['zh-CN', 'Codex 读数过期', 'Codex、Claude Code 读数过期', '读数已过期']]) {
     const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
     const glance = (rows, selected) => deck(locale, rows, selected, { glance: true });
     assert.equal(headingOf(glance([codex])), one);
@@ -458,7 +458,7 @@ test('#2708: the Glance names the out-of-date subscriptions, also when every rea
 test('#2708 D791: the All page puts a known return first and names the old subscriptions beside a usable reading', () => {
   const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
   const current = other('cursor', 'Cursor');
-  for (const [locale, named, general] of [['en', 'Codex reading is out of date', 'Readings are out of date'], ['zh-CN', 'Codex 读数已过期', '读数已过期']]) {
+  for (const [locale, named, general] of [['en', 'Codex reading is out of date', 'Readings are out of date'], ['zh-CN', 'Codex 读数过期', '读数已过期']]) {
     assert.equal(headingOf(deck(locale, [codex, current])), named);
     assert.equal(headingOf(deck(locale, [codex, claude])), general);
   }

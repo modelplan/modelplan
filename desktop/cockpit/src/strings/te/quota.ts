@@ -128,7 +128,7 @@ export const teGlanceConclusion = {
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
-    expired: (names: string) => `${names} 读数已过期`,
+    expired: (names: string) => `${names} 读数过期`,
   },
 } as const;
 

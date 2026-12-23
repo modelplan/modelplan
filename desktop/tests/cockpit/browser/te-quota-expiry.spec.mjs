@@ -81,7 +81,7 @@ for (const [theme, reduceMotion] of ['night', 'day'].flatMap(theme => [false, tr
         const nextRead = page.getByText(updates, { exact: true });
         const line = `${expired} · ${updates}`;
         // #2708: beside a usable reading the All view names the old subscription.
-        const named = `${zh ? 'Codex 读数已过期' : 'Codex reading is out of date'} · ${updates}`;
+        const named = `${zh ? 'Codex 读数过期' : 'Codex reading is out of date'} · ${updates}`;
         expect(await receive('tick', { nowUnixMs: String(deadline), reason: 'deadline' })).toBe(true);
         await expect(headline).toHaveText(named);
         await expect(headline).toHaveAttribute('title', named);
