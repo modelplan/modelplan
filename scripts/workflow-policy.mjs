@@ -37,11 +37,6 @@ export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-r
 // The merge gate runs on GitHub-hosted runners only (D934). No workflow, merge-gates.yml included, may name the retired gates runner.
 export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
-// #2696: the one other job decides whether a run takes the publisher slot: hosted, read-only token, inline steps only.
-const DECIDE_KEYS = new Set(["if", "runs-on", "timeout-minutes", "continue-on-error", "permissions", "outputs", "steps"]);
-const slotDecision = (job) => job?.["runs-on"] === "ubuntu-latest" && Object.keys(job).every((k) => DECIDE_KEYS.has(k))
-  && Object.entries(job.permissions ?? {}).sort().join() === "contents,read,pull-requests,read"
-  && Array.isArray(job.steps) && job.steps.every((s) => typeof s?.run === "string" && !Object.hasOwn(s, "uses"));
 
 // The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
 export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
@@ -72,8 +67,8 @@ export function mergeGatesProblems(text) {
   const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
   if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
   const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
-  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on") && !(job === doc.jobs.decide && slotDecision(job)));
-  if (routes.length !== 1 || routes[0]["runs-on"] !== "ubuntu-latest") problems.push("merge-gates.yml has exactly one publisher job on ubuntu-latest and no other runs-on but the read-only decide job's");
+  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
+  if (routes.length !== 1 || routes[0]["runs-on"] !== "ubuntu-latest") problems.push("merge-gates.yml has exactly one publisher job on ubuntu-latest and no other runs-on");
   for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
     if (typeof step?.uses === "string" && /^actions\/checkout@/i.test(step.uses) && step.with?.["persist-credentials"] !== false)
       problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");
@@ -563,7 +558,7 @@ const CLAUDE_RUNS = Object.freeze({
 const CLAUDE_PERMISSIONS = Object.freeze({
   "claude-prepare": "contents: read|pull-requests: read|issues: read|actions: read|checks: read|statuses: read",
   "claude-review": "",
-  "claude-post": "contents: read|pull-requests: read|issues: write",
+  "claude-post": "contents: read|pull-requests: write",
 });
 const CLAUDE_INSTALL = ["set -euo pipefail", 'cd "$RUNNER_TEMP/claude/bundle"', 'cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"', "node claude-call.mjs install"].join("\n");
 const CLAUDE_CONCURRENCY = `concurrency:
