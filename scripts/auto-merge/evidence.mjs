@@ -4,12 +4,12 @@
 // ready and never authorizes a write: missing, expired or malformed evidence only means that the PR is evaluated.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { priority } from "./decide.mjs";
+import { priority, statusMeets } from "./decide.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const MARK = /^[0-9a-f]{64}$/;
 // Raise the version when a decision rule changes, so evidence from older rules is not reused.
-const VERSION = 2;
+const VERSION = 3;
 // Bounds what the mark cannot see. An expired entry is evaluated again.
 export const EVIDENCE_TTL = 60 * 60 * 1000;
 
@@ -22,7 +22,7 @@ export const EVIDENCE_TTL = 60 * 60 * 1000;
 export function requiredEvidence(nodes, required) {
   const wanted = [{ context: "modelplan-gates", integrationId: null }, ...required];
   const of = ({ context, integrationId }) => nodes.flatMap(c => {
-    if (c?.__typename === "StatusContext" && c.context === context && integrationId === null) return [["status", c.state, c.creator?.login ?? null]];
+    if (statusMeets(c, { context, integrationId })) return [["status", c.state, c.creator?.login ?? null, c.creator?.databaseId ?? null]];
     const app = c?.checkSuite?.app?.databaseId ?? null;
     if (c?.__typename !== "CheckRun" || c.name !== context || (integrationId !== null && Number(app) !== integrationId)) return [];
     return [["run", app, c.status, c.conclusion ?? null, c.startedAt ?? null]];
@@ -83,17 +83,42 @@ export function parseEvidence(raw, now) {
 export const formatEvidence = entries =>
   JSON.stringify({ version: VERSION, entries: [...entries].map(([number, e]) => ({ number, ...e })) });
 
-// The workflow restores the file before the run and saves it afterwards. Reading consumes it, so only a run that writes
-// new evidence leaves a file to save.
+const readDoc = path => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
+// #2648: every submission without a known outcome, { number, head, uuid, state }, kept in the same file so that the next
+// run can ask GitHub. Entries are only appended, and dropped one by one once settled. begin() starts a run; it drops an
+// empty list, so a list in the file later on is news to save over the older cache. Without a restored file nothing is
+// known: the run reports that and leaves an empty list for the next one.
+export function submissionRecord(path) {
+  if (!path) return null;
+  let open = [], restored = false;
+  const save = () => writeFileSync(path, JSON.stringify({ ...readDoc(path), submissions: open }));
+  return {
+    save,
+    begin() {
+      const doc = readDoc(path);
+      restored = doc !== null;
+      open = doc?.submissions ?? [];
+      if (!open.length) writeFileSync(path, JSON.stringify({ ...doc, submissions: restored ? undefined : [] }));
+      return open;
+    },
+    add(entry) { open = [...open, entry]; save(); },
+    drop(entry) { open = open.filter(e => e !== entry); save(); },
+    open: () => restored ? open : null,
+  };
+}
+
+// The workflow restores the file before the run and saves it afterwards. Reading consumes the evidence, so only a run that
+// writes new evidence, or holds submissions, leaves a file to save.
 export function evidenceFile(path) {
   if (!path) return null;
   return {
     load(now) {
       if (!existsSync(path)) return new Map();
       const raw = readFileSync(path, "utf8");
-      rmSync(path);
+      const submissions = readDoc(path)?.submissions;
+      if (submissions) writeFileSync(path, JSON.stringify({ submissions })); else rmSync(path);
       return parseEvidence(raw, now);
     },
-    save: entries => writeFileSync(path, formatEvidence(entries)),
+    save: entries => writeFileSync(path, JSON.stringify({ ...JSON.parse(formatEvidence(entries)), submissions: readDoc(path)?.submissions })),
   };
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 7783d204a8e55fcda45e8508f293ec9eccbe44246418b28aac4944b6a94e388f
+// Schema SHA-256: 1e2772364f052012724b219a2ce4d7099e38d0e2431b6c131544075ae7bdf955
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -181,6 +181,7 @@ export interface HardwareFrame {
   readonly currentTier?: HardwareTier;
   readonly previewTier?: HardwareTier;
   readonly recommendedTier?: HardwareTier;
+  readonly fallbackTier?: HardwareTier;
   readonly sliderPosition?: number;
   readonly sliderPreview?: number;
   readonly a11ySummary: string;
@@ -928,6 +929,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "recommendedTier": {
         "$ref": "#/$defs/HardwareTier",
         "description": "Where the star stands on the knob's scale."
+      },
+      "fallbackTier": {
+        "$ref": "#/$defs/HardwareTier",
+        "description": "Published resting detent when there is no current or recommended tier."
       },
       "sliderPosition": {
         "type": "integer",
