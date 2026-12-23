@@ -9,7 +9,21 @@ extension ProcessEngineClient {
     public func exclude(_ members: [String], revision: UInt64) async {
         guard exclusions.map({ revision > $0.revision }) ?? true else { return }
         exclusions = (members, revision)
+        deliveryAuthority.hide(members)
         sendExclusions()
+    }
+    /// A member refresh is asked for while its subscription is shown, and the engine reads a named one also when it is
+    /// hidden. So one that is hidden while it waits is refused at the write, as not sent.
+    func hiddenWithdrawn(_ message: ClientWrite, child id: UUID) {
+        guard child?.id == id, let key = message.key else { return }
+        finishRequest(key, error: .interrupted(.notSent))
+    }
+    /// The id the app hides a member by: its verified reference, else row and route.
+    static func memberID(of params: WireJSONValue) -> String? {
+        guard case .object(let fields) = params, case .object(let member)? = fields["member"] else { return nil }
+        if case .string(let reference)? = member["subscriptionRef"] { return reference }
+        guard case .string(let row)? = member["rowId"], case .string(let route)? = member["route"] else { return nil }
+        return row + "#" + route
     }
     /// For `initialize`. An empty list says the same as none.
     func launchExclusions() throws -> WireReadExclusions? {

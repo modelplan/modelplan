@@ -36,6 +36,8 @@ struct ClientWrite {
     let credentialOperation: String?
     /// Set only for a frame that carries a login.
     var handover: CredentialHandover? = nil
+    /// Set only for a refresh of one named subscription (#2672).
+    var member: String? = nil
 }
 struct ClientDelivery {
     let id = UUID()
@@ -429,7 +431,8 @@ public actor ProcessEngineClient: EngineClient {
             do { try await sleep(method, timeout); try Task.checkCancellation(); await self?.timedOut(key, child: token) } catch {}
         }
         pending[key] = entry
-        let message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        var message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        if method == "refresh/request" { message.member = Self.memberID(of: params) }
         if control { controlWrites.append(message) } else { writes.append(message) }
         pumpWriter()
         return key
@@ -446,8 +449,12 @@ public actor ProcessEngineClient: EngineClient {
                 }
                 let delivery = message.handover?.operation.delivery
                 do {
-                    let wrote = try await process.send(message.data, admit: { delivery.map(authority.isCurrent) ?? true })
+                    let member = message.member
+                    let wrote = try await process.send(message.data, admit: {
+                        (delivery.map(authority.isCurrent) ?? true) && !(member.map(authority.isHidden) ?? false)
+                    })
                     if wrote { await self?.writeCompleted(message, child: process.id) }
+                    else if message.member != nil { await self?.hiddenWithdrawn(message, child: process.id) }
                     else { await self?.handoverWithdrawn(message, child: process.id) }
                 }
                 catch { await self?.ended(process.id, protocolFault: false); return }

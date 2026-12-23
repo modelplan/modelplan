@@ -8,6 +8,17 @@ private actor NoConsumer: EngineClientEventConsumer { func consume(_ event: Engi
 
 private extension ProcessEngineClient {
     func announced() -> [String] { announcedExclusions }
+    /// Queues a request and hides members in one turn of the actor, so the writer cannot run in between.
+    func queue(_ params: WireRefreshRequestParams, thenHide members: [String], revision: UInt64) async throws -> EngineRequestCompletion {
+        let json = try wireJSON(params)
+        return try await withCheckedThrowingContinuation { continuation in
+            do {
+                try enqueue("refresh/request", params: json, purpose: .request, timeout: .seconds(20), continuation: continuation)
+                exclusions = (members, revision)
+                deliveryAuthority.hide(members)
+            } catch { continuation.resume(throwing: error) }
+        }
+    }
 }
 
 final class ReadExclusionTests: XCTestCase {
@@ -40,6 +51,23 @@ final class ReadExclusionTests: XCTestCase {
 }
 
 extension RealBinaryTests {
+    /// #2672: the app's check passed, then the subscription was hidden while the request waited for the writer.
+    func testAMemberRefreshHiddenWhileItWaitsForTheWriterIsNotSent() async throws {
+        let binary = try binary(), home = try home()
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(binary, home: home), consumer: NoConsumer())
+        addTeardownBlock { await client.stop() }
+        _ = try await client.start()
+        let named = try WireRefreshRequestParams(member: try WireRefreshMember(
+            rowId: "claude", route: .savedLoginApi, subscriptionRef: "0123456789abcdef"))
+        // Another hidden member does not hold this one back.
+        _ = try await client.queue(named, thenHide: ["fedcba9876543210"], revision: 1)
+        do {
+            _ = try await client.queue(named, thenHide: ["0123456789abcdef"], revision: 2)
+            XCTFail("a hidden subscription's refresh was written")
+        } catch EngineClientError.interrupted(.notSent) {}
+    }
+
     /// The bundled engine accepts the list in the handshake and a change after it, and still answers a refresh.
     func testTheRealEngineTakesTheListAtTheHandshakeAndLater() async throws {
         let binary = try binary(), home = try home()
