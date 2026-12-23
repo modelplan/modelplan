@@ -928,7 +928,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-tour-step] .te-first-row { min-height:48px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-tour-add { margin:8px 0 0; padding:6px 8px; border:1px dashed var(--te-rule); color:var(--te-muted) }
 .te-tour-controls button { appearance:none; padding:0; border:0; font:inherit; color:inherit; background:none; cursor:pointer }
-#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus { outline:1px solid var(--te-focus-light); outline-offset:2px }
+#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus { outline:1px solid var(--te-focus-light); outline-offset:1px }
 .te-tour-controls button:hover { color:var(--te-ink); text-decoration:underline }
 .te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }
 .te-deck .te-gap-reading { background:none; border:0; padding:0; color:inherit; font:inherit; cursor:pointer }

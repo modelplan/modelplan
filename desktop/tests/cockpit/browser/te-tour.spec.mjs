@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { decodePng } from '../png-pixel.mjs';
 
 test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes once, and can replay after the host resets it', async ({ page }) => {
   await page.setViewportSize({ width: 580, height: 528 });
@@ -257,4 +258,48 @@ test('P2-60: the keyboard focus line of a tour control stays clear of its letter
       await page.keyboard.press('ArrowRight');
     }
   }
+});
+
+test.describe('at 2x', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('P2-60: no ink of the step 4 paragraphs falls on the focus line of a tour control, in both languages and finishes', async ({ page }) => {
+    for (const locale of ['en', 'zh-CN']) {
+      for (const theme of ['day', 'night']) {
+        const guide = await openTour(page, locale, theme);
+        for (let step = 1; step < 4; step++) await page.keyboard.press('ArrowRight');
+        await expect(guide).toHaveAttribute('data-step', '4');
+        const buttons = guide.locator('.te-tour-controls button');
+        await expect(buttons).toHaveCount(3);
+        const lines = [];
+        for (const button of await buttons.all()) {
+          await guide.getByRole('heading').focus();
+          for (let presses = 0; presses < 20 && !await button.evaluate(node => node === document.activeElement); presses++) {
+            await page.keyboard.press('Tab');
+          }
+          await expect(button).toBeFocused();
+          lines.push(await button.evaluate(node => {
+            const style = getComputedStyle(node), box = node.getBoundingClientRect();
+            const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+            return { act: node.dataset.tour, left: box.left - reach, right: box.right + reach, top: box.top - reach };
+          }));
+        }
+        // Without the controls, everything bright above a line's top edge is the ink of the paragraphs.
+        await guide.locator('.te-tour-controls').evaluate(node => { node.style.visibility = 'hidden'; });
+        const card = await guide.boundingBox();
+        for (const line of lines) {
+          const clip = { x: Math.floor(line.left), y: Math.floor(card.y), width: Math.ceil(line.right) - Math.floor(line.left), height: Math.ceil(line.top - card.y) + 2 };
+          const { width, height, channels, data } = decodePng(await page.screenshot({ clip }));
+          let inkBottom = -1;
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) if (data[(y * width + x) * channels + 1] > 60) inkBottom = y;
+          }
+          const lineRow = Math.floor((line.top - clip.y) * 2);
+          const where = `${locale} ${theme} ${line.act}`;
+          expect(inkBottom, where).toBeGreaterThan(-1);
+          expect(inkBottom, where).toBeLessThan(lineRow);
+        }
+      }
+    }
+  });
 });

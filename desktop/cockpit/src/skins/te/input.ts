@@ -419,22 +419,26 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   event.preventDefault();
 }
 
-export type LockReason = 'onePage' | 'emptySlot' | 'noTier' | 'emptyModelSlot' | 'noMoreModels';
+export type LockReason = 'onePage' | 'emptySlot' | 'noTier' | 'emptyModelSlot' | 'noMoreModels' | 'locked';
 
-function lockedKeyCause(button: HTMLButtonElement): LockReason | '' {
+/** No model has been read because reading is not yet allowed. */
+export const modelsWaiting = (c: TE) => !c.models.length && c.rows.some(row => row.consent);
+
+/** The one reason of a disabled key: its hint, its title and the native help all come from here. */
+function lockedKeyCause(c: TE, button: HTMLButtonElement): LockReason | '' {
   if (!button.disabled) return '';
   return button.dataset.role === 'te-next' ? 'onePage' : button.dataset.role === 'te-subscription' ? 'emptySlot' :
     button.dataset.role === 'te-detent-key' ? 'noTier' :
-    button.dataset.role === 'te-model-key' ? (button.dataset.act === 'model3' ? 'noMoreModels' : 'emptyModelSlot') : '';
+    button.dataset.role === 'te-model-key' ? (modelsWaiting(c) ? 'locked' : button.dataset.act === 'model3' ? 'noMoreModels' : 'emptyModelSlot') : '';
 }
 
 export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
-  const cause = lockedKeyCause(button);
+  const cause = lockedKeyCause(c, button);
   return cause && teHardwareWords[c.appearance.locale][cause];
 }
 
 export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
-  const reason = lockedKeyCause(button);
+  const reason = lockedKeyCause(c, button);
   if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
   c.lockHintTimer?.cancel();
   c.lockHint = reason;

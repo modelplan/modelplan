@@ -4,7 +4,7 @@ import { keyEffort, shortModelName } from '../../../shared/runtime/model-display
 import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
-import { teHardwareWords } from '../../strings/te/hardware.js';
+import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
@@ -227,10 +227,8 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     // A blank key prints nothing, so its name and its disabled reason live in the accessibility metadata only:
     // aria-label names it and the title (also the tooltip, as More has always had) gives the reason.
     if (button.disabled) {
-      const waiting = !c.models.length && c.rows.some(row => row.consent);
-      const words = teHardwareWords[c.appearance.locale];
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
-      button.title = waiting ? words.locked : words.noMoreModels;
+      button.title = lockedKeyReason(c, button);
     } else {
       if (index !== 3 && entry) {
         // The name replaces the printed content for a screen reader, so it also says the effort and the ★ the key prints.
