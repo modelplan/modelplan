@@ -499,8 +499,13 @@ func TestImportRetriesAnUnreadableLogWithoutRecountingTheRest(t *testing.T) {
 	f := newFixture(t)
 	f.claudeLog("a.jsonl", -3)
 	b := f.claudeLog("b.jsonl", -2)
-	if err := os.Chmod(b, 0); err != nil {
-		t.Fatal(err)
+	open := importOpen
+	t.Cleanup(func() { importOpen = open })
+	importOpen = func(path string) (*os.File, error) { // an injected open error, which root cannot bypass
+		if path == b {
+			return nil, fs.ErrPermission
+		}
+		return open(path)
 	}
 	f.run(30, both())
 	l, _ := LoadImported(f.cache)
@@ -520,9 +525,7 @@ func TestImportRetriesAnUnreadableLogWithoutRecountingTheRest(t *testing.T) {
 	if r, _ := total(l, "claude-code"); r != 1 || len(l.Coverage["claude-code"].Retry) != 1 {
 		t.Fatalf("second run: %d %+v", r, l.Coverage)
 	}
-	if err := os.Chmod(b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	importOpen = open
 	f.run(30, both())
 	l, _ = LoadImported(f.cache)
 	if r, _ := total(l, "claude-code"); r != 2 {
