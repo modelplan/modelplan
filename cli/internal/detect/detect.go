@@ -44,7 +44,14 @@ type Tool struct {
 	zcodeLogin bool
 	// openCodeGoStore: OpenCode's own store has an opencode-go entry (D529); presence only, never exported.
 	openCodeGoStore bool
+	// historyOnly: only a conversation folder was found, no Antigravity program (#2893).
+	historyOnly bool
 }
+
+// HistoryOnly: the tool is detected for its local history alone. Tool-level lists and grants,
+// which are quota permissions, treat it as not detected.
+func (t Tool) HistoryOnly() bool { return t.historyOnly }
+
 type Report struct {
 	SchemaVersion     int    `json:"schemaVersion"`
 	CatalogueSource   string `json:"catalogueSource"`
@@ -83,6 +90,10 @@ func Run(c *Catalogue, e Env, version, source string) Report {
 		}
 		if !t.Detected && entry.ProviderID == "antigravity" && entry.DetectionStatus == "signals" && e.antigravityCLI("/Applications") != "" {
 			t.Detected, t.Status = true, "detected"
+		}
+		// Orca and T3 Code keep Antigravity chats without Antigravity's own folder or program.
+		if !t.Detected && entry.ProviderID == "antigravity" && entry.DetectionStatus == "signals" && AntigravityHistoryFolder(e.Home) {
+			t.Detected, t.Status, t.historyOnly = true, "detected", true
 		}
 		if !t.Detected && unknown {
 			t.Status = "unknown"

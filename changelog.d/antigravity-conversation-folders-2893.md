@@ -1,0 +1,1 @@
+With only Orca's or T3 Code's Antigravity chats on this computer, and no Antigravity, ModelPlan now finds them and offers the permission to read their usage history. It does not offer the quota permission there.
