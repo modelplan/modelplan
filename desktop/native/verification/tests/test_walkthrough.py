@@ -318,7 +318,7 @@ class DogfoodSeed(unittest.TestCase):
                          {"within": "subscriptions-window", "match": "label:接入…"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:第 1 步，共 5 步")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
-        self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
+        self.assertIn("重放导览", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
 
     def test_2578_walk_enters_and_finishes_the_current_five_step_tour(self):
         # The product starts directly at Step 1 (#1912, #1975). Model the live AX
