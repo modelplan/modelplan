@@ -13,6 +13,8 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private let animator: TEShellAnimator
   private var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
+  private var tickerInterval = 0.0
+  private var occlusionObserver: NSObjectProtocol?
   private let brandMarks: [String: NSImage]?
   private let brandMark = NSImageView(frame: .zero)
 
@@ -83,7 +85,10 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     brandMark.frame = NSRect(x: left, y: bottom, width: CGFloat(mark.w) * scale, height: height)
   }
 
-  deinit { ticker?.invalidate() }
+  deinit {
+    ticker?.invalidate()
+    if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+  }
 
   public func apply(pressed: [String: TEPressKind], lamps: [String: TEShellAnimator.LampColor],
                     knobAngle: Double?, leverPosition: Double?, focus: String?, reduceMotion: Bool) {
@@ -103,21 +108,38 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+    occlusionObserver = window.map { window in
+      NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                             object: window, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.sampleFrame() }
+      }
+    }
     sampleFrame()
   }
+
+  /// Tests of the breathing lamp state whether the view is seen (nil asks the window) and read the redraw timer.
+  var seenForTests: Bool?
+  var isTickingForTests: Bool { ticker != nil }
 
   private func sampleFrame() {
     if let next = animator.nextFrame() {
       frameState = next
       needsDisplay = true
     }
-    guard animator.isAnimating, window != nil else {
+    let transitioning = animator.isAnimating
+    let breathing = animator.isBreathing && (seenForTests ?? (window?.occlusionState.contains(.visible) == true))
+    guard transitioning || breathing, window != nil else {
       ticker?.invalidate()
       ticker = nil
       return
     }
-    guard ticker == nil else { return }
-    let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+    // Breathing alone redraws at the widget lamp's 30 fps.
+    let interval = transitioning ? 1.0 / 60 : 1.0 / 30
+    guard ticker == nil || tickerInterval != interval else { return }
+    ticker?.invalidate()
+    tickerInterval = interval
+    let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.sampleFrame() }
     }
     ticker = timer
