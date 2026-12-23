@@ -330,8 +330,9 @@ charge. A candidate must be reserved again after recovery.
 1. **Normally by the train itself.** The last job of `train.yml`, `start-train-ok`, dispatches `train-ok.yml` with the run
    id and attempt, whether the train is green, red or cancelled, and again in every rerun. The train is still in progress
    then, so the `wait` job of `train-ok.yml` (`scripts/train/await-train.mjs`) holds the requeue and the evaluation until
-   that attempt is completed. After five minutes it fails, and nothing is evaluated. The job is no leg: its result changes
-   no verdict, retry or fallback.
+   that attempt is completed. After five minutes it fails, and nothing is evaluated; an API read gets only the time that
+   is left, and a result that arrives later is not accepted. The job is no leg: its result changes no verdict, retry or
+   fallback. A cancelled rerun of this job alone leaves the verdict to the legs of the earlier attempts.
 2. **Backstop: the sweep.** The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/start-publisher.mjs`) looks
    at the attempt that finished last and dispatches `train-ok.yml` if no publisher run evaluated it, at most twice per
    attempt. A publisher run that only requeued is no evaluation. The sweep is scheduled every ten minutes, but GitHub
