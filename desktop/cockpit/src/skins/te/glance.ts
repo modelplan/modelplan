@@ -139,10 +139,15 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const kind = event.kind;
   const windowEvent = kind === 'forecast' || kind === 'reset';
   const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
-  const short = windowEvent ? ` data-compact="${html(words[kind]('', time) + pageNote)}" title="${html(detail)}"` : '';
+  // Spec section 5: the name stays and the verb and time stay whole. An overflowing line drops the window name first,
+  // then, as the Deck's shorter form does, the bracket after a forecast or a pay-as-you-go return.
+  const unnamed = windowEvent ? words[kind]('', time) + pageNote : '';
+  const bracketed = kind === 'forecast' ? words.forecast('', time) : kind === 'overage' ? words.overage(time) : '';
+  const bare = bracketed && bracketed.split(/ ?[（(]/)[0] + pageNote;
+  const short = [['data-compact', unnamed], ['data-bare', bare]].map(([attr, text]) => text ? ` ${attr}="${html(text)}"` : '').join('');
   const name = selected ? '' : c.local(event.row.row.name);
   const mark = tapeEventMark(event.kind);
-  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short}>${html(detail)}</span>`;
+  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short && `${short} title="${html(detail)}"`}>${html(detail)}</span>`;
 }
 
 /** D757: the compact screen has one next event and a read-only strip for the open bank. */
@@ -154,11 +159,11 @@ export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible:
 
 export function fitGlanceConclusion(lower: HTMLElement) {
   const line = lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
-  const detail = line?.querySelector<HTMLElement>('[data-compact]');
+  const detail = line?.querySelector<HTMLElement>('[data-compact],[data-bare]');
   if (!line || !detail) return;
   detail.textContent = detail.title;
   const name = line.querySelector('b');
-  if (line.scrollWidth > line.clientWidth || (name && name.scrollWidth > name.clientWidth)) {
-    detail.textContent = detail.dataset.compact!;
+  for (const shorter of [detail.dataset.compact, detail.dataset.bare]) {
+    if (shorter && (line.scrollWidth > line.clientWidth || (name && name.scrollWidth > name.clientWidth))) detail.textContent = shorter;
   }
 }

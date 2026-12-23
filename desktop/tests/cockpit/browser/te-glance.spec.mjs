@@ -766,3 +766,44 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(page.locator('.te-quota-home-labels small').first()).toHaveText(locale === 'en' ? '5h' : '5时');
   });
 }
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`Glance keeps the subscription name on a long conclusion (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    const zh = locale === 'zh-CN';
+    const line = page.locator('[data-role=glance-conclusion]');
+    const name = line.locator('b'), text = line.locator('span[data-estimate]');
+    // Spec section 5: the verb and time stay whole, and the name is shortened only when nothing else can give way.
+    const fit = () => line.evaluate(node => {
+      const b = node.querySelector('b');
+      return { lineWhole: node.scrollWidth <= node.clientWidth, nameWhole: b.scrollWidth <= b.clientWidth, nameShown: b.clientWidth >= 40 };
+    });
+    const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }), '2026-11-04T13:00:00Z');
+    const back = zh ? `${clock} 回到额度内` : `back within quota ${clock}`;
+    const basis = zh ? '（现在按量）' : ' (pay-as-you-go now)';
+    await expect(name).toHaveText('Gemini CLI');
+    await expect(text).toHaveText(zh ? back + basis : back);
+    await expect(text).toHaveAttribute('title', back + basis);
+    expect(await fit()).toEqual({ lineWhole: true, nameWhole: true, nameShown: true });
+
+    const long = readings();
+    long.projection.rows[3].name = { en: 'Synthetic subscription with a long name', zh: 'Synthetic subscription with a long name' };
+    expect(await receive('display', { data: long })).toBe(true);
+    await expect(text).toHaveText(back);
+    expect(await fit()).toEqual({ lineWhole: true, nameWhole: false, nameShown: true });
+
+    const data = readings();
+    const [row, healthy] = data.projection.rows;
+    data.projection.rows = [row, healthy];
+    const [account] = row.accounts;
+    const [session, week] = account.windows;
+    session.resetsAt = week.resetsAt = '2026-11-06T15:00:00Z';
+    data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: session.id,
+      runsOutAt: '2026-11-05T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(name).toHaveText('Codex');
+    await expect(text).toHaveText(zh ? /^约 \S+ \d\d:\d\d 用完（按当前速度）$/ : /^runs out ~\S+ \d\d:\d\d$/);
+    await expect(text).toHaveAttribute('title', zh ? /^5 小时额约 .+（按当前速度）$/ : /^5-hour runs out ~.+ \(at current pace\)$/);
+    expect(await fit()).toEqual({ lineWhole: true, nameWhole: true, nameShown: true });
+  });
+}
