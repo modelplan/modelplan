@@ -2,7 +2,7 @@
 // Operational reporting only. These classes cannot grant train-ok or authorize a revert.
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
+import { NOT_ACQUIRED, onlyPublisherJobFailed, unstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { judgeTrain, earlierAttemptJobs, legRunner, POLICY, runnerOk } from "./train.mjs";
 import { failingStep, SETUP_STEPS } from "./red.mjs";
 import { onHostedMac, HOSTED_RUNNER_GROUP } from "../merge-gates/hosted.mjs";
@@ -13,6 +13,8 @@ import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 export const OUTCOMES = ["success", "acquisition miss", "runner admission failure", "test failure", "incomplete evidence", "superseded"];
 
 export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
+  const onlyStartFailed = onlyPublisherJobFailed(jobs);
+  jobs = withoutPublisherJob(jobs);
   const failures = [];
   for (const f of verdict.failed) {
     const row = verdict.legs.find((l) => l.key === f.key);
@@ -44,7 +46,7 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
   const outcome = superseded ? "superseded" : outcomes.has("test failure") ? "test failure"
     : outcomes.has("runner admission failure") ? "runner admission failure"
     : outcomes.has("incomplete evidence") || (!passed && !failures.length) ? "incomplete evidence"
-    : outcomes.has("acquisition miss") ? "acquisition miss" : run.conclusion === "success" ? "success" : "incomplete evidence";
+    : outcomes.has("acquisition miss") ? "acquisition miss" : run.conclusion === "success" || (onlyStartFailed && passed) ? "success" : "incomplete evidence";
   return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, deferred: verdict.state === "deferred", failures };
 }
 
