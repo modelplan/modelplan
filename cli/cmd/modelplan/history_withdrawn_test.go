@@ -342,6 +342,59 @@ func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
 	}
 }
 
+// The weekly notice is shared with the status line, so only an output that shows the suggestion
+// claims it: a read that the consent check rejects leaves it for the next run.
+func TestHistoryClaimsWeeklyNoticeOnlyWhenPrinted(t *testing.T) {
+	denyCodex := func(t *testing.T) {
+		t.Helper()
+		if err := consent.Change(consent.Path(), func(s *consent.State) error {
+			return consent.Set(s, "codex", false, "", "", time.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name          string
+		change        func(*testing.T)
+		changes       int
+		printed, next bool
+	}{
+		{"one unrelated change", denyCodex, 1, true, false},
+		{"two unrelated changes", denyCodex, 2, false, true},
+		{"claude withdrawn", denyClaude, 1, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := claudeEffortFixture(t, time.Now())
+			t.Setenv("MODELPLAN_READERS", "")
+			fired := 0
+			viewBuiltHook = func() {
+				if fired < tc.changes {
+					fired++
+					tc.change(t)
+				}
+			}
+			t.Cleanup(func() { viewBuiltHook = nil })
+			shown := func() bool {
+				var out, stderr bytes.Buffer
+				if code := run([]string{"history", "--offline", "--lang", "en"}, nil, &out, &stderr); code != 0 {
+					t.Fatal(code, stderr.String())
+				}
+				return strings.Contains(out.String(), "Default effort suggestion")
+			}
+			if got := shown(); got != tc.printed || fired != tc.changes {
+				t.Fatalf("suggestion printed = %v after %d changes, want %v after %d", got, fired, tc.printed, tc.changes)
+			}
+			_, err := os.Stat(history.EffortSuggestionPath(st.Dir))
+			if claimed := err == nil; claimed != tc.printed {
+				t.Errorf("weekly notice claimed = %v, printed = %v", claimed, tc.printed)
+			}
+			if got := shown(); got != tc.next {
+				t.Errorf("next stable run printed the suggestion = %v, want %v", got, tc.next)
+			}
+		})
+	}
+}
+
 func writeFixture(t *testing.T, path string, b []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {

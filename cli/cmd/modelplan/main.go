@@ -588,7 +588,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				"note": "Recorded on this machine only, never uploaded: per usage window, the use at its last reading and the points each harness configuration spent (points before the first reading are not attributed); per configuration, the measured output rate, time to first token and turn time and tokens, from the harness logs' timestamps and token counts only."})
 		}
 		style.History(stdout, view.ledger, d, history.Path(st.Dir), now)
-		if v := view.suggestion; v != nil {
+		// Claimed here, where the accepted view is printed: a discarded read must not use up the week.
+		if v := history.ClaimEffortSuggestion(st.Dir, view.suggestion, now); v != nil {
 			if c.lang == "en" {
 				fmt.Fprintln(stdout, "\nDefault effort suggestion (local only)")
 			} else {
@@ -1657,18 +1658,13 @@ func admittedMeasured(cache string, admission consent.Admission, now time.Time) 
 	return speed.Summarize(ledger, now)
 }
 
-// readHistoryView: d is nil for JSON, which carries no suggestion and must not claim its weekly notice.
+// readHistoryView claims no weekly notice; its caller does that when it prints the suggestion.
+// d is nil for JSON, which carries none.
 func readHistoryView(st *store.Store, d *digest.Digest, now time.Time) historyView {
-	claimed := false
 	return readLocalView(func(admission consent.Admission, final bool) historyView {
 		v := historyView{ledger: history.LoadAdmitted(st.Dir, admission), measured: admittedMeasured(st.Dir, admission, now)}
-		switch {
-		case final:
-		case claimed: // by the discarded first read: the notice is still owed to this output
+		if !final {
 			v.suggestion = history.ReadEffortSuggestion(st.Dir, d, now).Suggestion
-		default:
-			v.suggestion = history.NotifyEffortSuggestion(st.Dir, d, now)
-			claimed = v.suggestion != nil
 		}
 		return v
 	})
