@@ -51,7 +51,11 @@ export const teGlanceWords = {
   en: {
     all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
     unread: 'not read yet · see what first', waiting: 'waiting for consent',
-    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)',
+    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month',
+    lastsNamed: (names: string[]) => {
+      const all = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)} last to their reset` : `${names[0]} lasts to its reset`;
+      return all[0]!.toUpperCase() + all.slice(1);
+    },
     restLasts: (count: number) => `The other ${count} last to their reset`,
     restSome: (good: number, count: number) => `${good} of the other ${count} last to their reset`,
     restChanges: (count: number, days: number) => `${count} more ${count === 1 ? 'change' : 'changes'} in these ${days} days, see the rows`,
@@ -60,7 +64,8 @@ export const teGlanceWords = {
   'zh-CN': {
     all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
     unread: '还没读 · 进去看要读什么', waiting: '等你同意',
-    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）',
+    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）', week: '周', month: '月',
+    lastsNamed: (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join('、')}和${names.at(-1)}都够用到恢复` : `${names[0]}够用到恢复`,
     restLasts: (count: number) => `其余 ${count} 个都够用到恢复`,
     restSome: (good: number, count: number) => `其余 ${count} 个里，${good} 个够用到恢复`,
     restChanges: (count: number, days: number) => `还有 ${count} 个这 ${days} 天里有变化，看上面的行`,

@@ -894,3 +894,101 @@ for (const locale of ['en', 'zh-CN']) {
     expect(await spare()).toBeGreaterThanOrEqual(3);
   });
 }
+
+// #2733, design review of ba5446dd.
+const spent = (data, id, index = 0, full = true) => Object.assign(data.projection.rows.find(row => row.id === id).accounts[0].windows[index], { remainingPercent: 0, full });
+// Each text stays inside its own box and left of the column's right limit.
+const inside = locator => locator.evaluateAll(nodes => {
+  const glass = document.querySelector('.te-top').getBoundingClientRect();
+  return nodes.map(node => {
+    const clip = node.closest('.te-reading-clip'), box = node.getBoundingClientRect();
+    return { over: clip.scrollWidth - clip.clientWidth, past: Math.max(0, box.right - clip.getBoundingClientRect().right, box.right - glass.x - 330) };
+  });
+});
+const finishes = async (page, receive, locale, check) => {
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
+    await settle(page);
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    await check(theme === 'day' ? 'silver' : 'black');
+  }
+};
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+
+  test(`#2733: from five rows a quota now billed says so with its return time (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [count, members] of [[5, [codex, max, zcode, antigravity, gemini]], [8, [codex, max, pro, zcode, antigravity, kimi, grok, gemini]]]) {
+      const data = scene(members);
+      spent(data, 'gemini');
+      expect(await receive('display', { data })).toBe(true);
+      await finishes(page, receive, locale, async finish => {
+        await page.screenshot({ path: testInfo.outputPath(`glance-billed-rows-${count}-${finish}-${name}.png`) });
+        await expect(page.locator('.te-glance-row')).toHaveCount(count);
+        const row = page.locator('.te-glance-row').filter({ hasText: 'Gemini' });
+        const short = row.locator('[data-column=short]'), back = short.locator('[data-role=glance-back]');
+        await expect(back).toHaveText(zh ? /^按量( · | )4时(后)?$/ : /^PAYG( · | )(in )?4h$/);
+        for (const { over, past } of await inside(back)) expect([over <= 0, past]).toEqual([true, 0]);
+        // The same white as the week's number beside it.
+        const color = locator => locator.evaluate(node => getComputedStyle(node).color);
+        expect(await color(back)).toBe(await color(row.locator('[data-column=long] [data-role=reading-number]')));
+        await expect(row.locator('[data-column=long] [data-role=reading-number]')).toHaveText('81%');
+        await expect(row.locator('[data-column=long] [data-role=glance-back]')).toHaveText(zh ? '5天后' : 'in 5d');
+      });
+    }
+  });
+
+  test(`#2733: from five rows a long amount and a used-up month are shortened, never cut (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const month = ['kimi', 'Kimi', 'Pro', ['m', 0, 500]];
+    const wallets = [['deepseek', 'DeepSeek', 'API', ['w', 50, 60]], ['openrouter', 'OpenRouter', 'API', ['w', 50, 60]]];
+    for (const [count, members] of [[5, [codex, max, month]], [8, [codex, max, month, zcode, antigravity, gemini]]]) {
+      for (const currency of ['USD', 'CNY']) {
+        for (const balances of [[2500, 12345.67], [123456789.01, 3.4]]) {
+          const data = scene([...members, ...wallets]);
+          wallets.forEach(([id], index) => { asWallet(data, id, balances[index]); data.projection.rows.find(row => row.id === id).accounts[0].credits.currency = currency; });
+          expect(await receive('display', { data })).toBe(true);
+          await finishes(page, receive, locale, async finish => {
+            await page.screenshot({ path: testInfo.outputPath(`glance-long-rows-${count}-${currency}-${Math.round(balances[0])}-${finish}-${name}.png`) });
+            await expect(page.locator('.te-glance-row')).toHaveCount(count);
+            const texts = page.locator('.te-glance-wallet b, b.te-glance-used');
+            await expect(texts).toHaveCount(3);
+            // Half a point is the rounding of a text box, not a cut glyph.
+            for (const { over, past } of await inside(texts)) expect([over <= 0, past < 0.5]).toEqual([true, true]);
+          });
+          const amounts = await page.locator('.te-glance-wallet b').allTextContents();
+          // Cents go first; what is written is never more than the balance.
+          if (balances[0] === 2500) {
+            expect(amounts[0]).toMatch(/2,500(\.00)?$/);
+            expect(amounts[1]).toMatch(/12,345(\.67)?$/);
+          } else expect(amounts[0]).toMatch(zh ? /1\.2亿$/ : /123\.4M$/);
+        }
+      }
+      await expect(page.locator('b.te-glance-used')).toHaveText(zh ? /^月 · 20天(20时)?后$/ : /^mo · in 20d( 20h)?$/);
+    }
+  });
+
+  test(`#2733: one subscription does not say it lasts for a listed count that is ahead of pace (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const line = page.locator('[data-role=glance-conclusion] > span'), lanes = page.locator('[data-role=tape-lane]');
+    expect(await receive('display', { data: scene([zcode]) })).toBe(true);
+    await finishes(page, receive, locale, async finish => {
+      await page.screenshot({ path: testInfo.outputPath(`glance-one-subscriptions-${finish}-${name}.png`) });
+      await expect(page.locator('.te-glance-row')).toContainText(['', '', 'MCP']);
+      await expect(line).toHaveText(zh ? '5时和周都够用到恢复' : '5h and week last to their reset');
+      expect(await page.locator('[data-role=glance-conclusion]').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(lanes).toHaveCount(2);
+      await expect(page.locator('[data-role=quota-tape]')).not.toContainText('MCP');
+    });
+    // On pace, the count does not change the sentence or the strip.
+    const calm = scene([['zai', 'ZCode', 'GLM Pro', ['h', 68, 3.1], ['w', 61, 96], ['mcp', 80, 300]]]);
+    expect(await receive('display', { data: calm })).toBe(true);
+    await settle(page);
+    await expect(line).toHaveText(zh ? '够用到恢复' : 'Lasts to the reset');
+    await expect(lanes).toHaveCount(3);
+  });
+}

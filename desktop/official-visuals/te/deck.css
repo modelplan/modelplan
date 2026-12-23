@@ -1006,6 +1006,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-row .te-glance-dense b { font-size:14px }
 .te-deck[data-form=glance] .te-glance-row .te-glance-dense b.te-glance-used { font-size:11px; letter-spacing:0; padding-top:2px }
 .te-deck[data-form=glance] .te-glance-row .te-reading-clip > small { margin-left:auto; padding-left:4px; line-height:1; color:var(--te-muted); white-space:nowrap }
+.te-deck[data-form=glance] .te-glance-row:not(.stale) .te-glance-dense[data-remaining="0"] .te-reading-clip > small { color:var(--te-ink) }
 .te-deck[data-form=glance] .te-glance-row.te-glance-rest::after { display:none }
 .te-deck[data-form=glance] .te-glance-rest .te-glance-names { left:30px; right:6px; top:6px; display:flex; align-items:center; line-height:13px; white-space:nowrap }
 .te-deck[data-form=glance] .te-glance-rest small { min-width:0; margin-left:7px; font:inherit; color:var(--te-muted); overflow:hidden; text-overflow:ellipsis }
