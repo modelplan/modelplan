@@ -179,11 +179,15 @@ import ModelPlanTEShell
                                      enabled: c.capabilities.diagnosticsExportAvailable, action: #selector(exportDiagnostics))],
                       enabled: c.capabilities.diagnosticsExportAvailable),
             ]),
+            // Font and licence names read the same in both languages, so they sit outside the translated pair.
             .init(id: "credits", content: TEWindowFooter(
-                t("DM Sans · JetBrains Mono（OFL）· 厂商标志归各自所有",
-                  "DM Sans · JetBrains Mono (OFL) · Vendor marks belong to their owners"), fine: true, finish: finish)),
+                Self.fontNames + t("（\(Self.fontLicence)）· 厂商标志归各自所有",
+                                   " (\(Self.fontLicence)) · Vendor marks belong to their owners"), fine: true, finish: finish)),
         ])
     }
+
+    private static let fontNames = "DM Sans · JetBrains Mono"
+    private static let fontLicence = "OFL"
 
     @objc private func checkForUpdates() { try? editor.request(.checkForUpdates) }
     @objc private func sendFeedback() { try? editor.request(.openLink(.feedback)) }

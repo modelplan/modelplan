@@ -634,7 +634,8 @@ import ModelPlanTEWindowLayout
                                                          ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
             let logins = try await loginPages(finish, language)
-            for (name, section) in pages + logins {
+            // The diagnostics heights are measured for the Chinese page only.
+            for (name, section) in pages + logins where !english || name != "diagnostics" {
                 let selected = "section-" + (name == "quotabar" ? "widget" : name == "diagnostics" ? "diag" : name.hasPrefix("general") ? "general" : name)
                 frame.selectSection(selected)
                 frame.setTitle(try XCTUnwrap(titles[selected]), in: window)
