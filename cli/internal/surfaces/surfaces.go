@@ -37,11 +37,12 @@ func Build(in Input) wire.Surfaces {
 	b := &builder{in: in}
 	list := b.members()
 	state := stateOf(list)
-	sentence, note := b.conclusion(list, state)
+	expired, updates := expiredNotice(list)
+	sentence, note := b.conclusion(list, state, expired, updates)
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note}
 	glance.Days = b.days()
 	glance.Rows, glance.RestRows = b.views(list, min(max(in.Params.GlanceSlots, 4), MaxSlots), b.glanceRow, b.glanceRest)
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list), Days: []wire.SurfaceDay{}}
+	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list, expired), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Rows, _ = b.views(list, MaxSlots, b.widgetRow, b.widgetRest)
 	widget.RestRows = []wire.SurfaceRow{} // the widget's "+N" opens the Glance at the rest
 	if len(list) == 0 {
@@ -55,7 +56,7 @@ func stateOf(list []member) wire.SurfaceState {
 	has := func(f func(member) bool) bool { return slices.ContainsFunc(list, f) }
 	consent := func(m member) bool { return m.State == rows.QuotaStateConsent }
 	switch {
-	case has(member.known):
+	case has(member.known), has(member.hasExpiredNotice):
 		return wire.SurfaceReady
 	case has(func(m member) bool { return m.tool == toolReading }):
 		return wire.SurfaceLoading
@@ -393,9 +394,34 @@ func (b *builder) spoken(m member) rows.Text {
 	return out
 }
 
+// expiredNotice is what both forms say about readings that are out of date, as the Deck does even while others are
+// usable; empty when no listed subscription carries the engine's notice. It is the one availability notice they draw.
+// The heading is the engine's while no other listed reading is usable; beside a usable one it names the subscriptions,
+// so one old reading never sounds like all of them.
+func expiredNotice(list []member) (heading, detail rows.Text) {
+	old := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.hasExpiredNotice() })
+	if len(old) == 0 {
+		return rows.Text{}, rows.Text{}
+	}
+	notice := old[0].AvailabilityNotice
+	heading = notice.Heading
+	if slices.ContainsFunc(list, func(m member) bool { return m.ReadingUsable && !m.hasExpiredNotice() }) {
+		english := "%s reading is out of date"
+		if len(old) > 1 {
+			english = "%s readings are out of date"
+		}
+		heading = wordf("%s 读数已过期", english, joinNames(old, "、", ", "))
+	}
+	if notice.Detail != nil {
+		detail = *notice.Detail
+	}
+	return heading, detail
+}
+
 // conclusion is the one sentence (D26 8): the earliest projected run-out in the range, then the earliest return of
-// something used up, then no known change, then nothing usable. A fact each time, never advice (D757).
-func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, note rows.Text) {
+// something used up, then the expiry notice, then no known change, then nothing usable. A fact each time, never advice
+// (D757).
+func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, updates rows.Text) (sentence, note rows.Text) {
 	within := func(at *time.Time) bool {
 		if at == nil || !at.After(b.in.Now) {
 			return false
@@ -435,6 +461,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut.forecast), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
 	case back != nil:
 		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back.blocker), b.back(back.returnsAt)), rows.Text{}
+	case expired != (rows.Text{}):
+		return expired, updates
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
 	case room || len(metered) > 0:
@@ -454,9 +482,16 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	return sentence, rows.Text{}
 }
 
-// tucked is the strip the widget leaves at the edge, read as one line: only what its marks show (D26 14).
-func (b *builder) tucked(list []member) rows.Text {
+// tucked is the strip the widget leaves at the edge, read as one line in the Glance's order: what its marks show (D26 14),
+// then the expiry notice, then the unread records.
+func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 	out := rows.Text{}
+	add := func(said rows.Text) {
+		if out != (rows.Text{}) {
+			out = plus(out, text("；", "; "))
+		}
+		out = plus(out, said)
+	}
 	for _, m := range list {
 		say := rows.Text{}
 		switch {
@@ -469,20 +504,17 @@ func (b *builder) tucked(list []member) rows.Text {
 		default:
 			continue
 		}
-		if out != (rows.Text{}) {
-			out = plus(out, text("；", "; "))
-		}
-		out = plus(out, m.name, say)
+		add(plus(m.name, say))
+	}
+	if expired != (rows.Text{}) {
+		add(expired)
 	}
 	if open := b.unread(); open > 0 {
-		if out != (rows.Text{}) {
-			out = plus(out, text("；", "; "))
-		}
 		n, plural := same(strconv.Itoa(open)), "s"
 		if open == 1 {
 			plural = ""
 		}
-		out = plus(out, wordf("有 %s 条未读记录", "%s unread record"+plural, n))
+		add(wordf("有 %s 条未读记录", "%s unread record"+plural, n))
 	}
 	return out
 }

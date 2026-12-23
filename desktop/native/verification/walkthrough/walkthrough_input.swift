@@ -55,6 +55,31 @@ func windows(pid: Int32) -> [[String: Any]] {
     }
 }
 
+/// Who is in front: the frontmost application, the window that has `pid`'s keyboard focus, and the on-screen
+/// windows of every application, front to back.
+func front(pid: Int32) -> [String: Any] {
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    var out: [String: Any] = ["frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0),
+                              "order": list.map { ["id": $0[kCGWindowNumber as String] as? Int ?? 0,
+                                                   "pid": $0[kCGWindowOwnerPID as String] as? Int ?? 0] }]
+    if let value = attribute(application(pid), kAXFocusedWindowAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() {
+        let window = value as! AXUIElement
+        out["focused"] = ["title": text(window, kAXTitleAttribute) ?? "", "frame": frame(window) ?? []] as [String: Any]
+    }
+    return out
+}
+/// This process as another application with one ordinary window, until it is killed. `area` counts from the top left.
+@MainActor func cover(_ area: CGRect) {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let height = NSScreen.screens.first?.frame.height ?? 0
+    let window = NSWindow(contentRect: area, styleMask: [.titled], backing: .buffered, defer: false)
+    window.title = "Walkthrough Cover"
+    window.setFrame(CGRect(x: area.minX, y: height - area.maxY, width: area.width, height: area.height), display: true)
+    window.orderFrontRegardless()
+    app.run()
+}
+
 // MARK: Accessibility
 
 func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -250,10 +275,14 @@ func hit(x: Double, y: Double) -> [String: Any] {
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-guard let command = arguments.first else { fail("usage: host|modes|setmode|windows|tree|press|move|click|rightclick|down|held|up|key|scroll|stats|diff|hit") }
+guard let command = arguments.first else { fail("usage: host|modes|setmode|windows|front|cover|tree|press|move|click|rightclick|down|held|up|key|scroll|stats|diff|hit") }
 switch (command, arguments.count) {
 case ("host", 1): emit(host())
 case ("windows", 2): emit(windows(pid: Int32(number(arguments[1]))))
+case ("front", 2): emit(front(pid: Int32(number(arguments[1]))))
+case ("cover", 5):
+    let area = CGRect(x: number(arguments[1]), y: number(arguments[2]), width: number(arguments[3]), height: number(arguments[4]))
+    MainActor.assumeIsolated { cover(area) }
 case ("tree", 2): emit(tree(pid: Int32(number(arguments[1]))))
 case ("modes", 1): emit(modes())
 case ("setmode", 3): emit(["set": setMode(width: Int(number(arguments[1])), height: Int(number(arguments[2])))])

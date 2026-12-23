@@ -9,6 +9,7 @@ import ModelPlanSettings
     var onPlacementObserved: ((DockEdgePlacement?, Bool) -> Void)?
     var commitDisplayPlacement: ((String, SettingsDockEdge, Double) -> Void)?
     var commitFloatingPlacement: ((String, SettingsDockEdge, Double, SettingsDockFloating) -> Void)?
+    var offersFreeFloat = false
     var displayChoicesChanged: (([SettingsDisplayChoice]) -> Void)?
     var catalogueChanged: (([SettingsSubscription]) -> Void)?
 }
@@ -32,6 +33,15 @@ import ModelPlanSettings
             try await Task.sleep(for: .milliseconds(20)); value = await store.snapshot().preferences
         }
         return value
+    }
+
+    /// Settings offers Free float only for a dock that can rest away from every edge.
+    func testOnlyAWidgetThatCanFloatTurnsFreeFloatOn() throws {
+        let (_, application, probe) = try coordinator()
+        XCTAssertFalse(application.editor.context.capabilities.dockFloatingAvailable, "a ring dock stays on an edge")
+        probe.offersFreeFloat = true
+        CommunityPlacementBinding.install(on: probe, application: application)
+        XCTAssertTrue(application.editor.context.capabilities.dockFloatingAvailable)
     }
 
     func testADropIsSavedWhenAnotherWriterAdvancedTheStoreFirst() async throws {

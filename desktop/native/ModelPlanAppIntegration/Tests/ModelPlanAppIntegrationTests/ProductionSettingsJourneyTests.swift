@@ -339,7 +339,8 @@ import ModelPlanDock
         XCTAssertEqual(rested.frame.minX, carried.minX, accuracy: 0.5)
         XCTAssertEqual(rested.frame.minY, carried.minY, accuracy: 0.5)
         let saved = await store.snapshot()
-        XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloating).x, Double(carried.minX), accuracy: 0.5)
+        XCTAssertEqual(saved.preferences.dockFloating, true)
+        XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloatingSpot).x, Double(carried.minX), accuracy: 0.5)
         let row = try XCTUnwrap(try SettingsCatalogue.rows(preferences: saved.preferences, context: app.editor.context).first { $0.key == .dockEdge })
         XCTAssertTrue(row.subtitle.english.contains("Currently floating"))
 
@@ -359,6 +360,19 @@ import ModelPlanDock
         XCTAssertEqual(try XCTUnwrap(menuItem("dock.menu.autoCollapse")).isEnabled, true)
         XCTAssertNil(menuItem("dock.menu.autoCollapse.reason"))
         XCTAssertEqual(try autoCollapseRow().availability, .available)
+
+        // Free float chosen in Settings: the widget floats at the saved edge and height, with no spot.
+        XCTAssertTrue(app.editor.context.capabilities.dockFloatingAvailable, "the TE widget host offers Free float")
+        let left = try XCTUnwrap(host.edgePresentation?.placement)
+        _ = try await app.editor.commit(SettingsB21Edit.dockMode(edge: nil, floating: true))
+        for _ in 0..<1000 where app.editor.context.dockPlacementObservation?.floating != true { host.refreshPresence(); await Task.yield() }
+        let free = try XCTUnwrap(host.edgePresentation?.placement)
+        XCTAssertNotNil(free.floating)
+        XCTAssertEqual(free.frame.minX, left.frame.minX, accuracy: 0.5)
+        XCTAssertEqual(free.frame.minY, left.frame.minY, accuracy: 0.5)
+        XCTAssertEqual(try autoCollapseRow().availability, .unavailableWhileFloating)
+        let freed = await store.snapshot()
+        XCTAssertNil(freed.preferences.dockFloatingSpot)
     }
 
     func testRealCommunityFactoryRegistersTheGestureHandlerAndPersistsItsDropWithOfficialSkinWithoutAWindow() async throws {

@@ -257,9 +257,9 @@ public struct DockEdgePresentation:Equatable,Sendable {
         var input = environment
         input.pointer = pointer
         let placed = try position(.init(preference: preference, environment: input, wakeDepth: visibility.policy.wakeDepth))
-        guard carriesWidget, let rest = preference.floating, let placed,
+        guard carriesWidget, preference.floating != nil || preference.floatsInPlace, let placed,
               let display = environment.displays.first(where: { $0.id == placed.displayID }) else { return placed }
-        return placed.resting(rest, on: display)
+        return placed.resting(preference.floating ?? DockFloatingRest(frame: placed.frame, on: display), on: display)
     }
 
     /// Pulse persists the dock it showed, at mouse-up, with nothing able to veto it (`record(... persist:)`). The

@@ -10,9 +10,11 @@ import ModelPlanSettings
 @MainActor public protocol CommunityDockSettingsRouting: CommunityPlacementProducing {
     var commitDisplayPlacement: ((String, SettingsDockEdge, Double) -> Void)? { get set }
     var commitFloatingPlacement: ((String, SettingsDockEdge, Double, SettingsDockFloating) -> Void)? { get set }
+    var offersFreeFloat: Bool { get }
     var displayChoicesChanged: (([SettingsDisplayChoice]) -> Void)? { get set }
     var catalogueChanged: (([SettingsSubscription]) -> Void)? { get set }
 }
+public extension CommunityDockSettingsRouting { var offersFreeFloat: Bool { false } }
 extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
 
 @MainActor public enum CommunityPlacementBinding {
@@ -31,6 +33,10 @@ extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
             dock.catalogueChanged = { [weak application] rows in
                 guard let application else { return }
                 var context = application.editor.context; context.subscriptions = rows
+                application.update(context: context)
+            }
+            if dock.offersFreeFloat {
+                var context = application.editor.context; context.capabilities.dockFloatingAvailable = true
                 application.update(context: context)
             }
         }

@@ -43,8 +43,10 @@ public struct DockEdgePreference: Equatable, Sendable {
     public var displayID:String?,edge:DockEdge,alongFraction:Double
     /// Set while the widget floats; `edge` then only picks its orientation and the side its card opens on.
     public var floating: DockFloatingRest?
+    /// The widget floats and no spot is saved: it floats where it would dock, at this edge and height.
+    public var floatsInPlace: Bool
     /// Vertical alongFraction uses global bottom-to-top; horizontal uses left-to-right.
-    public init(displayID:String?=nil,edge:DockEdge = .right,alongFraction:Double=0.5,floating:DockFloatingRest?=nil){self.displayID=displayID;self.edge=edge;self.alongFraction=alongFraction;self.floating=floating}
+    public init(displayID:String?=nil,edge:DockEdge = .right,alongFraction:Double=0.5,floating:DockFloatingRest?=nil,floatsInPlace:Bool=false){self.displayID=displayID;self.edge=edge;self.alongFraction=alongFraction;self.floating=floating;self.floatsInPlace=floatsInPlace}
 }
 public struct DockEdgePlacement: Equatable, Sendable {
     public let displayID:String,edge:DockEdge,alongFraction:Double,frame:CGRect,sliverFrame:CGRect,wakeFrame:CGRect

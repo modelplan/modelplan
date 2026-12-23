@@ -21,9 +21,12 @@ public enum EngineFeature: Sendable, Equatable {
     case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread, surfaces
 }
 
-/// D90: the three manual-key methods. The key travels only in the request params.
+/// D90: the manual-key methods. The key travels only in the request params.
+/// P2-54: `handoff` gives the file's key once to the app that keeps it in the Keychain; `moved` drops the
+/// file's key after the item was read back, and `kept` records a newly pasted key that is already in its item.
 public enum EngineReaderKeyMethod: String, Sendable, Equatable {
     case set = "readerkey/set", test = "readerkey/test", remove = "readerkey/remove", status = "readerkey/status"
+    case handoff = "readerkey/handoff", moved = "readerkey/moved", kept = "readerkey/kept"
 }
 
 public enum EngineRequestDisposition: Sendable, Equatable {
@@ -58,6 +61,8 @@ public enum EngineResponse: Sendable {
     case publication(EngineReply<WirePublicationResult>)
     case diagnostics(EngineReply<WireDiagnostics>)
     case readerKey(EngineReply<WireReaderKeyResult>)
+    /// Carries a key: for the one caller that asked, never kept as state. Its description is redacted.
+    case readerKeyHandoff(EngineReply<WireReaderKeyHandoff>)
     case historyImport(EngineReply<WireHistoryImportStatus>)
     case surfaces(EngineReply<WireSurfaces>)
 }
@@ -115,7 +120,7 @@ public protocol EngineClient: Actor {
     func start() async throws -> EngineDeliveryContext
     func stop() async
     func retry() async throws -> EngineDeliveryContext
-    /// Reports a wake or a network change, also while no engine runs. Never waits for the engine.
+    /// Reports a wake, an unlock or a network change, also while no engine runs. Never waits for the engine.
     func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion

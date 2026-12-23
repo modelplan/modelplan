@@ -304,6 +304,26 @@ import ModelPlanShell
                        "the ring dock keeps its own distances")
     }
 
+    /// Free float saved without a spot (Settings, or a file that has only the flag): the TE widget floats at the saved
+    /// edge and height; the ring dock stays docked. Fails before: only a saved spot made the widget float.
+    func testAFreeFloatWithoutASpotFloatsWhereItWouldDock() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        for widget in [true, false] {
+            let controller = carryController(topology, clock: { clock })
+            controller.carriesWidget = widget
+            controller.start()
+            defer { controller.stop() }
+            clock += 1
+            let docked = try XCTUnwrap(controller.presentation?.placement)
+            controller.setPreference(.init(displayID: topology.a.id, floatsInPlace: true))
+            let placed = try XCTUnwrap(controller.presentation?.placement)
+            XCTAssertEqual(placed.floating != nil, widget)
+            XCTAssertEqual(placed.frame.minX, docked.frame.minX, accuracy: 0.001)
+            XCTAssertEqual(placed.frame.minY, docked.frame.minY, accuracy: 0.001)
+        }
+    }
+
     /// The ring dock keeps its edges, and a saved floating spot never auto-hides.
     func testOnlyTheWidgetFloatsAndAFloatingWidgetNeverAutoHides() throws {
         let topology = DragTopology()
@@ -939,7 +959,7 @@ import ModelPlanShell
                     // rests where it was carried; mode 2 is always attached and takes the nearest edge.
                     let floats = mode == 1 && upperEnd == nil
                     XCTAssertEqual(observed.floating != nil, floats, label)
-                    XCTAssertEqual(saved.preferences.dockFloating != nil, floats, label)
+                    XCTAssertEqual(saved.preferences.dockFloating == true, floats, label)
                     switch edge {
                     case .left: XCTAssertEqual(painted.minX, available.minX, accuracy: 0.001, label)
                     case .right: XCTAssertEqual(painted.maxX, available.maxX, accuracy: 0.001, label)
@@ -948,7 +968,7 @@ import ModelPlanShell
                             XCTAssertGreaterThan(painted.minY, available.minY + 96, label)
                             XCTAssertEqual(painted.minX, carried.minX, accuracy: 0.5, label)
                             XCTAssertEqual(painted.minY, carried.minY, accuracy: 0.5, label)
-                            XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloating, label).x,
+                            XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloatingSpot, label).x,
                                            Double(carried.minX - available.minX), accuracy: 0.5, label)
                         } else {
                             XCTAssertEqual(painted.minY, available.minY, accuracy: 0.001, label)

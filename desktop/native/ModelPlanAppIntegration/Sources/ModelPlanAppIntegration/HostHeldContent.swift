@@ -14,26 +14,33 @@ enum HostHeldContent {
         }
     }
 
+    /// One input under the held rule, and the ids of the windows that still have a number.
+    static func bounded(_ source: DockInstrumentInput, now: Date) -> (input: DockInstrumentInput, live: Set<String>) {
+        var input = source, live: Set<String> = []
+        if input.dataState == .fresh { input.dataState = .stale }
+        input.working = nil
+        for index in input.windows.indices {
+            let window = input.windows[index]
+            if input.dataState == .stale, window.remainingPercent != nil,
+               let until = deadline(window), now < until, window.resetsAt.map({ now < $0 }) ?? true {
+                live.insert(window.id)
+                continue
+            }
+            input.windows[index].remainingPercent = nil
+            input.windows[index].resetsAt = nil
+            input.windows[index].validity = .unavailable
+        }
+        return (input, live)
+    }
+
     /// Nil when no window is left to show.
     static func make(_ content: DockContent, now: Date) -> DockContent? {
         let original = content.snapshot
         var live: [String: Set<String>] = [:]
         let inputs = original.inputs.map { source -> DockInstrumentInput in
-            var input = source
-            if input.dataState == .fresh { input.dataState = .stale }
-            input.working = nil
-            for index in input.windows.indices {
-                let window = input.windows[index]
-                if input.dataState == .stale, window.remainingPercent != nil,
-                   let until = deadline(window), now < until, window.resetsAt.map({ now < $0 }) ?? true {
-                    live[input.id, default: []].insert(window.id)
-                    continue
-                }
-                input.windows[index].remainingPercent = nil
-                input.windows[index].resetsAt = nil
-                input.windows[index].validity = .unavailable
-            }
-            return input
+            let next = bounded(source, now: now)
+            if !next.live.isEmpty { live[source.id, default: []].formUnion(next.live) }
+            return next.input
         }
         guard !live.isEmpty else { return nil }
         var rows = original.presentationRows

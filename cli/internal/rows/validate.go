@@ -365,6 +365,16 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 				}
 			}
 		}
+		if expectedLabel != w.Label && w.ModelScope == nil {
+			// A shared pool named by the one family its model list holds: an input window of that pool carried the name.
+			for _, account := range in.Accounts {
+				for _, raw := range account.Windows {
+					if limitKey(raw.Limit) == w.LimitKey && windowLabel(w.Role, w.DurationSeconds, w.LimitKey, nil, SafeScopeName(raw.ScopeName)) == w.Label {
+						expectedLabel = w.Label
+					}
+				}
+			}
+		}
 		switch w.Role {
 		case RoleSession, RoleDaily, RoleWeekly, RoleMonthly, RoleOther:
 		default:

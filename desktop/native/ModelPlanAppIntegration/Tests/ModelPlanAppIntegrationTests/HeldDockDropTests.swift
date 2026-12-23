@@ -113,4 +113,14 @@ final class HeldDockDropTests: XCTestCase {
         XCTAssertNotNil(hold.admit(a, revision: 3, now: now).hold, "the pre-drop snapshot republished keeps the hold")
         XCTAssertNil(hold.admit(b, revision: 4, now: now).hold, "B's save ends it")
     }
+
+    /// A Free float with no spot shares its edge and height with the dock it floats at; docking it is still a drop.
+    /// Without the flag in `Fields` the two looked alike and the older snapshot floated the widget again.
+    func testDockingAFreeFloatThatHasNoSpotIsHeld() throws {
+        let now = ContinuousClock.now
+        let free = Fields(displayID: "primary", edge: .right, alongFraction: 0.5, floats: true)
+        XCTAssertNotEqual(free, start)
+        let hold = try XCTUnwrap(HeldDockDrop.after(drop: start, showing: free, previous: nil, revision: 3, now: now))
+        XCTAssertEqual(hold.admit(free, revision: 3, now: now).show, start)
+    }
 }
