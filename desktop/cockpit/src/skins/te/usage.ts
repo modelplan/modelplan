@@ -12,7 +12,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { providerHistoryNotice, quotaOnlyUsage, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+import { historySettingsOffer, historyWaiting, providerHistoryNotice, quotaOnlyUsage, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -169,13 +169,15 @@ const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.u
 
 export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, keys: ModelKey[], instant: number,
   deliveredAt: number, range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
-  shareBar: (value: number) => string) {
+  shareBar: (value: number) => string, detected: Parameters<typeof historyWaiting>[3] = []) {
   const words = teUsageWords[locale], now = new Date(instant), delivery = new Date(deliveredAt);
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
     pagedAll ? words.allCount.replace('{count}', String(rows.length)) : teCopy[locale].all;
   const bindings = usageSourceBindings(data, rows);
   const { cost } = bindings;
+  // All only: a tool waiting for history permission has no count, so none of its figures, nor an empty total, reads as zero.
+  const waiting = historyWaiting(selected ? undefined : data, rows, locale, selected ? [] : detected);
   const currentDay = sameLocalDay(now, delivery);
   // Model totals have no per-day breakdown. Retain their original chart and share denominator until a fresh delivery.
   const retained = range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
@@ -273,15 +275,17 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     }).join('')}</svg>`;
   };
   // An account's chart stands beside its total, so it is drawn only when it adds up to it, as the large one below.
-  const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string) => {
+  const line = (key: string, name: string, row: QuotaRow, counted: UsageCount | undefined, share: number | null, modelID?: string) => {
+    const unallowed = waiting.tools.has(row.row.id);
+    const value = unallowed && !counted?.tokens ? undefined : counted;
     const price = value && usagePrice(value);
     const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
     const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}"
       ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${bindingRows && modelID ? 'total' : usageUnit}:${suffix}"` : ''}>
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : `${shareBar(share)}<small class="te-usage-caption">${words.share}${shareText(share)}</small>`}</span>` :
-      `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>${
-        !row.consent && quotaOnlyUsage(row) ? `<small>${teHomeQuotaWords[locale].noUsageSource}</small>` : ''}`;
+      `<span class="te-muted">${row.consent || unallowed ? words.waiting : words.noRecord}</span>${
+        !row.consent && !unallowed && quotaOnlyUsage(row) ? `<small>${teHomeQuotaWords[locale].noUsageSource}</small>` : ''}`;
     const effort = modelID && efforts.get(modelID);
     const marker = modelID && unlisted.has(modelID) ? teWhereWords[locale].unlistedModel : '';
     const title = marker ? unlistedNameHTML(name, marker, 'b') :
@@ -313,6 +317,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         </span></div><div class="te-usage-price" role="cell"><b>${html(usagePrice(value))}</b></div></div>`);
     }
   }
+  const hasTotals = (totals.size > 0 || (!selected && unboundBySource.size > 0)) && !(waiting.notice && !total.tokens);
+  // A waiting tool on another page has no row here to say so. The line under the chart names it, where it is in view without scrolling.
+  const elsewhere = hasTotals && [...waiting.tools].some(tool => !visible.some(row => row.row.id === tool));
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
   const chartBindings = usage?.bindings;
@@ -338,21 +345,20 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const hasPeak = slots.some(overlapsPeak);
   const shownRange = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const reported = bindings.history?.subscriptions.filter(subscription => rows.some(row => row.id === subscription.subscriptionRef));
-  const measuredRange = (range !== 'today' || !total.tokens) && !!reported?.length &&
+  const measuredRange = !waiting.notice && (range !== 'today' || !total.tokens) && !!reported?.length &&
     reported.every(subscription => subscription.usage?.[shownRange]?.state === 'measured');
   // The chart stands on y 328 with its labels on y 344. Seven days and five weeks leave room for each column's amount above it.
   const labelled = range !== 'today';
   const chart = slots.map((slot, index) => {
-    const bar = bars[index], height = Math.round(bar.tokens * (labelled ? 45 : 58) / maximum);
+    const bar = bars[index], height = Math.round(bar.tokens * ((labelled ? 45 : 58) - (elsewhere ? 14 : 0)) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
-        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || (measuredRange && !slot.future) ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : words.empty))}"></div>
+        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || (measuredRange && !slot.future) ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : waiting.notice || words.empty))}"></div>
       <span>${html(slot.label)}</span>${labelled && bar.tokens ? `<small class="te-usage-amount">${amount(bar)}</small>` : ''}</div>`;
   }).join('');
   const price = usagePrice(total);
   const unit = usageUnit === 'total' ? words.tokens : words.output;
-  const hasTotals = totals.size > 0 || (!selected && unboundBySource.size > 0);
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
   const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit : '');
@@ -362,20 +368,22 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   // D895 B2, as on Quota: the date leaves out the year and the hover text keeps it. It leads the grey part, so a long
   // line loses the peak legend or the price note, never the day of the figures.
   const asOf = (options: Intl.DateTimeFormatOptions) => html(words.asOf.replace('{date}', delivery.toLocaleDateString(locale, options)));
-  const retainedLabel = retained && (hasTotals || single.length) ? `<span data-role="te-usage-retained" title="${
+  const retainedLabel = retained && (totals.size || hasTotals || single.length) ? `<span data-role="te-usage-retained" title="${
     asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
   const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
   const qualifiers = [retainedLabel, allTotal, estimate, staleLabel, peakLabel];
+  const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
       <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small>${lastColumnHTML(cost ? words.estimateLabel : '', selected, locale)}</div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
-    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}">
+    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${elsewhere ? ' data-foot' : ''}>
       <h2>${conclusion} <small>${qualifiers.filter(Boolean).join(' · ')}</small></h2>
-      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ??
+      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${!notice && waiting.markup || html(notice ??
         // Models listed above are recorded use; only their time breakdown is missing.
-        (single.length ? words.noAccountBreakdown : range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
+        (single.length ? words.noAccountBreakdown : range === 'today' && !currentDay ? words.noToday : words.empty))}</p>`}
+      ${elsewhere ? `<p class="te-muted te-usage-waiting" data-role="te-usage-waiting">${waiting.markup}</p>` : ''}</section>`,
   };
 }

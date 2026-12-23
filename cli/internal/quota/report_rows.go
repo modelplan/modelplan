@@ -135,7 +135,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration
 			}
-			if viaKeepsQuota(account.Via) {
+			if viaKeepsQuota(account.Via) || window.fromSession {
 				// Q1: each window's own observation, never a newer envelope, sets its ceiling.
 				raw.KeepUntil = retentionCeiling(quotaWindowObservedAt(window, account.ObservedAt))
 			}

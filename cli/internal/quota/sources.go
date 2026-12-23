@@ -278,7 +278,8 @@ func AttachRecent(cache string, a *Account) {
 	if len(a.Windows) == 0 && s.reading(s.SessionKey, endpoint) == nil {
 		return
 	}
-	_, shared := s.windowsFor(s.SessionKey, endpoint)
+	pool, held := s.windowsFor(s.SessionKey, endpoint)
+	shared := visibleQuotaWindows(held, pool.ObservedAt, a.ObservedAt) // a.ObservedAt: the render's time
 	a.Windows = append([]Window{}, shared...)
 	a.ObservedAt = answeredAt(shared, a.ObservedAt)
 }
@@ -351,15 +352,27 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 			a.Harness.Attribution = "recent-thread"
 		}
 	}
+	withdrawn := false
 	if resolved {
-		pool, shared := s.windowsFor(SessionKey(session), endpoint)
-		a.ObservedAt, a.Windows, a.Subscription = answeredAt(shared, pool.ObservedAt), shared, s.binding(pool)
+		pool, held := s.windowsFor(SessionKey(session), endpoint)
+		shared := visibleQuotaWindows(held, pool.ObservedAt, now)
+		// With every window withdrawn the account keeps the age of the last response, not of the render.
+		a.ObservedAt, a.Windows, a.Subscription = answeredAt(shared, answeredAt(held, pool.ObservedAt)), shared, s.binding(pool)
+		if len(shared) < len(held) {
+			// Retention, not a new observation, took a window away (as for the other sources).
+			withdrawn = len(shared) == 0
+			a.RevisionWindows = held
+			a.expiredQuotaReading = expiredQuotaWindows(held, pool.ObservedAt, now, "", true)
+		}
 	}
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}
 	st.Status = "ok"
-	if len(a.Windows) == 0 {
+	switch {
+	case withdrawn:
+		st.Reason = "Claude Code's last reading is older than 24 hours or its window has reset"
+	case len(a.Windows) == 0:
 		st.Reason = "Claude Code reported no usage windows (API key or not yet a response this session)"
 	}
 	return []Account{a}, st

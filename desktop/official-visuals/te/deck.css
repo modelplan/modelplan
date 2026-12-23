@@ -392,6 +392,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-value { color:var(--te-ink) }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row).stale .te-value { color:var(--te-muted) }
 /* The chart: columns from x 30 to 442 standing on y 328, their labels on y 344. */
+/* #2709: a waiting tool on another page has its own line under the conclusion; the columns are shorter to leave it room. */
+.te-deck .te-lower .te-usage-waiting { position:absolute; left:30px; top:22px; max-width:412px; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:500 11px/14px var(--te-font) }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-foot] :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { top:20px }
 .te-deck .te-usage-bars { --te-slot:10px; position:absolute; left:30px; width:412px; top:29px; height:87px; display:flex; justify-content:space-between; white-space:nowrap }
 .te-deck .te-usage-chart:not([data-range=today]) .te-usage-bars, .te-deck .te-snapshot-usage-chart:not([data-range=today]) .te-usage-bars { --te-slot:24px }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; flex:none; width:var(--te-slot); height:87px; color:var(--te-muted); font:500 11px/14px var(--te-font) }
@@ -614,7 +617,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reminder-action:focus-visible span { visibility:visible }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] { height:96px }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] + :is(.te-lower,.te-snapshot-lower) { height:256px; padding-top:10px }
-.te-deck .te-focused-consent { display:flex; align-items:center; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent { display:flex; align-items:center; gap:8px; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent button.te-outline { margin:0; border:1px solid var(--te-ink); border-radius:0; padding:3px 6px; color:var(--te-ink);
+  background:transparent; font:700 11px/1 var(--te-font); cursor:pointer }
 .te-deck .te-first-row { display:grid; grid-template-columns:18px 100px 1fr; align-items:center; gap:8px; min-height:44px }
 .te-deck .te-first-row button, .te-deck button[data-act^="extra:"] { min-width:0; max-width:100%; white-space:nowrap }
 .te-deck .te-first-row button, .te-deck .te-consent-link { justify-self:start; padding:3px 0; color:inherit; font-size:14px; font-weight:700; text-align:left }
@@ -748,7 +753,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-projects li > :is(span,small), .te-deck .te-where-projects .te-where-rest > * { color:var(--te-muted) }
 .te-deck .te-where-projects li > small { grid-column:3 }
 .te-deck .te-where-projects li > strong { grid-column:4; margin-right:0 }
-.te-deck .te-where-projects ul + p { position:absolute; left:30px; top:98px; margin:0; line-height:14px }
+.te-deck .te-where-projects ul ~ p { position:absolute; left:30px; top:98px; margin:0; line-height:14px }
+/* #2709: the waiting tools' line stands last; "more projects" moves up one line to make room. */
+.te-deck .te-where-projects ul + p:has(+ p) { top:82px }
+.te-deck .te-where-projects [data-role=te-where-waiting] { width:412px; overflow:hidden; white-space:nowrap }
 .te-deck .te-lock-hint { animation:te-lock-hint 3090ms linear both }
 @keyframes te-lock-hint { 0%,100% { opacity:0 } 2.912621%,97.087379% { opacity:1 } }
 .te-deck[data-reduce-motion=true] .te-lock-hint { animation:none }
@@ -765,6 +773,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
+.te-deck :is(.te-top,.te-snapshot-top) .te-map-waiting { position:absolute; right:5px; bottom:0; max-width:190px; margin:0;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:13px }
 .te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 /* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */
