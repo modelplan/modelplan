@@ -130,8 +130,8 @@ export const INVARIANTS = [
   ['logos-library-only', 'logos only from the library, and they load'],
   ['no-console-errors', 'no console errors or uncaught exceptions'],
   ['no-bad-text', 'no NaN, undefined, Infinity or null on screen'],
-  ['peak-only-confirmed', 'a peak band only on a row with a confirmed peak'],
-  ['peak-drawn', 'a confirmed peak inside the range is drawn'],
+  ['peak-only-published', 'a peak band only on a row with a published peak'],
+  ['peak-drawn', 'a published peak inside the range is drawn'],
   ['provider-name-fits', 'the compact model name fits while the full name remains available'],
   ['provider-field-regression', 'historic provider data and quota labels retain the expected field values'],
   ['provider-data-visible', 'a provider with a reading or measured usage has evidence on every applicable surface'],
@@ -159,13 +159,13 @@ export function judge(s, ctx) {
     }
     if (who.unknownReset.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-available', 'te-tape-forecast'])) add('unknown-reset-no-recovery', name + ' draws ' + c);
     if (who.api.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset'])) add('api-no-reset', name + ' draws ' + c);
-    if (lane.classes.includes('te-tape-peak') && !who.peak.includes(name)) add('peak-only-confirmed', name + ' draws a peak with none confirmed');
+    if (lane.classes.includes('te-tape-peak') && !who.peak.includes(name)) add('peak-only-published', name + ' draws a peak with none published');
   }
   if (ctx.expect.peakDrawn && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.range !== '30d') {
     // The expected owners come from the wire data, not from the lanes: a lane that is missing altogether is as wrong as one without its band.
     for (const name of who.peak.filter(n => !ctx.view.selected || n === ctx.view.selected)) {
       const lanes = s.lanes.filter(l => owner(l) === name);
-      if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a confirmed peak inside the range and no band' : ' has a confirmed peak inside the range and no lane'));
+      if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a published peak inside the range and no band' : ' has a published peak inside the range and no lane'));
     }
   }
   if (ctx.expect.provider) {
@@ -221,7 +221,7 @@ export function whoIs(data, lang) {
     else if (['failed', 'needs_keychain', 'needs_action'].includes(row.state) || (account?.lastFailure && account.lastFailure.code !== 'ok')) out.failed.push(name(row));
     if (account && !consent && account.windows.some(w => w.remainingPercent === 0 && !w.resetsAt)) out.unknownReset.push(name(row));
     if (account?.kind === 'api') out.api.push(name(row));
-    if ((data.details?.peaks ?? []).some(p => p.rowId === row.id && p.status === 'confirmed')) out.peak.push(name(row));
+    if ((data.details?.peaks ?? []).some(p => p.rowId === row.id)) out.peak.push(name(row));
   }
   return out;
 }
