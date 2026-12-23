@@ -106,6 +106,20 @@ for (const [locale, word] of Object.entries(words)) {
     assert.ok(one.lower.includes(word.noAccount), one.lower);
   });
 
+  test('CKP-04: a zero beside unlinked use of the account’s own source is an unknown share, not a reading: ' + locale, () => {
+    const unlinked = (source, total) => window([{ source, subscriptionRef: null, state: 'unbound', reason: 'two_accounts', sessions: 1,
+      tokens: { total, output: 0, complete: true }, costUsd: null, pricedTokens: 0 }]);
+    for (const range of ['today', '7d', '30d']) {
+      const view = render(data({ usage: measured(0), windows: unlinked('codex', 9300) }), { range, locale });
+      assert.ok(view.top.includes(word.noRecord), view.top);
+      assert.doesNotMatch(view.top, new RegExp(`data-reading="usage:${range}:${ref}"`));
+      assert.match(view.top, new RegExp(`data-reading="usage:${range}:unbound:codex"\\s+data-reading-value="9300"`));
+      // Another source's unlinked use, or an unlinked session that used nothing, leaves the zero known.
+      for (const windows of [unlinked('zcode', 9300), unlinked('codex', 0)])
+        assert.match(render(data({ usage: measured(0), windows }), { range, locale }).top, reading(range, 0));
+    }
+  });
+
   test('CKP-04: an explicit not-reported total does not become a measured zero: ' + locale, () => {
     const all = render(data({ usage: notReported }), { locale });
     assert.ok(all.top.includes(word.noRecord), all.top);

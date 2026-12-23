@@ -2,7 +2,7 @@
 // D863: the audit's judge and known-bug bookkeeping are pure; prove each invariant fires on a state that breaks it and stays quiet on a clean one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
+import { INVARIANTS, judge, providerWithData, whoIs } from '../audit/invariants.mjs';
 import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
@@ -207,6 +207,40 @@ test('ZCode sign-in route cases decode without borrowing a reading', async () =>
   const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
   assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
   assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
+});
+
+test('#2512: outside the historic range only the account’s own measured zero may show in Usage, and it must', () => {
+  const provider = { name: 'ZCode', id: 'zai', model: 'glm-5.4', modelName: 'GLM-5.4' };
+  const check = (usage, { measuredZero = true, scope = 'all' } = {}) => judge({ ...clean(), provider: { usage } },
+    ctx({ view: { kind: 'deck', page: 1, range: 'today', scope }, who: who({ withData: { ref: 'member', quota: true, measuredZero } }),
+      expect: { provider, variant: 'imported' } })).map(v => v.detail.split(':')[0]);
+  const zero = ['usage:today:member', 0];
+  assert.deepEqual(check([zero]), []);
+  assert.deepEqual(check([]), ['Usage measured zero outside historic range']);
+  for (const reading of [['usage:today:member', 9300], ['usage:today:unbound:zcode', 0], ['usage:today:other', 0]])
+    assert.deepEqual(check([zero, reading]), ['Usage outside historic range'], String(reading));
+  assert.deepEqual(check([zero], { measuredZero: false }), ['Usage outside historic range']);
+  assert.deepEqual(check([zero], { scope: 0 }), ['Usage outside historic range']);
+  assert.deepEqual(check([], { measuredZero: false }), []);
+});
+
+// The engine payloads the browser audit replays: only the imported history's own empty day holds a zero to show.
+test('#2512: the ZCode payloads say a measured zero only where nothing of the source is unlinked, and Usage follows', async () => {
+  const { engineProviders, PROVIDER_SCENARIOS } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const now = Date.parse('2026-11-04T12:00:00Z'), blank = () => '';
+  for (const [fixture, zeroRanges] of [['zcode-imported', ['today']], ['zcode-unbound', []]]) {
+    const data = engineProviders()[fixture].display;
+    const rows = quotaRows(data, now);
+    const { provider } = PROVIDER_SCENARIOS['provider-' + fixture];
+    for (const range of ['today', '7d', '30d']) {
+      const zero = zeroRanges.includes(range);
+      assert.equal(providerWithData(data, provider, range).measuredZero, zero, fixture + ' ' + range);
+      const { top } = usageHTML(data, rows, rows, undefined, [], now, now, range, 'en', blank, blank, blank);
+      assert.equal(top.includes(`data-reading="usage:${range}:${rows[0].id}"`), zero, fixture + ' ' + range);
+    }
+  }
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.

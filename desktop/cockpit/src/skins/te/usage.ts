@@ -215,8 +215,14 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   }
   // The engine's measured total stands whether or not a time breakdown came with it, a measured zero included. Session
   // bindings are no time breakdown, so their figure stays. Another unit cannot be added to the page's; zero is zero in both.
+  // The engine sums an account's linked sessions only: beside use of the account's own source that no account could be
+  // given, its zero is not a measured zero but an unknown share, and the row says no record.
+  const unlinked = new Set(bindingRows?.filter(binding => binding.subscriptionRef === null && (binding.tokens.total || binding.tokens.output))
+    .map(binding => binding.source));
+  const unknownShare = (id: string) => bindings.history?.subscriptions.find(subscription => subscription.subscriptionRef === id)
+    ?.sources.some(({ source }) => unlinked.has(source));
   for (const [id, value] of quotaUsageView(data, rows, currentDay, range, retained).values) {
-    if ((bindingRows && totals.has(id)) || (value.tokens && value.unit !== usageUnit)) continue;
+    if ((bindingRows && totals.has(id)) || (value.tokens ? value.unit !== usageUnit : unknownShare(id))) continue;
     totals.set(id, { tokens: value.tokens, priced: cost && value.usd !== null ? value.tokens : 0, usd: value.usd ?? 0 });
   }
   const total = zero();
