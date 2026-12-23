@@ -3225,7 +3225,7 @@
   "typography": {
    "titleSize": 13,
    "titleHeight": 16,
-   "titleTop": 11,
+   "titleTop": 10,
    "titleInset": 96,
    "titleWeight": 600,
    "sectionSize": 12,
@@ -3234,7 +3234,8 @@
    "controlSize": 11,
    "controlWeight": 500,
    "keyTracking": 0.22,
-   "controlCJKFont": "PingFangSC-Regular"
+   "controlCJKFont": "PingFangSC-Medium",
+   "titleCJKFont": "PingFangSC-Semibold"
   },
   "key": {
    "height": 24,
@@ -3253,7 +3254,10 @@
    "disabledOpacity": 0.4,
    "focusInset": 2,
    "focusWidth": 1,
-   "focusRadius": 3
+   "focusRadius": 3,
+   "pressedInkOpacity": 0.8,
+   "pressedInnerShade": 0.18,
+   "textLift": 0.5
   },
   "popup": {
    "radius": 5,
@@ -3261,9 +3265,23 @@
    "rightPad": 8,
    "gap": 8,
    "arrowWidth": 8,
-   "arrowHeight": 9,
-   "strokeWidth": 1,
-   "arrowOpacity": 0.8
+   "arrowHeight": 12,
+   "strokeWidth": 1.3,
+   "arrowOpacity": 0.8,
+   "chevron": [
+    1.5,
+    4.5,
+    4,
+    2,
+    6.5,
+    4.5,
+    1.5,
+    7.5,
+    4,
+    10,
+    6.5,
+    7.5
+   ]
   },
   "rocker": {
    "height": 24,
@@ -3277,7 +3295,8 @@
    "lowerDark": 0.25,
    "outsideEdge": 0.5,
    "outsideDark": 0.2,
-   "upperSolid": 0.5
+   "upperSolid": 0.5,
+   "sideShade": 2
   },
   "lamp": {
    "glowCoverage": [
@@ -3407,6 +3426,53 @@
     169,
     170,
     169
+   ],
+   "ink": [
+    65,
+    66,
+    68
+   ],
+   "ink2": [
+    95,
+    96,
+    97
+   ],
+   "ink3": [
+    141,
+    142,
+    144
+   ],
+   "groupLineOpacity": 0.13,
+   "groupLightOpacity": 0.6,
+   "lcdFace": [
+    10,
+    10,
+    11
+   ],
+   "lcdInk": [
+    240,
+    240,
+    236
+   ],
+   "lcdEmptyInk": [
+    149,
+    149,
+    146
+   ],
+   "pressedPrimaryFace": [
+    15,
+    15,
+    17
+   ],
+   "pressedGreyFace": [
+    90,
+    91,
+    93
+   ],
+   "wellSideShade": [
+    178,
+    178,
+    178
    ]
   },
   "black": {
@@ -3426,9 +3492,9 @@
     40
    ],
    "plateHi": [
-    84,
     88,
-    94
+    91,
+    98
    ],
    "plateLo": [
     17,
@@ -3520,7 +3586,89 @@
     59,
     60,
     62
+   ],
+   "ink": [
+    220,
+    220,
+    216
+   ],
+   "ink2": [
+    154,
+    155,
+    157
+   ],
+   "ink3": [
+    102,
+    103,
+    106
+   ],
+   "groupLineOpacity": 0.55,
+   "groupLightOpacity": 0.06,
+   "lcdFace": [
+    10,
+    10,
+    11
+   ],
+   "lcdInk": [
+    240,
+    240,
+    236
+   ],
+   "lcdEmptyInk": [
+    149,
+    149,
+    146
+   ],
+   "pressedPrimaryFace": [
+    185,
+    185,
+    181
+   ],
+   "pressedGreyFace": [
+    50,
+    50,
+    53
+   ],
+   "wellSideShade": [
+    22,
+    23,
+    25
    ]
+  },
+  "page": {
+   "padLeft": 8,
+   "padRight": 24,
+   "padBottom": 20,
+   "contentLeft": 184,
+   "groupSize": 10,
+   "groupWeight": 600,
+   "groupHeight": 12,
+   "groupTracking": 0.8,
+   "groupMarginTop": 12,
+   "groupPadTop": 12,
+   "groupPadBottom": 4,
+   "groupFirstPadTop": 4,
+   "rowMinHeight": 32,
+   "rowPadY": 4,
+   "rowGap": 16,
+   "indent": 16,
+   "nameSize": 12,
+   "nameHeight": 16,
+   "noteSize": 11,
+   "noteHeight": 15,
+   "noteTop": 1,
+   "disabledControlOpacity": 0.45,
+   "lcdHeight": 24,
+   "lcdMinWidth": 112,
+   "lcdRadius": 4,
+   "lcdPad": 8,
+   "lcdGap": 8,
+   "lcdSize": 11,
+   "lcdWeight": 700,
+   "lcdTracking": 0.66,
+   "linkUnderlineOffset": 2,
+   "linkUnderlineWidth": 1,
+   "controlGap": 8
   }
  },
  "deckPrint": {

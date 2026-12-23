@@ -7305,6 +7305,48 @@ public struct WireRPCError: Codable, Sendable {
     }
 }
 
+public struct WireReaderKeyHandoff: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let `schemaVersion`: Int
+    public let `provider`: WireReaderKeyProvider
+    public let `region`: WireReaderKeyRegion
+    public let `key`: String
+    private enum CodingKeys: String, CodingKey {
+        case `schemaVersion`
+        case `provider`
+        case `region`
+        case `key`
+    }
+    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `key`: String) throws {
+        self.`schemaVersion` = `schemaVersion`
+        self.`provider` = `provider`
+        self.`region` = `region`
+        self.`key` = `key`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`schemaVersion` = try c.decode(Int.self, forKey: .`schemaVersion`)
+        self.`provider` = try c.decode(WireReaderKeyProvider.self, forKey: .`provider`)
+        self.`region` = try c.decode(WireReaderKeyRegion.self, forKey: .`region`)
+        self.`key` = try c.decode(String.self, forKey: .`key`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`schemaVersion`, forKey: .`schemaVersion`)
+        try c.encode(`provider`, forKey: .`provider`)
+        try c.encode(`region`, forKey: .`region`)
+        try c.encode(`key`, forKey: .`key`)
+    }
+    private func validate() throws {
+        guard `schemaVersion` >= 1 else { throw WireDecodeError.invalidBound }
+        guard `schemaVersion` <= 1 else { throw WireDecodeError.invalidBound }
+    }
+    public var description: String { "WireReaderKeyHandoff([redacted])" }
+    public var debugDescription: String { description }
+}
+
 public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
     case `saved`
     case `removed`
@@ -7316,6 +7358,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
     case `failed`
     case `notAccepted`
     case `fileUnsafe`
+    case `notAllowed`
+    case `keychainUnavailable`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7329,6 +7373,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
         case "failed": self = .`failed`
         case "not_accepted": self = .`notAccepted`
         case "file_unsafe": self = .`fileUnsafe`
+        case "not_allowed": self = .`notAllowed`
+        case "keychain_unavailable": self = .`keychainUnavailable`
         default: self = .unknown(rawValue)
         }
     }
@@ -7344,6 +7390,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
         case .`failed`: return "failed"
         case .`notAccepted`: return "not_accepted"
         case .`fileUnsafe`: return "file_unsafe"
+        case .`notAllowed`: return "not_allowed"
+        case .`keychainUnavailable`: return "keychain_unavailable"
         case .unknown(let value): return value
         }
     }
@@ -7436,6 +7484,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
     public let `provider`: WireReaderKeyProvider
     public let `region`: WireReaderKeyRegion
     public let `present`: Bool
+    public let `inKeychain`: Bool
     public let `otherKeyFound`: Bool
     public let `outcome`: WireReaderKeyOutcome
     private enum CodingKeys: String, CodingKey {
@@ -7443,14 +7492,16 @@ public struct WireReaderKeyResult: Codable, Sendable {
         case `provider`
         case `region`
         case `present`
+        case `inKeychain`
         case `otherKeyFound`
         case `outcome`
     }
-    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `otherKeyFound`: Bool, `outcome`: WireReaderKeyOutcome) throws {
+    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `outcome`: WireReaderKeyOutcome) throws {
         self.`schemaVersion` = `schemaVersion`
         self.`provider` = `provider`
         self.`region` = `region`
         self.`present` = `present`
+        self.`inKeychain` = `inKeychain`
         self.`otherKeyFound` = `otherKeyFound`
         self.`outcome` = `outcome`
         try validate()
@@ -7461,6 +7512,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
         self.`provider` = try c.decode(WireReaderKeyProvider.self, forKey: .`provider`)
         self.`region` = try c.decode(WireReaderKeyRegion.self, forKey: .`region`)
         self.`present` = try c.decode(Bool.self, forKey: .`present`)
+        self.`inKeychain` = try c.decode(Bool.self, forKey: .`inKeychain`)
         self.`otherKeyFound` = try c.decode(Bool.self, forKey: .`otherKeyFound`)
         self.`outcome` = try c.decode(WireReaderKeyOutcome.self, forKey: .`outcome`)
         try validate()
@@ -7472,6 +7524,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
         try c.encode(`provider`, forKey: .`provider`)
         try c.encode(`region`, forKey: .`region`)
         try c.encode(`present`, forKey: .`present`)
+        try c.encode(`inKeychain`, forKey: .`inKeychain`)
         try c.encode(`otherKeyFound`, forKey: .`otherKeyFound`)
         try c.encode(`outcome`, forKey: .`outcome`)
     }
