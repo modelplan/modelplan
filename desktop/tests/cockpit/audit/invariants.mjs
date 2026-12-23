@@ -254,14 +254,17 @@ export function providerWithData(data, provider, range) {
   const attribution = history?.usage?.[windowKey[range]]?.bindings;
   const unbound = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === null).reduce((sum, b) => sum + b.tokens.total, 0);
   const attributed = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === ref).reduce((sum, b) => sum + b.tokens.total, 0);
-  return { ref, unbound, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+  // The engine's own zero for this account, with nothing of the source left unlinked in the range.
+  const reported = history?.subscriptions?.find(sub => sub.subscriptionRef === ref)?.usage?.[windowKey[range]];
+  const measuredZero = reported?.state === 'measured' && reported.tokens === 0 && !unbound;
+  return { ref, unbound, measuredZero, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
     scopedOnly: !!account?.windows.length && account.windows.every(window => !!window.modelScope),
     wallet: account?.kind === 'api' && account.credits?.balance,
     usage: attributed ?? usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
 }
 
 function checkProvider(facts, { expect: { provider, variant, readerModel }, view, who: { withData } }, add) {
-  const { ref, quota, usage, bound, unbound, explicitBinding, wallet, scopedOnly } = withData;
+  const { ref, quota, usage, bound, unbound, measuredZero, explicitBinding, wallet, scopedOnly } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
   if (variant === 'local-counts') {
     const { kind, page, range, scope } = view;
@@ -300,7 +303,12 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       return;
     }
     if (range !== '30d') {
-      if (page === 1 && facts.usage.length) missing('Usage outside historic range');
+      if (page === 1) {
+        // #2512 CKP-04: a measured zero is a reading. It is the only one allowed here, the account's own in All, and it must be there.
+        const zero = measuredZero && scope === 'all' ? 'usage:' + range + ':' + ref : null;
+        if (facts.usage.some(([id, tokens]) => id !== zero || tokens !== 0)) missing('Usage outside historic range');
+        if (zero && !facts.usage.some(([id]) => id === zero)) missing('Usage measured zero outside historic range');
+      }
       if (page === 2 && facts.sessions.length) missing('Destination outside historic range');
       if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models outside historic range');
       return;
@@ -328,9 +336,10 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
     }
     if (page === 2) {
-      if (variant === 'older-session' && !facts.sessions.includes(ref)) regression('Historic Destination session');
-      if (variant === 'imported' && facts.sessions.includes(ref)) missing('Destination privacy (imported history attributed to account)');
-      if (variant === 'imported' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+      // Neither history belongs to the account: an import has no session identity, and Antigravity's binding policy is none (#2112).
+      const imported = variant === 'imported';
+      if (facts.sessions.includes(ref)) missing('Destination privacy (' + (imported ? 'imported' : 'older-session') + ' history attributed to account)');
+      if (!facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression((imported ? 'Imported' : 'Older-session') + ' Destination attribution notice');
     }
     if (page === 3) {
       if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');

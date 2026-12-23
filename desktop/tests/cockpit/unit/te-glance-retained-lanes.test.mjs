@@ -8,7 +8,7 @@ import {sampleWithDetails} from '../fixture.mjs';
 import {withQuotaDisplay} from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
-const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {quotaCells,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 
@@ -150,4 +150,25 @@ test('a failed pay-as-you-go read keeps the band of its last balance, without re
   {kind:'api',windows:[],credits:balance===null?null:{balance,unit:'money',currency:'USD'}}));
  assert.deepEqual(classes(deck(api(12))[0]),['retained']);
  assert.deepEqual(classes(deck(api(null))[0]),['unread']);
+});
+
+// Review of #2877: thirty days draws one lane for a subscription whose windows are all shorter than a day.
+test('a selected failed subscription with only a 5-hour window keeps its 30-day lane, and says it cannot read with no value',()=>{
+ const fiveOnly=(change=()=>{})=>failedRead((value,row,account)=>{account.windows.length=1;change(account);});
+ for(const locale of ['en','zh-CN']){
+  assert.deepEqual(deck(fiveOnly(),'30d',true,locale).map(classes),[['retained']],locale);
+  assert.deepEqual(deck(fiveOnly(account=>{account.windows[0].displayUntil=at(-1);}),'30d',true,locale).map(classes),[['unread']],locale);
+ }
+ // The shorter ranges keep the window's own lane, with its reset.
+ for(const range of ['today','7d'])assert.deepEqual(deck(fiveOnly(),range,true).map(classes),[['retained','retained-reset']],range);
+});
+
+// Review of #2877: with only model-scoped windows the All row shows no value, so its lane agrees when it says it cannot read.
+test('the All lane of a failed subscription with only model-scoped windows agrees with its row',()=>{
+ const data=failedRead((value,row,account)=>{for(const window of account.windows)Object.assign(window,{poolKey:'models',modelScope:{kind:'models',models:['model-a']}});});
+ const [row]=quotaRows(withQuotaDisplay(data),now);
+ assert.deepEqual(quotaCells(row).fields,[undefined,undefined]);
+ assert.deepEqual(deck(data).map(classes),[['unread']]);
+ // Selected, each model's window has its own lane and keeps the value read.
+ assert.deepEqual(deck(data,'7d',true).map(classes),[['retained','retained-reset'],['retained','retained-reset']]);
 });

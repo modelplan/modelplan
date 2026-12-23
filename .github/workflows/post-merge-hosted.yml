@@ -50,6 +50,7 @@ jobs:
           sparse-checkout: |
             scripts/merge-gates
             scripts/train
+            scripts/ci-ok
       - run: node scripts/merge-gates/post-merge.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
