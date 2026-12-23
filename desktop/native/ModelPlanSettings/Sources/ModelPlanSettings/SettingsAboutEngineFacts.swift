@@ -13,7 +13,7 @@ extension SettingsDiagnosticCode {
             self = .unsupported
         case .staleReading:
             self = .stale
-        case .runtimeMissing, .toolNotFound, .keyMissing, .noReader, .keychainNotFound, .keychainUnavailable, .fileMissing,
+        case .runtimeMissing, .toolNotFound, .keyMissing, .noReader, .keychainNotFound, .keychainUnavailable, .keychainTemporarilyUnavailable, .fileMissing,
              .fileUnreadable, .parseError, .notAdmitted:
             self = .readerUnavailable
         default:

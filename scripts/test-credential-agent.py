@@ -108,7 +108,7 @@ class Agent:
         self.stderr_thread = threading.Thread(target=self._stderr, daemon=True)
         self.stderr_thread.start()
         self.request('initialize', dict(sessionId=self.session, protocolVersion='1.0',
-                     appVersion='synthetic-u7', capabilities=['rows', 'consent', 'credentials', 'diagnostics', 'refresh']))
+                     appVersion='synthetic-u7', capabilities=['rows', 'consent', 'credentials', 'credentialRecoveryV1', 'diagnostics', 'refresh']))
 
     def _read(self):
         for line in self.process.stdout:
@@ -283,12 +283,14 @@ def main():
             else:
                 code = {'canceled': 'keychain_canceled', 'denied': 'keychain_denied',
                         'not_found': 'not_signed_in', 'interaction_required': 'keychain_confirmation_needed',
-                        'timeout': 'keychain_confirmation_needed', 'error': 'keychain_unavailable'}[value]
+                        'timeout': 'keychain_confirmation_needed', 'error': 'keychain_unavailable',
+                        'temporarily_unavailable': 'keychain_temporarily_unavailable'}[value]
                 assert row['reason']['code'] == code, 'credential recovery reason missing or mismatched'
             expected = 2 if value == 'ok' else 0
             assert len(server.reads)-start == expected, 'unexpected remote read count'
             agent.result(operation, value, rejected=True)
-        for value in ('ok', 'canceled', 'denied', 'not_found', 'interaction_required', 'timeout', 'error'):
+        for value in ('ok', 'canceled', 'denied', 'not_found', 'interaction_required', 'timeout', 'error',
+                      'temporarily_unavailable'):
             scenario(value, lambda agent, start, value=value: outcome(agent, start, value))
 
         def background(agent, start):
