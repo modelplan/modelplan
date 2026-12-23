@@ -14,6 +14,9 @@ public struct DockVisibilityPolicy: Equatable, Sendable {
     public var wakeDepth: CGFloat = 20
     /// A pointer back in the strip or widget within this time of a collapse reverses it with no new dwell (D26 section 14).
     public var reverseWindow: TimeInterval = 0
+    /// Pointer samples per reverse window. The ordinary 150 ms sample is longer than the 120 ms window, and only the
+    /// painted strip has a tracking area, so without these a return through the rest of the wake zone is never seen.
+    static let reverseSamples = 4
     fileprivate var guardsCollapseAfterReveal = false
     public static let widget: DockVisibilityPolicy = {
         var policy = DockVisibilityPolicy()
@@ -73,6 +76,12 @@ public struct DockVisibilityState: Sendable {
         guard surface == .expanded, now.isFinite, lastTime.map({now >= $0}) ?? true else { return false }
         return keyboardOrAccessibility || (revealedAt.map { now >= $0 + policy.arrivalGuard } ?? true)
     }
+    /// The next sample while a collapse can still be reversed; `dwell` unchanged once it cannot.
+    private func reverseSampleDeadline(after now: TimeInterval, dwell: TimeInterval?) -> TimeInterval? {
+        guard let collapsedAt, policy.reverseWindow > 0, now < collapsedAt + policy.reverseWindow else { return dwell }
+        let next = min(collapsedAt + policy.reverseWindow, now + policy.reverseWindow / Double(DockVisibilityPolicy.reverseSamples))
+        return dwell.map { min($0, next) } ?? next
+    }
     public mutating func step(_ input: DockPresence, at now: TimeInterval, intent: DockVisibilityIntent = .sample, expectedGeneration: UInt? = nil) throws -> DockVisibilityChange {
         if let expectedGeneration, expectedGeneration != generation { throw DockLogicError.staleGeneration }
         guard policy.valid, now.isFinite, lastTime.map({now >= $0}) ?? true else { throw DockLogicError.invalidTime }
@@ -108,6 +117,7 @@ public struct DockVisibilityState: Sendable {
                     if now >= dwellSince! + policy.revealDwell { surface = .expanded; revealedAt = now; dwellSince = nil }
                     else { deadline = dwellSince! + policy.revealDwell }
                 } else { dwellSince = nil }
+                if surface == .sliver, reversing { deadline = reverseSampleDeadline(after: now, dwell: deadline) }
             } else if input.pointer == .inside || input.pointer == .wake || input.pointer == .unknown || input.cardFocused {
                 // A focused card starts a fresh leave grace only after focus is lost.
                 outsideSince = nil; dwellSince = nil
@@ -122,6 +132,7 @@ public struct DockVisibilityState: Sendable {
                     if now >= due {
                         forced = !input.recordedLocks.isEmpty; clear = input.recordedLocks
                         surface = .sliver; outsideSince = nil; dwellSince = nil; collapsedAt = now
+                        deadline = reverseSampleDeadline(after: now, dwell: nil)
                     } else { deadline = due }
                 }
             }

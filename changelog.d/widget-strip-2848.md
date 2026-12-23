@@ -1,0 +1,1 @@
+The auto-hide strip of the quota widget is now 6 pt thick at every size. Moving back to it within 120 ms of a collapse reopens the widget from where the motion was, and with keyboard focus on the strip, Return or Space opens the widget and focuses its top key.

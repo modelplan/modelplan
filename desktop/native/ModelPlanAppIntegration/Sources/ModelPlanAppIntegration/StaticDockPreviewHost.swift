@@ -142,6 +142,8 @@ public struct StaticDockGeometry {
     // G3-62: the key is its own view, so the widget's pointer tracking never sees the pointer leave it; without
     // this the key's tip stayed up after the pointer had gone.
     override func mouseEntered(with event: NSEvent) { hovered = true; updatePose(); onHelpFocusChanged?() }
+    /// The Space that woke the strip may still be held when focus arrives here: its repeats must not press this key.
+    override func keyDown(with event: NSEvent) { if !event.isARepeat { super.keyDown(with: event) } }
     override func mouseExited(with event: NSEvent) { hovered = false; updatePose(); onHelpFocusChanged?() }
     override func highlight(_ flag: Bool) { super.highlight(flag); pressed = flag; updatePose() }
 
@@ -1265,6 +1267,8 @@ struct DockHelpInteraction: Equatable {
     private let container = StaticDockContainer()
     /// R64 D-9: the surface state last put on screen, so a sliver <-> expanded change can animate.
     private var presentedSurfaceState: DockSurfaceState?
+    /// The approved strip motion: where the running reveal or collapse is, so a reversal continues from there.
+    private(set) var stripMotion = DockWidgetStripMotion(shown: false)
     private var presentedCarryLayout: DockEdgeLayout?
     private let collapseGhost = DockCollapseGhost()
     var collapseAnimatingForChecks: Bool { collapseGhost.animatingForChecks }
@@ -1350,6 +1354,11 @@ struct DockHelpInteraction: Equatable {
             }
         }
         sliver.onReveal = { [weak self] in self?.edge.reveal() }
+        if usesTEWidget {
+            sliver.isTabStop = { [weak self] in self?.stripIsTabStop ?? false }
+            sliver.onKey = { [weak self] in self?.activateStrip($0) ?? false }
+            sliver.onFocusRequest = { [weak self] in self?.focusStrip() }
+        }
         connectEdge()
         let refresh: () -> Void = { [weak self] in
             guard let self, self.permitted, !self.retired else { return }
@@ -2025,7 +2034,7 @@ struct DockHelpInteraction: Equatable {
         presence.lifecycleActive = permitted && !retired
         presence.allowedOverFullscreen = native.presence.allowedOverFullscreen || preferences.showOverFullscreen
         presence.menuActuallyOpen = menuOpen; presence.locating = locating || helpMapHold || spotlightHold
-        presence.cardFocused = cardHasKeyboardFocus || interactionView.keyboardTargetID != nil
+        presence.cardFocused = cardHasKeyboardFocus || interactionView.keyboardTargetID != nil || topKeyHasKeyboardFocus
         // Preview does not claim to detect another app's fullscreen state or activate another Space.
         var auxiliary = cardPanel?.isVisible == true ? cardPanel?.frame : (!createsNativePanels ? native.cardFrame : nil)
         if overflowPanel?.isVisible == true, let frame = overflowPanel?.frame { auxiliary = auxiliary.map { $0.union(frame) } ?? frame }
@@ -2058,11 +2067,61 @@ struct DockHelpInteraction: Equatable {
     private func settingsEdge(_ value: DockEdge) -> SettingsDockEdge {
         switch value { case .left: return .left; case .right: return .right; case .bottom: return .bottom; case .top: return .top }
     }
-    private var visibilityPolicy: DockVisibilityPolicy {
-        var value = DockVisibilityPolicy()
+    var visibilityPolicy: DockVisibilityPolicy {
+        // The shipped widget runs the approved strip policy; archived appearances keep the one they were drawn for.
+        // The dwell stays the user's saved choice (150 ms unless changed).
+        var value = usesTEWidget ? DockVisibilityPolicy.widget : DockVisibilityPolicy()
         value.revealDwell = Double(preferences.revealMilliseconds) / 1000
         value.wakeDepth = sliverParameters.trackingDepth
         return value
+    }
+    private var motionClock: () -> TimeInterval {
+        #if DEBUG
+        if let timing = visibilityTimingForChecks { return timing.clock }
+        #endif
+        return elapsedClock ?? { CACurrentMediaTime() }
+    }
+    /// Turns the strip motion to `shown` and returns the progress the transition starts from. A change that is not
+    /// animated (first show, a carry, a return from suppression) settles at once.
+    private func retargetStripMotion(shown: Bool, animated: Bool) -> Double {
+        guard animated else { stripMotion = .init(shown: shown); return stripMotion.progress }
+        let now = motionClock()
+        do { try stripMotion.setShown(shown, at: now) }
+        catch {
+            // The clock was replaced or ran backwards: play the whole transition.
+            stripMotion = .init(shown: !shown)
+            try? stripMotion.setShown(shown, at: now)
+        }
+        return stripMotion.progress
+    }
+    /// The app's widget is always on an edge, never floating.
+    private var stripIsTabStop: Bool {
+        guard permitted, !retired, !retiring, let state = edge.presentation?.state else { return false }
+        return DockWidgetStripKeyboard.isTabStop(surface: state, floating: false)
+    }
+    private func focusStrip() {
+        guard stripIsTabStop, let dock = panel as? PulseDockPanel, sliver.window === dock, dock.takeKeyboard() else { return }
+        dock.makeFirstResponder(sliver)
+    }
+    private func activateStrip(_ key: DockWidgetStripKeyboard.Key) -> Bool {
+        guard permitted, !retired, !retiring, let state = edge.presentation?.state,
+              let activation = DockWidgetStripKeyboard.activate(key, surface: state, floating: false) else { return false }
+        guard activation.intent == .reveal else { return false }
+        edge.reveal()
+        if activation.focusTopKey, edge.presentation?.state == .expanded { focusTopKey() }
+        return true
+    }
+    /// Without a usable top key (the Deck entry is off) the first subscription takes the focus.
+    private func focusTopKey() {
+        guard let dock = panel as? PulseDockPanel, dock.takeKeyboard() else { return }
+        let usable = consoleButton.isEnabled && !consoleButton.isHiddenOrHasHiddenAncestor && consoleButton.window === dock
+        dock.makeFirstResponder(usable ? consoleButton : interactionView)
+        edge.refresh()
+    }
+    /// The focused top key keeps the widget expanded, as a focused ring or card does.
+    private var topKeyHasKeyboardFocus: Bool {
+        guard let dock = panel as? PulseDockPanel else { return false }
+        return dock.holdsKeyboard && dock.firstResponder === consoleButton
     }
     private var presentationGeometry: StaticDockGeometry {
         edge.presentation?.placement.flatMap { edgeGeometries[$0.edge] } ?? geometry
@@ -2074,6 +2133,10 @@ struct DockHelpInteraction: Equatable {
             dock.mouseHandler = self
             if let nativeEnvironment {
                 dock.pointerLocation = { nativeEnvironment().pointer }
+            }
+            dock.onKeyboardReleased = { [weak self] in
+                self?.sliver.needsDisplay = true
+                self?.refreshCardFocusSoon()
             }
             value = dock
         } else {
@@ -2206,8 +2269,14 @@ struct DockHelpInteraction: Equatable {
         let reduceMotion = application?.effective.reduceMotion ?? true
         // D-9 collapse: the last expanded image fades out sliding toward the edge, in its own
         // click-through panel, while this panel shows the sliver at once (no state is delayed).
-        if value.state == .sliver, previousState == .expanded, panel.contentView === container, !value.moving {
-            collapseGhost.play(snapshotOf: container, frame: panel.frame, level: panel.level, edge: motionEdge, reduceMotion: reduceMotion)
+        let collapses = value.state == .sliver && previousState == .expanded && panel.contentView === container && !value.moving
+        let reveals = value.state == .expanded && previousState == .sliver && !value.moving
+        // A reversal starts from where the running transition is now.
+        let motionStart = previousState == value.state ? stripMotion.progress
+            : retargetStripMotion(shown: value.state == .expanded, animated: collapses || reveals)
+        if collapses {
+            collapseGhost.play(snapshotOf: container, frame: panel.frame, level: panel.level, edge: motionEdge, reduceMotion: reduceMotion,
+                               from: motionStart)
         } else if value.state == .expanded { collapseGhost.stop() }
         panel.level = value.moving ? .statusBar : CockpitWindowController.widgetLevel
         panel.setFrame(frame, display: false)
@@ -2230,7 +2299,10 @@ struct DockHelpInteraction: Equatable {
             catch { pointerSurface.stop(); panel.orderOut(nil); publishPlacementObservation(nil); reportVisibility(false); return }
         case .suppressed: attentionWasExpanded = false; pointerSurface.stop(); presentedSurfaceState = nil; collapseGhost.stop(); panel.orderOut(nil); publishPlacementObservation(nil); reportVisibility(false); return
         }
-        if panel.contentView !== content { panel.contentView = content }
+        let swapsContent = panel.contentView !== content
+        if swapsContent { panel.contentView = content }
+        // The keyboard was on the strip when the pointer opened the widget: it is back on the strip once that is.
+        if swapsContent, value.state == .sliver, (panel as? PulseDockPanel)?.holdsKeyboard == true { panel.makeFirstResponder(sliver) }
         // G3-114: an open card is closed when a carry starts (Pulse FUC:204-206), through the interaction
         // environment's `carrying`; it is never re-placed under a moving widget.
         bindPointerInput(value, content: content)
@@ -2254,8 +2326,8 @@ struct DockHelpInteraction: Equatable {
             panel.orderFrontRegardless()
         }
         // D-9 reveal: the expanded content fades in from 14 pt toward the edge.
-        if panel.isVisible, value.state == .expanded, previousState == .sliver, !value.moving {
-            DockRevealMotion.reveal(container, edge: motionEdge, reduceMotion: reduceMotion); revealAnimationsForChecks += 1
+        if panel.isVisible, reveals {
+            DockRevealMotion.reveal(container, edge: motionEdge, reduceMotion: reduceMotion, from: motionStart); revealAnimationsForChecks += 1
         }
         presentedSurfaceState = panel.isVisible ? value.state : nil
         presentedCarryLayout = panel.isVisible ? carryLayout : nil
