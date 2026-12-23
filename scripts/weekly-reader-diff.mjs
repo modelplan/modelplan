@@ -51,10 +51,17 @@ export function compare(expected, actual) {
   const normalized = {sessions:actual.sessions,models:[...actual.models].sort(),tokens:Object.fromEntries(Object.keys(expected.tokens).map(key=>[key,actual.tokens[key]??null]))};
   return {status:JSON.stringify(normalized)===JSON.stringify({...expected,models:[...expected.models].sort()})?'MATCH':'DIFF',actual:normalized};
 }
-export function issueBody(diffs) {
-  return ['Weekly reader fixture differences',...diffs.map(d=>`\nProvider: ${d.provider}\nReference app: ${d.app}\nUpstream commit: ${d.commit}\nReference output: ${JSON.stringify(d.expected)}\nModelPlan output: ${JSON.stringify(d.actual)}`)].join('\n');
+const cannotCompare = 'could not compare';
+
+export function issueBody(findings) {
+  return ['Weekly reader fixture differences', ...findings.map(result => {
+    const header = `\nProvider: ${result.provider}\nReference app: ${result.app}\nUpstream commit: ${result.commit ?? 'unavailable'}`;
+    if (result.status === cannotCompare) return `${header}\nStatus: ${cannotCompare} (${result.reason})`;
+    return `${header}\nReference output: ${JSON.stringify(result.expected)}\nModelPlan output: ${JSON.stringify(result.actual)}`;
+  })].join('\n');
 }
 export function runFixture(c,paths,output) {
+  rmSync(output, { force: true });
   const { GH_TOKEN, GITHUB_TOKEN, ...fixtureEnv } = process.env;
   command('go',['test',`./internal/${c.pkg}`,'-run','^TestWeeklyReaderFixture$','-count=1'],{cwd:join(repo,'cli'),env:{...fixtureEnv,WEEKLY_READER_PROVIDER:c.provider,WEEKLY_READER_FILES:JSON.stringify(paths),WEEKLY_READER_OUTPUT:output}});
   const actual=JSON.parse(readFileSync(output,'utf8'));
@@ -62,74 +69,92 @@ export function runFixture(c,paths,output) {
   actual.models=actual.models.map(id=>/^[A-Za-z0-9][A-Za-z0-9._:+/@\[\]-]{0,159}$/.test(id)?id:'unknown');
   return compare(c.expected,actual);
 }
-export function publishDiffs(diffs, dryRun, log = console.log) {
-  if (!diffs.length) return;
-    const body=issueBody(diffs);
+export function publishDiffs(findings, dryRun, log = console.log) {
+  if (!findings.length) return;
+    const body=issueBody(findings);
     if(dryRun) {log(body);return;}
     const title='Weekly reader fixture differences';
     const issues=JSON.parse(command('gh',['issue','list','--state','open','--label','ready:ao','--search',`${title} in:title`,'--json','number,title'],{cwd:repo}));
     const existing=issues.find(issue=>issue.title===title);
     command('gh',existing?['issue','edit',String(existing.number),'--body',body]:['issue','create','--title',title,'--label','ready:ao','--body',body],{cwd:repo});
 }
+function extractFixtures(c, checkout, workspace) {
+  const paths = c.files.map(path => join(checkout, path));
+  if (!paths.every(existsSync)) throw new Error('Reference fixture file missing');
+  let fixtures=paths;
+  if (c.literal) {
+    // Swift's multiline literal is the exact JSON passed to the reference reader.
+    const source=readFileSync(paths[0],'utf8').split(`func ${c.literal}()`)[1];
+    const test=source?.split('@Test')[0];
+    const literal=test?.match(/try Self\.write\(\s*"""\s*\n([\s\S]*?)\n\s*"""/);
+    if (!literal) throw new Error(`Reference fixture shape changed: ${c.app} ${c.provider}`);
+    const path=join(workspace,`${c.provider}.${c.extension}`);
+    writeFileSync(path,literal[1].split('\n').map(line=>line.trimStart()).join('\n')+'\n');
+    fixtures=[path];
+  }
+  if (c.rustLiteral || c.swiftRaw) {
+    const name=c.rustLiteral||c.swiftRaw;
+    const source=readFileSync(paths[0],'utf8').split(`${c.rustLiteral?'fn':'func'} ${name}()`)[1];
+    const test=source?.split(c.rustLiteral?'#[test]':'@Test(')[0];
+    const literals=[...(test||'').matchAll(/#"(\{[^\n]*\})"#/g)].map(m=>m[1]);
+    if(!literals.length) throw new Error(`Reference fixture shape changed: ${c.app} ${c.provider}`);
+    fixtures=[];
+    for(const [index,body] of (c.extension==='jsonl'?[literals.join('\n')]:literals).entries()) {
+      const path=join(workspace,`${c.provider}-${index}.${c.extension}`);
+      writeFileSync(path,body+'\n');fixtures.push(path);
+    }
+  }
+  if(c.grokTurns) {
+    const source=readFileSync(paths[0],'utf8').split('func `usage file turns count tokens the signals file has compacted away`')[1];
+    const test=source?.split('@Test')[0];
+    const timestamp = test?.match(/let now = Date\(timeIntervalSince1970: ([0-9_]+)\)/)?.[1];
+    if (!timestamp) throw new Error('Reference Grok fixture timestamp changed');
+    const endedAt = new Date(Number(timestamp.replaceAll('_',''))*1000).toISOString().replace('Z','176+00:00');
+    const turns=[...(test||'').matchAll(/\(now, ([0-9]+), "([A-Za-z0-9._-]+)"\)/g)].map((m,index)=>({turnNumber:index+1,endedAt,totalTokens:Number(m[1]),costUsdTicks:10000000000,primaryModelId:m[2],modelUsage:{[m[2]]:{totalTokens:Number(m[1]),costUsdTicks:10000000000}}}));
+    if(!turns.length) throw new Error('Reference Grok fixture shape changed');
+    const path=join(workspace,'grok.json');
+    writeFileSync(path,JSON.stringify({sessionId:'session-a',turns}));fixtures=[path];
+  }
+  return fixtures;
+}
+
 function main() {
   const dryRun=process.argv.includes('--dry-run');
   const supplied=process.argv.find(a=>a.startsWith('--references='))?.slice(13);
   const workspace=mkdtempSync(join(process.env.RUNNER_TEMP||tmpdir(),'weekly-reader-'));
-  const clones={}; const commits={}; const diffs=[]; const results=[];
+  const clones={}; const commits={}; const results=[];
   try {
     for (const [app,slug] of Object.entries(references)) {
       const path=supplied?resolve(supplied,slug.split('/')[1]):join(workspace,app);
-      if (!supplied) command('git',['clone','--depth','1',`https://github.com/${slug}.git`,path]);
-      clones[app]=path; commits[app]=command('git',['-C',path,'rev-parse','HEAD']);
+      try {
+        if (!supplied) command('git',['clone','--depth','1',`https://github.com/${slug}.git`,path]);
+        commits[app] = command('git',['-C',path,'rev-parse','HEAD']);
+        clones[app] = path;
+      } catch {
+        // Each mapped case for this app will report its unavailable checkout.
+      }
     }
     for (const c of cases) {
-      const paths=c.files.map(path=>join(clones[c.app],path));
-      if (!paths.every(existsSync)) {results.push({...c,status:'SKIP'});continue;}
-      let fixtures=paths;
-      if (c.literal) {
-        // Swift's multiline literal is the exact JSON passed to the reference reader.
-        const source=readFileSync(paths[0],'utf8').split(`func ${c.literal}()`)[1];
-        const literal=source?.match(/try Self\.write\(\s*"""\s*\n([\s\S]*?)\n\s*"""/);
-        if (!literal) throw new Error(`Reference fixture shape changed: ${c.app} ${c.provider}`);
-        const path=join(workspace,`${c.provider}.${c.extension}`);
-        writeFileSync(path,literal[1].split('\n').map(line=>line.trimStart()).join('\n')+'\n');
-        fixtures=[path];
+      let reason = 'reference checkout unavailable';
+      try {
+        if (!commits[c.app]) throw new Error(reason);
+        reason = 'fixture extraction failed';
+        const fixtures = extractFixtures(c, clones[c.app], workspace);
+        reason = 'fixture reader did not produce a comparable result';
+        const result = runFixture(c, fixtures, join(workspace, 'output.json'));
+        results.push({ ...c, ...result, commit: commits[c.app] });
+      } catch {
+        results.push({ ...c, status: cannotCompare, reason, commit: commits[c.app] });
       }
-      if (c.rustLiteral || c.swiftRaw) {
-        const name=c.rustLiteral||c.swiftRaw;
-        const source=readFileSync(paths[0],'utf8').split(`${c.rustLiteral?'fn':'func'} ${name}()`)[1];
-        const test=source?.split(c.rustLiteral?'#[test]':'@Test(')[0];
-        const literals=[...(test||'').matchAll(/#"(\{[^\n]*\})"#/g)].map(m=>m[1]);
-        if(!literals.length) throw new Error(`Reference fixture shape changed: ${c.app} ${c.provider}`);
-        fixtures=[];
-        for(const [index,body] of (c.extension==='jsonl'?[literals.join('\n')]:literals).entries()) {
-          const path=join(workspace,`${c.provider}-${index}.${c.extension}`);
-          writeFileSync(path,body+'\n');fixtures.push(path);
-        }
-      }
-      if(c.grokTurns) {
-        const source=readFileSync(paths[0],'utf8').split('func `usage file turns count tokens the signals file has compacted away`')[1];
-        const test=source?.split('@Test')[0];
-        const timestamp = test?.match(/let now = Date\(timeIntervalSince1970: ([0-9_]+)\)/)?.[1];
-        if (!timestamp) throw new Error('Reference Grok fixture timestamp changed');
-        const endedAt = new Date(Number(timestamp.replaceAll('_',''))*1000).toISOString().replace('Z','176+00:00');
-        const turns=[...(test||'').matchAll(/\(now, ([0-9]+), "([A-Za-z0-9._-]+)"\)/g)].map((m,index)=>({turnNumber:index+1,endedAt,totalTokens:Number(m[1]),costUsdTicks:10000000000,primaryModelId:m[2],modelUsage:{[m[2]]:{totalTokens:Number(m[1]),costUsdTicks:10000000000}}}));
-        if(!turns.length) throw new Error('Reference Grok fixture shape changed');
-        const path=join(workspace,'grok.json');
-        writeFileSync(path,JSON.stringify({sessionId:'session-a',turns}));fixtures=[path];
-      }
-      const result=runFixture(c,fixtures,join(workspace,'output.json'));
-      results.push({...c,...result});
-      if (result.status==='DIFF') diffs.push({...c,...result,commit:commits[c.app]});
     }
     const summary=['## Weekly reader fixture comparison','',...Object.entries(commits).map(([app,sha])=>`- ${app}: ${sha}`),'',...providers.map(provider=>{
       const checks=results.filter(r=>r.provider===provider);
-      const status=checks.some(r=>r.status==='DIFF')?'DIFF':checks.some(r=>r.status==='MATCH')?'MATCH':'SKIP';
-      return `- ${provider}: ${status}${checks.length?' ('+checks.map(c=>`${c.app} ${c.status}`).join(', ')+')':' (no mapped reference fixture)'}`;
+      const status=checks.some(r=>r.status==='DIFF')?'DIFF':checks.some(r=>r.status===cannotCompare)?cannotCompare:checks.some(r=>r.status==='MATCH')?'MATCH':'SKIP';
+      return `- ${provider}: ${status}${checks.length?' ('+checks.map(c=>`${c.app} ${c.status}${c.reason ? ` (${c.reason})` : ''}`).join(', ')+')':' (no mapped reference fixture)'}`;
     })].join('\n');
     console.log(summary);
     if(process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
-    publishDiffs(diffs, dryRun);
+    publishDiffs(results.filter(result => result.status !== 'MATCH'), dryRun);
   } finally {rmSync(workspace,{recursive:true,force:true});}
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) main();
