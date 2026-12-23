@@ -177,6 +177,7 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
+          "CredentialNormalEntryTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",

@@ -20,6 +20,8 @@ func claudeCredentialFailure(status string) readerOutcome {
 	next := "Allow in Settings"
 	switch status {
 	case "canceled", "denied", "not-found", "unavailable", "keychain-confirmation-needed", "consent-required", "busy":
+	case "temporarily_unavailable", "temporarily-unavailable":
+		status, next = keychainTemporary, "No action needed; it retries on its own"
 	case "login_expired":
 		next = "Open Claude Code to refresh"
 	case "not_found":
