@@ -112,9 +112,11 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
     points = points.filter(point => point.used || point === base || places.has(point));
   }
 
-  const peers = points.filter(point => point !== base);
+  // The answers read the whole scope, so one may name a point the chart does not draw: pruning on price and
+  // ability says nothing about speed, and a model within the tie gap of a used one can still be past it from here.
+  const others = candidates.flatMap(({ point }) => point === base ? [] : [point]);
   // A tentative ability holds within its own model's levels only.
-  const comparable = single ? peers : base.provisional ? [] : peers.filter(point => !point.provisional);
+  const comparable = single ? others : base.provisional ? [] : others.filter(point => !point.provisional);
   const cheapestStronger = comparable.filter(point => strongerThan(point, base))
     .sort((a, b) => a.cost - b.cost || b.ability - a.ability)[0];
   const strongestCheaper = comparable.filter(point => point.cost < base.cost)
@@ -123,11 +125,12 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
   const fastest = baseTime === null ? undefined : comparable
     .flatMap(point => point.time !== null && point.time < baseTime ? [{ point, time: point.time }] : [])
     .sort((a, b) => a.time - b.time || a.point.cost - b.point.cost || b.point.ability - a.point.ability)[0]?.point;
-  const verdict = !single && (base.provisional || (peers.length > 0 && !comparable.length)) ? null :
+  const verdict = !single && (base.provisional || (others.length > 0 && !comparable.length)) ? null :
     !cheapestStronger ? 'no-stronger' :
     cheapestStronger.cost < base.cost ? 'stronger-cost-less' :
     cheapestStronger.cost === base.cost ? 'stronger-at-same-cost' : 'stronger-cost-more';
   // Eight names: the lit point, then the used models in usage order, then the unused ones.
+  const peers = points.filter(point => point !== base);
   const names = new Set([base, ...[...peers.filter(point => point.used), ...peers.filter(point => !point.used)]
     .slice(0, maxNames - 1)]);
   return {
