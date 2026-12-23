@@ -93,6 +93,21 @@ test('#2095 Destination preserves the session cap notice for older snapshots', (
   assert.doesNotMatch(top, /ZCode history can’t be linked to an account/);
 });
 
+test('#2095 Destination does not count zero unassigned sessions for imported history', () => {
+  const data = fixture();
+  const binding = (reason, sessions) => ({ source: 'zcode', subscriptionRef: null, state: 'unbound', reason, sessions });
+  data.history.usage.recent30d.bindings = [binding('imported_without_session', 0)];
+  for (const selected of [row, null]) {
+    const { top } = where(data, selected);
+    assert.match(top, /ZCode history can’t be linked to an account · Imported without session identity/);
+    assert.doesNotMatch(top, /unassigned session/);
+  }
+  data.history.usage.recent30d.bindings.push(binding('signed_out_at_read', 1));
+  assert.match(where(data).top, /account · 1 unassigned session · Imported/);
+  data.history.usage.recent30d.bindings.push(binding('before_cutoff', 1));
+  assert.match(where(data).top, /account · 2 unassigned sessions · Imported/);
+});
+
 const unboundEntry = (source, over = {}) => ({ source, subscriptionRef: null, state: 'unbound', reason: 'before_cutoff',
   sessions: 1, tokens: { total: 8, output: 8, complete: true }, costUsd: null, pricedTokens: 0, ...over });
 const claude = { id: 'claude-account', account: { subscriptionRef: 'claude-account' },

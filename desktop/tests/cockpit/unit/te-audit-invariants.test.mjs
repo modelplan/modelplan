@@ -141,6 +141,18 @@ test('quota-only Models allows unused rings and rejects usage points and enabled
   }
 });
 
+test('an unused published ring is not evidence that local or historic usage reached Models', () => {
+  const provider = { name: 'Kimi', id: 'kimi', model: 'kimi-k2.6', modelName: 'Kimi K2.6' };
+  const label = 'Kimi K2.6 · Unused';
+  for (const [variant, range, detail] of [['local-counts', 'today', 'Local-count Models chart'], ['older-session', '30d', 'Historic Models chart']]) {
+    const state = ctx({ view: { kind: 'deck', page: 3, range, scope: 'all' }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+      expect: { provider, variant } });
+    const facts = { chart: [label], usedChart: [label], keys: [provider.modelName] };
+    assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, usedChart: [] } }, state), [{ invariant: 'provider-field-regression', detail }]);
+  }
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
@@ -179,6 +191,22 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(retained.windows[0].remaining, 60);
   assert.equal(readingCurrent(fresh), true);
   assert.equal(readingCurrent(retained), false);
+});
+
+test('ZCode sign-in route cases decode without borrowing a reading', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const fixtures = engineProviders();
+  const decode = (state, at) => quotaRows(fixtures['zcode-login-' + state].display, Date.parse(at));
+  const facts = rows => rows.map(row => [row.account.subscriptionRef, readingCurrent(row), row.windows.map(window => window.remaining)]);
+  const first = '0123456789abcdef', second = 'fedcba9876543210';
+  for (const state of ['selected-key', 'keyless-leftover']) assert.deepEqual(facts(decode(state, '2026-11-04T12:00:00Z')), [[first, true, [60, 0]]], state);
+  assert.ok(decode('expired', '2026-11-04T12:00:00Z').every(row => !readingCurrent(row) && row.windows.length === 0), 'expired');
+  assert.deepEqual(facts(decode('expired-after-reading', '2026-11-04T12:10:00Z')), [[first, false, [60, 0]]]);
+  // The placeholder's identity is the engine's to choose; the decoder must only show no reading for it.
+  const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
+  assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
+  assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.

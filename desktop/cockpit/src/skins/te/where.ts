@@ -196,7 +196,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const n = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
     const reason = unbound.some(binding => binding.source === zcodeHistorySource) ? words.unboundZCode : words.unboundHistory;
     const reasons = [...new Set(unbound.map(binding => words.bindingReasons[binding.reason as keyof typeof words.bindingReasons]).filter(Boolean))];
-    const notice = [reason, (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)), ...reasons].join(' · ');
+    // Imported history has tokens but no session identity, so it adds nothing to the count.
+    const countLabel = n > 0 ? (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)) : '';
+    const notice = [reason, countLabel, ...reasons].filter(Boolean).join(' · ');
     sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
   } else if (!usage?.bindings && currentDay && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
