@@ -261,6 +261,7 @@
         "currentTier": {"$ref": "#/$defs/HardwareTier"},
         "previewTier": {"$ref": "#/$defs/HardwareTier"},
         "recommendedTier": {"$ref": "#/$defs/HardwareTier", "description": "Where the star stands on the knob's scale."},
+        "fallbackTier": {"$ref": "#/$defs/HardwareTier", "description": "Published resting detent when there is no current or recommended tier."},
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "sliderPreview": {"type": "integer", "minimum": 0, "maximum": 3000, "description": "Preview mark along the lever, in thousandths of one detent width from the start of the track. Omitted at Now."},
         "a11ySummary": {"type": "string"},

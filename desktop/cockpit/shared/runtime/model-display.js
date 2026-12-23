@@ -38,6 +38,11 @@ export function displayEffort(efforts, recommended) {
   return { effort, isStar: star !== undefined };
 }
 
+// D637 answer 4, both skins: a tentative (provisional) effort is drawn, but never compared across models.
+export function comparableAcrossModels(effort) {
+  return effort?.provisional !== true;
+}
+
 export function keyEffort(model, current) {
   return current ?? (model.efforts.some(level => level.effort === model.recommended) ? model.recommended : null);
 }
