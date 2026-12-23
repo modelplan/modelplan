@@ -83,6 +83,13 @@ the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Whe
 Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
 selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
 
+The synthetic leg ends with `cockpit-widget-raise` (#2097). It drags the Deck off the menu bar, starts a second
+application (`walkthrough_input cover`) and clicks its window, which lies over part of the Deck. The step first requires that
+application to be frontmost with its window ahead of the Deck; if the runner cannot reach that state the step fails and
+says so. It then clicks the widget's top key and requires ModelPlan to be the frontmost application, the same Deck
+window to be ahead of the other one, and the Deck to be the app's focused window. `raise-from-widget-before.png` and
+`raise-from-widget-after.png` show both states. Other Spaces and full-screen applications are not covered.
+
 ## Output
 
 `manifest.json` records `sourceSHA`, `artifact`, `finish`, `language`, and `host` (display, permissions and GPU).
@@ -170,7 +177,8 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   imported Codex turns.
 - Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the synced public data after
   `modelplan sync` (`add_reset_events`: the client object, manifest and state are re-addressed exactly as the CLI
-  verifies them; when the manifest's identity cannot be reproduced nothing is changed and the check
+  verifies them; in a schemaVersion 2 client the news goes inside the record table, since any other key there makes the
+  CLI reject the whole publication and every model reads Unlisted, #2753; when the manifest's identity cannot be reproduced nothing is changed and the check
   `dogfood-reset-events` says why).
 - `walk.brightDesktop` sets the light desktop picture before the first step, so every shot shows seams and halos as
   the owner sees them. `walk.skipFreshProfile` skips the 120-second fresh-profile probe (the synthetic leg keeps it).

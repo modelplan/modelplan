@@ -125,7 +125,7 @@ import AppKit
         on.translatesAutoresizingMaskIntoConstraints = false
         on.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true
         let pin = PlainSwitchButton(frame: .zero)
-        pin.title = text("Pin to full panel page 1", "固定到完整面板第 1 页")
+        pin.title = text("Pin to Deck page 1", "固定到完整面板第 1 页")
         pin.target = self; pin.action = #selector(togglePinned(_:))
         pin.state = entry.pinned ? .on : .off; pin.identifier = .init(plugin.id)
         pin.isEnabled = !busy && (entry.pinned || prefs.canPin(plugin.id, model.catalogue))

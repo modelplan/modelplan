@@ -318,7 +318,7 @@ class DogfoodSeed(unittest.TestCase):
                          {"within": "subscriptions-window", "match": "label:接入…"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:第 1 步，共 5 步")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
-        self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
+        self.assertIn("重放导览", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
 
     def test_2578_walk_enters_and_finishes_the_current_five_step_tour(self):
         # The product starts directly at Step 1 (#1912, #1975). Model the live AX
@@ -626,6 +626,50 @@ class DogfoodSeed(unittest.TestCase):
             self.assertFalse(d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)["patched"])
             self.assertEqual((cache / "state.json").read_text(), before)
 
+    def test_reset_events_stay_inside_a_record_packed_client(self):
+        # #2753: a schemaVersion 2 client is a record table. A key added beside the table makes the CLI reject the whole
+        # publication (record_table.go), and every model then reads Unlisted. The fixtures are one publication, packed
+        # by the producer (client-v2.json) and plain (client.json).
+        import hashlib
+        fixtures = ROOT.parents[3] / "cli/internal/publication/testdata/b8-owner-62"
+        packed = (fixtures / "client-v2.json").read_bytes()
+        plain = json.loads((fixtures / "client.json").read_bytes())["data"]
+        with tempfile.TemporaryDirectory() as cache:
+            cache = Path(cache)
+            h = hashlib.sha256(packed).hexdigest()
+            manifest = json.loads((fixtures / "manifest.json").read_bytes())
+            manifest["components"]["client"] = {"schemaVersion": 2, "hash": h, "bytes": len(packed)}
+            pid = d.identity(manifest)
+            manifest["publicationId"] = pid
+            (cache / "objects").mkdir()
+            (cache / "objects" / (h + ".json")).write_bytes(packed)
+            (cache / "releases" / pid).mkdir(parents=True)
+            (cache / "releases" / pid / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            (cache / "state.json").write_text(json.dumps({"publicationId": pid, "componentHash": h}))
+            result = d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)
+            self.assertTrue(result["patched"], result)
+            state = json.loads((cache / "state.json").read_text())
+            body = json.loads((cache / "objects" / (state["componentHash"] + ".json")).read_bytes())
+        self.assertEqual(body["schemaVersion"], 2)
+        table = body["data"]
+        self.assertEqual(sorted(table), ["data", "format", "records", "shapes", "texts"])
+
+        def expand(node):
+            if isinstance(node, list):
+                return [expand(v) for v in node]
+            if not isinstance(node, dict):
+                return node
+            if "s" in node:
+                return table["texts"][node["s"]]
+            if "r" in node:
+                return expand(table["records"][node["r"]])
+            shape, *values = node["o"]
+            self.assertEqual(len(table["shapes"][shape]), len(values))
+            return dict(zip(table["shapes"][shape], map(expand, values)))
+
+        self.assertEqual(expand(table["data"]),
+                         dict(plain, resets=plain["resets"] + d.resolve_times(self.SEED["resetEvents"], self.NOW)))
+
 
 class Script(unittest.TestCase):
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
@@ -677,6 +721,89 @@ class Script(unittest.TestCase):
         for step in self.STEPS:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
+
+
+class RaiseFromWidget(unittest.TestCase):
+    """#2097: the step passes only when a covered, inactive Deck ends up frontmost, ahead and focused."""
+    APP, OTHER, DECK_ID, COVER_ID = 42, 77, 7, 9
+    DECK = [300, 120, 580, 528]
+    COVERED = {"frontmostPid": OTHER, "order": [{"id": COVER_ID, "pid": OTHER}, {"id": DECK_ID, "pid": APP}]}
+    RAISED = {"frontmostPid": APP, "focused": {"title": "ModelPlan", "frame": DECK},
+              "order": [{"id": 3, "pid": APP}, {"id": DECK_ID, "pid": APP}, {"id": COVER_ID, "pid": OTHER}]}
+
+    def run_step(self, covered=None, raised=None):
+        case = self
+
+        class Other:
+            pid, stopped = case.OTHER, False
+            def terminate(self): self.stopped = True
+            def wait(self, timeout=None): return 0
+
+        class Host(FakeHost):
+            def __init__(self):
+                super().__init__(tree={"windows": [widget(), {"role": "AXWindow", "title": "ModelPlan", "frame": case.DECK}]},
+                                 windows=[{"id": case.DECK_ID, "onScreen": True, "bounds": case.DECK}])
+                self.front, self.other, self.covers = {}, Other(), []
+
+            def cover(self, frame):
+                self.covers.append(frame)
+                self.front = {"frontmostPid": case.APP, "order": case.COVERED["order"]}
+                return self.other
+
+            def helper(self, *arguments):
+                if arguments[0] == "front":
+                    return self.front
+                if arguments[0] == "click":
+                    on_key = arguments[1:] == (28, 113)
+                    self.front = (raised or case.RAISED) if on_key else (covered or case.COVERED)
+                return super().helper(*arguments)
+
+        host = Host()
+        with tempfile.TemporaryDirectory() as out:
+            step = {"id": "raise", "title": "t", "expected": "e", "actions": [{"op": "raiseFromWidget"}]}
+            record = walker(host, Path(out), [step]).walk_steps()[0]
+        self.assertTrue(host.other.stopped, "the other application never outlives the step")
+        return host, record
+
+    def test_a_raised_deck_passes_after_a_click_on_each_window(self):
+        host, record = self.run_step()
+        self.assertEqual(record["status"], "pass", record["reason"])
+        self.assertEqual([c[1:] for c in host.calls if c[0] == "click"], [(590, 384), (28, 113)])
+        x, y, width, height = host.covers[0]
+        self.assertTrue(w.inside([x, y, width, height], self.DECK))
+        self.assertLess(width * height, self.DECK[2] * self.DECK[3], "part of the Deck stays visible")
+        self.assertEqual(record["measures"]["raiseFromWidget"]["frontmostBefore"], self.OTHER)
+
+    def test_each_missing_part_of_the_result_fails(self):
+        for name, change in {
+            "nothing moved": self.COVERED,
+            "app not frontmost": {"frontmostPid": self.OTHER},
+            "window still behind": {"order": self.COVERED["order"]},
+            "another window of the app is ahead, not the Deck": {"order": [{"id": 3, "pid": self.APP}] + self.COVERED["order"]},
+            "the other window is gone": {"order": [{"id": self.DECK_ID, "pid": self.APP}]},
+            "no focused window": {"focused": None},
+            "another window has the focus": {"focused": {"title": "ModelPlan Settings", "frame": self.DECK}},
+            "a different Deck has the focus": {"focused": {"title": "ModelPlan", "frame": [0, 0, 580, 528]}},
+        }.items():
+            with self.subTest(name):
+                _, record = self.run_step(raised={**self.RAISED, **change})
+                self.assertEqual(record["status"], "fail")
+                self.assertIn("the widget click did not bring the Deck to the front", record["reason"])
+
+    def test_a_runner_that_cannot_put_the_other_app_in_front_fails_before_the_widget_click(self):
+        for covered in ({**self.COVERED, "frontmostPid": self.APP}, {**self.COVERED, "order": self.RAISED["order"]}):
+            host, record = self.run_step(covered=covered)
+            self.assertEqual(record["status"], "fail")
+            self.assertIn("not in front of the Deck before the click", record["reason"])
+            self.assertNotIn(("click", 28, 113), host.calls)
+
+    def test_the_walk_detaches_the_deck_first_and_the_gating_leg_runs_the_step(self):
+        steps = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+        chosen = {s["id"]: s for s in d.select_steps(steps, json.loads((ROOT / "seed.json").read_text(encoding="utf-8")), "en")}
+        step = chosen["cockpit-widget-raise"]
+        ops = [a["op"] for a in step["actions"]]
+        self.assertLess(ops.index("dragStrip"), ops.index("raiseFromWidget"))
+        self.assertNotIn("reportOnly", step)
 
 
 class LcdPageWitness(unittest.TestCase):

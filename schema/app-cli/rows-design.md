@@ -194,6 +194,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | consent_required, consent_denied, consent_outdated | needs_consent | open_settings_consent |
 | keychain_unset, keychain_denied, keychain_canceled, keychain_not_found, keychain_unavailable, keychain_confirmation_needed | needs_keychain | open_settings_keychain |
 | login_expired | needs_action | open_tool |
+| keychain_temporarily_unavailable | failed (macOS named a passing state; the reader retries on its own, and shows this only after its short retries, for a read the user asked for, or when there is no reading; #2157) | refresh |
 | not_signed_in | needs_action (no Dock surface; Settings and the menu say "Not signed in", G3-38) | none |
 | runtime_missing | needs_action | install_runtime |
 | update_required | needs_action | update_cli |

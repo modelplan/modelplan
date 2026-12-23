@@ -21,13 +21,13 @@ enum EngineRowsText {
     static let settings = SettingsText("Settings…", "设置…")
     static let contextSettings = SettingsText("Settings", "设置")
     static let contextClose = SettingsText("Close", "关闭")
-    static let cockpitMenu = SettingsText("Full Panel…", "完整面板…")
-    static let cockpitAction = SettingsText("Full Panel", "完整面板")
-    static let openCockpit = SettingsText("Open full panel", "打开完整面板")
+    static let cockpitMenu = SettingsText("Deck…", "完整面板…")
+    static let cockpitAction = SettingsText("Deck", "完整面板")
+    static let openCockpit = SettingsText("Open Deck", "打开完整面板")
     /// b8-owner-27: the menu bar menu's checkable item; the checkmark is the attached state, the title never changes.
     static let attachToMenuBar = SettingsText("Attach to menu bar", "贴在菜单栏")
     /// D371 B4e: the label of every Dock card's footer row (the target's name follows it, in grey).
-    static let viewInCockpit = SettingsText("View in full panel", "在完整面板查看")
+    static let viewInCockpit = SettingsText("View in Deck", "在完整面板查看")
     static let readingsTitle = SettingsText("Quota Bar readings", "额度条读数")
     static let comingSoon = SettingsText("Coming soon", "即将推出")
     static let quit = SettingsText("Quit ModelPlan", "退出 ModelPlan")
@@ -91,5 +91,5 @@ extension EngineRowsText {
     static let help = SettingsText("Help…", "说明…")
     static let closeWindow = SettingsText("Close Window", "关闭窗口")
     /// D510/D473: ⌘M hides the cockpit; there is no minimize. Same strings as the ignition tooltip.
-    static let closeCockpit = SettingsText("Close full panel", "收起完整面板")
+    static let closeCockpit = SettingsText("Close Deck", "收起完整面板")
 }

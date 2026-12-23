@@ -216,7 +216,7 @@ queued that long, with complete recent job evidence), `gui-pool` sets `deferred=
 not started and the `gui-owner-deferral` job records `pr= head= classes=` (notice annotation and job summary) in its
 place. modelplan-gates accepts the group only with that recorded job (and `native-hosted` green), and only once main's
 `rules.mjs` carries `GUI_OWNER_DEFER_MARKER`. The nightly main GUI run (`full`) runs the ownerGui classes; if it fails,
-`gui-deferral-alert` names the PRs deferred since the last nightly with a successful owner GUI job (error annotation, summary, an issue). A running or
+`gui-deferral-alert` names the deferred PRs whose queue commit is not in the commit of the last nightly with a successful owner GUI job, whatever the rest of that run concluded (error annotation, summary, an issue). A running or
 recently started GUI job, or no evidence of an outage, means no deferral: the leg waits. A deferred run never covers
 another group (`coverGuiState`), and a leg already queued on a dead Mac cannot be deferred in its own run.
 
@@ -325,8 +325,25 @@ When main does not move, the job repeats the deferred train at the newest commit
 waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
 charge. A candidate must be reserved again after recovery.
 
-`train-ok.yml` (main only; after each train) runs
-`scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
+`train-ok.yml` (main only) evaluates finished trains. It is started, in this order:
+
+1. **Normally by the train itself.** The last job of `train.yml`, `start-train-ok`, dispatches `train-ok.yml` with the run
+   id and attempt, whether the train is green, red or cancelled, and again in every rerun. The train is still in progress
+   then, so the `wait` job of `train-ok.yml` (`scripts/train/await-train.mjs`) holds the requeue and the evaluation until
+   that attempt is completed. After five minutes it fails, and nothing is evaluated. The job is no leg: its result changes
+   no verdict, retry or fallback.
+2. **Backstop: the sweep.** The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/start-publisher.mjs`) looks
+   at the attempt that finished last and dispatches `train-ok.yml` if no publisher run evaluated it, at most twice per
+   attempt. A publisher run that only requeued is no evaluation. The sweep is scheduled every ten minutes, but GitHub
+   delivered it only four to six times a day from 18 to 22 December 2026, so this can take hours.
+3. **Last resort: by hand.** Dispatch `train-ok.yml` on `main` without inputs. It evaluates at once and waits for nothing.
+
+GitHub creates no `workflow_run` run for events of the workflow token, with which the cadence starts trains
+([GitHub's rule](https://docs.github.com/en/actions/concepts/security/github_token)); only `workflow_dispatch` and
+`repository_dispatch` are exempt. The `workflow_run` trigger still fires for a train that a person started, which is then
+evaluated twice. A repeat is harmless, because the publisher rereads everything.
+
+`train-ok.yml` runs `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
 hosted macOS leg in the same run, with the D857 substitution below. The shared jobs supply one completed step
 result per check. The reader also accepts the original job records from trains before the change. The last read before any success
@@ -570,7 +587,7 @@ python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
 ```
 
 The package report has a row for every budget, including missing values. Missing current values and missing values in a supplied baseline fail
-even with `--report-only`. The hosted job reports these package rows as missing and enforces its
+even with `--report-only`. A supplied baseline file that does not contain a JSON object, `null` included, is rejected. The hosted job reports these package rows as missing and enforces its
 fixture and engine rows. Package measurements remain open until collected and compared.
 
 ## Nightly GUI run (D169, D193)
@@ -876,28 +893,19 @@ before a job is queued: changing a variable does not retarget an existing queued
 job, and offline self-hosted jobs do not automatically migrate to hosted runners.
 Recover only the affected jobs after confirming ownership and delivery state.
 
-## Merge gate runner (owner, 2026-12-02)
+## Merge gate runs (#2737)
 
-The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
-`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the evaluation itself never waits on
-GitHub-hosted capacity. One small job, `decide` (#2696, #2719), runs on `ubuntu-latest` before it. With one or two reads by the
-workflow's own token it skips `gates` for a run that can change no gate: a completed PR check of a head that belongs to no ready PR,
-a completed check of a merge group that left the queue, a comment batch with a newer comment batch pending, and a lifecycle probe of
-a head that belongs only to draft, closed or replaced PRs and has no `modelplan-gates` success to withdraw. Any refused, partial or
-unknown answer starts `gates`. While no hosted runner is available, those four kinds of run wait; the schedule, reviews, group creation
-probes and manual dispatches start `gates` without it. Its org runner group admits only
-`modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. The `issue_comment` and `workflow_run` triggers use the default branch's workflow definition. A manual
-`workflow_dispatch` uses its selected workflow ref; the route checks `github.ref == 'refs/heads/main'`, so a dispatch
-from another ref stays on `ubuntu-latest`. The evaluator checkout always uses the default branch. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and
-`actions/setup-node` (Node 24, arm64) only, and it holds no secret beyond the job token in memory.
+`merge-gates.yml` runs on GitHub-hosted runners only (D934); `scripts/workflow-policy.mjs` refuses any other runner for it.
 
-Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
-runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
-keeps its original route; start a new evaluation after changing the variable.
-A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
-evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
-group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
-(`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.
+Ordinary wakes (admitted comments, reviews, PR events, completed PR, group and branch checks, PR GUI runs) share one concurrency key:
+one runs, one waits, and a newer one replaces the waiting one. The run name holds the subject (a PR, a head or a group), so GitHub's run
+list is the record of what waits: the running one lists the cancelled, failed and timed-out runs of the last two hours (`scripts/merge-gates/waiting.mjs`,
+`drain` in `evaluate.mjs`), reads all open PRs in one request per 100 and evaluates each subject once: first heads whose success must be withdrawn,
+then the head of the merge queue, then oldest first. A head that belongs only to draft, closed or replaced PRs and has no success needs no
+evaluation. A group that contains a subject's live head is evaluated with it. Each drain leaves a `merge-gates drain` notice on its job: the
+time up to which every wake is served, and the exceptions (#2823). The next drain starts there; without a readable notice it evaluates all
+of the two hours, and without a readable run list every open PR and live group. A cancelled run is therefore normal. Group creation
+probes, dispatches, recovery and the schedule keep a run of their own.
 
 ### Main train outcome rates and candidate windows (#2207)
 
