@@ -558,7 +558,7 @@ const CLAUDE_RUNS = Object.freeze({
 const CLAUDE_PERMISSIONS = Object.freeze({
   "claude-prepare": "contents: read|pull-requests: read|issues: read|actions: read|checks: read|statuses: read",
   "claude-review": "",
-  "claude-post": "contents: read|pull-requests: read|issues: write",
+  "claude-post": "contents: read|pull-requests: write",
 });
 const CLAUDE_INSTALL = ["set -euo pipefail", 'cd "$RUNNER_TEMP/claude/bundle"', 'cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"', "node claude-call.mjs install"].join("\n");
 const CLAUDE_CONCURRENCY = `concurrency:

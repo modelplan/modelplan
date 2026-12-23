@@ -3,39 +3,36 @@ import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, t
 import { teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
+import { dayOffset } from '../../calendar-time.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const zcodeRowID = providerCatalogue.providers.find(provider =>
   provider.routeIds.some(route => route === 'zai.manual_key'))?.id;
 
-/** Local calendar days from `now`, so DST cannot move a cutoff. */
-function daysAhead(date: Date, now: number) {
-  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return (localDay(date) - localDay(new Date(now))) / DAY;
-}
-
 /** Spec section 4, the preview plate: today the time alone, within six days its weekday, further out the date. */
 export function tapePlateTime(locale: 'en' | 'zh-CN', at: number, now: number, clock: string) {
-  const date = new Date(at), days = daysAhead(date, now);
+  const date = new Date(at), days = dayOffset(now, at);
   if (days === 0) return clock;
   return (days <= 6 ? date.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) : teEventMonthDay[locale](date)) + ' ' + clock;
 }
 
 /** D759: round forecasts down. */
-export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false) {
+export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false, dateOnly = false) {
   if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
   const date = new Date(at);
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const days = daysAhead(date, now);
-  if (days === 0) return { text: clock, dated: false };
+  const days = dayOffset(now, at);
+  if (days === 0 && !dateOnly) return { text: clock, dated: false };
   const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
     teEventMonthDay[locale](date);
+  // #2702: a date-only announcement has a day and no clock (its midnight is only a place on the band).
+  if (dateOnly) return { text: day, dated: true };
   return { text: day + ' ' + clock, dated: true };
 }
 
@@ -226,7 +223,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
     // Appended to what the line above the strip shows on pointing at this lane.
     const unknown = missingRules ? ' · ' + teTapeLegend[locale].peakMissing : '';
-    const compactCurrent = !compactMark || readingCurrent(row);
+    // The Glance blanks or greys a lane by the limit of its own row: an old, failed or waiting one, not a reading merely past its freshness.
+    const compactCurrent = !compactMark || (!row.stale && !row.failed && !row.consent);
     const metered = compactCurrent && !row.failed && !row.consent && row.account?.kind === 'api' && row.display.payAsYouGo;
     const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN])
       .filter(at => at > now && at < end)].sort((a, b) => a - b);
@@ -259,15 +257,16 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     if (from < end) usablePeaks.push({ from, to: end });
     const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
-    const peaks = range === '30d' || !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
+    // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old reading.
+    const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
+    const peaks = !hatched ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
         const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;
         const drawn = usablePeaks.map(({ from, to }) => [Math.max(start, from), Math.min(finish, to)])
           .filter(([from, to]) => from < to);
         const hours = selected ? peakHours(peak) : '';
-        // A kept lane shows its grey band instead: it draws no hatching that the line could explain.
-        if (drawn.length && !retained) {
+        if (drawn.length) {
           hatchedHours.add(hours);
           hatchedStatus.add(peak.status === 'tentative');
         }
@@ -296,7 +295,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const marks = showNotices ? notices.map(({ event, at }) => {
       const official = event.source.links?.find(link => link.type === 'official')?.url;
       const source = event.confirmedAtBasis === 'observed' ? 'tapeObserved' : official ? 'tapeOfficial' : 'tapePublication';
-      const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + review(source) + (official ? ' · ' + official : '');
+      const stamp = tapeEventTime(locale, at, now, false, event.schedule?.precision === 'date').text;
+      const detail = label + ' · ' + stamp + ' · ' + review('tapeReset') + ' · ' + review(source) + (official ? ' · ' + official : '');
       if (compactMark) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       const note: TapeNote = { label: name, source, url: official };
@@ -307,7 +307,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + retainedResets + (compactMark ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactMark ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
   }).join('');
   if (!html) return '';
   // One line, on the Deck's strip only. The hatching is explained where one subscription is shown.

@@ -435,11 +435,15 @@ const f = JSON.parse(readFileSync(process.env.FAKE_API, "utf8"));
 globalThis.fetch = async (url, init) => {
   const u = new URL(url), ok = (body) => ({ ok: true, json: async () => body });
   if (init.method === "POST") { console.log("ISSUE " + init.body); return ok({}); }
-  if (u.pathname.endsWith("/jobs")) return ok({ jobs: f.jobs[u.pathname.split("/").at(-2)] ?? f.queueJobs });
+  if (u.pathname.endsWith("/jobs")) {
+    const jobs = f.jobs[u.pathname.split("/").at(-2)] ?? f.queueJobs, page = Number(u.searchParams.get("page") ?? 1);
+    console.log("JOBS " + u.pathname.split("/").at(-2));
+    return ok({ total_count: jobs.length, jobs: jobs.slice((page - 1) * 100, page * 100) });
+  }
   const [, base, head] = /\\/compare\\/(\\w+)\\.\\.\\.(\\w+)$/.exec(u.pathname) ?? [];
   if (base) return f.history.includes(base) ? ok({ status: f.history.indexOf(base) <= f.history.indexOf(head) ? "ahead" : "behind" }) : { ok: false, status: 404 };
   const size = Number(u.searchParams.get("per_page")), page = Number(u.searchParams.get("page") ?? 1);
-  const runs = u.searchParams.get("event") === "schedule" ? f.nightly : f.queue;
+  const runs = u.searchParams.get("event") === "schedule" ? f.nightly : u.pathname.includes("/ci.yml/") ? f.shared ?? [] : f.queue;
   return ok({ workflow_runs: runs.slice((page - 1) * size, page * size) });
 };`;
 function runAlert(t, fixture) {
@@ -505,6 +509,22 @@ test("#2245: unverified PRs beyond the first page of queue runs are still named"
   const capped = runAlert(t, { ...fixture, queue: newer(801, () => 7) });
   assert.equal(capped.named.length, 800);
   assert.match(capped.out, /Only the newest 800 merge-queue runs were read; older deferred PRs may be missing\./);
+});
+
+test("#2312: the alert reads the ci.yml run of a group without its own desktop.yml run, within one request limit", (t) => {
+  const sharedJobs = [...Array.from({ length: 100 }, (_, i) => ({ name: `job ${i}` })), { name: "desktop / gui-owner-deferral", conclusion: "success" }];
+  const green = nightlyRun(700, "failure", sha("d"), at("08:00:00"), at("09:23:00"));
+  const fixture = { history: [sha("d"), sha("e"), sha("f")], nightly: [green] };
+  const mixed = runAlert(t, { ...fixture, jobs: { 700: ownerJob("success"), 31: sharedJobs, 32: sharedJobs },
+    queue: [queued(21, 11, sha("e"), at("10:00:00"))],
+    shared: [queued(32, 12, sha("f"), at("11:00:00")), queued(31, 11, sha("e"), at("10:00:00"))] });
+  assert.deepEqual(mixed.named, [12, 11]);
+  assert.doesNotMatch(mixed.out, /^JOBS 31$/m, "that group has its own desktop.yml run");
+  // Two job pages per run: 800 requests read 400 runs, and the alert says so.
+  const many = Array.from({ length: 401 }, (_, i) => queued(2000 - i, 7, sha("f"), at("10:00:00")));
+  const capped = runAlert(t, { ...fixture, jobs: { 700: ownerJob("success") }, queueJobs: sharedJobs, queue: [], shared: many });
+  assert.equal(capped.out.match(/^JOBS /gm).length, 801, "one for the nightly");
+  assert.match(capped.out, /Only the newest 400 merge-queue runs were read/);
 });
 
 test("desktop.yml: the deferral job, the owner leg guard and the nightly alert", () => {
@@ -612,7 +632,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");
-  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0;
+  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0, ciGroupsRead = false;
   stub.mock.mockImplementation(async (url) => {
     const parsed = new URL(url);
     let body;
@@ -625,7 +645,8 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
     else if (parsed.searchParams.get("status") === "completed" && parsed.searchParams.get("event") === "merge_group") {
       const [from, to] = parsed.searchParams.get("created").split("..").map(Date.parse);
       if (to - from > 30 * 86400000) {
-        rangeSplits++;
+        if (parsed.pathname.includes("/desktop.yml/")) rangeSplits++;
+        else ciGroupsRead = parsed.pathname.endsWith("/ci.yml/runs");
         body = { total_count: 1158, workflow_runs: [] };
       } else {
         // This run was created before the split and finished inside the outage window.
@@ -639,6 +660,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   });
   await main(env);
   assert.equal(completedJobsRead, true);
+  assert.equal(ciGroupsRead, true, "#2312: ci.yml's merge groups hold desktop.yml's jobs");
   assert.equal(rangeSplits, 1);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");

@@ -44,6 +44,31 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(card.cockpitRowTitleInkForChecks), DockCardStyle().ink, "and its text turns to the full ink")
     }
 
+    /// #2624: the TE card is a part of its widget cell. A press anywhere on it is that cell's press; without the entry
+    /// (every other card) the card itself stays inert, and its footer row keeps its own press.
+    func testThePressableCardTakesAPressAnywhereAndNamesItsSubscription() throws {
+        let card = DockCardView(frame: .zero)
+        try card.apply(content(), style: DockCardStyle())
+        let host = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 600))
+        host.addSubview(card)
+        let middle = CGPoint(x: card.frame.width / 2, y: 20), row = try XCTUnwrap(card.cockpitRowFrameForChecks)
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: card.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        var pressed: [String] = []
+        card.onPress = { pressed.append($0) }
+        XCTAssertTrue(card.hitTest(card.convert(middle, to: host)) === card, "labels do not swallow the press")
+        XCTAssertFalse(card.hitTest(card.convert(CGPoint(x: row.midX, y: row.midY), to: host)) === card, "the footer row keeps its own")
+        card.mouseDown(with: try event(.leftMouseDown, middle)); card.mouseUp(with: try event(.leftMouseUp, middle))
+        XCTAssertEqual(pressed, ["0123456789abcdef"])
+        card.mouseDown(with: try event(.leftMouseDown, middle))
+        card.mouseUp(with: try event(.leftMouseUp, CGPoint(x: card.frame.width + 40, y: 20)))
+        XCTAssertEqual(pressed.count, 1, "letting go outside the card is no press")
+        card.dispose()
+        XCTAssertNil(card.onPress)
+    }
+
     func testNoLabelNoRowAndARefreshedCardKeepsOneRow() throws {
         let card = DockCardView(frame: .zero)
         try card.apply(content(label: ""), style: DockCardStyle())
