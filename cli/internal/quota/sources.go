@@ -86,6 +86,10 @@ type ccSnapshot struct {
 	// other endpoints in use; Windows, Recent, Evidence and Conflict are the latest writer's.
 	WindowsRef string   `json:"windowsRef,omitempty"`
 	Pools      []ccPool `json:"pools,omitempty"`
+	// Elsewhere: shortened one-way keys, separated by spaces, of the sessions last seen on a custom
+	// endpoint whose reading is no longer in Readings. ElsewhereFull: some no longer fit here either.
+	Elsewhere     string `json:"elsewhere,omitempty"`
+	ElsewhereFull bool   `json:"elsewhereFull,omitempty"`
 }
 
 type ccSession struct {

@@ -222,6 +222,10 @@ def read_claude_code(cache, session="", now=None):
             newest = max(known, key=lambda f: int(f[2]))[4]
             names = [""] + [p.get("endpoint") or "" for p in [top] + (s.get("pools") or []) if isinstance(p, dict)]
             endpoint = next((e for e in names if session_key(e) == newest), None)
+        # Its reading was dropped after it ran on a custom endpoint, or may have been: not known.
+        if session and not own and (session_key(session)[:8] in (s.get("elsewhere") or "").split()
+                                    or not known and s.get("elsewhereFull") is True):
+            endpoint = None
         if endpoint != (top.get("endpoint") or ""):
             src = next((p for p in s.get("pools") or [] if isinstance(p, dict) and (p.get("endpoint") or "") == endpoint), {})
             observed = parse_time(src.get("observedAt")) or observed

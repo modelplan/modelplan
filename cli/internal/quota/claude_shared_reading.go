@@ -211,8 +211,13 @@ func (s ccSnapshot) windowsFor(key, endpoint string) (ccPool, []Window) {
 
 // endpointOf is the endpoint of a session whose harness entry is gone, from its newest reading. ok is
 // false when it was on an endpoint that has no windows here: the latest writer's are not its own. A
-// session without any reading is not known at all; it is answered as the latest writer.
+// session whose reading was dropped after it ran on a custom endpoint is not answered either, nor is
+// any session without a reading once too many were dropped to tell them apart. Any other session
+// without a reading was never seen, or last seen on Claude's own; it is answered as the latest writer.
 func (s ccSnapshot) endpointOf(key, latest string) (endpoint string, ok bool) {
+	if slices.Contains(strings.Fields(s.Elsewhere), elsewhereKey(key)) {
+		return "", false // also when an older reading of it, on another endpoint, is still here
+	}
 	var newest *ccSessionReading
 	for i := range s.Readings {
 		if r := &s.Readings[i]; r.Key == key && (newest == nil || r.ObservedAt.After(newest.ObservedAt)) {
@@ -220,7 +225,7 @@ func (s ccSnapshot) endpointOf(key, latest string) (endpoint string, ok bool) {
 		}
 	}
 	if newest == nil {
-		return latest, true
+		return latest, !s.ElsewhereFull
 	}
 	if newest.Endpoint == "" {
 		return "", true
@@ -568,6 +573,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		snap.Readings = append(snap.Readings, reading)
 	}
 	snap.Readings = append(snap.Readings, others...)
+	rememberElsewhere(prev, snap)
 	reading.Key = snap.SessionKey
 	snap.Conflict = disputes(reading, shared, ref, now) || slices.ContainsFunc(others, func(r ccSessionReading) bool {
 		return r.Endpoint == reading.Endpoint && disputes(r, shared, ref, now)
@@ -581,6 +587,62 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			snap.Recent[shared[i].Kind] = shared[i].recent
 		}
 	}
+}
+
+// ccElsewhereKept is about 5 KB of the snapshot's budget.
+const ccElsewhereKept = 512
+
+// elsewhereKey is the part of a session key that Elsewhere holds. Two sessions sharing it is
+// improbable, and costs the second its windows, never the first its answer.
+func elsewhereKey(key string) string { return key[:min(8, len(key))] }
+
+// rememberElsewhere notes in snap.Elsewhere the sessions last seen on a custom endpoint whose reading
+// there snap no longer holds, so that they are not taken for sessions never seen and given Claude's
+// windows (issue 2825). A session leaves the list when it renders again and its reading is kept, or
+// when it renders on Claude's own endpoint. The oldest go when the list is full, and from then on a
+// session without a reading may be one of them.
+func rememberElsewhere(prev, snap *ccSnapshot) {
+	var seen []ccSessionReading // the newest of each session
+	see := func(r ccSessionReading) {
+		i := slices.IndexFunc(seen, func(x ccSessionReading) bool { return x.Key == r.Key })
+		switch {
+		case r.Key == "":
+		case i < 0:
+			seen = append(seen, r)
+		case r.ObservedAt.After(seen[i].ObservedAt):
+			seen[i] = r
+		}
+	}
+	var list []string
+	if prev != nil {
+		snap.ElsewhereFull = prev.ElsewhereFull
+		list = strings.Fields(prev.Elsewhere)
+		for _, r := range prev.Readings {
+			if r.Key != snap.SessionKey {
+				see(r)
+			}
+		}
+		for _, x := range prev.Sessions { // also a session whose reading was never kept
+			if x.Key != snap.SessionKey {
+				see(ccSessionReading{Key: x.Key, ObservedAt: x.ObservedAt, Endpoint: SessionKey(x.Harness.Endpoint)})
+			}
+		}
+	}
+	see(ccSessionReading{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Endpoint: SessionKey(snap.Harness.Endpoint)})
+	for _, r := range seen {
+		key := elsewhereKey(r.Key)
+		dropped := r.Endpoint != "" && !slices.ContainsFunc(snap.Readings, r.is)
+		listed := slices.Contains(list, key)
+		if dropped && !listed {
+			list = append(list, key)
+		} else if listed && !dropped && r.Key == snap.SessionKey {
+			list = slices.DeleteFunc(list, func(x string) bool { return x == key })
+		}
+	}
+	if n := len(list) - ccElsewhereKept; n > 0 {
+		list, snap.ElsewhereFull = list[n:], true
+	}
+	snap.Elsewhere = strings.Join(list, " ")
 }
 
 // makeRoom keeps at most ccReadingsKept readings, r's included; an empty key means r is not kept.
