@@ -110,7 +110,7 @@ func readAccounting(admitted func() error, cache, source, path string, epoch *Gr
 		liveAfterCheck(path)
 	}
 	if p == nil {
-		p = newAccountingParser(source, fileKey(path))
+		p = newAccountingLogParser(source, path)
 		liveReads.full.Add(1)
 	} else {
 		liveReads.resumed.Add(1)
