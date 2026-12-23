@@ -226,12 +226,10 @@ public enum CommunityReaderReason {
     private static func providerID(_ raw: String) -> String? {
         let value = raw.hasPrefix("native:") ? String(raw.dropFirst(7)) :
             raw.hasPrefix("codexbar:") ? String(raw.dropFirst(9)) : raw
-        switch value {
-        case "claude-code": return "claude"
-        case "zcode": return "zai"
-        case "opencode": return "opencodego"
+        let tool = ProviderIdentity.tool(harness: value)
+        switch tool {
         case "codex", "claude", "cursor", "gemini", "qwen", "kimi", "zai", "opencodego",
-             "kiro", "copilot", "minimax", "grok", "antigravity", "amp", "readers": return value
+             "kiro", "copilot", "minimax", "grok", "antigravity", "amp", "readers": return tool
         default: return nil
         }
     }

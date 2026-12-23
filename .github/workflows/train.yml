@@ -14,6 +14,7 @@
 # commit, D857 allows one attempt of the same non-GUI workload on the owner pool. With MAC_POOL_INVENTORY on, one miss is enough
 # and the pool must have an idle Mac (#2507).
 #
+# The last job, start-train-ok, starts train-ok.yml for this attempt (#2756). It is no leg and no evidence.
 # This workflow decides nothing. train-ok.yml reads the jobs of each finished run (scripts/train/train.mjs, policy.json:
 # exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
 # (unset = every job skips: no runner is taken and nothing is published).
@@ -200,14 +201,17 @@ jobs:
           retention-days: 14
 
   # Separate hosted jobs and reusable workflows with Linux jobs the train still runs.
+  # ci.yml's merge-group calls (#2312) are skipped here, but GitHub checks the permissions of every nested call before a run
+  # starts: desktop.yml asks for the same checks and issues permissions below.
   hosted-ci:
     name: hosted-ci
     needs: plan
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
-      issues: read
+      issues: write
     uses: ./.github/workflows/ci.yml
 
   hosted-desktop:
@@ -441,3 +445,23 @@ jobs:
       os: macos-latest
       fallback_leg: ${{ matrix.leg }}
       fallback_attempt: ${{ needs.select-fallback.outputs.attempt }}
+
+  # #2756: GitHub raises no workflow_run for a train started with the workflow token, so the train starts its publisher
+  # itself. Needs every job that no other job needs, hence it runs last, also in a rerun of failed jobs. The run is still in
+  # progress here: train-ok.yml waits for this attempt to complete. No checkout and no repository code: the only job of
+  # this workflow with actions: write. If it fails, the sweep (mac-compile-sweep.yml) starts the publisher later.
+  start-train-ok:
+    needs: [native, native-headless, perf-hosted, hosted-ci, hosted-desktop, hosted-repo-checks, hosted-u14-engine-drive, hosted-u4-swift-wire, fallback]
+    if: ${{ always() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && vars.MAIN_TRAIN == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start train-ok for this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::$GITHUB_REF is not refs/heads/main"; exit 1; }
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/train-ok.yml/dispatches" \
+            -f ref=main -f "inputs[train_run_id]=$GITHUB_RUN_ID" -f "inputs[train_attempt]=$GITHUB_RUN_ATTEMPT"

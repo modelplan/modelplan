@@ -1,0 +1,1 @@
+Cockpit: the TE Deck words a few Chinese lines as the rest of the app does (no project totals, the account time breakdown, a subscription with no quota route, revoking all consent, replaying the tour), and a locked-key hint or reset note that is still on screen now follows the app language when it changes.

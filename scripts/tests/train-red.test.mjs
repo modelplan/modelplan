@@ -9,8 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
+import { DEPENDENCY_INSTALL_STEPS, publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
+import { runTrainRequeue } from "../train/requeue.mjs";
 import { sharedMacMembers } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
@@ -730,12 +731,16 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
 // merge range are synthetic; a second identical failure is a counterfactual
 // replay, since the incident switch has never been enabled. No logs are used.
 for (const [fixture, kind, keys] of [
-  ["perf-build", "culprit", ["perf"]],
+  // The recorded step installs dependencies too, so a repeated connection reset would look the same (#2282).
+  ["perf-build", "infrastructure", ["perf"]],
+  ["perf-measure", "culprit", ["perf"]],
   ["shared-engine-drive", "infrastructure", ["u14-engine-drive:engine-drive"]],
   ["shared-interrupted", "infrastructure", [...sharedMacMembers("hosted-mac-checks"), ...sharedMacMembers("hosted-mac-evidence")].map(([key]) => key)],
 ]) {
   test(`first unattended red replay: ${fixture}`, async (t) => {
-    const { run, failedJobs } = JSON.parse(fs.readFileSync(new URL(`./fixtures/train-red-${fixture}.json`, import.meta.url)));
+    const measure = fixture === "perf-measure"; // the recorded job, had the measurement failed instead of the build
+    const { run, failedJobs } = JSON.parse(fs.readFileSync(new URL(`./fixtures/train-red-${measure ? "perf-build" : fixture}.json`, import.meta.url)));
+    if (measure) failedJobs[0].steps[0] = "Measure the cockpit (cold start, attached and detached open/close, idle CPU)";
     const { w, range } = seeded();
     const failures = new Map(failedJobs.map((j) => [j.name, j]));
     const jobs = (attempt, retry = false) => {
@@ -825,6 +830,58 @@ for (const [fixture, kind, keys] of [
     }
   });
 }
+
+test("#2282: a step that also installs the cockpit dependencies never blames a merge; the next product step does", async () => {
+  // Every step of the workflows behind the train's own legs that runs npm ci must be listed. The names come from the files,
+  // so a renamed or new one cannot silently become product evidence.
+  const installs = new Set();
+  for (const file of ["trusted-mac.yml", "train.yml", "desktop.yml"]) {
+    const text = fs.readFileSync(new URL("../../.github/workflows/" + file, import.meta.url), "utf8");
+    for (const step of text.split(/\n\s+- (?=name: |uses: |run: |id: |if: )/)) {
+      if (/^\s*(?:if )?npm ci\b/m.test(step)) installs.add(/^\s*name: (.+)$/m.exec(step)?.[1] ?? "unnamed step");
+    }
+  }
+  assert.deepEqual([...installs].sort(), [...DEPENDENCY_INSTALL_STEPS].sort());
+
+  const step = "Build the official cockpit and its pins";
+  const replay = async (name) => {
+    const { w, range } = seeded({ fail1: { perf: name }, fail2: { perf: name } });
+    const out = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range });
+    return { out, state: parseState(Object.values(w.issues)[0].body) };
+  };
+  const install = await replay(step);
+  assert.equal(install.out, null, "no revert plan");
+  assert.equal(install.state.attribution.kind, "infrastructure");
+  assert.equal(install.state.attribution.culprit, null);
+  assert.deepEqual(install.state.failed.map((f) => [f.key, f.cls, f.step]), [["perf", "infrastructure", step]], "the incident still names the step");
+  const product = await replay("Measure the cockpit (cold start, attached and detached open/close, idle CPU)");
+  assert.equal(product.out?.pr, 12, "positive control: a reproduced product step is still attributed");
+});
+
+test("#2509: a failed targeted retry leaves the cancelled train alone: no full rerun, no failed-jobs rerun", async () => {
+  const run = trainRun(41, R1, 1, "completed", "cancelled");
+  const jobs = attemptJobs(R1, 1).map((j) => ({ ...j, run_id: 41 }));
+  const miss = jobs.find((j) => j.name === POLICY.legs.find((leg) => leg.key === "transport").job);
+  Object.assign(miss, { conclusion: "cancelled", runner_name: null, runner_group_name: null, labels: ["macos-15"], steps: [] });
+  const w = world({ main: R1, runs: [run], jobs: { "41#1": jobs } });
+  const { get, post } = w.gh;
+  w.gh.get = async (p) => {
+    if (p === `/check-runs/${miss.id}/annotations`) return [{ message: NOT_ACQUIRED }];
+    if (p === "/actions/runs/41/attempts/1/jobs?per_page=1") return { total_count: jobs.length, jobs: jobs.slice(0, 1) };
+    return get(p);
+  };
+  w.gh.runJobs = async () => jobs;
+  const requested = [];
+  w.gh.post = async (p) => { requested.push(p); throw new Error("POST " + p + ": HTTP 502"); };
+  const env = { GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_REF: "refs/heads/main", GITHUB_EVENT_NAME: "workflow_run",
+    GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train-ok.yml@refs/heads/main" };
+  await assert.rejects(runTrainRequeue({ gh: w.gh, env }), /HTTP 502/);
+  assert.deepEqual(requested, ["/actions/runs/41/rerun-failed-jobs"], "the targeted retry was tried once");
+  // The publisher still succeeds after that failure, so the red pass runs without any marker from the retry job.
+  w.gh.post = post;
+  assert.equal(await runRed({ gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true, readRange: () => [] }), null);
+  assert.deepEqual(w.writes, []);
+});
 
 test("first unattended red: off and unset gate every dry-run and write path", async () => {
   for (const value of ["off", undefined]) {

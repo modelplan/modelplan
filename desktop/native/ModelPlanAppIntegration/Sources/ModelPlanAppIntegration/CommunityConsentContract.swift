@@ -23,9 +23,7 @@ public struct CommunityConsentToolFacts: Sendable {
         Self.knownTool(id)
     }
     private static func knownTool(_ id: String) -> SettingsConnectionTool? {
-        let value: String
-        switch id { case "claude-code": value = "claude"; case "zcode": value = "zai"; case "opencode": value = "opencodego"; default: value = id }
-        return SettingsConnectionTool(rawValue: value)
+        SettingsConnectionTool(rawValue: ProviderIdentity.tool(harness: id))
     }
     var eligible: Bool {
         guard let tool, accessClass == .standard, detected,

@@ -169,6 +169,8 @@ public struct EngineMenuRefreshResult {
     /// A held window reached its deadline: repaint without it, or withdraw when none is left.
     func refreshHeldReading() {
         guard holdsReading else { return }
+        // #2777: a held widget takes no rebuild, so the ended numbers leave the painted face first.
+        dock.retireExpiredReadings(at: deadlineWall())
         guard admittedCache.hold(at: deadlineWall()) else { endHeldReading(privacy: false); return }
         dock.refreshDockContent()
         menuDidChange?()

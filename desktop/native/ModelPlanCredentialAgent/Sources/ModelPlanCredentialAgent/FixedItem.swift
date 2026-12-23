@@ -144,7 +144,12 @@ public enum SecurityOutcome {
         case errSecUserCanceled: return .canceled
         case errSecAuthFailed: return .denied
         case errSecItemNotFound: return .notFound
+        // A locked keychain and an access prompt that may not be shown give the same status, so this one is no proof
+        // of a passing state and stays a needed interaction.
         case errSecInteractionNotAllowed: return .interactionRequired
+        // The two statuses that name a passing state of the system itself: no keychain service is available, and the
+        // Mac is in dark wake, where no prompt can be shown (issue #2157). Unknown statuses stay an error.
+        case errSecNotAvailable, errSecInDarkWake: return .temporarilyUnavailable
         default: return .error
         }
     }
