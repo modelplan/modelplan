@@ -110,9 +110,9 @@ test('a renamed fixture test leaves earlier and later results publishable and en
       '}',
       otherPulseTests,
     ].join('\n');
-    // A record without a message identity counts for nothing in production.
+    // A record with neither a uuid nor a time counts for nothing in production.
     // That is a difference to report, not a comparison to skip.
-    writeFixture(pulsePath, qwenFixture('{"type":"assistant","timestamp":"2026-01-02T03:04:05Z","sessionId":"q-1","model":"qwen3-coder","usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20}}'));
+    writeFixture(pulsePath, qwenFixture('{"type":"assistant","sessionId":"q-1","model":"qwen3-coder","usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20}}'));
     const [unkeyedSummary, unkeyedIssue] = runWeekly().split('Weekly reader fixture differences\n');
     assert.match(unkeyedSummary, /- qwen: DIFF/);
     const unkeyed = unkeyedIssue.split('Provider: qwen\n')[1].split('\n\n')[0];
