@@ -3,6 +3,7 @@ import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, t
 import { teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
+import { dayOffset } from '../../calendar-time.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -14,15 +15,9 @@ const DAY = 24 * HOUR;
 const zcodeRowID = providerCatalogue.providers.find(provider =>
   provider.routeIds.some(route => route === 'zai.manual_key'))?.id;
 
-/** Local calendar days from `now`, so DST cannot move a cutoff. */
-function daysAhead(date: Date, now: number) {
-  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return (localDay(date) - localDay(new Date(now))) / DAY;
-}
-
 /** Spec section 4, the preview plate: today the time alone, within six days its weekday, further out the date. */
 export function tapePlateTime(locale: 'en' | 'zh-CN', at: number, now: number, clock: string) {
-  const date = new Date(at), days = daysAhead(date, now);
+  const date = new Date(at), days = dayOffset(now, at);
   if (days === 0) return clock;
   return (days <= 6 ? date.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) : teEventMonthDay[locale](date)) + ' ' + clock;
 }
@@ -32,7 +27,7 @@ export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, e
   if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
   const date = new Date(at);
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const days = daysAhead(date, now);
+  const days = dayOffset(now, at);
   if (days === 0 && !dateOnly) return { text: clock, dated: false };
   const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
     teEventMonthDay[locale](date);

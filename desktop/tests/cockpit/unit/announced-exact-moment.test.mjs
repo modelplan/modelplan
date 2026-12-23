@@ -20,9 +20,9 @@ const {relativeMoment}=await import('../../../cockpit/shared/runtime/mfd-pages/f
 // Local times, so the half-hour grid is the reader's own.
 const local=(day,h=0,m=0)=>new Date(2026,10,day,h,m).getTime(),NOW=local(16,9,0),iso=t=>new Date(t).toISOString();
 const EXACT=local(17,20,42),FROM=local(17,20,0),THROUGH=local(17,21,24); // the range's middle is 20:42 too
-function display(schedule){
+function display(schedule,now=NOW){
  const d=capture(),row=d.projection.rows[0];
- d.details.resetEvents=[{version:1,id:'e1',rowId:row.id,provider:'openai',kind:'direct_reset',status:'announced',publishedAt:iso(NOW-600e3),
+ d.details.resetEvents=[{version:1,id:'e1',rowId:row.id,provider:'openai',kind:'direct_reset',status:'announced',publishedAt:iso(now-600e3),
   expiresAt:iso(local(25)),schedule,source:{kind:'publication',publicationId:'p'}}];
  return d;
 }
@@ -30,7 +30,7 @@ const exact={precision:'deadline',from:iso(EXACT),through:iso(EXACT)};
 const range={precision:'window',from:iso(FROM),through:iso(THROUGH)};
 const dated={precision:'date',from:iso(local(18)),through:iso(local(19))};
 
-const alert=d=>cautionItems(d,NOW,25).find(x=>x.id===JSON.stringify(['reset','e1'])).text;
+const alert=(d,now=NOW)=>cautionItems(d,now,25).find(x=>x.id===JSON.stringify(['reset','e1'])).text;
 function strip(d,lang){
  const account=d.projection.rows[0].accounts[0];
  const row={id:'a',row:d.projection.rows[0],account,windows:[],failed:false,consent:false,stale:false,display:{readingUsable:true}};
@@ -56,10 +56,19 @@ test('an announced exact moment off the half hour shows that minute in all three
  assert.equal(span(d).to,EXACT);
 });
 
-test('the alert clock time: no day today, the weekday within a week, the date later',()=>{
+test('the alert clock time: no day today, the weekday within a week, else the date',()=>{
  for(const [at,en,zh] of [[local(16,20,42),'· 20:42 ·','· 20:42 ·'],[local(19,20,42),'· Thu 20:42 ·','· 周四 20:42 ·'],[local(24,20,42),'· Nov 24 20:42 ·','· 11月24日 20:42 ·']]){
   const text=alert(display({precision:'deadline',from:iso(at),through:iso(at)}));
   assert.ok(text.en.includes(en),text.en);assert.ok(text.zh.includes(zh),text.zh);
+ }
+});
+
+// The weekday only 1 to 6 local calendar days ahead, the strip's rule: a week away never reads as this morning.
+test('the alert and the time strip name the same day at the edge of a week',()=>{
+ for(const [now,at,en,zh] of [[local(4,22),local(11,9),'Nov 11 09:00','11月11日 09:00'],[local(4,9),local(10,23),'Tue 23:00','周二 23:00']]){
+  const text=alert(display({precision:'deadline',from:iso(at),through:iso(at)},now),now);
+  assert.ok(text.en.includes(`· ${en} ·`),text.en);assert.ok(text.zh.includes(`· ${zh} ·`),text.zh);
+  assert.equal(tapeEventTime('en',at,now).text,en);assert.equal(tapeEventTime('zh-CN',at,now).text,zh);
  }
 });
 

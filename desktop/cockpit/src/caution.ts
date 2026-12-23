@@ -16,6 +16,7 @@ import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {exactMoment} from './reset-lifecycle.js';
+import {dayOffset} from './calendar-time.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
 import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../shared/runtime/alert-sentence.js';
 import {quotaColour} from '../shared/runtime/quota-colour.js';
@@ -26,11 +27,12 @@ import '../shared/runtime/strings/mfd.js';
 import '../shared/runtime/strings/host.js';
 
 export type CautionLevel='red'|'amber';
-/** #2702: an announced exact moment as a clock time (the relative form drops the minutes past one day): 20:42 today, else
- *  with its weekday within a week, else with its date. */
+/** #2702: an announced exact moment as a clock time (the relative form drops the minutes past one day): 20:42 today, its
+ *  weekday 1 to 6 local calendar days ahead (as on the time strip, so a week away never reads as today), else its date. */
 function clockMoment(at:number,ui:{now:number;lang:'en'|'zh-CN'}):string {
- if(new Date(at).toDateString()===new Date(ui.now).toDateString())return hm(at);
- return `${Math.abs(at-ui.now)<6.5*86_400_000?wd(at,ui):md(at,ui)} ${hm(at)}`;
+ const days=dayOffset(ui.now,at);
+ if(days===0)return hm(at);
+ return `${days>=1&&days<=6?wd(at,ui):md(at,ui)} ${hm(at)}`;
 }
 /** ALR-51: red and amber light the lamp; blue (announced, not yet in effect) and grey (unreadable) are list-only. */
 export type AlertLevel=CautionLevel|'blue'|'grey';
