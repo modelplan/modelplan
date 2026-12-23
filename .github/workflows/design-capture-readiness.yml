@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
-# Capture readiness (#2525): when a visual PR's exact head has its build proof and no capture of its declared scenarios,
-# dispatch design-captures.yml for it (scripts/design-capture-readiness.mjs). The schedule covers missed events.
+# Capture readiness (#2525): when a ready visual PR's exact head has its build proof and no capture of its declared
+# scenarios, dispatch design-captures.yml for it (scripts/design-capture-readiness.mjs). The schedule covers missed events.
 #
 # Trust boundary: workflow_run, schedule and workflow_dispatch run main's definition; the only checkout is main's scripts and
 # the scenario registry; PRs are read through the API. No secrets and no PR code. The job token may dispatch a workflow
@@ -8,7 +8,7 @@
 name: design-capture readiness
 on:
   workflow_run:
-    workflows: [mac-compile, "U11 cockpit web", design-captures]
+    workflows: ["U11 cockpit web", design-captures]
     types: [completed]
   schedule:
     - cron: "11,41 * * * *"

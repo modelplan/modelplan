@@ -7,14 +7,16 @@ check and stays in the merge gate's ignored-workflow list.
 ## Automatic dispatch
 
 `design-capture-readiness` (hosted Linux, `scripts/design-capture-readiness.mjs`) dispatches this workflow for an open,
-owner-authored, same-repository PR into `main` whose current head has no stored capture of its scenario set.
+non-draft, owner-authored, same-repository PR into `main` whose current head has no stored capture of its scenario set.
 
-- **Which PRs.** One with a `Design-captures:` line (drafts included), or a ready PR that changes `desktop/native` and
-  has a `Visual-change:` line other than `none` (default scenario).
-- **When.** After `mac-compile` succeeds at that head. A PR with no Swift or `desktop/native` change gets no
-  `mac-compile`, so its `U11 cockpit web` success at the head stands in (`ci` for paths U11 does not watch); drafts skip
-  U11, so a cockpit-only draft waits until it is ready or is dispatched by hand. Events start it, and a sweep every 30
-  minutes covers missed ones.
+- **Which PRs.** A ready PR with a `Design-captures:` line, or one that changes `desktop/native` and has a
+  `Visual-change:` line other than `none` (default scenario). A draft is never captured automatically (dispatch it by
+  hand); the hold label does not stop a capture.
+- **When.** The build proof at that head is `mac-compile` success for Swift or `desktop/native` changes. Other PRs get no
+  `mac-compile`, so their `U11 cockpit web` success at the head stands in (`ci` for paths U11 does not watch). A ready
+  native PR already starts its own capture through this workflow's `pull_request` trigger, so a finished `mac-compile`
+  does not wake the readiness run. A finished `U11 cockpit web` or `design-captures` run wakes it, and a sweep every 30
+  minutes covers missed captures.
 - **Once.** The key is PR, head SHA and scenario set, recorded by every capture run as the artifact
   `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for, however old. A run that finds its
   set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
@@ -23,7 +25,8 @@ owner-authored, same-repository PR into `main` whose current head has no stored 
 - **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
   the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
 - **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
-  run that read it and found another head does not. At most two captures are queued or running when it
+  run that read it and found another head does not. Failed runs are asked for by conclusion, so newer runs do not renew
+  the allowance. At most two captures are queued or running when it
   dispatches.
 - **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
   readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// design-capture-readiness.yml: once an open visual PR's exact head has its build proof, make sure design-captures.yml has
-// captured the declared scenarios for it, and dispatch the capture when it has not. Every run recomputes from GitHub's
-// records, so a missed or replaced event loses nothing. Runs from main on hosted Linux; reads PRs through the API only.
+// design-capture-readiness.yml: once an open, non-draft visual PR's exact head has its build proof, make sure
+// design-captures.yml has captured the declared scenarios for it, and dispatch the capture when it has not. Every run
+// recomputes from GitHub's records, so a missed or replaced event loses nothing. Runs from main on hosted Linux; reads PRs
+// through the API only.
 //  - Build proof: mac-compile success at the head for Swift or desktop/native changes; otherwise (no Mac compile exists)
 //    the U11 cockpit web success at the head, or ci for paths U11 does not watch.
 //  - One key per PR, head and scenario set: design-captures.yml records it as the artifact
@@ -22,7 +23,6 @@ import { compileResult } from "./mac-compile/result.mjs";
 import { client } from "./merge-gates/github.mjs";
 import { isTrusted, needsCompile, prPaths } from "./merge-gates/rules.mjs";
 import { visualPathsChanged } from "./merge-gates/visual.mjs";
-import { compileRunHead } from "./pr-review/sol.mjs";
 
 export const MAX_ATTEMPTS = 2;
 export const MAX_IN_FLIGHT = 2;
@@ -90,10 +90,9 @@ async function activeRuns(gh) {
   return [...runs.values()];
 }
 
-// The scenario ids this PR needs captured, or null. A draft is captured only when it declares scenarios.
+// The scenario ids this PR needs captured, or null.
 function wanted(pr, paths, registry, log) {
-  const declared = DECLARED.test(pr.body ?? "");
-  if (!declared && (pr.draft || !visualChange(pr.body) || !needsCompile(paths))) return null;
+  if (!DECLARED.test(pr.body ?? "") && (!visualChange(pr.body) || !needsCompile(paths))) return null;
   const parsed = parseDeclaration(pr.body, registry);
   if (parsed.error) log(`::warning::#${pr.number}: ${parsed.error}`);
   return parsed.ids ?? null;
@@ -110,17 +109,24 @@ async function buildProof(gh, repo, pr, paths) {
   return { ok: runs.find((r) => r.status === "completed")?.conclusion === "success", of: file };
 }
 
+// Every failed capture run, asked for by conclusion: newer runs of any head push a head's failures off the latest page.
+async function failedRuns(gh) {
+  const runs = [];
+  for (const conclusion of FAILED) runs.push(...await gh.all(`${RUNS}/runs?status=${conclusion}`, "workflow_runs"));
+  return runs;
+}
+
 // Failed runs of this key. A run that stopped before recording its set (a failed head read included) counts for every
 // set of its head; a run that read the head and found it moved counts for none. Only runs trustedDefinition accepts count:
 // artifact names and run titles are whatever the producing workflow wrote.
-async function attempts(gh, repo, recent, paths, pr, sha, ids) {
+async function attempts(gh, repo, failures, paths, pr, sha, ids) {
   const failed = new Set();
   for (const id of await recordedRuns(gh, setName(pr, sha, ids))) {
     const run = await gh.get(`/actions/runs/${id}`);
     if (run.status !== "completed" || !(FAILED.has(run.conclusion) || run.conclusion === "cancelled")) continue;
     if (trustedDefinition(run, repo, paths)) failed.add(run.id);
   }
-  for (const run of recent) {
+  for (const run of failures) {
     const [, n, head] = TITLE.exec(run.display_title ?? "") ?? [];
     if (Number(n) !== pr || head !== sha || run.status !== "completed" || !FAILED.has(run.conclusion) || failed.has(run.id)) continue;
     if (!trustedDefinition(run, repo, paths)) continue;
@@ -192,10 +198,11 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
   }
   const running = await activeRuns(gh);
   let active = running.length;
+  let failures; // read once, by the first PR that needs it
   for (const pr of await gh.all("/pulls?state=open&base=main")) {
     if (only && !(only.pr === pr.number || only.sha === pr.head.sha)) continue;
-    if (!isTrusted(pr.user) || pr.head.repo?.full_name !== repo) continue;
-    if (!DECLARED.test(pr.body ?? "") && (pr.draft || !visualChange(pr.body))) continue;
+    if (pr.draft || !isTrusted(pr.user) || pr.head.repo?.full_name !== repo) continue;
+    if (!DECLARED.test(pr.body ?? "") && !visualChange(pr.body)) continue;
     const sha = pr.head.sha;
     const say = (why) => log(`design-captures: #${pr.number} @ ${sha.slice(0, 12)}: ${why}`);
     try {
@@ -211,12 +218,13 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
         done ||= await captured(gh, repo, await gh.get(`/actions/runs/${id}`), paths, pr.number, sha, ids);
       }
       if (done) { say(`${setKey(ids)} is captured`); continue; }
-      const tried = await attempts(gh, repo, recent, paths, pr.number, sha, ids);
+      failures ??= await failedRuns(gh);
+      const tried = await attempts(gh, repo, failures, paths, pr.number, sha, ids);
       if (tried >= MAX_ATTEMPTS) { say(`::warning::${setKey(ids)} failed ${tried} times; push a fix or dispatch design-captures by hand`); continue; }
       if (active >= MAX_IN_FLIGHT) { say(`waiting: ${active} captures are queued or running`); continue; }
       // The list of PRs is as old as this sweep.
       const now = await gh.get(`/pulls/${pr.number}`);
-      if (now.state !== "open" || now.head.sha !== sha) { say("the head moved or the PR closed; nothing sent"); continue; }
+      if (now.state !== "open" || now.draft || now.head.sha !== sha) { say("the head moved, or the PR closed or became a draft; nothing sent"); continue; }
       if (!dryRun) {
         try {
           // No retry: a gateway failure can answer a request GitHub already accepted.
@@ -247,10 +255,6 @@ export function scope(event, input) {
   if (input) return { pr: Number(input) };
   const run = event?.workflow_run;
   if (!run) return null;
-  if (run.path === ".github/workflows/mac-compile.yml") {
-    const sha = compileRunHead(run);
-    return sha ? { sha } : false;
-  }
   if (run.path === WORKFLOW) {
     const pr = TITLE.exec(run.display_title ?? "")?.[1];
     return pr ? { pr: Number(pr) } : false;
