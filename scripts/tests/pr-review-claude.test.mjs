@@ -396,6 +396,52 @@ test("requests: with claude the connector is never asked for Claude's heads and 
   }
 });
 
+// #2695: Codex reviewed this head and its flag is held by a finding whose clearance names an older commit.
+test("a clearance from an older commit: the gate names the finding and the next step, which leads to one request and then the fallback", async (t) => {
+  const id = 2345678901, commit = "c".repeat(40), login = { files: [changed("cli/internal/login/flow.go")] };
+  const summary = { user: CONNECTOR, created_at: "2026-12-23T00:10:00Z", body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: H, status: "completed", has_any_findings: true, has_unresolved_findings: true } })} -->` };
+  const root1 = { ...connectorFinding("[P1]", OLD), id }, clearance = (body) => ({ id: 2, in_reply_to_id: id, user: R.REVIEWER_APP, body });
+  const app = { login: R.REVIEWER_APP.login, databaseId: R.REVIEWER_APP.id };
+  const read = (reply, resolvedBy = null, more = []) => X.codexReview({ head: H, strictSummary: true, comments: [summary], reviewComments: [root1, ...(reply ? [clearance(reply)] : []), ...more], threads: [{ resolved: true, resolvedBy, firstCommentId: id }] });
+  const merge = [appReview("merge")], label = { pr: prOf({ body: "", labels: [{ name: "review:codex" }] }) };
+  const named = X.clearedBody(id, "cut", commit), first = named.split("\n")[0];
+  for (const [codex, what] of [
+    [read(named), "is for older commit cccccccc"], [read(X.clearedBody(id)), "names no commit"], [read(null, app), "names no commit"],
+    [read(`${first}\nCODEX-CLEARED-HAED: ${H}\n\ncut`), "names no readable commit"],
+  ]) {
+    assert.equal(codex.state, "pending");
+    for (const [over, step] of [[{ reviews: merge }, "add label review:codex"], [label, "asked once, then fallback"], [{ ...login, reviews: merge }, "asked once, then fallback"]]) {
+      const r = gate({ codex, ...over });
+      assert.equal(r.state, R.PENDING);
+      assert.match(r.why, new RegExp(`^tier [12]: needs fresh Codex review \\(clearance of finding ${id} ${what}\\): ${step}$`));
+      assert.ok(r.why.length <= 140, "the commit status keeps all of it");
+    }
+  }
+  const two = [{ ...root1, id: 3 }, { id: 4, in_reply_to_id: 3, user: R.REVIEWER_APP, body: X.clearedBody(3, "cut", commit) }];
+  assert.match(read(named, null, two).why, new RegExp(`finding ${id} \\(\\+1\\) is for older`));
+  assert.equal(gate({ codex: read(X.clearedBody(id, "again", H)), reviews: merge }).state, R.SUCCESS, "a clearance for this head");
+  assert.match(gate({ codex: connector({ unresolved: true }), reviews: merge }).why, /cannot be read/, "no clearance: the text as before");
+
+  // The requester, with Claude selected and the loop armed: nothing on Claude's head, one request for the others, then the fallback.
+  const state = { posted: [] }, url = await api(t, state);
+  const sweep = async (over, now) => {
+    Object.assign(state, { pr: prOf(), files: code1, comments: [summary], reviews: merge, runs: [], reviewComments: [root1, clearance(named)],
+      threads: [{ id: "T1", isOutdated: false, isResolved: true, resolvedBy: null, comments: { nodes: [{ databaseId: id }] } }],
+      run: runOf({ created_at: "2026-12-22T20:00:00Z", updated_at: "2026-12-23T00:20:00Z" }) }, over);
+    state.posted.length = 0;
+    const r = await run([join(root, "scripts/pr-review/codex-request.mjs")], { GH_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: url, LOCAL_REVIEW_SCOPE: "off", AUTO_REVIEW_PROVIDER: "claude", CODEX_LOOP_MODE: "on", CODEX_NOW: now });
+    assert.equal(r.code, 0, r.log);
+    return state.posted.map((p) => p.path.endsWith("/dispatches") ? p.json.inputs.fallback_reason : p.body.split("\n")[0]);
+  };
+  assert.deepEqual(await sweep({}, "2026-12-23T03:00:00Z"), [], "Claude's head: only the label moves it");
+  const asked = trusted(X.requestBody(H), "2026-12-23T00:30:00Z");
+  for (const over of [{ pr: label.pr }, login]) {
+    assert.deepEqual(await sweep(over, "2026-12-23T00:30:00Z"), ["@codex review"]);
+    assert.deepEqual(await sweep({ ...over, comments: [summary, asked] }, "2026-12-23T00:59:00Z"), [], "one request per head");
+    assert.deepEqual(await sweep({ ...over, comments: [summary, asked] }, "2026-12-23T01:01:00Z"), ["timeout", `CODEX-FALLBACK: timeout @ ${H}`]);
+  }
+});
+
 // ---- Packet ----
 test("references: relative imports, repository paths and Go packages; bounded; every omission is listed", () => {
   const tree = C.parseTree(["src/a.mjs", "src/b.mjs", "src/big.txt", "src/bin.dat", "src/c/index.ts", "cli/internal/q/q.go", "cli/internal/q/q_test.go", "cli/internal/q/sub/s.go", "docs/x.md"].map((p) => `100644 blob ${OLD}\t${p}`)
@@ -443,11 +489,12 @@ async function api(t, state) {
     req.on("end", () => {
       const send = (j) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(j)); };
       if (state.fail) { res.statusCode = 403; return res.end(`${HOSTILE} ${TOKEN}`); }
-      if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] } } } } });
+      if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: state.threads?.length ?? 0, pageInfo: { hasNextPage: false }, nodes: state.threads ?? [] } } } } });
       if (["POST", "PATCH"].includes(req.method)) { const json = JSON.parse(b); state.posted.push({ method: req.method, path: u, body: json.body, json }); return send({ id: 1, html_url: "https://github.com/modelplan/modelplan/pull/7#issuecomment-1" }); }
       if (u === "/user") return send(R.TRUSTED);
       if (u === "/pulls") return send([state.pr]);
       if (u === "/pulls/7/reviews") return send(state.reviews ?? []);
+      if (u === "/pulls/7/comments") return send(state.reviewComments ?? []);
       if (u.includes("pr-review-sol.yml/runs")) {
         const event = new URL(req.url, "http://x").searchParams.get("event");
         state.since?.push(new URL(req.url, "http://x").searchParams.get("created"));
@@ -544,8 +591,9 @@ test("post: one inert comment per head and the App's job file; a failure leaves 
     if (result) writeFileSync(file, JSON.stringify(result)); else rmSync(file, { force: true });
     rmSync(job, { force: true }); writeFileSync(sum, ""); writeFileSync(out, "");
     const r = await run([join(root, "scripts/pr-review/claude-post.mjs"), ...args], { RUNNER_TEMP: dir, PR: "7", HEAD_SHA: H, TIER: "1", BASE: OLD, RUN_URL: "https://github.com/x", LOCAL_REVIEW_SCOPE: "off", GITHUB_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: url, GITHUB_STEP_SUMMARY: sum, GITHUB_OUTPUT: out, ...env });
-    const code = /^pr-review-claude: ([A-Z_]+)\n$/.exec(r.log)?.[1];
-    assert.ok(code, `only a fixed code in the log: ${r.log}`);
+    const code = /^pr-review-claude: ([A-Z_]+)(?: \(HTTP \d{3}\))?\n$/.exec(r.log)?.[1];
+    assert.ok(code, `only a fixed code and an HTTP status in the log: ${r.log}`);
+    assert.equal(/\(HTTP/.test(r.log), r.code === 1, "a failed request shows its status");
     assert.equal(r.code, code === "POST_FAILED" && state.fail ? 1 : 0);
     assert.equal(readFileSync(sum, "utf8"), `Claude review: ${code}\n`);
     assert.equal(readFileSync(out, "utf8"), code === "POSTED" ? "app_review=true\n" : "");
@@ -620,7 +668,9 @@ test("workflow: separate jobs; the model job has no checkout, GitHub credential 
     ["a model call without a new attempt count", " && needs.claude-prepare.outputs.attempt == github.run_attempt", ""],
     ["no bundle check", " | sha256sum | grep -qx \"$BUNDLE  -\"", " > /dev/null"],
     ["a wider upload", "path: ${{ runner.temp }}/claude/answer/result.json", "path: ${{ runner.temp }}/claude"],
-    ["more write access for the post job", "      issues: write", "      issues: write\n      contents: write"],
+    ["more write access for the post job", "      contents: read\n      pull-requests: write", "      contents: write\n      pull-requests: write"],
+    // A comment on a pull request needs pull-requests: write; with issues: write alone GitHub refuses it.
+    ["a post job that cannot comment on a pull request", "      contents: read\n      pull-requests: write", "      contents: read\n      pull-requests: read\n      issues: write"],
     ["a job that decides the run", "    timeout-minutes: 30\n    continue-on-error: true\n", "    timeout-minutes: 30\n"],
     ["a write permission in the deciding job", "    environment: pr-review\n    timeout-minutes: 45", "    permissions:\n      issues: write\n    environment: pr-review\n    timeout-minutes: 45"],
     ["an upload in the deciding job", "      - name: Clean up the review directory", "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n      - name: Clean up the review directory"],

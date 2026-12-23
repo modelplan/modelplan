@@ -127,6 +127,9 @@ public enum ReaderCauseTable {
                          action: .init(name.map { "Open \($0) and sign in again" } ?? "Open the tool and sign in again", name.map { "打开 \($0) 并重新登录" } ?? "打开工具并重新登录"), target: .guidance)
         case "unknown_store_format":
             return zcodeUnreadable
+        case "keychain_not_found" where rowIsKeyProvider(tool):
+            return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
+                         action: .init("Paste the key again in Settings", "在设置中重新粘贴密钥"), target: .openSettings)
         case "keychain_unset", "keychain_unavailable", "keychain_not_found":
             return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
                          action: .init("Allow Keychain reading in Settings", "在设置允许读取钥匙串"), target: .openSettings)

@@ -456,6 +456,9 @@ func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 // toolStepText: a tool's own next-step sentence for a reason. D369: ZCode's QR-code sign-in was
 // found but its own consent is off, or the sign-in has ended (ModelPlan never renews it).
 func toolStepText(tool string, code Code) (Text, bool) {
+	if code == CodeKeychainNotFound && takesPastedKey(tool) {
+		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"}, true // P2-54
+	}
 	if tool != "zai" {
 		return Text{}, false
 	}

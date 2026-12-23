@@ -15,16 +15,25 @@ import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
+import {exactMoment} from './reset-lifecycle.js';
+import {dayOffset} from './calendar-time.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
 import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../shared/runtime/alert-sentence.js';
 import {quotaColour} from '../shared/runtime/quota-colour.js';
 import {tables} from '../shared/runtime/i18n.js';
-import {relativeMoment,dhm} from '../shared/runtime/mfd-pages/fmt.js';
+import {relativeMoment,dhm,hm,wd,md} from '../shared/runtime/mfd-pages/fmt.js';
 import '../shared/runtime/strings/common.js';
 import '../shared/runtime/strings/mfd.js';
 import '../shared/runtime/strings/host.js';
 
 export type CautionLevel='red'|'amber';
+/** #2702: an announced exact moment as a clock time (the relative form drops the minutes past one day): 20:42 today, its
+ *  weekday 1 to 6 local calendar days ahead (as on the time strip, so a week away never reads as today), else its date. */
+function clockMoment(at:number,ui:{now:number;lang:'en'|'zh-CN'}):string {
+ const days=dayOffset(ui.now,at);
+ if(days===0)return hm(at);
+ return `${days>=1&&days<=6?wd(at,ui):md(at,ui)} ${hm(at)}`;
+}
 /** ALR-51: red and amber light the lamp; blue (announced, not yet in effect) and grey (unreadable) are list-only. */
 export type AlertLevel=CautionLevel|'blue'|'grey';
 /** D474 §4.1 (C41): only a quota condition lights the lamp, washes a column, colours a page arrow or a subscription's
@@ -158,8 +167,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    addUnreadable(row,key,code,account);
   }
  }
- // CKP-MFD-28 (study mfd-adapter.js resetAlert): an announced public reset is placed at its window's middle, to the
- // half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
+ // CKP-MFD-28 (study mfd-adapter.js resetAlert): an announced exact moment is shown as its clock time, to the minute (#2702); an announced
+ // time range is placed at its window's middle, to the half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // D466 / DOCK-3.7-05: an announcement is listed for its news clock only (30 min after a look, 3 present hours, 24 h).
   if(!newsLive(e,data,now))continue;const m=members.find(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));if(!m)continue;// a plan-scoped announcement belongs to that plan's subscription only (CKP-MFD-56)
@@ -169,8 +178,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   if(e.status==='confirmed'){list.push({id,stable,level:'blue',topic:'news',dot:'solid',at:Date.parse(e.confirmedAt??e.publishedAt),news:newsMark(e),member:m.key,text:both(bank?'mfd.alBankedConf':'mfd.alResetConf',lang=>({s:s(lang)}))});continue;}
   const from=e.schedule?Date.parse(e.schedule.from):NaN,through=e.schedule?Date.parse(e.schedule.through):NaN;
   const mid=e.schedule&&e.schedule.precision!=='date'&&Number.isFinite(from)?Number.isFinite(through)?(from+through)/2:from:null;
-  const at=mid===null?null:Math.round(mid/(30*60000))*30*60000;
-  list.push({id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:relativeMoment(at,{now,lang})}))});
+  const exact=exactMoment(e.schedule),at=exact??(mid===null?null:Math.round(mid/(30*60000))*30*60000);
+  list.push({id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
  }
  // D474 §3.3 / §5.1 (C7, C41): banked resets that expire within 48 hours (the shared reserveSoon rule), one amber line
  // per subscription. Counted in the list, never lit: no lamp, wash, arrow or ring; no bullet (amber words say it).

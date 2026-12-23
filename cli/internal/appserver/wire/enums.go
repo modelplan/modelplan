@@ -276,6 +276,8 @@ const (
 	ReaderKeyFailed      ReaderKeyOutcome = "failed"
 	ReaderKeyNotAccepted ReaderKeyOutcome = "not_accepted"
 	ReaderKeyFileUnsafe  ReaderKeyOutcome = "file_unsafe"
+	ReaderKeyNotAllowed  ReaderKeyOutcome = "not_allowed"
+	ReaderKeyKeychain    ReaderKeyOutcome = "keychain_unavailable"
 )
 
 // HistoryImportPhase is the importer's state as the app shows it.

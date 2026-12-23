@@ -3,6 +3,7 @@ import { nameHTML } from './label.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import { escapeHTML as html } from './tape.js';
+import { consentScopesOf } from '../../provider-facts.js';
 
 type Locale = keyof typeof teSubscriptionWords;
 const routes = ['local', 'key'] as const;
@@ -27,6 +28,14 @@ export type TESubscriptionSnapshot = {
 };
 
 const isDeclared = (tool: Tool) => tool.id.startsWith('declared:');
+
+// A local history whose database path the disclosure names, by the consent scope the tool's descriptor declares.
+const historyDatabases = new Map([['zai.local_history', '~/.zcode/cli/db/db.sqlite']]);
+
+function historyDetails(tool: string, details: string) {
+  const path = consentScopesOf(tool).map(scope => historyDatabases.get(scope)).find(entry => entry !== undefined);
+  return path ? `${details} (${path})` : details;
+}
 
 export function validSubscriptions(value: Record<string, unknown>) {
   const bounded = (value: unknown, size: number) => typeof value === 'string' && value.length <= size;
@@ -126,7 +135,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${definition(words.last, tool.last || words.dash)}
           ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
-            (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
+            historyDetails(tool.tool ?? tool.id, words.historyDetails)) : ''}</dl>
           <div class="te-sub-disclosure-actions">${tool.actions.filter(action => Object.hasOwn(confirmations, action) || action === 'paths' || action === 'dismiss' ||
             (action === 'key' && primary !== 'key')).map(action => {
               if (Object.hasOwn(confirmations, action) && pending?.id === tool.id && pending.action === action) {

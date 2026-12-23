@@ -542,6 +542,7 @@ func mergeMark(own, disk QuotaMark) QuotaMark {
 	own.Near = own.Near || disk.Near
 	own.Out = own.Out || disk.Out
 	own.Surplus = own.Surplus || disk.Surplus
+	own.Spawn = own.Spawn || disk.Spawn
 	for _, t := range strings.Split(disk.Tier, ",") {
 		own.Tier = own.told(t)
 	}

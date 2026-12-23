@@ -222,3 +222,43 @@ func TestDoctorUsageOpenCodeUnsupportedTokens(t *testing.T) {
 		})
 	}
 }
+
+// #2894: a completed recent OpenCode record with a token field that is no number is unreadable and
+// fails the diagnostic; the valid record after it is still read and counted.
+func TestDoctorUsageOpenCodeBrokenTokenFieldThenValid(t *testing.T) {
+	for _, tc := range []struct{ name, tokens string }{
+		{"input", `{"input":"invalid","output":10}`},
+		{"output", `{"input":100,"output":"invalid"}`},
+		{"reasoning", `{"input":100,"reasoning":"invalid"}`},
+		{"total", `{"input":100,"total":"invalid"}`},
+		{"cache read", `{"input":100,"cache":{"read":"invalid","write":0}}`},
+		{"cache write", `{"input":100,"cache":{"read":0,"write":{}}}`},
+		{"fraction the reader cannot scan", `{"input":1.5,"output":10}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grantLocalHistory(t)
+			t.Setenv("MODELPLAN_HISTORY", "")
+			home, _ := os.UserHomeDir()
+			f := newFixture(t)
+			t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+			t.Setenv("MODELPLAN_OPENCODE_DB", "")
+			if err := consent.Change(consent.Path(), func(s *consent.State) error {
+				s.Scopes[toolid.LocalHistoryScope(toolid.OpenCodeSource)] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			db := sqliteDB(t, OpenCodeDB(home), `CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);`)
+			insert := func(id, tokens string) {
+				exec(t, db, `INSERT INTO session_message VALUES (?, ?, 'assistant', ?)`, id, id+"-session",
+					`{"id":"`+id+`","time":{"created":`+itoa64(ms(t0))+`,"completed":`+itoa64(ms(t0.Add(time.Second)))+`},"model":{"id":"`+id+`-model"},"tokens":`+tokens+`}`)
+			}
+			insert("broken", tc.tokens)
+			insert("valid", `{"input":100,"output":10}`)
+			n, ids, state := CheckUsage(context.Background(), toolid.OpenCodeSource, home, f.home, f.now, consent.Capture())
+			if state != "FAIL" || n != 1 || len(ids) != 1 || ids[0] != "valid-model" {
+				t.Fatalf("sessions=%d ids=%v state=%q, want 1 [valid-model] FAIL", n, ids, state)
+			}
+		})
+	}
+}

@@ -3,6 +3,17 @@ on:
   schedule:
     - cron: "23 9 * * *"
   workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA to package and measure (empty is the commit this run was started on)
+        type: string
+        required: false
+        default: ""
+      before_sha:
+        description: Full commit SHA for the Before column; the default is the last commit before the common reader scheduler (empty skips it)
+        type: string
+        required: false
+        default: 49e0083a918425575379e0bf71e7e2e0985a8765
 permissions:
   contents: read
 concurrency:
@@ -34,7 +45,7 @@ jobs:
     # Fail open: a skipped or failed check runs the job.
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}
     # Same WP-17 fixture and budget reporter as the Linux nightly, with a
-    # 30-minute engine idle window. The packaged-app table remains open.
+    # 30-minute engine idle window. The packaged app has its own job below.
     runs-on: macos-15
     timeout-minutes: 50
     steps:
@@ -68,4 +79,120 @@ jobs:
           name: wp17-macos-reader-${{ github.sha }}
           path: ${{ runner.temp }}/wp17-reader/reader-perf-summary.*
           if-no-files-found: error
+          retention-days: 14
+  # #2101: the same values on the packaged app, with synthetic vendor programs and no account. The nightly measures
+  # the triggering commit; a dispatch also measures the "before" commit the same way. Budgets are printed, not
+  # enforced, until first numbers exist; the job fails when a value it should deliver could not be measured.
+  packaged-app:
+    name: packaged-app (${{ matrix.column }})
+    needs: train-idle
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}
+    runs-on: macos-15
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        column: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.before_sha != '' && '["after","before"]' || '["after"]') }}
+    env:
+      SUBJECT_SHA: ${{ matrix.column == 'before' && inputs.before_sha || inputs.sha || github.sha }}
+    steps:
+      - name: Check the commit to measure
+        run: |
+          [[ "$SUBJECT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit SHA: $SUBJECT_SHA" >&2; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SUBJECT_SHA }}
+          path: subject
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: subject/cli/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Cache the approved credential helper archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/modelplan-fetch-cache
+          key: credential-helper-${{ hashFiles('subject/desktop/native/credential-agent-artifact-pin.json') }}
+      - name: Fetch the approved credential helper
+        working-directory: subject
+        env:
+          MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
+        run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
+      - name: Package the commit with its own engine
+        timeout-minutes: 45
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+          MODELPLAN_EDITION: official
+          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+        run: |
+          set -euo pipefail
+          python3 -B desktop/native/tools/perf/packaged_perf.py archives --subject subject --out "$RUNNER_TEMP/cli-archives"
+          (cd subject && bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/subject-build" --owner-test)
+          app=$(bash desktop/native/verification/walkthrough/one-app.sh "$RUNNER_TEMP/subject-build")
+          echo "APP=$app" >> "$GITHUB_ENV"
+      - name: Build the input helper and the synthetic Codex program
+        run: |
+          set -euo pipefail
+          swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
+          go build -o "$RUNNER_TEMP/synthetic-codex" desktop/native/tools/e2e-journey/fake-codex.go
+      - name: Measure the packaged app
+        env:
+          COLUMN: ${{ matrix.column }}
+        run: |
+          caffeinate -dims python3 -B desktop/native/tools/perf/packaged_perf.py measure --app "$APP" \
+            --helper "$RUNNER_TEMP/walkthrough_input" --codex-fixture "$RUNNER_TEMP/synthetic-codex" \
+            --work "$RUNNER_TEMP/packaged-perf" --out "$RUNNER_TEMP/packaged-values/$COLUMN.json" --sha "$SUBJECT_SHA"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: packaged-values-${{ matrix.column }}
+          path: ${{ runner.temp }}/packaged-values/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
+  packaged-table:
+    needs: packaged-app
+    if: ${{ !cancelled() && needs.packaged-app.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AFTER_SHA: ${{ inputs.sha || github.sha }}
+      BEFORE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.before_sha || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packaged-values-*
+          path: ${{ runner.temp }}/packaged-values
+          merge-multiple: true
+      - name: Print the packaged-app table
+        run: |
+          set -euo pipefail
+          values="$RUNNER_TEMP/packaged-values"
+          mkdir -p "$values"
+          # A leg that ended without a file leaves its whole column missing.
+          [ -f "$values/after.json" ] || echo '{}' > "$values/after.json"
+          before=()
+          if [ -n "$BEFORE_SHA" ]; then
+            [ -f "$values/before.json" ] || echo '{}' > "$values/before.json"
+            before=(--baseline-packaged "$values/before.json")
+          fi
+          python3 -B desktop/native/tools/perf/reader_perf.py --dir "$RUNNER_TEMP/packaged-table" --packaged-collect \
+            --packaged "$values/after.json" "${before[@]}" \
+            --meta "sha=$AFTER_SHA" "baselineSha=${BEFORE_SHA:-open}" "run=$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: packaged-reader-perf-${{ github.run_id }}
+          path: ${{ runner.temp }}/packaged-table/
+          if-no-files-found: error
+          overwrite: true
           retention-days: 14

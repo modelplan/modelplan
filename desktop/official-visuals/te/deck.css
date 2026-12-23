@@ -397,12 +397,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-value { color:var(--te-ink) }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row).stale .te-value { color:var(--te-muted) }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 var(--te-font) }
-.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] h2 { margin-bottom:4px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart):is([data-peak=true],[data-foot]) h2 { margin-bottom:4px }
 .te-deck .te-usage-peak { position:absolute; right:5px; bottom:1px; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
+/* #2709: a waiting tool on another page, on the peak note's line at the left; the note keeps the right end. */
+.te-deck .te-lower .te-usage-waiting { position:absolute; left:30px; bottom:1px; max-width:340px; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-bars { display:flex; white-space:nowrap }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
   flex:1 1 0; min-width:0; color:var(--te-muted); font:500 11px/18px var(--te-font) }
-.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart):is([data-peak=true],[data-foot]) :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
   background:repeating-linear-gradient(135deg,transparent 0 2.8px,var(--te-rule) 2.8px 4px) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]) { align-self:end; position:relative; width:62%;
@@ -498,7 +500,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   top:-3px; width:3px; height:13px; margin-left:-1.5px; border:0; border-inline:1px solid var(--te-glass);
   background-clip:padding-box; background-color:var(--te-ink);
 }
-.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { background-color:var(--te-muted) }
+/* An old reading's peaks lie over its grey band and under its reset marks. */
+.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { z-index:1; background-color:var(--te-muted) }
 .te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false]::before {
   content:''; position:absolute; inset:8px -1px 0;
   background:repeating-linear-gradient(to bottom,var(--te-glass) 0 7px,transparent 7px 12px);
@@ -514,6 +517,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   z-index:1; background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1;
 }
 .te-deck .te-time[data-strip] .te-tape-reset[data-measured=false] { stroke-dasharray:1 1 }
+/* #2710: one line in the fourth row, whatever the number of lanes: from 220 pt, baseline 400 pt. The cursor passes behind it. */
+.te-deck .te-lower .te-time[data-strip] .te-tape-peaks-note {
+  position:absolute; z-index:3; top:69.5px; left:106px; max-width:calc(100% - 106px); margin:0; overflow:hidden;
+  color:var(--te-muted); background:var(--te-glass); font-size:11px; line-height:13px; white-space:nowrap; text-overflow:ellipsis;
+}
 .te-deck .te-time[data-strip] button.te-tape-announced { z-index:2 }
 .te-deck .te-time[data-strip] .te-tape-announced[data-confirmed=true] { background:var(--te-ink) }
 .te-deck .te-time[data-strip][data-range="30d"] .te-tape-announced { background:none }
@@ -603,7 +611,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reminder-action:focus-visible span { visibility:visible }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] { height:96px }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] + :is(.te-lower,.te-snapshot-lower) { height:256px; padding-top:10px }
-.te-deck .te-focused-consent { display:flex; align-items:center; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent { display:flex; align-items:center; gap:8px; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent button.te-outline { margin:0; border:1px solid var(--te-ink); border-radius:0; padding:3px 6px; color:var(--te-ink);
+  background:transparent; font:700 11px/1 var(--te-font); cursor:pointer }
 .te-deck .te-first-row { display:grid; grid-template-columns:18px 100px 1fr; align-items:center; gap:8px; min-height:44px }
 .te-deck .te-first-row button, .te-deck button[data-act^="extra:"] { min-width:0; max-width:100%; white-space:nowrap }
 .te-deck .te-first-row button, .te-deck .te-consent-link { justify-self:start; padding:3px 0; color:inherit; font-size:14px; font-weight:700; text-align:left }
@@ -766,6 +776,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
+.te-deck :is(.te-top,.te-snapshot-top) .te-map-waiting { position:absolute; right:5px; bottom:0; max-width:190px; margin:0;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:13px }
 .te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 /* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */
@@ -971,7 +983,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-tape-available { background:var(--te-month-band-fill,#e9e9e5) }
 /* The strip's dark peak pattern: the grey one is nearly invisible on this light band. Reset marks stay on top. */
 .te-deck[data-form=glance] .te-tape-track .te-tape-peak { background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1 }
-.te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
 .te-deck[data-form=glance] .te-tape-metered { top:1px; height:3px; background:var(--te-ink) }
 .te-deck .te-tape-empty-rail { top:2px; height:1px; background:var(--te-rule) }
 .te-deck .te-tape-forecast { top:2px; height:1px;

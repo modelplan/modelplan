@@ -45,17 +45,17 @@ const IGNORED_WORKFLOWS = new Set([
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created
 // with it, so its completion means the head's run list is complete.
 export const ANCHOR_WORKFLOW = ".github/workflows/ci.yml";
-// Workflows that must pass on the merge-group commit itself (they have a merge_group trigger). desktop.yml
-// carries the Mac build and native-headless checks; its queue-scope job skips them for a group outside its paths.
+// Workflows that must pass on the merge-group commit itself. Only ci.yml has a merge_group trigger; it calls every other one
+// in the same run (#2312). desktop.yml carries the Mac build and native-headless checks; a group outside its paths skips them.
 // The Linux-only path-filtered workflows (D112, 11-09: #801 + #764 each passed alone and broke main's U11 cockpit
-// web together) run in the queue too; each has a queue-scope job with its pull_request path list, so it always
-// produces a run (skipped jobs count as green) and no group can finish before it has started.
+// web together) run in the queue too. ci.yml's shared-queue-scope job decides for each one with that workflow's own
+// pull_request path list and records the decision, so a skipped job counts as green only with a recorded "false".
 export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/ci.yml", ".github/workflows/desktop.yml",
   ".github/workflows/u11-cockpit.yml", ".github/workflows/official-visuals.yml", ".github/workflows/u11a-aggregate.yml",
   ".github/workflows/u14-harness.yml", ".github/workflows/transport-fuzz.yml",
   // D508 (owner 2026-11-30): every check that runs on a push to main also runs in the queue, so main cannot turn red from a
-  // check the queue never ran. The workflows below gained a merge_group trigger and a queue-scope job (always runs).
+  // check the queue never ran. The workflows below joined the queue for that.
   ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml", ".github/workflows/macos-distribution.yml",
   ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-native.yml",
   ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml", ".github/workflows/u4-swift-wire.yml",
@@ -100,6 +100,19 @@ export function appReviewVerdict(r) {
   const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
   if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
   return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
+}
+
+// #2791: the accounts whose native "changes requested" review stands: the trusted account and the reviewer App, nobody else
+// (author_association does not say who may write). Per account the latest approval, change request or dismissal counts; a
+// comment leaves it in place. The trusted account's request stays across pushes until it approves or the request is
+// dismissed, as GitHub does it. The reviewer App judges one commit, so only its reviews of the current head count.
+const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
+export function changesRequestedBy(reviews = [], head) {
+  const latest = new Map();
+  for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
+    if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user)) latest.set(r.user.id, r);
+  }
+  return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
 }
 
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
@@ -306,7 +319,8 @@ const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 // D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
 // "product" (the default, also for unknown values) asks for Sol on every PR needing a review.
 // "sensitive" asks for Sol only for sensitive changes. "off" selects the connector for every head.
-// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas.
+// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas,
+// plus any head whose file list is at the API cap: its unread remainder is not cleared, so no path exemption applies either (#2251).
 // A function default of null (no scope) is the pre-D870 behaviour; the workflows pass the parsed variable.
 // reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitivity, exemption). "both": a clean
 // connector result and a local Sol merge at the exact head. "connector": the connector alone. "legacy": the pre-D870 routes.
@@ -399,13 +413,13 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
     const minimal = localScope === "minimal" && minimalReview(files);
-    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !listCapped(files) && (!files?.length || paths.every((p) => LOCAL_EXEMPT.test(p))) });
     const floor = Math.max(reviewRouting.importantMinTier, base);
     if (need === "connector") return fallback
       ? { ...d663(route.why), connectorFallback: true }
       : { tier: floor, cls: IMPORTANT, why: `D901: connector decides (${route.why})`, codexDecided: true, connectorOnly: true };
     if (need === "both") {
-      const why = minimal ? "credential or privacy policy source" : s.sensitive ? s.why : route.why;
+      const why = minimal && !listCapped(files) ? "credential or privacy policy source" : s.sensitive ? s.why : route.why;
       return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
     }
   }
@@ -454,8 +468,10 @@ const MINIMAL_AREAS = [
   ...ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area)),
   ...SENSITIVE_PATH.filter(({ area }) => SENSITIVE_AREAS.has(area) || area === "privacy/consent"),
 ];
+// A list at the API cap may hide such a file, so it counts as policy source whatever the visible part holds (#2251).
+const listCapped = (files) => (files?.length ?? 0) >= FILE_LIST_LIMIT;
 function minimalReview(files) {
-  return !!files?.length && files.length < FILE_LIST_LIMIT && prPaths(files).some((path) =>
+  return listCapped(files) || !!files?.length && prPaths(files).some((path) =>
     MINIMAL_SOURCE.test(path) && !TEST_RE.test(path) && !LOCAL_EXEMPT.test(path) && !MINIMAL_EXCLUDES.some((re) => re.test(path)) &&
     MINIMAL_AREAS.some(({ re, not }) => re.test(path) && !not?.test(path)));
 }
@@ -1465,18 +1481,22 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
 
+  // #2695: the flag is held by a finding whose clearance does not count here. Name it and the next step: codex-request.mjs never asks the
+  // connector on a head Claude reviews, only once the label hands it over; on every other head it asks once by itself.
+  const cleanCodex = !codex?.staleClearance ? null
+    : `fresh Codex review (${codex.why}): ${claude ? "add label review:codex" : highRisk ? "asked once, else push" : "asked once, then fallback"}`;
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
   if (rv.connectorOnly) {
-    if (!merged([CODEX_LANE]) && !claudeAdmits) missing.push(claude ? `readable Codex findings (${codex?.why ?? "not read"})` : "clean Codex review at the exact head");
+    if (!merged([CODEX_LANE]) && !claudeAdmits) missing.push(cleanCodex ?? (claude ? `readable Codex findings (${codex?.why ?? "not read"})` : "clean Codex review at the exact head"));
   } else if (lo && !highRisk && (tier === 1 || tier === 2)) {
     // D870: both results at the exact head. Connector: clean (or its own timeout passed, so the local verdict alone decides); local: a local Sol merge.
     const local = eligibleLanes(tier, glmTiers, route.cls, "local");
     if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
-    if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
+    if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if (highRisk) {
     if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
-    if (codex?.state !== "pass") missing.push("clean Codex review at the exact head");
+    if (codex?.state !== "pass") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if ((tier === 2 || tier === 1 && (!dataSync || connectorScope)) && !merged(eligible) && !claudeAdmits) {
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
@@ -1618,7 +1638,8 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
         completedOnly && (r.status !== "completed" || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
-    const ids = rerun ? new Set(r.jobs.map((job) => job.id)) : null;
+    // Families of one shared run share its suite: each brings only its own checks.
+    const ids = rerun || r.sharedRun ? new Set(r.jobs.map((job) => job.id)) : null;
     const previous = suites.get(r.check_suite_id);
     // Several reusable families can share one real workflow run and check suite.
     suites.set(r.check_suite_id, ids && previous ? new Set([...previous, ...ids]) : previous === null ? null : ids);
@@ -1931,7 +1952,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
   if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { hasMacCover: (jobs) => !trainMode && macCovered(jobs) });
+    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }
