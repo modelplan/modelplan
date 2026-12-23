@@ -112,7 +112,8 @@ admitted pool. The merge-queue native-headless leg stays hosted.
 ### Live runner inventory (#2430)
 
 The three selectors (GUI, non-GUI, compile) place work on an owner pool only when GitHub's own runner list shows it
-online. `runner-inventory.yml` reads the runner groups once per selection and returns counts per pool.
+online. `runner-inventory.yml` reads the runner groups once per selection and returns counts per pool, plus the
+numeric IDs of the runners that hold the compile seed slots.
 
 | Inventory | Decision |
 | --- | --- |
@@ -872,9 +873,16 @@ To track each runner separately:
    other. One label per runner, and both runners need one.
 2. Set the repository variable `MAC_CI_SEED_SLOTS` to `on`.
 
-The `seed` job then has one leg per slot. The nightly planner judges each slot by its own last renewal in
-any attempt of a run, so a pending or failed leg leaves only that slot due. A leg for a current slot runs no
-step. A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
+The `seed` job then has one leg per due slot; a current slot queues no job. The nightly planner judges each slot by its
+own last renewal in any attempt of a run, so a pending or failed leg leaves only that slot due. A renewal counts only
+for the runner that made it: the planner reads the numeric ID of the runner that holds the slot label now from the
+[live runner inventory](#live-runner-inventory-2430), so a replacement Mac is due on the next nightly run. A slot that no
+registered runner holds is not queued. Without the inventory (switch off or read failed) the run warns and the slot
+label alone decides; the next nightly run with an inventory catches a replaced Mac. Remove the old runner's registration
+before the new Mac takes its name: a registration replaced in place can keep its ID. In that case, dispatch a seed, which
+renews every slot.
+
+A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
 automatically routed PR compile goes hosted unless another compile Mac is idle. A leg still stops for owner PR work. An offline runner's leg waits without holding
 the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
 the other slot's leg would wait for a runner that does not exist.

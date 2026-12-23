@@ -20,12 +20,14 @@ func qwenUsageCmd(out io.Writer, c common, path string) int {
 	if path == "" {
 		path = qwenusage.Configured()
 	}
-	var r qwenusage.Report
-	if consent.Allowed("qwen", consent.Local) {
-		r = qwenusage.Read(path, time.Now())
-	} else {
-		r.Status = "off"
-	}
+	now := time.Now()
+	r := stableOutput(func(admission consent.Admission, _ bool) qwenusage.Report {
+		if !admission.Allows("qwen", consent.Local) {
+			return qwenusage.Report{Status: "off"}
+		}
+		fence := admission.Fence()
+		return qwenusage.ReadWhile(path, now, func() bool { return consent.CurrentFence(fence) })
+	})
 	if c.json {
 		return printJSON(out, r)
 	}

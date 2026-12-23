@@ -39,7 +39,7 @@ func TestK2EqualUseListsTheRecommendedLevelFirstThenSubscriptionOrder(t *testing
 				effort := s.Days[0].Effort
 				v.Ledger.Live = append(v.Ledger.Live, k2Live(s.Ref, s.SubscriptionRef, s.Days[0].Model, effort, s.LastAt))
 			}
-			got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified, c.order...)
+			got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified, nil, c.order...)
 			k2Order(t, k2Scope(t, got.Today, "all"), c.want...)
 		})
 	}
@@ -67,7 +67,7 @@ func TestK2CutLiveListSaysTruncated(t *testing.T) {
 		for i := range c.live {
 			v.Ledger.Live = append(v.Ledger.Live, k2Live(fmt.Sprintf("%016x", i+1), k2X, fmt.Sprintf("Unlisted Model %02d", i), "high", now.Add(-time.Hour)))
 		}
-		got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified)
+		got := cockpitComparisons(v, k2Digest(), k2Sources, k2Verified, nil)
 		scope := k2Scope(t, got.Today, k2X)
 		if got.Truncated != c.want || scope.OtherModels != 0 || len(scope.LiveModels) != cockpitComparisonModels {
 			t.Fatalf("%d live models: truncated %t, %d listed, %d other", c.live, got.Truncated, len(scope.LiveModels), scope.OtherModels)

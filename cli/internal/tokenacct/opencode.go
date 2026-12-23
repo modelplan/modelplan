@@ -35,9 +35,9 @@ func (t openCodeTokens) cache() openCodeCache {
 	return c
 }
 
-// OpenCodeTokensUnreadable reports a recorded tokens value in which
-// OpenCodeTokens can read no count at all. A recorded zero is a count, and a
-// message without tokens records nothing.
+// OpenCodeTokensUnreadable reports a recorded tokens value in which a token
+// field is no number, or OpenCodeTokens can read no count at all. A recorded zero
+// is a count, and a message without tokens records nothing.
 func OpenCodeTokensUnreadable(raw string) bool {
 	if !present(json.RawMessage(raw)) {
 		return false
@@ -47,7 +47,12 @@ func OpenCodeTokensUnreadable(raw string) bool {
 		return true
 	}
 	cache := t.cache()
-	return !slices.ContainsFunc([]json.RawMessage{t.Input, t.Output, t.Reasoning, t.Total, cache.Read, cache.Write}, isCount)
+	fields := []json.RawMessage{t.Input, t.Output, t.Reasoning, t.Total, cache.Read, cache.Write}
+	noNumber := func(f json.RawMessage) bool {
+		_, ok := f64u(f)
+		return present(f) && !ok
+	}
+	return slices.ContainsFunc(fields, noNumber) || !slices.ContainsFunc(fields, isCount)
 }
 
 // OpenCodeTokens converts an OpenCode message's tokens object to buckets:

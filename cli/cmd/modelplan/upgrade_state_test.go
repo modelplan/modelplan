@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/speed"
+)
+
+// lastRelease is the newest release whose state is kept in testdata/upgrade (README.md there).
+const lastRelease = "v0.5.92"
+
+// releasedState puts the state the last release wrote into a fresh home and returns its config and
+// cache folders. edit, when set, changes each JSON file's text first.
+func releasedState(t *testing.T, edit func(string) string) (config, cache string) {
+	t.Helper()
+	home := consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("MODELPLAN_CODEXBAR", "off")
+	config, cache = filepath.Join(home, ".config", "modelplan"), os.Getenv("MODELPLAN_CACHE")
+	from := filepath.Join("testdata", "upgrade", lastRelease)
+	for name, to := range map[string]string{"config": config, "cache": cache} {
+		if err := os.CopyFS(to, os.DirFS(filepath.Join(from, name))); err != nil {
+			t.Fatal(err)
+		}
+		err := filepath.WalkDir(to, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			if err := os.Chmod(path, 0o600); err != nil || edit == nil || filepath.Ext(path) != ".json" {
+				return err
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(path, []byte(edit(string(b))), 0o600)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return config, cache
+}
+
+// assertReleasedSettings: every choice the release recorded is still in force.
+func assertReleasedSettings(t *testing.T, config, cache string) {
+	t.Helper()
+	state, err := consent.Load(consent.Path())
+	if err != nil {
+		t.Fatal("consent store unreadable:", err)
+	}
+	if !state.AllowsScope(consent.ScopeClaudeLocalHistory, consent.Automatic) {
+		t.Error("the granted scope was lost")
+	}
+	if state.AllowsScope(consent.ScopeCodexLocalHistory, consent.Automatic) || state.Scopes[consent.ScopeCodexLocalHistory].ConsentTextVersion == 0 {
+		t.Error("the recorded refusal was lost")
+	}
+	if plans := quota.DeclaredPlans(filepath.Join(config, "local.json"), time.Now()); len(plans) != 1 || !strings.Contains(fmt.Sprintf("%+v", plans[0]), "zhipu-global-pro") {
+		t.Errorf("declared plan: %+v", plans)
+	}
+	home, _ := os.UserHomeDir()
+	if speed.ProjectLabels(speed.ProjectLabelsFile(home)) {
+		t.Error("project labels are on again")
+	}
+	if s := localusage.QwenStatus(home, time.Now()).Status; s == "off" || s == "disabled" {
+		t.Errorf("Qwen local usage is off again (%s)", s)
+	}
+	var suggestion struct{ Enabled bool }
+	if b, err := os.ReadFile(filepath.Join(cache, "observed", "effort-suggestion.json")); err != nil || json.Unmarshal(b, &suggestion) != nil || !suggestion.Enabled {
+		t.Errorf("effort suggestion choice lost: %s %v", b, err)
+	}
+}
+
+// releasedCycles counts the release's two windows (12% to 39%, 27 points under one configuration).
+func releasedCycles(cache string) (n int) {
+	for _, c := range history.Load(cache).Cycles {
+		if c.FirstUsed == 12 && c.LastUsed == 39 && len(c.Spent) == 1 && c.Spent[0].Points == 27 && c.Spent[0].Model == "claude-opus-5-5" && c.Spent[0].Effort == "high" {
+			n++
+		}
+	}
+	return n
+}
+
+func releasedImport(cache string) (turns int) {
+	ledger, ok := speed.LoadImported(cache)
+	if !ok {
+		return -1
+	}
+	for _, r := range ledger.Rows {
+		if r.Source == "claude-code" && r.Model == "claude-opus-5-5" {
+			turns += r.Turns
+		}
+	}
+	return turns
+}
+
+// #2846: settings and history written by the last release stay readable, byte for byte as it wrote them.
+func TestUpgradeReadsStateOfTheLastRelease(t *testing.T) {
+	config, cache := releasedState(t, nil)
+	assertReleasedSettings(t, config, cache)
+	if n := releasedCycles(cache); n != 2 {
+		t.Errorf("%d of 2 recorded quota windows are readable", n)
+	}
+	if n := releasedImport(cache); n != 1 {
+		t.Errorf("imported turns: %d, want 1", n)
+	}
+	code, out, errOut := consentRun([]string{"consent", "--json"}, "")
+	if code != 0 || !strings.Contains(out, "c88014263150900abbe40b023b4b1415") {
+		t.Errorf("consent --json: %d %s %s", code, out, errOut)
+	}
+}
+
+// The first readings recorded after the upgrade add to the release's history and change no setting.
+func TestUpgradeKeepsStateOfTheLastReleaseWhenWriting(t *testing.T) {
+	// History has a retention period, so the fixture's dates move to today as a whole.
+	written := time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC)
+	days := int(time.Since(written).Hours() / 24)
+	date := regexp.MustCompile(`\b2026-\d\d-\d\d\b`)
+	config, cache := releasedState(t, func(s string) string {
+		return date.ReplaceAllStringFunc(s, func(d string) string {
+			v, err := time.Parse(time.DateOnly, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v.AddDate(0, 0, days).Format(time.DateOnly)
+		})
+	})
+	reset := time.Now().Add(100 * time.Hour).Unix()
+	reading := fmt.Sprintf(`{"session_id":"after-upgrade","model":{"id":"claude-opus-5-5"},"effort":{"level":"high"},"rate_limits":{"seven_day":{"used_percentage":5,"resets_at":%d}}}`, reset+400000)
+	started := startDetached
+	startDetached = func(...string) error { return nil } // a due publication check
+	defer func() { startDetached = started }()
+	if code, _, errOut := consentRun([]string{"statusline"}, reading); code != 0 {
+		t.Fatal(code, errOut)
+	}
+	if code, out, errOut := consentRun([]string{"history", "--json"}, ""); code != 0 {
+		t.Fatal(code, out, errOut)
+	}
+	assertReleasedSettings(t, config, cache)
+	if n := releasedCycles(cache); n != 2 {
+		t.Errorf("%d of 2 recorded quota windows survived the first write", n)
+	}
+	if n := len(history.Load(cache).Cycles); n != 3 {
+		t.Errorf("%d quota windows, want the release's 2 and the new one", n)
+	}
+	if n := releasedImport(cache); n != 1 {
+		t.Errorf("imported turns: %d, want 1", n)
+	}
+}

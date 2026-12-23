@@ -97,7 +97,9 @@ numeric generation cannot admit an old result. Load failures keep readers off
 and never overwrite the file. After explicit confirmation,
 `modelplan consent reset confirmed --json` preserves damaged bytes and creates
 an empty store with a new epoch and generation 1. Every permission must be given
-again; old configuration cannot restore defaults.
+again; old configuration cannot restore defaults. After a confirmed reset no
+scope is granted automatically, also after setup has been answered again: newly
+found tools are asked for.
 
 For new clients, `modelplan consent init --json` establishes the epoch before a
 mutation; ordinary `consent --json` remains read-only on a fresh home and returns
@@ -224,6 +226,7 @@ Schema 2 按读取范围保存授权，并在同一个锁内比较 `storeEpoch` 
 `deny` 撤销并删除该范围的读数，`forget` 额外删除派生历史及身份记录；两者均保留调用预算，
 即使读取器关闭或工具已退役也可执行。损坏文件不自动覆盖；明确确认后的
 `consent reset confirmed --json` 创建新 epoch，所有授权均需重新确认。
+确认重置后，即使已重新完成设置，也不会自动授予任何范围；新检测到的工具都会先征求授权。
 钥匙串确认只触发一次交互式凭据操作，远程请求仍遵守共享的五分钟预算。
 
 保留的读数携带 epoch、generation 和 scope；授权存储为每个范围保存撤销水位。
