@@ -230,6 +230,59 @@ func TestHandoffIsRefusedToAClientWithoutTheVault(t *testing.T) {
 	}
 }
 
+// The handoff carries a key, so it is a private reply: it names the key's own scope under the stamp the read was
+// admitted with, and a revocation between the read and the delivery stops it.
+func TestHandoffIsFencedUntilItIsDelivered(t *testing.T) {
+	for name, revoked := range map[string]bool{"allowed": false, "revoked after the read": true} {
+		t.Run(name, func(t *testing.T) {
+			allowKeyScope(t, consent.ScopeZaiAccountUsageAPIKey)
+			dir := t.TempDir()
+			if err := quota.SetManualKey(dir, "zai", readerKeyFake, "global"); err != nil {
+				t.Fatal(err)
+			}
+			backend := newMemoryBackend()
+			handlers := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+			handoff := handlers["readerkey/handoff"]
+			read, release := make(chan struct{}), make(chan struct{})
+			handle := handoff.Handle
+			handoff.Handle = func(ctx context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
+				reply, err := handle(ctx, raw, stamp)
+				if data, ok := reply.Data.(wire.ReaderKeyHandoff); !ok || data.Key != readerKeyFake {
+					t.Error("the file's key was not read")
+				}
+				close(read)
+				<-release
+				return reply, err
+			}
+			handlers["readerkey/handoff"] = handoff
+			c := startClient(t, Config{Backend: backend, Handlers: handlers})
+			c.initializeWith(t, []string{CapabilityReaderKeyVault})
+			c.send(t, 2, "readerkey/handoff", wire.ReaderKeyParams{Provider: "zai", Region: "none"})
+			<-read
+			if revoked {
+				c.send(t, 3, "consent/grant", deny("revoke-handoff", 1))
+				c.response(t, 3)
+			}
+			close(release)
+			response := c.response(t, 2)
+			b, _ := json.Marshal(response)
+			if revoked {
+				if strings.Contains(string(b), readerKeyFake) || errorOf(t, response).Code != wire.CodeConsentChanged {
+					t.Fatal("the key left the engine after the revocation")
+				}
+				return
+			}
+			var reply wire.Envelope[wire.ReaderKeyHandoff]
+			if err := json.Unmarshal(response["result"], &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.Data.Key != readerKeyFake || reply.ConsentGeneration != 1 || len(reply.Scopes) != 1 || reply.Scopes[0] != consent.ScopeZaiAccountUsageAPIKey {
+				t.Fatalf("generation %d, scopes %v", reply.ConsentGeneration, reply.Scopes)
+			}
+		})
+	}
+}
+
 func TestBrokerPassesTheAppsAnswerToTheReader(t *testing.T) {
 	token := readerKeyFake
 	var asked CredentialNeed
