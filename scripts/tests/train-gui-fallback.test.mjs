@@ -724,7 +724,7 @@ test("#2507: with the switch off, both GUI legs go to the owner GUI Mac as befor
 });
 
 test("#2507: the hosted measurement is desktop.yml's harness with report-only budgets", () => {
-  const steps = (file, job) => parseWorkflowYaml(read(".github/workflows/" + file)).doc.jobs[job].steps.filter((s) => s.run).map((s) => [s.name, s.run.replace(" --report-only", "")]);
+  const steps = (file, job) => parseWorkflowYaml(read(".github/workflows/" + file)).doc.jobs[job].steps.filter((s) => s.run && !/^Free disk at (?:start|end)$/.test(s.name)).map((s) => [s.name, s.run.replace(" --report-only", "")]);
   assert.deepEqual(steps("train.yml", "perf-hosted"), steps("desktop.yml", "perf"));
   assert.match(read(".github/workflows/train.yml"), /perf_report\.py --report-only --dir/);
 });
