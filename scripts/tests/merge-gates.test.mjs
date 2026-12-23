@@ -2614,6 +2614,28 @@ test("wire conflict recorder captures the unmerged index and distinguishes inher
   }
 });
 
+test("wire conflict recorder gives source-only conflicts no wire classification, inherited or not (#2556)", () => {
+  const r = repo();
+  try {
+    r.g("checkout", "-qb", "stack");
+    r.put("a.txt", "stack\n"); r.g("commit", "-qam", "stack changes");
+    const stack = r.sha();
+    r.g("checkout", "-qb", "pr");
+    r.put("b.txt", "own change\n"); r.g("commit", "-qam", "own change");
+    r.g("checkout", "-q", "main");
+    r.put("a.txt", "main\n"); r.g("commit", "-qam", "main changes");
+    r.g("update-ref", MAINREF, "HEAD");
+    r.g("checkout", "-q", "pr");
+    assert.throws(() => r.g("merge", "--no-edit", "main"));
+    for (const parent of [stack, undefined]) {
+      const record = recordConflicts(r.dir, parent);
+      assert.deepEqual(record.conflicts, ["a.txt"]);
+      assert.deepEqual(record.inherited, parent ? ["a.txt"] : []);
+      assert.equal(record.category, null);
+    }
+  } finally { r.done(); }
+});
+
 test("carry proof: object-identical contribution over a clean main merge, fail closed otherwise", () => {
   const r = repo();
   try {
