@@ -69,7 +69,7 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 		return value, nil
 	}
 	if t == reflect.TypeFor[rows.WidgetRefill]() {
-		return reflect.ValueOf(rows.WidgetRefill{WindowID: "weekly:604800:main:main", At: now}), nil
+		return reflect.ValueOf(rows.WidgetRefill{WindowID: "weekly:604800:main:main", At: now, FromEmpty: true}), nil
 	}
 	if t == reflect.TypeFor[rows.AccountToday]() {
 		tokens, rate, count := int64(12000), 42.0, 1

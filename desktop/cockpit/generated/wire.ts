@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 7c8dfcdf0a17d0811d81347485d7bf7c7a18aa06b55821ed693af39285678e6c
+// Schema SHA-256: a0e6dfd41672bed7fc0553ca0934fb42ba82f872a799ecab9f4f053f2174635a
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -804,6 +804,7 @@ export type WireUnreadState = {
 
 export type WireWidgetRefill = {
   readonly "at": string;
+  readonly "fromEmpty"?: boolean;
   readonly "windowId": string;
 };
 
@@ -5120,6 +5121,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "at": {
         "format": "date-time",
         "type": "string"
+      },
+      "fromEmpty": {
+        "type": "boolean"
       },
       "windowId": {
         "maxLength": 160,

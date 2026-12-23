@@ -7610,6 +7610,9 @@
           "format": "date-time",
           "type": "string"
         },
+        "fromEmpty": {
+          "type": "boolean"
+        },
         "windowId": {
           "maxLength": 160,
           "type": "string"
