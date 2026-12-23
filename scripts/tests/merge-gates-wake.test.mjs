@@ -201,7 +201,7 @@ test("evaluate.mjs: a rate-limited merge group names its own SHA and reset", asy
     writeFileSync(ev, JSON.stringify({ workflow_run: { event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-x",
       head_repository: { full_name: env.GITHUB_REPOSITORY }, head_sha: SHA, id: 1 } }));
     const r = await new Promise((ok) => {
-      const p = spawn(process.execPath, [new URL("../merge-gates/evaluate.mjs", import.meta.url).pathname], { env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "x", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port }, timeout: 60_000 });
+      const p = spawn(process.execPath, [new URL("../merge-gates/evaluate.mjs", import.meta.url).pathname], { env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "x", RELEASE_FREEZE: "", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port }, timeout: 60_000 });
       let out = ""; p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { out += d; });
       p.on("close", (status) => ok({ status, out }));
     });
@@ -334,7 +334,7 @@ async function replay(name, event, handler, repoDir) {
     const ev = join(dir, "event.json");
     writeFileSync(ev, JSON.stringify(event));
     return await new Promise((ok) => {
-      const p = spawn(process.execPath, [new URL("../merge-gates/evaluate.mjs", import.meta.url).pathname, ...(repoDir ? ["--repo-dir", repoDir] : [])], { env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "x", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port }, timeout: 60_000 });
+      const p = spawn(process.execPath, [new URL("../merge-gates/evaluate.mjs", import.meta.url).pathname, ...(repoDir ? ["--repo-dir", repoDir] : [])], { env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "x", RELEASE_FREEZE: "", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port }, timeout: 60_000 });
       let out = ""; p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { out += d; });
       p.on("close", (status) => ok({ status, out }));
     });

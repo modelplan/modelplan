@@ -101,6 +101,25 @@ export function appReviewVerdict(r) {
   return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
 }
 
+// #2791: the release freeze, repository variable RELEASE_FREEZE, read the same way by the gate and the lander. The workflow
+// passes "" for a variable that does not exist (off). No value at all means the workflow did not pass it, and holds.
+export const FREEZE_VAR = "RELEASE_FREEZE";
+export const releaseFrozen = (raw) => !["", "off", "false"].includes(String(raw ?? ""));
+export const freezeOn = (env) => typeof env[FREEZE_VAR] !== "string" || releaseFrozen(env[FREEZE_VAR]);
+
+// #2791: the accounts whose native "changes requested" review stands. Per account the latest approval, change request or
+// dismissal counts; a comment leaves it in place. Only the trusted account, the reviewer App and accounts with a role in
+// the repository count, so a stranger's review on this public repository cannot hold a PR.
+const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
+const ROLES = ["OWNER", "MEMBER", "COLLABORATOR"];
+export function changesRequestedBy(reviews = []) {
+  const latest = new Map();
+  for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
+    if (isTrusted(r.user) || isReviewerApp(r.user) || ROLES.includes(r.author_association)) latest.set(r.user.id, r);
+  }
+  return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
+}
+
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
 // submission time (a pending draft review) is not visible to anyone and never counts.
 // A counting native review from the reviewer App (appReviewVerdict) enters as an item whose body is exactly the equivalent

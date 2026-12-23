@@ -8,6 +8,7 @@
 //   node scripts/merge-gates/evaluate.mjs --group <sha> [--dry-run]
 // Needs GITHUB_TOKEN (statuses: write to post) and GITHUB_REPOSITORY; the working directory is a clone
 // of the repository (blobless is enough; objects are fetched on demand).
+// Also needs RELEASE_FREEZE, "" when off: without it every verdict is held (#2791, rules.mjs freezeOn).
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
@@ -27,7 +28,7 @@ import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDi
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC, queuePrOf } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, dataSyncRunId, DATA_SYNC, queuePrOf, FREEZE_VAR, freezeOn, changesRequestedBy } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -52,6 +53,12 @@ const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 // D587 WP1: repository variable QUEUE_MAC_MODE (merge-gates.yml passes it; unset, unknown or "legacy" = today's contract).
 const queueMac = queueMacMode(env.QUEUE_MAC_MODE);
+// #2791: while a release freeze is on, no evaluation of a head or a group ends green. The pending verdict overwrites a success
+// from before the freeze; the first evaluation after the freeze that reads the evidence again releases it.
+const releaseFreeze = freezeOn(env);
+const FREEZE_WHY = "release freeze";
+const held = (result) => releaseFreeze && result?.state === SUCCESS ? { ...result, state: PENDING,
+  why: `${FREEZE_WHY}: ${FREEZE_VAR} ${typeof env[FREEZE_VAR] === "string" ? "is on" : "was not passed to the gate"}` } : result;
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${repo}/actions/runs/${env.GITHUB_RUN_ID}` : undefined;
 
 function log(obj) {
@@ -571,6 +578,9 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
   }
+  // #2791: a standing native "changes requested" blocks the head and every group with it, like a block verdict.
+  const requested = changesRequestedBy(reviews);
+  if (requested.length && result.state !== FAILURE) result = { ...result, state: FAILURE, why: `changes requested by ${requested.join(", ")}` };
   return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
@@ -582,7 +592,7 @@ async function evaluateOnce(number, expectedHead) {
   let evaluated;
   const result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => {
     evaluated = await prResult(number, { expectedHead });
-    return evaluated.result;
+    return held(evaluated.result);
   }, attemptsMoved({ pr: number }));
   if (!result) return log({ pr: number, skipped: "PR is not ready at the listed head" }), null;
   const now = await gh.get(`/pulls/${number}`);
@@ -753,6 +763,8 @@ async function headGroupWaits(sha) {
     const gate = gateStatus((await gh.get(`/commits/${sha}/status`))?.statuses);
     const runId = /\/actions\/runs\/(\d+)(?:#|$)/.exec(gate?.target_url ?? "")?.[1];
     if (!runId || /^evaluation limit reached|evidence changed (?:before|during) publication/.test(gate.description ?? "")) return true;
+    // #2791: a freeze starts and ends without any CI event: withdraw a green during it, and judge a held group again after it.
+    if (releaseFreeze ? gate.state === SUCCESS : gate.description?.startsWith(FREEZE_WHY)) return true;
     const [jobs, runs] = await Promise.all([
       gh.runJobs({ id: runId }, 100),
       gh.all(`/actions/runs?head_sha=${sha}&event=merge_group`, "workflow_runs", 500),
@@ -942,7 +954,7 @@ async function groupResult(groupSha, reads) {
   evaluatedGroups.add(groupSha);
   serving?.evaluate();
   const result = await greenOnCurrentAttempts(gh.confirmJobAttempts,
-    (fresh) => groupResultOnce(groupSha, fresh ? passReads() : reads), attemptsMoved({ group: groupSha }));
+    async (fresh) => held(await groupResultOnce(groupSha, fresh ? passReads() : reads)), attemptsMoved({ group: groupSha }));
   if (!result) return null;
   const { steps, ...verdict } = result;
   if (verdict.state === SUCCESS) {
@@ -1300,7 +1312,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead }, name, probe
   }
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
-      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS]) : null;
+      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env[FREEZE_VAR]]) : null;
   const candidates = [];
   let invalidated = false;
   const last = {};

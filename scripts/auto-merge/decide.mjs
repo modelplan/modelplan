@@ -12,7 +12,9 @@
 // into main (the merge_group actor becomes the submitting account, and trusted-mac.yml admits owner-Mac jobs for that
 // actor only), and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is
 // withdrawn.
-import { TRUSTED } from "../merge-gates/rules.mjs";
+import { TRUSTED, releaseFrozen } from "../merge-gates/rules.mjs";
+
+export { releaseFrozen };
 
 // #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
 export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
@@ -144,10 +146,6 @@ export function priority(pr) {
   if (labels.includes("queue-unblock")) return -2;
   if (labels.includes("pipeline") || labels.includes("fix-main")) return -1;
   return Math.min(4, ...labels.map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
-}
-
-export function releaseFrozen(raw) {
-  return !['', 'off', 'false'].includes(String(raw ?? ''));
 }
 
 // pr: one GraphQL pullRequest node (see arm.mjs fields). Returns {action: "arm" | "disarm" | "none", why}.

@@ -145,7 +145,7 @@ async function fixture(t) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const env = { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_TOKEN: "test-token",
-    GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, QUEUE_MAC_MODE: "train" };
+    GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, QUEUE_MAC_MODE: "train", RELEASE_FREEZE: "" };
   async function evaluate(flag, value) {
     const before = posts.length;
     const { stdout } = await run(process.execPath, [script("evaluate"), flag, String(value)], { cwd, env, timeout: 30_000 });

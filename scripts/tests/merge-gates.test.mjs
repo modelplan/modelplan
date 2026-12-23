@@ -1166,7 +1166,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
         : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: commentOn } }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
-          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
+          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy", RELEASE_FREEZE: "",
             GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan",
             GITHUB_TOKEN: "test-gate-token", GATE_TOKEN_SOURCE: "app", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port,
             ...(evaluationFile && { GATE_PR_EVALUATIONS_FILE: evaluationFile, GITHUB_RUN_ID: "99", GITHUB_STEP_SUMMARY: join(dir, "summary.md") }),
@@ -7285,4 +7285,159 @@ test("#2652: a scheduled sweep evaluates every group once, the head group first"
       if (mode) assert.deepEqual([...posts.keys()], [group, descendant]);
     }
   });
+});
+
+// ---- #2791: the gate holds during a release freeze and on a native "changes requested" ----
+const GATES_DOC = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
+const EVALUATOR_STEPS = Object.values(GATES_DOC.jobs).flatMap((job) => job.steps ?? []).filter((step) => /merge-gates\/evaluate\.mjs/.test(step.run ?? ""));
+// The freeze environment the workflow really gives the evaluator for these repository variables: an absent variable is "",
+// and without the env line there is no value at all.
+const freezeEnv = (vars = {}) => {
+  const line = EVALUATOR_STEPS[0].env.RELEASE_FREEZE;
+  return { RELEASE_FREEZE: line === undefined ? undefined : String(line).replace(/\$\{\{ vars\.(\w+) \}\}/, (_, name) => vars[name] ?? "") };
+};
+const statusOf = (statuses, sha) => ({ statuses: statuses.has(sha) ? [statuses.get(sha)] : [] });
+
+test("#2791: every evaluator step of the gate workflow gets the repository variable RELEASE_FREEZE", () => {
+  assert.ok(EVALUATOR_STEPS.length > 0);
+  for (const step of EVALUATOR_STEPS) assert.equal(step.env.RELEASE_FREEZE, "${{ vars.RELEASE_FREEZE }}");
+});
+
+test("#2791 replay: a release freeze holds a head and a queue group, and both pass again once it is off", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, first, group }) => {
+    setRefs([refs[0]]);
+    intercept((path) => [first, group].some((sha) => path === `/commits/${sha}/status`) ? statusOf(statuses, path.split("/")[2]) : undefined);
+    const evaluate = async (env) => {
+      const result = await replay(headRun, "workflow_run", undefined, undefined, env);
+      assert.equal(result.code, 0, result.out);
+      return [posts.get(first), posts.get(group)];
+    };
+    const passes = [R.SUCCESS, R.SUCCESS], holds = [R.PENDING, R.PENDING];
+    assert.deepEqual(await evaluate(freezeEnv()), passes, "no variable");
+    // The values are read as the lander reads them (decide.mjs releaseFrozen).
+    for (const value of ["on", "true", "only:7"]) {
+      assert.deepEqual(await evaluate(freezeEnv({ RELEASE_FREEZE: value })), holds, value);
+      for (const sha of [first, group]) assert.match(statuses.get(sha).description, /^release freeze: RELEASE_FREEZE is on/);
+      for (const off of ["", "off", "false"]) assert.deepEqual(await evaluate(freezeEnv({ RELEASE_FREEZE: off })), passes, `released: "${off}"`);
+    }
+    // As for the lander, a gate that was not given the value is frozen, and says why.
+    assert.deepEqual(await evaluate({ RELEASE_FREEZE: undefined }), holds, "no env line");
+    for (const sha of [first, group]) assert.match(statuses.get(sha).description, /^release freeze: RELEASE_FREEZE was not passed/);
+  });
+});
+
+test("#2791: the scheduled run withdraws the success that every queued group had before the freeze", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, group, descendant, unrelated }) => {
+    const groups = [group, descendant, unrelated];
+    intercept((path) => groups.some((sha) => path === `/commits/${sha}/status`) ? statusOf(statuses, path.split("/")[2]) : undefined);
+    const sweep = async (value) => {
+      const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "sweep", ...freezeEnv({ RELEASE_FREEZE: value }) });
+      assert.equal(result.code, 0, result.out);
+      return groups.map((sha) => posts.get(sha));
+    };
+    assert.deepEqual(await sweep(""), groups.map(() => R.SUCCESS));
+    assert.deepEqual(await sweep("on"), groups.map(() => R.PENDING));
+    assert.deepEqual(groups.map((sha) => statuses.get(sha).state), groups.map(() => R.PENDING));
+    assert.deepEqual(await sweep("off"), groups.map(() => R.SUCCESS));
+  });
+});
+
+test("#2791: any publisher run withdraws the head group's earlier success, and judges the held group again after the freeze", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, group }) => {
+    setRefs([refs[0]]);
+    // The head group's status was written after its CI finished, so without a freeze no run would evaluate it again.
+    // Fixed times, so that two reads of one status are equal.
+    const at = "2026-11-04T00:00:00Z";
+    intercept((path, query) => {
+      if (path === `/commits/${group}/status` && statuses.has(group))
+        return { statuses: [{ ...statuses.get(group), created_at: at, target_url: "https://github.com/modelplan/modelplan/actions/runs/77" }] };
+      if (path === "/actions/runs/77/jobs") return { jobs: [{ name: "gates (event)", started_at: at }] };
+      if (path === "/actions/runs" && query.get("event") === "merge_group" && query.get("head_sha") === group) return { workflow_runs: [] };
+    });
+    const green = await replay(undefined, "workflow_dispatch", { group_sha: group });
+    assert.equal(green.code, 0, green.out);
+    assert.equal(posts.get(group), R.SUCCESS);
+    // An unrelated comment, on a PR that is in no group.
+    const comment9 = async (value) => {
+      const result = await replay(headRun, "issue_comment", undefined, undefined, freezeEnv({ RELEASE_FREEZE: value }), 9);
+      assert.equal(result.code, 0, result.out);
+      return posts.get(group);
+    };
+    assert.equal(await comment9(""), undefined, "nothing to judge again");
+    assert.equal(await comment9("on"), R.PENDING, "the earlier success is withdrawn");
+    assert.equal(await comment9("on"), undefined, "a held group costs no further evaluation");
+    assert.equal(await comment9(""), R.SUCCESS, "released");
+  });
+});
+
+test("#2791: the cached PR evidence from before a freeze starts or ends is not reused", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, headRun, first, evaluationFile }) => {
+    setRefs([]);
+    intercept((path) => {
+      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
+      if (path === "/pulls/7/comments") return [];
+      if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
+      if (path.endsWith("/check-runs")) return { check_runs: [] };
+      if (path === `/commits/${first}/status`) return statusOf(statuses, first);
+    });
+    const evaluate = async (value) => {
+      const result = await replay(headRun, "workflow_run", undefined, evaluationFile, freezeEnv({ RELEASE_FREEZE: value }));
+      assert.equal(result.code, 0, result.out);
+      return { state: posts.get(first), out: result.out };
+    };
+    const skipped = /validated unchanged PR evidence/;
+    assert.equal((await evaluate("")).state, R.SUCCESS);
+    assert.match((await evaluate("")).out, skipped, "the cache is live");
+    assert.equal((await evaluate("on")).state, R.PENDING);
+    assert.equal((await evaluate("")).state, R.SUCCESS);
+  });
+});
+
+test("#2791 replay: a native change request fails the head and every group with it; dismissed, they pass again", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, first, second, group, descendant }) => {
+    setRefs([refs[0], refs[1]]);
+    let reviews = [];
+    intercept((path) => path === "/pulls/7/reviews" ? reviews
+      : [first, group, descendant].some((sha) => path === `/commits/${sha}/status`) ? statusOf(statuses, path.split("/")[2]) : undefined);
+    const probe = { ...headRun, path: ".github/workflows/merge-gates-probe.yml", event: "pull_request_review" };
+    const collaborator = { login: "maintainer-b", id: 21, type: "User" }, stranger = { login: "passer-by", id: 22, type: "User" };
+    const rv = (state, day, user = collaborator, author_association = "COLLABORATOR") =>
+      ({ user, state, author_association, body: "", commit_id: first, submitted_at: `2026-11-0${day}T00:00:00Z` });
+    const evaluate = async (list) => {
+      reviews = list;
+      const result = await replay(probe);
+      assert.equal(result.code, 0, result.out);
+      return [first, group, descendant].map((sha) => posts.get(sha));
+    };
+    const passes = [R.SUCCESS, R.SUCCESS, R.SUCCESS], fails = [R.FAILURE, R.FAILURE, R.FAILURE];
+    assert.deepEqual(await evaluate([]), passes);
+    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1)]), fails);
+    assert.match(statuses.get(first).description, /^changes requested by maintainer-b/);
+    for (const sha of [group, descendant]) assert.match(statuses.get(sha).description, /^#7: changes requested by maintainer-b/);
+    assert.ok(!posts.has(second), "the other member's head is not judged by this review");
+    assert.deepEqual(await evaluate([rv("DISMISSED", 1)]), passes, "dismissed");
+    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1), rv("COMMENTED", 2)]), fails, "a comment does not lift it");
+    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1), rv("APPROVED", 2)]), passes, "the same reviewer's later approval");
+    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1), rv("APPROVED", 2, stranger, "MEMBER")]), fails, "another account's approval");
+    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1, stranger, "NONE"), rv("CHANGES_REQUESTED", 2, stranger, "CONTRIBUTOR")]), passes, "no role");
+    // The trusted account and the reviewer App count whatever role GitHub reports for them.
+    for (const user of [{ ...R.TRUSTED, type: "User" }, APP_BOT]) {
+      assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1, user, "NONE")]), fails, user.login);
+    }
+  });
+});
+
+test("#2791: a change request or a dismissal from an account that counts starts the probe", () => {
+  const ev = (action, state, login, author_association) => ({ github: { event_name: "pull_request_review", repository: "modelplan/modelplan",
+    event: { action, changes: { body: { from: null } }, pull_request: { head: { sha: H, repo: { full_name: "modelplan/modelplan" } } },
+      review: { user: { login, id: 21 }, state, author_association, commit_id: OLD, body: "please change this" } } } });
+  for (const [login, role] of [["guanbear", "NONE"], ["maintainer-b", "OWNER"], ["maintainer-b", "MEMBER"], ["maintainer-b", "COLLABORATOR"]]) {
+    assert.equal(probeIf(ev("submitted", "changes_requested", login, role)), true, `${login} ${role}`);
+    assert.equal(probeIf(ev("dismissed", "dismissed", login, role)), true, `${login} ${role} dismissed`);
+    assert.equal(probeIf(ev("submitted", "commented", login, role)), false, `${login} ${role} comment`);
+  }
+  for (const role of ["NONE", "CONTRIBUTOR"]) {
+    assert.equal(probeIf(ev("submitted", "changes_requested", "passer-by", role)), false, role);
+    assert.equal(probeIf(ev("dismissed", "dismissed", "passer-by", role)), false, role);
+  }
 });

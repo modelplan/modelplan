@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
 import { recordSubmissions } from "./mac-retry.mjs";
 import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
+import { FREEZE_VAR, freezeOn } from "../merge-gates/rules.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile, submissionRecord } from "./evidence.mjs";
 import { STACK_SWITCH, SWITCH, TRIAL_EXCLUDED_PRS, parseSwitch, releaseFrozen, requiredChecks } from "./decide.mjs";
@@ -153,7 +154,7 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store, su
   const force = only !== null && env.FORCE === "true";
   // #2724: a retry after a missing hosted Mac waits for the Mac PRs that this run submitted. runAsync submits through gh.put.
   gh.put = recordSubmissions(gh, gh.put ?? (await import("./async.mjs")).submitMerge(env, requestCounts));
-  const releaseFreeze = typeof env.RELEASE_FREEZE !== "string" || releaseFrozen(env.RELEASE_FREEZE);
+  const releaseFreeze = freezeOn(env);
   const loadRequired = async () => releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.
   const { runAsync, submitMerge } = await import("./async.mjs");
@@ -163,7 +164,38 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store, su
   return result;
 }
 
-const FREEZE_VARIABLE = "/actions/variables/RELEASE_FREEZE";
+const FREEZE_VARIABLE = `/actions/variables/${FREEZE_VAR}`;
+const QUEUED = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+  mergeQueue(branch: "main") { entries(first: 100) { nodes { pullRequest { id number headRefOid } } } } } }`;
+const DEQUEUE = `mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { clientMutationId } }`;
+const QUEUE_ROUNDS = 3;
+
+// #2791: a success written before the freeze can still merge a queued PR until the gate has run again, and a change of the
+// variable starts no run. So the freeze takes every entry, not only the trial's, out of the merge queue, and reads it back.
+async function emptyQueue(gh, { owner, name, acted, out, failures }) {
+  const read = async () => {
+    const nodes = (await gh.graphql(QUEUED, { owner, name })).repository?.mergeQueue?.entries?.nodes;
+    if (!Array.isArray(nodes) || nodes.some(e => !e?.pullRequest?.id)) throw new Error("merge queue unreadable");
+    return nodes.map(e => e.pullRequest);
+  };
+  try {
+    let queued = await read();
+    for (let round = 0; round < QUEUE_ROUNDS && queued.length; round++) {
+      for (const pr of queued) {
+        out(`#${pr.number}: removing it from the merge queue for the freeze`);
+        try {
+          await gh.graphql(DEQUEUE, { id: pr.id }, { retry: false });
+          acted.push({ number: pr.number, action: "dequeue", head: pr.headRefOid, why: "freeze" });
+        } catch (e) { out(`#${pr.number}: not removed (${errorCode(e)})`); }
+      }
+      queued = await read();
+    }
+    for (const pr of queued) failures.record(pr.number, "freeze activation", new Error("PR is still in the merge queue"));
+  } catch (e) {
+    failures.run("freeze activation", e);
+  }
+}
+
 export const FREEZE_POLL_MS = 60 * 1000;
 export const FREEZE_WAIT_MS = 25 * 60 * 1000;
 const FREEZE_SEEN = "Release freeze seen";
@@ -201,10 +233,10 @@ async function frozenLanderRun(gh, since, { out, clock, wait }) {
 }
 
 // Operator entry point for starting a freeze. Disable native arming first so a verified withdrawal cannot be rearmed
-// while the freeze is active. Then stop ordinary admission by setting the variable, wait for a lander run that saw it, and
-// check the trial PRs once more, because an earlier run may have queued one (#2648). Success is reported only after that,
-// and never while a submission has no known outcome. Keep arming disabled, and the variable set, if activation fails;
-// retry after queued entries have drained.
+// while the freeze is active. Then stop admission by setting the variable (the gate and the lander both read it), empty the
+// merge queue, wait for a lander run that saw the freeze, and check the trial requests and the queue once more, because an
+// earlier run may have queued a PR (#2648). Success is reported only after that, and never while a submission has no known
+// outcome. Keep arming disabled, and the variable set, if activation fails; repeat the command.
 async function activateReleaseFreeze(env, { gh, out, failures, clock, wait }) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = repo.split("/");
@@ -229,10 +261,8 @@ async function activateReleaseFreeze(env, { gh, out, failures, clock, wait }) {
           acted.push({ number, action: "disarm", head: pr.headRefOid, why: "armed but freeze" });
         }
         const confirmed = await read(number);
-        if (pr.isInMergeQueue || confirmed.isInMergeQueue) {
-          out(`#${number}: in the merge queue; wait for it to leave before activating freeze`);
-          failures.record(number, "freeze activation", new Error("trial PR is in the merge queue"));
-        } else if (confirmed.state === "OPEN" && confirmed.autoMergeRequest !== null) {
+        // A queued PR belongs to emptyQueue.
+        if (!confirmed.isInMergeQueue && confirmed.state === "OPEN" && confirmed.autoMergeRequest !== null) {
           failures.record(number, "freeze activation", new Error("native auto-merge request still present"));
         }
       } catch (e) {
@@ -252,6 +282,7 @@ async function activateReleaseFreeze(env, { gh, out, failures, clock, wait }) {
       variable = await gh.get(FREEZE_VARIABLE);
       if (!releaseFrozen(variable?.value)) throw new Error("RELEASE_FREEZE is not set");
     }
+    await emptyQueue(gh, { owner, name, acted, out, failures });
     const report = await frozenLanderRun(gh, variable.updated_at, { out, clock, wait });
     if (report !== NONE_UNRESOLVED) throw new Error(report);
   } catch (e) {
@@ -259,6 +290,7 @@ async function activateReleaseFreeze(env, { gh, out, failures, clock, wait }) {
     out(`Release freeze not confirmed: ${String(e?.message ?? e).replace(/[^\w .,:/@#=()-]/g, "?")}`);
   }
   await drainTrial();
+  await emptyQueue(gh, { owner, name, acted, out, failures });
   const result = failures.finish(acted);
   out(result.failed ? "Release freeze NOT confirmed; keep RELEASE_FREEZE and native auto-merge as they are and run this command again"
     : "Release freeze active; native auto-merge disabled");
