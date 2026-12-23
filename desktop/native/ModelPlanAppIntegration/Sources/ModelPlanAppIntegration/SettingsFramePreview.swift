@@ -16,7 +16,9 @@ import ModelPlanTEWindowLayout
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
     private let openPane: ((String) -> Void)?
-    private var section: TESettingsSection?
+    private(set) var section: TESettingsSection?
+    private let measureCache: @Sendable () -> Int64?
+    private var restoreObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
     private var english: Bool
@@ -60,7 +62,8 @@ import ModelPlanTEWindowLayout
     var windowFrame: CGRect { window.frame }
 
     init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil,
-         openPane: ((String) -> Void)? = nil) throws {
+         openPane: ((String) -> Void)? = nil,
+         measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -76,6 +79,7 @@ import ModelPlanTEWindowLayout
         self.english = english
         self.presence = presence
         self.openPane = openPane
+        self.measureCache = measureCache
         frame.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
         select("section-general")
         window.center()
@@ -84,6 +88,10 @@ import ModelPlanTEWindowLayout
         if let previousFrame, let placed = CockpitScreenSelection.replayFrame(origin: previousFrame.origin, size: window.frame.size,
                                                                               screens: CockpitScreenSelection.system(), handle: titleBar) {
             window.setFrameOrigin(placed.origin)
+        }
+        restoreObserver = NotificationCenter.default.addObserver(forName: NSWindow.didDeminiaturizeNotification,
+                                                                 object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.section?.shown() }
         }
         editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
@@ -118,7 +126,7 @@ import ModelPlanTEWindowLayout
     }
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
-    private func select(_ id: String) {
+    func select(_ id: String) {
         selectedSection = id
         frame.setLegend(Self.names(english: english)[id] ?? window.title)
         frame.layoutSubtreeIfNeeded()
@@ -136,7 +144,7 @@ import ModelPlanTEWindowLayout
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
         case "section-privacy":
-            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: { EngineAppCache.currentAppSize() })
+            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache)
         default:
             return
         }
@@ -156,6 +164,7 @@ import ModelPlanTEWindowLayout
     deinit {
         MainActor.assumeIsolated {
             if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            if let restoreObserver { NotificationCenter.default.removeObserver(restoreObserver) }
             if let editorObserver { editor.removeChangeObserver(editorObserver) }
         }
     }
@@ -165,6 +174,7 @@ import ModelPlanTEWindowLayout
         presence.track(window)
         presence.apply()
         window.makeKeyAndOrderFront(nil)
+        section?.shown()
     }
 
     func hide() {

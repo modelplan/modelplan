@@ -113,7 +113,7 @@ import ModelPlanTEShell
             .init(id: "collapse", title: t("自动收起", "AUTO-COLLAPSE"), rows: [
                 .init(id: "autoHide", title: t("自动收起", "Auto-collapse"), controls: [autoHide]),
                 .init(id: "reveal", title: t("唤出", "Reveal"),
-                      note: t("停一下：指针在细条上停 0.15 秒才展开，路过不误开", "After a pause: the bar opens only after the pointer rests on it for 0.15 s"),
+                      note: t("停一下：指针停稳片刻才展开，路过不误开", "After a pause: the bar opens only once the pointer rests on it"),
                       controls: [reveal], indented: true),
             ]),
             .init(id: "order", title: t("顺序", "ORDER"), rows: [

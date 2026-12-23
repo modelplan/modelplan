@@ -10,15 +10,18 @@ public struct TESettingsRow {
   public var controls: [NSView]
   public var enabled: Bool
   public var indented: Bool
+  /// Controls that stay usable while the row is not: the key that leads to what would make it usable.
+  public var alwaysEnabled: [NSView]
 
   public init(id: String, title: String, note: String = "", controls: [NSView] = [], enabled: Bool = true,
-              indented: Bool = false) {
+              indented: Bool = false, alwaysEnabled: [NSView] = []) {
     self.id = id
     self.title = title
     self.note = note
     self.controls = controls
     self.enabled = enabled
     self.indented = indented
+    self.alwaysEnabled = alwaysEnabled
   }
 }
 
@@ -202,8 +205,9 @@ public struct TESettingsGroup {
     for (control, size) in zip(row.controls, sizes) {
       control.frame = NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height)
       x += size.width + P.controlGap
-      (control as? NSControl)?.isEnabled = row.enabled
-      (control as? TEWindowRocker)?.isEnabled = row.enabled
+      let enabled = row.enabled || row.alwaysEnabled.contains { $0 === control }
+      (control as? NSControl)?.isEnabled = enabled
+      (control as? TEWindowRocker)?.isEnabled = enabled
       if control is TEWindowReadout { control.alphaValue = row.enabled ? 1 : P.disabledControlOpacity }
     }
     return rowHeight

@@ -85,7 +85,7 @@ import ModelPlanTEShell
                 .init(id: "teAppearance", title: t("外观", "Appearance"),
                       note: t("跟随系统：浅色用银色，深色用黑色", "Follow System: silver in light mode, black in dark mode"), controls: [appearance]),
                 .init(id: "teContrast", title: t("对比度", "Contrast"),
-                      note: t("增强：屏内灰字更亮，刻字更深", "Increased: brighter grey text on the screen, darker engraving"), controls: [contrast]),
+                      note: t("增强：屏内灰字更亮，机身刻字更清楚", "Increased: brighter grey text on the screen, clearer engraving"), controls: [contrast]),
                 .init(id: "motion", title: t("减少动态", "Reduce motion"),
                       note: t("开：窗口淡入淡出，按键直接到位，不播自检", "On: windows fade, keys jump into place, no self test"), controls: [motion]),
             ]),

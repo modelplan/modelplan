@@ -50,6 +50,7 @@ import ModelPlanTEShell
         let capabilities = editor.context.capabilities
         let policy = editor.context.shortcutPolicy(preferences: p)
         let key = [p.language.rawValue, String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
+                   String(capabilities.loginTranslocated), capabilities.loginFailureReason ?? "",
                    String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
                    String(describing: policy.openRegistration), String(describing: policy.dockRegistration)].joined(separator: "|")
         if key != structure {
@@ -69,14 +70,26 @@ import ModelPlanTEShell
         let loginAvailable = capabilities.login != .unavailable
         var loginControls: [NSView] = [loginRocker]
         var loginNote = ""
-        if capabilities.login == .requiresApproval || capabilities.login == .unavailable {
-            loginNote = capabilities.login == .unavailable && capabilities.loginNotInApplications
-                ? t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
-                : t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
+        var loginKeys: [NSView] = []
+        // Outside the Applications folder (or run from a temporary copy) System Settings has nothing to allow.
+        let outsideApplications = capabilities.login == .unavailable
+            && (capabilities.loginNotInApplications || capabilities.loginTranslocated)
+        let failure = capabilities.login == .enabled ? nil : capabilities.loginFailureReason
+        let needsSystemSettings = capabilities.login == .requiresApproval || capabilities.login == .unavailable || failure != nil
+        if let failure {
+            loginNote = t("无法开启开机时启动：\(failure)", "Couldn't turn on Open at login: \(failure)")
+        } else if outsideApplications {
+            loginNote = t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
+        } else if needsSystemSettings {
+            loginNote = t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
+        }
+        if needsSystemSettings && !outsideApplications {
             let open = TEWindowFrame.makeKey(t("打开系统设置", "Open System Settings"), style: .grey, finish: finish)
             open.target = self
             open.action = #selector(openLoginItems)
+            open.setAccessibilityLabel(t("打开系统设置", "Open System Settings"))
             loginControls.insert(open, at: 0)
+            loginKeys = [open]
         }
 
         let popup = TEWindowFrame.makePopup([t("跟随系统", "Follow System"), "中文", "English"], selected: languageIndex(p), finish: finish)
@@ -111,7 +124,8 @@ import ModelPlanTEShell
 
         page.setGroups([
             .init(id: "startup", title: t("启动", "STARTUP"), rows: [
-                .init(id: "login", title: t("开机时启动", "Open at login"), note: loginNote, controls: loginControls, enabled: loginAvailable),
+                .init(id: "login", title: t("开机时启动", "Open at login"), note: loginNote, controls: loginControls, enabled: loginAvailable,
+                      alwaysEnabled: loginKeys),
                 .init(id: "language", title: t("语言", "Language"),
                       note: t("跟随系统：中文系统显示中文，其他显示英文", "Follow System: English unless macOS is in Chinese"),
                       controls: [popup]),
@@ -147,7 +161,12 @@ import ModelPlanTEShell
             recordKeys[action] = record
             controls.append(record)
         }
-        let detail = registration == .conflict ? t("这个快捷键被别的应用占用了", "Another app already uses this shortcut") : note
+        let detail: String
+        switch registration {
+        case .conflict: detail = t("这个快捷键被别的应用占用了", "Another app already uses this shortcut")
+        case .denied, .unavailable: detail = t("系统没有接受这个快捷键，换一个试试", "macOS did not accept this shortcut; try another one")
+        case .registered, .notRequested: detail = note
+        }
         return .init(id: action.rawValue, title: title, note: detail, controls: controls)
     }
 

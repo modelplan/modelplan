@@ -3,6 +3,8 @@ import AppKit
 import Metal
 import XCTest
 import ModelPlanSettings
+import ModelPlanShell
+import ModelPlanCockpitWeb
 import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 @testable import ModelPlanAppIntegration
@@ -221,6 +223,140 @@ import ModelPlanTEWindowLayout
         XCTAssertEqual(sizeText(unreadable)?.text, "")
     }
 
+    private func shown(_ section: TESettingsSection) -> [String] {
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
+        return section.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+    }
+
+    private func speak(_ editor: SettingsEditor, _ language: SettingsLanguage) async throws {
+        try await editor.store.update { p in
+            p.language = language
+            p.followsSystemLanguage = false
+        }
+        await editor.reload()
+    }
+
+    func testTheLoginRowKeepsTheKeyThatLeadsToTheFix() async throws {
+        let editor = try await editor()
+        for (language, words) in [(SettingsLanguage.chinese, ["打开系统设置", "需要在 系统设置 › 登录项 里允许", "先把 ModelPlan 放进“应用程序”文件夹"]),
+                                  (.english, ["Open System Settings", "Allow it in System Settings › Login Items", "Move ModelPlan to the Applications folder first"])] {
+            try await speak(editor, language)
+            for (state, outside, failure) in [(LoginServiceState.requiresApproval, false, nil as String?), (.unavailable, false, nil),
+                                              (.unavailable, true, nil), (.notRegistered, false, "No permission.")] {
+                var context = editor.context
+                context.capabilities.login = state
+                context.capabilities.loginNotInApplications = outside
+                context.capabilities.loginFailureReason = failure
+                editor.update(context: context)
+                var opened: [SettingsSystemPane] = []
+                let section = TEGeneralSection(editor: editor, finish: .silver) { opened.append($0) }
+                let notes = shown(section)
+                let key = section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == words[0] }
+                let rocker = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSegmentedControl }.first)
+                XCTAssertEqual(rocker.isEnabled, state != .unavailable, "\(state)")
+                if outside {
+                    XCTAssertNil(key)
+                    XCTAssertTrue(notes.contains(words[2]), "\(notes)")
+                    continue
+                }
+                let open = try XCTUnwrap(key, "\(state)")
+                XCTAssertTrue(open.isEnabled, "\(state)")
+                open.performClick(nil)
+                XCTAssertEqual(opened, [.loginItems])
+                if let failure { XCTAssertTrue(notes.contains { $0.hasSuffix(failure) }, "\(notes)") }
+                else { XCTAssertTrue(notes.contains(words[1]), "\(notes)") }
+            }
+        }
+    }
+
+    func testAShortcutTheSystemDidNotTakeDoesNotPromiseToOpenFromOtherApps() async throws {
+        let editor = try await editor()
+        let chord = ShortcutChord("M", modifiers: [.control, .option])
+        try await editor.commit(SettingsB21Edit.shortcut(.openCockpit, chord))
+        for (language, opens, taken, refused) in [
+            (SettingsLanguage.chinese, "在任何应用里按下都能打开", "这个快捷键被别的应用占用了", "系统没有接受这个快捷键，换一个试试"),
+            (.english, "Opens from any app", "Another app already uses this shortcut", "macOS did not accept this shortcut; try another one")] {
+            try await speak(editor, language)
+            for (registration, note) in [(ShortcutRegistration.registered, opens), (.notRequested, opens), (.conflict, taken),
+                                         (.denied, refused), (.unavailable, refused)] {
+                var context = editor.context
+                context.shortcutObservations = [.init(action: .openCockpit, chord: chord, registration: registration)]
+                editor.update(context: context)
+                let notes = shown(TEGeneralSection(editor: editor, finish: .silver))
+                XCTAssertTrue(notes.contains(note), "\(registration): \(notes)")
+                XCTAssertEqual(notes.contains(opens), note == opens, "\(registration)")
+            }
+        }
+    }
+
+    func testPageWordsAreTrueForWhatTheyDescribe() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.autoHide(true))
+        try await editor.commit(SettingsB21Edit.reveal(300))
+        for (language, projects, contrast) in [
+            (SettingsLanguage.chinese, "去向页和通知里写项目文件夹名", "增强：屏内灰字更亮，机身刻字更清楚"),
+            (.english, "The Projects page and notifications", "Increased: brighter grey text on the screen, clearer engraving")] {
+            try await speak(editor, language)
+            let bar = shown(TEQuotaBarSection(editor: editor, finish: .silver))
+            XCTAssertFalse(bar.contains { $0.contains("0.15") }, "300 ms is saved: \(bar)")
+            let privacy = shown(TEPrivacySection(editor: editor, finish: .silver))
+            XCTAssertTrue(privacy.contains { $0.hasPrefix(projects) }, "\(privacy)")
+            XCTAssertTrue(shown(TEAppearanceSection(editor: editor, finish: .black)).contains(contrast))
+        }
+    }
+
+    private final class CacheFolder: @unchecked Sendable { var bytes: Int64 = 12_000_000 }
+
+    private func size(_ section: TESettingsSection?) -> String? {
+        section?.page.subviews.compactMap { $0 as? TEWindowValueText }.last?.text.replacingOccurrences(of: "\u{a0}", with: " ")
+    }
+
+    func testTheCacheSizeFollowsACancelledAndAConfirmedClearAndTheWindowComingBack() async throws {
+        let editor = try await editor()
+        var context = editor.context
+        context.capabilities.appCacheClearAvailable = true
+        editor.update(context: context)
+        let folder = CacheFolder()
+        var confirms = false
+        editor.onHostRequest = { _ in if confirms { folder.bytes = 0 } }
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: editor, presence: presence, measureCache: { folder.bytes })
+        defer { preview.hide() }
+        preview.show()
+        preview.select("section-privacy")
+        try await waitUntil { self.size(preview.section) == "12 MB" }
+        let clear = try XCTUnwrap(preview.section?.page.controls.compactMap { $0 as? NSButton }.first {
+            ["清除应用缓存", "Clear the app cache"].contains($0.accessibilityLabel() ?? "")
+        })
+        _ = clear.sendAction(clear.action, to: clear.target) // cancelled
+        XCTAssertEqual(size(preview.section), "12 MB", "the figure stays while nothing was cleared")
+        confirms = true
+        _ = clear.sendAction(clear.action, to: clear.target)
+        try await waitUntil { self.size(preview.section) == "0 KB" }
+        preview.hide()
+        folder.bytes = 3_000_000
+        preview.show()
+        try await waitUntil { self.size(preview.section) == "3 MB" }
+    }
+
+    /// The login states the design review asks to see, each on an editor of its own.
+    private func loginPages(_ finish: TEWindowFrame.Finish, _ language: SettingsLanguage) async throws -> [(String, TESettingsSection)] {
+        var pages: [(String, TESettingsSection)] = []
+        for (name, state, outside) in [("approval", LoginServiceState.requiresApproval, false), ("unavailable", .unavailable, false),
+                                       ("outside-apps", .unavailable, true)] {
+            let editor = try await editor()
+            try await speak(editor, language)
+            var context = editor.context
+            context.capabilities.login = state
+            context.capabilities.loginNotInApplications = outside
+            context.capabilities.updateServiceAvailable = true
+            editor.update(context: context)
+            pages.append(("general-login-" + name, TEGeneralSection(editor: editor, finish: finish)))
+        }
+        return pages
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
@@ -267,8 +403,9 @@ import ModelPlanTEWindowLayout
                                                          ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
                                                          ("models", TEModelsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
-            for (name, section) in pages where !english || name == "general" {
-                let selected = "section-" + (name == "quotabar" ? "widget" : name)
+            let logins = try await loginPages(finish, language)
+            for (name, section) in pages + logins {
+                let selected = "section-" + (name == "quotabar" ? "widget" : name.hasPrefix("general") ? "general" : name)
                 frame.selectSection(selected)
                 frame.setTitle(try XCTUnwrap(titles[selected]), in: window)
                 frame.layoutSubtreeIfNeeded()
