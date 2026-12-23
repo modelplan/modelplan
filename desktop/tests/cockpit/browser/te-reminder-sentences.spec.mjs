@@ -75,14 +75,14 @@ const sentences = list => list.locator('li > span').evaluateAll(spans =>
 
 const expected = {
   en: {
-    // 17:42 is rounded down as a forecast; the announced 20:42 reads to the half hour, as on the tape.
+    // 17:42 is rounded down as a forecast; the announced 20:42 is quoted as announced.
     lines: ['Codex weekly runs out ~Fri 17:30', 'Codex: 1 reserve · expires in 23h',
-      'Claude signed out, quota unreadable', 'Antigravity announced reset Fri 20:30'],
+      'Claude signed out, quota unreadable', 'Antigravity announced reset Fri 20:42'],
     low: 'Codex 5-hour quota down to 8% · back in 2h', hide: 'Press Alerts again to close', banked: 'banked reset',
   },
   'zh-CN': {
     lines: ['Codex 周额约 五 17:30 用完', 'Codex 储备 1 次 · 23时后到期',
-      'Claude 登录过期，读不到额度', 'Antigravity 官宣 五 20:30 重置'],
+      'Claude 登录过期，读不到额度', 'Antigravity 官宣 五 20:42 重置'],
     low: 'Codex 5时额只剩 8% · 2时后恢复', hide: '再按「提醒」收起', banked: '额外重置',
   },
 };
@@ -146,16 +146,104 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   await expect.poll(() => sentences(list)).toContain('Antigravity announced reset Nov 6');
 });
 
-for (const [locale, sentence, key] of [['en', 'Cursor reading from 6m ago', 'Subscriptions'],
-  ['zh-CN', 'Cursor 6 分钟前的读数', '「订阅管理」']]) {
-  test(`#2068: the ${locale} list keeps a failed read that has no short cause`, async ({ page }) => {
+const row = (list, name) => list.locator('li').filter({ hasText: name });
+
+// A kept reading whose failure has no short cause still says the read failed, when that was and when it last worked.
+for (const [locale, key, today, older] of [
+  ['en', 'Subscriptions', "Cursor can't be read · last ok 10:42", "Cursor can't be read · last ok Oct 27 10:42"],
+  ['zh-CN', '「订阅管理」', 'Cursor 读不到 · 上次成功 10:42', 'Cursor 读不到 · 上次成功 10月27日 10:42']]) {
+  test(`#2068: the ${locale} list says a read without a short cause failed`, async ({ page }) => {
     const data = listFixture();
-    data.projection.rows[2].accounts[0].lastFailure = { code: 'file_unreadable', at: later(-0.1) };
-    const { list } = await openList(page, data, locale);
-    const row = list.locator('li').filter({ hasText: 'Cursor' });
-    await expect(row.locator('[data-act=reminder-settings]')).toContainText(key);
-    await expect.poll(() => sentences(list)).toContain(sentence);
+    const account = data.projection.rows[2].accounts[0];
+    Object.assign(account, { observedAt: '2026-11-04T10:42:00Z', lastFailure: { code: 'file_unreadable', at: '2026-11-04T12:26:00Z' } });
+    const { list, receive } = await openList(page, data, locale);
+    await expect.poll(() => sentences(list)).toContain(today);
+    await expect(row(list, 'Cursor').locator('time')).toHaveText('12:26');
+    await expect(row(list, 'Cursor').locator('[data-act=reminder-settings]')).toContainText(key);
+    await expect(row(list, 'Cursor').locator('small')).toHaveCount(0);
     expect(await wrapped(list)).toEqual([]);
+    // Eight days back a weekday would name the wrong week.
+    account.observedAt = '2026-10-27T10:42:00Z';
+    expect(await receive('display', { data })).toBe(true);
+    await expect.poll(() => sentences(list)).toContain(older);
+    expect(await wrapped(list)).toEqual([]);
+  });
+}
+
+// A failed read with a short cause is dated by the failure; the line below dates the last good reading, with its day.
+for (const [locale, sentence, last] of [['en', 'Cursor network problem, quota unreadable', ['Last successful read 10:42', 'Last successful read Tue 10:42']],
+  ['zh-CN', 'Cursor 网络问题，读不到额度', ['上次成功 10:42', '上次成功 二 10:42']]]) {
+  test(`#2068: the ${locale} list dates a failed read by the failure`, async ({ page }) => {
+    const data = listFixture();
+    const account = data.projection.rows[2].accounts[0];
+    Object.assign(account, { observedAt: '2026-11-04T10:42:00Z', lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
+    const { list, receive } = await openList(page, data, locale);
+    for (const [index, observedAt] of ['2026-11-04T10:42:00Z', '2026-11-03T10:42:00Z'].entries()) {
+      account.observedAt = observedAt;
+      expect(await receive('display', { data })).toBe(true);
+      await expect(row(list, 'Cursor').locator('small')).toHaveText(last[index]);
+      await expect(row(list, 'Cursor').locator('time')).toHaveText('12:26');
+      await expect.poll(() => sentences(list)).toContain(sentence);
+      expect(await wrapped(list)).toEqual([]);
+    }
+  });
+}
+
+// An exact announced time is quoted to the minute; a middle of a range, or a time published as approximate, is marked.
+const schedules = {
+  range: { from: '2026-11-06T20:00:00Z', through: '2026-11-06T21:30:00Z', precision: 'window' },
+  approximate: { from: '2026-11-06T20:42:00Z', through: '2026-11-06T20:42:00Z', precision: 'approximate' },
+  // Today, so that "in …" shows the minutes that rounding would lose.
+  exact: { from: '2026-11-04T20:42:00Z', through: '2026-11-04T20:42:00Z', precision: 'deadline' },
+  later: { from: '2026-11-04T20:00:00Z', through: '2026-11-04T21:30:00Z', precision: 'window' },
+};
+for (const [locale, cases] of Object.entries({
+  en: [['direct_reset', 'range', 'Antigravity announced reset ~Fri 20:30'],
+    ['direct_reset', 'approximate', 'Antigravity announced reset ~Fri 20:42'],
+    ['direct_reset', 'exact', 'Antigravity official reset · in 8h12 · announced'],
+    ['reset_credit', 'exact', 'Antigravity official banked reset · in 8h12 · announced'],
+    ['reset_credit', 'later', 'Antigravity official banked reset · ~in 8h30 · announced']],
+  'zh-CN': [['direct_reset', 'range', 'Antigravity 官宣约 五 20:30 重置'],
+    ['direct_reset', 'approximate', 'Antigravity 官宣约 五 20:42 重置'],
+    ['direct_reset', 'exact', 'Antigravity 官方额度重置 · 8h12后 · 已公告'],
+    ['reset_credit', 'exact', 'Antigravity 官方额外重置 · 8h12后 · 已公告'],
+    ['reset_credit', 'later', 'Antigravity 官方额外重置 · 约 8h30后 · 已公告']],
+})) {
+  test(`#2068: the ${locale} list marks an announced time that was not announced as such`, async ({ page }) => {
+    const data = listFixture();
+    const { list, receive } = await openList(page, data, locale);
+    for (const [kind, schedule, sentence] of cases) {
+      Object.assign(data.details.resetEvents[0], { kind, schedule: schedules[schedule] });
+      expect(await receive('display', { data })).toBe(true);
+      await expect.poll(() => sentences(list)).toContain(sentence);
+      expect(await wrapped(list)).toEqual([]);
+    }
+  });
+}
+
+// Nothing left is "used up" with the time it returns; a little left never reads as 0%.
+for (const [locale, want] of Object.entries({
+  en: { today: 'Codex 5-hour used up · back 14:30', dated: 'Codex weekly used up · back Thu 12:42',
+    unknown: 'Codex weekly used up', little: 'Codex 5-hour quota down to <1% · back in 2h' },
+  'zh-CN': { today: 'Codex 5时额已用完 · 14:30 恢复', dated: 'Codex 周额已用完 · 四 12:42 恢复',
+    unknown: 'Codex 周额已用完', little: 'Codex 5时额只剩 <1% · 2时后恢复' },
+})) {
+  test(`#2068: the ${locale} list words a used-up quota as used up`, async ({ page }) => {
+    const data = listFixture();
+    const [session, week] = data.projection.rows[0].accounts[0].windows;
+    Object.assign(session, { remainingPercent: 0 });
+    Object.assign(week, { remainingPercent: 0, resetsAt: '2026-11-05T12:42:00Z' });
+    const { list, receive } = await openList(page, data, locale);
+    const codex = async (...lines) => {
+      await expect.poll(() => sentences(list)).toEqual(expect.arrayContaining(lines));
+      await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
+      expect(await wrapped(list)).toEqual([]);
+    };
+    await codex(want.today, want.dated);
+    week.resetsAt = null;
+    session.remainingPercent = 0.4;
+    expect(await receive('display', { data })).toBe(true);
+    await codex(want.unknown, want.little);
   });
 }
 

@@ -3,6 +3,8 @@ import { effectiveAt } from '../../../calendar-data.js';
 import { cautionItems, type CautionItem } from '../../../caution.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
+import { tables } from '../../../../shared/runtime/i18n.js';
+import { relativeMoment } from '../../../../shared/runtime/mfd-pages/fmt.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teEventMonthDay, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
@@ -60,6 +62,9 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
   const day = new Date(now);
   const yesterday = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1);
   day.setHours(0, 0, 0, 0);
+  // A last good reading. `moment` reads every earlier day as a weekday, so from a week back it takes the date.
+  const past = (at: number) => at >= new Date(day.getFullYear(), day.getMonth(), day.getDate() - 6).getTime() ? moment(at) :
+    teEventMonthDay[locale](new Date(at)) + ' ' + c.shortTime(at);
   const date = (at?: number) => {
     if (at == null || !Number.isFinite(at)) return '';
     const value = new Date(at);
@@ -73,30 +78,48 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
   return items.map(item => {
     const name = item.who?.[lang];
     const unread = item.unreadID !== undefined;
-    const forecast = item.quota?.runOutMinutes != null;
+    const forecast = item.quota?.runOutMinutes != null && item.quota.remaining > 0;
     let sentence = item.text[lang].replace(/。$/, '');
     if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
       const { code, tool } = item.failure;
       // Only an expired login is called one: "not signed in" and the other causes keep their own words.
       const template = code === 'login_expired' || code === 'http_401' ? words.signedOut : words.unreadable;
       sentence = template.replace('{name}', item.failure.name[lang]).replace('{cause}', unreadableCause(code, tool)![lang]);
+    } else if (item.failure && item.kind === 'stale') {
+      // No short cause: the row still says the read failed, and when it last worked.
+      const ok = item.failure.lastSuccessfulAt!;
+      sentence = words.cantRead.replace('{name}', item.failure.name[lang]) +
+        (Number.isFinite(ok) ? words.lastOk.replace('{time}', past(ok)) : '');
     } else if (item.reserve) {
       const { count, expiresAt } = item.reserve;
       sentence = (count === 1 ? words.reserve : words.reserves).replace('{name}', item.reserve.name[lang])
         .replace('{n}', String(count)).replace('{time}', duration((expiresAt - now) / 60_000));
     } else if (item.announced) {
-      // The same time the tape and the calendar place the reset at; a date-only schedule has no time to show.
-      const { name: subscription, schedule } = item.announced;
-      const at = effectiveAt(schedule)!;
-      const when = schedule.precision === 'date' ? teEventMonthDay[locale](new Date(at)) : moment(at);
-      sentence = words.announced.replace('{name}', subscription[lang]).replace('{time}', when);
+      const { name: subscription, schedule, relative } = item.announced;
+      // A quoted time is the published one. Only the middle of a range is rounded, as the tape and the calendar round it;
+      // that, and a time published as approximate, is marked. A date-only schedule has no time to show.
+      const from = Date.parse(schedule.from), point = Date.parse(schedule.through) === from;
+      const dated = schedule.precision === 'date';
+      const at = point && !dated ? from : relative?.middle ?? effectiveAt(schedule)!;
+      const about = !dated && (!point || schedule.precision === 'approximate');
+      if (relative) {
+        const time = relativeMoment(at, { now, lang: locale });
+        sentence = String(tables[locale][relative.key]).replace('{s}', subscription[lang])
+          .replace('{at}', about ? words.about.replace('{time}', time) : time);
+      } else {
+        const when = dated ? teEventMonthDay[locale](new Date(at)) : moment(at);
+        sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
+      }
     } else if (name && item.quota) {
       const { window, remaining, resetMinutes, runOutMinutes } = item.quota;
+      // Nothing left has its own sentence, with the time it returns; anything left above that never reads as 0%.
       // D759: a forecast is rounded down to the quarter hour, as the Quota page rounds the same run-out.
-      const condition = runOutMinutes !== null ?
-        words.runOut.replace('{time}', moment(Math.floor(Math.round(now + runOutMinutes * 60_000) / (HOUR / 4)) * (HOUR / 4))) :
-        words.remaining.replace('{pct}', String(Math.round(remaining))) +
-          (resetMinutes === null ? '' : words.restore.replace('{time}', duration(resetMinutes)));
+      const condition = remaining <= 0 ?
+        words.usedUp + (resetMinutes === null ? '' : words.usedUpBack.replace('{time}', moment(Math.round(now + resetMinutes * 60_000)))) :
+        runOutMinutes !== null ?
+          words.runOut.replace('{time}', moment(Math.floor(Math.round(now + runOutMinutes * 60_000) / (HOUR / 4)) * (HOUR / 4))) :
+          words.remaining.replace('{pct}', remaining < 1 ? '<1' : String(Math.round(remaining))) +
+            (resetMinutes === null ? '' : words.restore.replace('{time}', duration(resetMinutes)));
       sentence = name + ' ' + condition.replace('{window}', words.windows[window[lang]] ?? window[lang]);
     } else if (name && item.peak && item.at != null) {
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
@@ -107,14 +130,11 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
         sentence += words.separator + words.peakDuration.replace('{time}', length);
       }
       if (item.peak.tentative) sentence += words.tentative;
-    } else if (name && item.failure && item.kind === 'stale' && item.at != null && Number.isFinite(item.at)) {
-      // A failure with no short cause keeps the earlier sentence: the age of the reading still shown.
-      sentence = name + ' ' + words.stale.replace('{time}', duration((now - item.at) / 60_000));
     }
     const failure = item.readFailure;
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
     const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
-      `<small>${html(teQuotaWords[locale].lastSuccessful + c.shortTime(failure.lastSuccessfulAt))}</small>` : '';
+      `<small>${html(teQuotaWords[locale].lastSuccessful + past(failure.lastSuccessfulAt))}</small>` : '';
     // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
