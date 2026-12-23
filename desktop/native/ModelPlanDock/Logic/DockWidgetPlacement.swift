@@ -193,7 +193,8 @@ public struct DockWidgetDrag: Sendable {
 
     public mutating func release(at pointer: CGPoint, displays: [DockDisplayArea]) -> DockWidgetDragUpdate {
         guard !finished else { return .ignored }
-        if !began { return end(start, .clickWithoutDrag) }
+        // A short, fast drag can release before any movement sample crossed the threshold.
+        if !began && !(hypot(pointer.x - press.x, pointer.y - press.y) >= DockWidgetSpec.dragStartPt) { return end(start, .clickWithoutDrag) }
         switch move(to: pointer, displays: displays) {
         case .carrying(let frame, let id, let snap):
             guard let d = displays.first(where: { $0.id == id }) else { return end(start, .displayLost) }

@@ -355,7 +355,8 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 			Name string `json:"name"`
 			Data *struct {
 				Groups []struct {
-					Name    string `json:"name"`
+					Name    string          `json:"name"`
+					About   json.RawMessage `json:"description"`
 					Buckets []struct {
 						ID       string          `json:"id"`
 						Note     json.RawMessage `json:"description"`
@@ -396,14 +397,15 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 		Note      string          `json:"description,omitempty"`
 	}
 	type group struct {
-		DisplayName string   `json:"displayName"`
-		Buckets     []bucket `json:"buckets"`
+		DisplayName string          `json:"displayName"`
+		Description json.RawMessage `json:"description,omitempty"`
+		Buckets     []bucket        `json:"buckets"`
 	}
 	var summary struct {
 		Groups []group `json:"groups"`
 	}
 	for _, g := range r.Command.Data.Groups {
-		out := group{DisplayName: g.Name}
+		out := group{DisplayName: g.Name, Description: g.About}
 		for _, bk := range g.Buckets {
 			var note string
 			if json.Unmarshal(bk.Note, &note) != nil {

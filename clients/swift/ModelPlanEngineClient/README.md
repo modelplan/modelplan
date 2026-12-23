@@ -130,7 +130,11 @@ actions fail closed. Background operations have no user action and must never
 prompt. Revoke/reset/disconnect/expiry logically cancel work; the bounded provider
 worker remains occupied until a non-cancelable OS call returns. Late, mismatched,
 expired or oversized token results are discarded or converted to typed failure.
-Tokens travel only through the private `credentials/result` writer.
+Tokens travel only through the private `credentials/result` writer. When that
+frame's turn to be written comes, the client asks the engine for the current
+consent once more; the answer admits an immediate write only, and the writer
+checks the synchronous delivery fence again before the first byte. A permission
+withdrawn while the frame waited is answered `denied`, without the token.
 
 `publication()` and `pluginInstall` deliver generated `WirePublicationResult`
 and `WirePluginInstallResult` values through the sole response event path.

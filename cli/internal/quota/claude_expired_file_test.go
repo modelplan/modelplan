@@ -224,6 +224,77 @@ func TestClaudeExpiredFileKeepsRefreshHintWhenKeychainDoesNotHelp(t *testing.T) 
 	}
 }
 
+// #2760: a temporary Keychain failure is not an expired login. It keeps the short retry and the
+// retry after unlock of every other Keychain read, and recovers without the refresh hint.
+func TestClaudeExpiredFileRecoversFromATemporaryKeychainFailure(t *testing.T) {
+	for _, unlocked := range []bool{false, true} {
+		t.Run(map[bool]string{false: "short retry", true: "unlock"}[unlocked], func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+			if e := f.refresh(t, claudeTestNow); usedPercent(e) != 70 {
+				t.Fatalf("fixture has no earlier reading: %+v", e)
+			}
+			sent, failed := len(f.sent), claudeTestNow.Add(10*time.Minute)
+			f.status = "temporarily_unavailable"
+			e := f.refresh(t, failed)
+			if e.Status != keychainTemporary || e.CredentialReadState != keychainTemporary || e.Notice != "" || e.LastFailure == nil || e.LastFailure.Code != "keychain_temporarily_unavailable" {
+				t.Fatalf("a temporary Keychain failure is not named: %+v", e)
+			}
+			if f.reads != 2 || len(f.sent) != sent || usedPercent(e) != 70 || e.LoginChanged {
+				t.Fatalf("the failure asked the provider or dropped the last reading: reads=%d requests=%d %+v", f.reads, len(f.sent)-sent, e)
+			}
+			if got := ScopeRefreshOutcome(f.paths, consent.ScopeClaudeAccountUsageSavedLogin, failed); got != "recovering" {
+				t.Fatalf("the failure is %q", got)
+			}
+			retry := failed.Add(30 * time.Second)
+			if unlocked {
+				retry = failed.Add(6 * time.Second)
+				f.paths.UnlockedAt = failed.Add(5 * time.Second)
+			} else if f.refresh(t, retry.Add(-time.Second)); f.reads != 2 {
+				t.Fatal("the retry ran before its wait")
+			}
+			f.status = ""
+			e = f.refresh(t, retry)
+			if e.Status != "ok" || usedPercent(e) != 70 || f.reads != 3 || !e.Account.ObservedAt.Equal(retry) {
+				t.Fatalf("the retry did not recover: reads=%d %+v", f.reads, e)
+			}
+			for _, token := range f.sent {
+				if token != keychainFileToken {
+					t.Fatal("the expired file login was sent")
+				}
+			}
+		})
+	}
+}
+
+// A retry that finds the Keychain's login expired too reports the expired login, on the ordinary wait.
+func TestClaudeExpiredFileReportsExpiredAfterATemporaryKeychainFailure(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+	f.status = "temporarily_unavailable"
+	if e := f.refresh(t, claudeTestNow); e.Status != keychainTemporary {
+		t.Fatalf("a temporary Keychain failure is not named: %+v", e)
+	}
+	f.status, f.value = "", claudeCredentialJSON(t, keychainFileToken, claudeTestNow.Add(-time.Hour))
+	at := claudeTestNow.Add(30 * time.Second)
+	requireRefreshHint(t, f.refresh(t, at))
+	s, err := loadReaderState(f.paths.Cache, "claude")
+	if err != nil || f.reads != 2 || len(f.sent) != 0 || s.KeychainRetries != 0 || !s.NextAttemptAt.Equal(at.Add(10*time.Minute)) {
+		t.Fatalf("an expired login kept the short retry: reads=%d requests=%d %v %+v", f.reads, len(f.sent), err, s)
+	}
+}
+
+// A temporary failure keeps no reading of a file login that was replaced since.
+func TestClaudeExpiredFileTemporaryKeychainFailureDropsAReplacedFileReading(t *testing.T) {
+	f := newExpiredFileFixture(t, claudeTestNow.Add(4*time.Minute))
+	if e := f.refresh(t, claudeTestNow); usedPercent(e) != 20 {
+		t.Fatalf("fixture has no earlier reading: %+v", e)
+	}
+	writeClaudeCredential(t, f.root, "synthetic-other-token", claudeTestNow.Add(time.Minute))
+	f.status = "temporarily_unavailable"
+	if e := f.refresh(t, claudeTestNow.Add(5*time.Minute)); e.Status != keychainTemporary || e.Account != nil || !e.LoginChanged {
+		t.Fatalf("another login's reading was kept: %+v", e)
+	}
+}
+
 // The file's account and the Keychain's account share one profile entry. A reading, its plan and
 // its subscription reference belong to the login that made them.
 func TestClaudeExpiredFileNeverMixesTwoAccounts(t *testing.T) {
@@ -417,5 +488,24 @@ func TestProductionExpiredClaudeFileFollowsLiveKeychainPermission(t *testing.T) 
 		if calls != 1 || len(f.sent) != 2 {
 			t.Fatal("a revoked permission still reached the Keychain", i, calls, len(f.sent))
 		}
+	}
+}
+
+// #2891: the login file is opened again after the requests, to see whether the sign-in changed.
+// A permission withdrawn while the usage request was open ends the read before that.
+func TestClaudeFileIsNotReopenedAfterWithdrawalDuringTheRequests(t *testing.T) {
+	for name, expiry := range map[string]time.Duration{"valid file": 48 * time.Hour, "expired file": -time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(expiry))
+			claudeClock = func() time.Time { return claudeTestNow }
+			live := true
+			f.onUsage = func() { live = false }
+			f.grant(func(g *ReaderGrant) { g.StillValid = func() bool { return live } })
+			g := f.paths.ReaderAccess.Grants["claude"]
+			out := collectClaudeAccount(context.Background(), nativeClient, readerContext{Paths: f.paths, Grant: g, Profile: g.Profiles[0], Now: claudeTestNow})
+			if out.Entry.Account != nil || !out.Invalidate || out.Entry.Notice != "Claude Code access changed during the read" {
+				t.Fatalf("the file was opened again after the withdrawal: %+v", out.Entry)
+			}
+		})
 	}
 }

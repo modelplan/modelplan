@@ -47,3 +47,14 @@ func TestPublishedUsageModelIDs(t *testing.T) {
 		t.Fatal("foreign harness alias admitted")
 	}
 }
+
+// Only LoadModelIDs tells "no publication could be read" apart; CachedModelIDs answers nil as before.
+func TestLoadModelIDsReportsAnUnreadablePublication(t *testing.T) {
+	cache := t.TempDir()
+	if ids, err := LoadModelIDs(cache, "qwen"); err == nil || ids != nil {
+		t.Fatal(ids, err)
+	}
+	if ids := CachedModelIDs(cache, "qwen"); ids != nil {
+		t.Fatal(ids)
+	}
+}

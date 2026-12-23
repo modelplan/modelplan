@@ -21,10 +21,12 @@ a symlink and opening nothing:
 |---|---|
 | `.gemini/antigravity{,-cli,-ide,-backup,-acp}/conversations`, `.config/antigravity/conversations` | Antigravity |
 | `.gemini/sessions/<profile>/conversations` | Orca |
-| `.config/orca/agy-sessions/<profile>/conversations`, and the same below `Library/Application Support/orca` and `AppData/Roaming/orca` | Orca |
+| `.config/orca/{agy-sessions,antigravity-chat}/<profile>/conversations`, and the same two below `Library/Application Support/orca` and `AppData/Roaming/orca` | Orca |
 | `.t3/{userdata,dev}/providers/antigravity/<profile>/antigravity-acp/conversations` | T3 Code |
 
-The folders follow ccusage `9dc125a5`, `rust/adapters/antigravity/src/paths.rs`. They are the same
+The folders follow ccusage `9dc125a5`, `rust/adapters/antigravity/src/paths.rs`, except Orca's
+`antigravity-chat`, which follows Token Monitor `6c2626c1`,
+`src/shared/providers/antigravity/acpPaths.js`. They are the same
 conversation databases under the same `antigravity.local_history` decision. No environment variable
 moves or adds a folder: ccusage's `ORCA_USER_DATA_PATH`, `T3CODE_HOME` and `ANTIGRAVITY_DATA_DIR`,
 and an `XDG_CONFIG_HOME` other than `~/.config`, are not read, and there is no custom-folder setting.
@@ -64,7 +66,9 @@ upstream source or data is vendored.
 - Model names (D541): the reader matches literal model IDs, display names and Antigravity harness
   aliases from the same verified, local publication cache used by the cockpit. The compiled table
   retains reviewed historical spellings and the offline fallback, including the Hydrogen base and
-  two tiered IDs. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
+  two tiered IDs, and the logged Claude effort IDs `claude-sonnet-5-5-medium`, `claude-sonnet-5-5-high`
+  and `claude-opus-5-5-high`, which count as their base model unless the publication names the exact
+  ID. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
   name or `Antigravity`. Cached labels undergo the same allow-list validation on read.
 
 ## Privacy

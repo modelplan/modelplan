@@ -90,7 +90,10 @@ export function snapshot() {
     chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
     // A published model nobody used is drawn too, as a ring: it is not evidence of this provider's usage.
     usedChart: chartPoints.filter(el => !el.classList.contains('unused-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
-    nonRingPoints: chartPoints.filter(el => !el.classList.contains('unused-model')).length,
+    // The chart's own count of used and unused models, and the marks only a used model gets.
+    chartSummary: screen.querySelector('[data-role=te-effort-map]')?.getAttribute('aria-label') ?? '',
+    usedMarks: screen.querySelectorAll('[data-role=te-effort-map] circle.current, [data-role=te-effort-map] circle.used-model').length,
+    nonRingPoints:chartPoints.filter(el => !el.classList.contains('unused-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
@@ -322,9 +325,10 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
     }
     if (page === 2) {
-      if (variant === 'older-session' && !facts.sessions.includes(ref)) regression('Historic Destination session');
-      if (variant === 'imported' && facts.sessions.includes(ref)) missing('Destination privacy (imported history attributed to account)');
-      if (variant === 'imported' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+      // Neither history belongs to the account: an import has no session identity, and Antigravity's binding policy is none (#2112).
+      const imported = variant === 'imported';
+      if (facts.sessions.includes(ref)) missing('Destination privacy (' + (imported ? 'imported' : 'older-session') + ' history attributed to account)');
+      if (!facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression((imported ? 'Imported' : 'Older-session') + ' Destination attribution notice');
     }
     if (page === 3) {
       if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
@@ -361,7 +365,11 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     }
     if (page === 2 && scope === 'all' && (!facts.sessions.includes('unbound') || !facts.projects)) missing('Destination unbound');
     if (page === 3 && scope !== 'all') {
-      if (facts.keys.includes(provider.modelName) || facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models privacy');
+      const drawn = facts.chart.some(label => label.startsWith(provider.modelName + ' · '));
+      // The account may still be offered the published model as one nobody used. That is the catalogue, not this account's usage,
+      // and only the chart can say so: it draws the model, counts no used one and marks no point as current or used.
+      const catalogueOnly = drawn && facts.usedMarks === 0 && /· (0 used|用过 0 个) · /.test(facts.chartSummary);
+      if (!catalogueOnly && (facts.keys.includes(provider.modelName) || drawn)) missing('Models privacy');
       return;
     }
   }
