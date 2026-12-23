@@ -370,6 +370,22 @@ test("a commit line that is malformed or names another commit clears nothing at 
   assert.throws(() => clearedBody(123, "x", "not a commit"), /full commit/);
 });
 
+// The old format is the finding line, a blank line and the reason. Anything else that names no readable commit is a damaged record.
+test("a misspelled commit marker or an edited record does not count as a record from before the change", () => {
+  const [first, line, , why] = clearedBody(123, "cut", mid).split("\n");
+  const at = (...lines) => clearedWorld(lines.join("\n"), { raised: mid }).gate();
+  for (const eol of ["", "\r"]) assert.equal(at(first + eol, eol, why), "pass", "the old format still counts at the head the finding was raised on");
+  for (const [name, ...lines] of [
+    ["misspelled marker", first, line.replace("HEAD", "HAED"), "", why],
+    ["marker in lower case", first, line.toLowerCase(), "", why],
+    ["marker without its prefix", first, line.replace("CODEX-", ""), "", why],
+    ["commit without a marker", first, mid, "", why],
+    ["commit line and blank line removed", first, why],
+    ["everything after the first line removed", first],
+    ["commit line moved below the blank line", first, "", line, why],
+  ]) assert.equal(at(...lines), "pending", name);
+});
+
 test("a stale clearance of an advisory leaves it to the rule for advisories without a clearance", () => {
   for (const [resolved, want] of [[false, "pass"], [true, "pending"]]) {
     const at = (reply) => { const w = clearedWorld(reply, { severity: "P2", resolved }); w.push(head); return w.gate(); };

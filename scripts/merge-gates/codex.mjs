@@ -50,11 +50,17 @@ const bodyLine = (r, i) => String(r.body ?? "").split("\n")[i]?.trim() ?? "";
 const clearances = (findingId, reviewComments = []) => reviewComments.filter((r) => !!r && r.in_reply_to_id === findingId && isReviewerApp(r.user) &&
   CLEARED_RE.exec(bodyLine(r, 0))?.[1] === String(findingId));
 export const appCleared = (findingId, reviewComments = []) => clearances(findingId, reviewComments).length > 0;
-// #2695: was this finding cleared at this head? A record counts for the commit it names (an unreadable name counts for none). A record
-// that names none (written before #2695) counts only while the head is the commit the finding was raised on: it cannot predate that.
+// #2695: the commit a clearance names; null for a record in the old format, which named none (its second line is blank and no commit line
+// follows); undefined when neither can be read.
+const clearedCommit = (r) => {
+  const [, second, ...rest] = String(r.body ?? "").split("\n").map((l) => l.trim());
+  return second === "" && !rest.some((l) => l.startsWith("CODEX-CLEARED")) ? null : CLEARED_HEAD_RE.exec(second ?? "")?.[1];
+};
+// Was this finding cleared at this head? A record counts for the commit it names, an unreadable one for none. An old record counts only
+// while the head is the commit the finding was raised on: it cannot predate that.
 const clearedAtHead = (finding, reviewComments, head) => clearances(finding.id, reviewComments).some((r) => {
-  const line = bodyLine(r, 1);
-  return line.startsWith("CODEX-CLEARED-HEAD") ? CLEARED_HEAD_RE.exec(line)?.[1] === head : finding.original_commit_id === head;
+  const commit = clearedCommit(r);
+  return commit === null ? finding.original_commit_id === head : commit === head;
 });
 export const isCodexBot = (u) => !!u && u.login === CODEX_BOT.login && u.id === CODEX_BOT.id && u.type === CODEX_BOT.type;
 
@@ -119,6 +125,11 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   // flag, and a resolved P0/P1 or unreadable severity never does. Nor does the P2/P3 while a P0/P1 (or unreadable-severity) finding of
   // the head lacks a qualified clearance, in either loop mode: the flag may be that finding's, and pending is its last safeguard.
   let accounted = 0;
+  const stale = [];   // clearances that do not count at this head, [finding id, what is wrong], for the gate's status
+  const noteStale = (c) => {
+    const commit = clearedCommit(clearances(c.id, reviewComments).at(-1) ?? { body: "\n" });
+    stale.push([c.id, commit ? `is for older commit ${commit.slice(0, 8)}` : `names no ${commit === null ? "" : "readable "}commit`]);
+  };
   const isAdvisory = (c) => ["P2", "P3"].includes(findingSeverity(c.body));
   const qualifiedlyCleared = (c) => clearedAtHead(c, reviewComments, head) ||
     (Array.isArray(threads) && threads.some((t) => t?.resolved === true && t.firstCommentId === c.id && isQualifiedResolver(t.resolvedBy)));
@@ -145,11 +156,11 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
       // The reviewer App's clearance reply in the finding's own thread clears it, whatever its severity or thread state. After a later push it
       // keeps a P0/P1 from blocking but no longer explains the flag; an advisory then follows its own rule below.
       if (clearedAtHead(c, reviewComments, head)) { accounted++; return false; }
-      if (appCleared(c.id, reviewComments) && !isAdvisory(c)) return false;
+      if (appCleared(c.id, reviewComments)) { noteStale(c); if (!isAdvisory(c)) return false; }
       if (!resolvedBy.has(c.id)) { if ((!threadsRead || openThread.has(c.id)) && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
       if (sev === "P2" || sev === "P3") { if (resolvedAdvisory(c)) accounted++; return false; }
-      if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login) && c.original_commit_id === head) accounted++; return false; }
+      if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login)) { if (c.original_commit_id === head) accounted++; else noteStale(c); } return false; }
       if (sev === null) unqualified.add(c.id); // unreadable severity + unqualified resolver: as blocking as a P1 (cannot be waved through)
       return true;
     });
@@ -165,6 +176,8 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
   const openThreadIds = new Set(Array.isArray(threads) ? threads.filter((t) => t?.resolved === false).map((t) => t.firstCommentId) : []);
   const advisories = open.filter((c) => openThreadIds.has(c.id)).length;
+  if (st.unresolved && !advisories && !accounted && stale.length)
+    return { ...pending(`clearance of finding ${stale[0][0]}${stale.length > 1 ? ` (+${stale.length - 1})` : ""} ${stale[0][1]}`), staleClearance: true };
   if (st.unresolved && !advisories && !accounted) return pending("Codex reports unresolved findings that cannot be read");
   return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
