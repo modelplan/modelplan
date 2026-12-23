@@ -164,3 +164,25 @@ test("ci result accepts draft proof only on the ready transition and requires re
   needs["queue-reuse"].result = "cancelled";
   assert.equal(finalVerdict(needs, reuse).ok, false);
 });
+
+// #2365: the D726 journey builds a tagged child binary, whose fixture sources Go's test cache does not track.
+test("the required cli job runs the D726 fixture-enabled binary journey uncached", () => {
+  const name = "TestD726_ReaderRefreshLeavesPublishedFactsUnchanged";
+  const source = readFileSync(join(root, "cli/cmd/modelplan/d726_reader_journey_binary_test.go"), "utf8");
+  assert.ok(source.includes(`func ${name}(t *testing.T)`), "the journey was renamed: update ci.yml and this check");
+  const commands = (step) => {
+    const run = /^ {8}run: (?:([>|])[-+]?\n((?: {10}.*\n?)+)|(.+))$/m.exec(step);
+    if (!run) return [];
+    const lines = run[3] ? [run[3]] : run[1] === ">" ? [run[2].replace(/\s+/g, " ")] : run[2].split("\n");
+    return lines.flatMap((line) => line.split("&&")).map((command) => command.trim());
+  };
+  const selects = (command) => {
+    if (!/^go test\s/.test(command) || !/\s-count=1(\s|$)/.test(command) || /\s-(short|skip)\b/.test(command)) return false;
+    const pattern = /\s-run[ =]'([^']*)'/.exec(command)?.[1];
+    return /\s\.\/(cmd\/modelplan|\.\.\.)(\s|$)/.test(command) && (pattern === undefined ? !/\s-run\b/.test(command) : new RegExp(pattern).test(name));
+  };
+  const steps = jobBlock(wfText("ci.yml"), "cli").split(/^ {6}- /m).slice(1).map((step) => " ".repeat(8) + step);
+  const journey = steps.filter((step) => /^ {8}working-directory: cli$/m.test(step) && commands(step).some(selects));
+  assert.ok(journey.length, `no step of the cli job runs ${name} with -count=1`);
+  assert.ok(journey.some((step) => !/^ {8}(if|continue-on-error):/m.test(step)), "the uncached journey step can be skipped or ignored");
+});

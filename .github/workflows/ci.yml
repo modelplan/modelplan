@@ -106,6 +106,10 @@ jobs:
         run: >-
           go test -count=1 ./internal/testenv ./internal/quota ./internal/connections ./cmd/modelplan
           -run 'Test(ReaderReason|NativeConnectionReasons|CodexRuntimeErrorOutput|KiroRuntimeErrorOutput|CodexProcessErrorOutput|CodexTimeoutKeepsSafeReason|RuntimeErrorsStayOutOfCLIJSONAndLogs)'
+      # D726 child-builds the fixture-enabled binary. A change to a build-tagged fixture does not reach the test cache.
+      - name: Reader journey with the fixture-enabled binary (uncached)
+        working-directory: cli
+        run: go test -count=1 ./cmd/modelplan -run '^TestD726_ReaderRefreshLeavesPublishedFactsUnchanged$'
       - name: Release source rejects private Apple SPI
         working-directory: cli
         run: go run ./internal/releaseguard/cmd --root ..
