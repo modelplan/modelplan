@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+// #2098: what the entry view of the Models page reads, apart from its drawing (the browser cases read that).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+linkCompiledStudy();
+const src = '../../../cockpit/.tmp/compiled/src/';
+const { modelUsage, comparisonOf, entryLower } = await import(src + 'skins/te/models-entry.js');
+const { setHiddenMembers } = await import(src + 'members.js');
+
+const now = Date.parse('2026-11-04T12:30:00Z');
+const [first, second] = ['00000000000000b0', '00000000000000b1'];
+const row = ref => ({ id: ref, account: { subscriptionRef: ref } });
+const session = (model, subscriptionRef, effort, lastObservedAt) => ({ model, subscriptionRef, effort, lastObservedAt });
+const data = sessions => ({
+  subscriptions: [{ subscriptionRef: first }, { subscriptionRef: second }],
+  projection: { rows: [first, second].map(ref => ({ id: 'codex', surfaces: ['dock'],
+    accounts: [{ subscriptionRef: ref, accountLocator: ref, route: 'unknown', valueState: 'current' }] })) },
+  details: { recentSessions: sessions },
+});
+const sessions = [
+  session('old', first, 'low', '2026-10-01T12:00:00Z'),
+  session('now', first, 'high', '2026-11-04T12:00:00Z'),
+  session('other', second, 'max', '2026-11-04T12:10:00Z'),
+  session('unbound', null, 'medium', '2026-11-04T12:20:00Z'),
+  session('future', first, 'medium', '2026-11-05T00:00:00Z'),
+];
+
+test('last use reaches before the range, the levels do not, and one subscription reads only its own', () => {
+  const all = modelUsage(data(sessions), [row(first), row(second)], false, 'today', now);
+  assert.deepEqual([...all.lastUsedAt.keys()].sort(), ['now', 'old', 'other', 'unbound']);
+  assert.deepEqual([...all.usedEfforts.keys()].sort(), ['now', 'other', 'unbound']);
+  const one = modelUsage(data(sessions), [row(first)], true, 'today', now);
+  assert.deepEqual([...one.lastUsedAt.keys()].sort(), ['now', 'old']);
+});
+
+test('a hidden subscription lends the All page no use and no level', () => {
+  setHiddenMembers([second]);
+  try {
+    const all = modelUsage(data(sessions), [row(first)], false, '30d', now);
+    // An unbound record may be the hidden subscription's, so it is left out as well.
+    assert.deepEqual([...all.lastUsedAt.keys()].sort(), ['now', 'old']);
+  } finally { setHiddenMembers([]); }
+});
+
+const level = (effort, ability, cost, more = {}) => ({ effort, label: effort, ability, cost, time: 30, star: effort === 'medium', ...more });
+const key = (id, efforts, more = {}) => ({ model: { id, name: id, recommended: 'medium', efforts }, current: null, unused: false, ...more });
+const keys = () => [key('Alpha', [level('medium', 20, 1)]), key('Beta', [level('medium', 30, 2)]),
+  key('Gamma', [level('medium', 10, 0.5)], { unused: true })];
+
+test('with nothing used the most recently used model is compared from, else the strongest', () => {
+  const unused = keys().map(entry => ({ ...entry, unused: true }));
+  assert.equal(comparisonOf(unused, undefined, false).base.modelId, 'Beta');
+  assert.equal(comparisonOf(unused, undefined, false, { lastUsedAt: new Map([['Gamma', now], ['Alpha', now - 1]]) }).base.modelId, 'Gamma');
+});
+
+test('a model its subscription no longer offers is neither drawn nor an answer', () => {
+  const [alpha, beta, gamma] = keys();
+  const comparison = comparisonOf([alpha, { ...beta, chartExcluded: true }, gamma], 'Alpha', false);
+  assert.deepEqual(comparison.points.map(point => point.modelId).sort(), ['Alpha', 'Gamma']);
+  assert.equal(comparison.answers.cheapestStronger, null);
+});
+
+test('the verdict and its answers read in both languages, and a missing answer says so', () => {
+  for (const [locale, verdict, none] of [['en', 'Stronger ones all cost more', 'None faster'], ['zh-CN', '更强的都更贵', '没有更快的']]) {
+    const models = keys();
+    const lower = entryLower(models, models[0], false, {}, locale, '');
+    assert.match(lower, new RegExp('data-verdict="stronger-cost-more">' + verdict));
+    assert.ok(lower.includes(none));
+    assert.equal((lower.match(/data-role="te-answer"/g) ?? []).length, 3);
+  }
+});
+
+test('a provisional ability gets no verdict about other models and no answer', () => {
+  for (const [locale, words] of [['en', 'Provisional ability · not compared'], ['zh-CN', '能力分暂定 · 不做比较']]) {
+    const models = keys();
+    models[0].model.efforts[0].provisional = true;
+    const lower = entryLower(models, models[0], false, {}, locale, '');
+    assert.ok(lower.includes(words));
+    assert.doesNotMatch(lower, /data-verdict|te-answer/);
+  }
+});
+
+test('without a published time there is no fastest column', () => {
+  const models = keys().map(entry => ({ ...entry, model: { ...entry.model, efforts: entry.model.efforts.map(e => ({ ...e, time: null })) } }));
+  const lower = entryLower(models, models[0], false, {}, 'en', '');
+  assert.match(lower, /data-columns="2"/);
+  assert.doesNotMatch(lower, /Fastest/);
+});
+
+test('a lit model with no published score leaves the lower area to the page', () => {
+  const models = keys();
+  models[0].model.efforts[0].ability = null;
+  assert.equal(entryLower(models, models[0], false, {}, 'en', ''), undefined);
+});

@@ -1,0 +1,1 @@
+The Models page now opens as a comparison: one named point per model at its recommended level (solid if you used it, hollow if not), with the lit model under a dotted cross, one verdict, and the cheapest stronger, strongest cheaper and fastest choices with what each gains and costs. Turning the knob unfolds the lit model's levels.

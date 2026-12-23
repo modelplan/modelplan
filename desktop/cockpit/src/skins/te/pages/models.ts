@@ -6,12 +6,14 @@ import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
 import { providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
+import { comparisonOf, entryLower, modelUsage } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
 import { escapeHTML as html } from '../tape.js';
 
 export function createModelsPage(): ModelsPage {
   let wireframe = false;
+  let unfolded = false;
   return {
     id: 'models',
     get wireframe() { return wireframe; },
@@ -25,13 +27,25 @@ export function createModelsPage(): ModelsPage {
         return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
           heading: pageHeading(c, v), header: marker => marker };
       }
-      const map = modelMap([...(v.chartModels ?? v.models)], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels);
-      const key = v.modelKey;
+      // The knob unfolds the lit model. Held or dragged, it stays unfolded also at the current level: to compare by
+      // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
+      unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
+      const facts = { subscription: !!v.selected, unfolded,
+        ...modelUsage(v.model?.data, v.selected ? [v.selected] : v.rows, !!v.selected, c.tapeHome ?? c.range, v.now) };
+      const keys = [...(v.chartModels ?? v.models)];
+      // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
+      const strongest = !v.modelKey && !wireframe ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
+      const key = v.modelKey ?? keys.find(entry => entry.model.id === strongest);
+      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, v.models.length || key ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels, { ...facts, chartOnly: !v.modelKey });
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
       const comparison = key && other && !unscored ? compareModels(c, key, other) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
-      const lower = comparison ?? (!key ? '' : !unscored ? compare(c, key, true, map.hint) :
+      const entry = key && !map.wireframe && !facts.unfolded ?
+        // With no key the knob cannot turn: the hint keeps only what the Models key does.
+        entryLower(keys, key, c.showAllModels, facts, v.appearance.locale,
+          v.modelKey ? map.hint : map.hint.split(' · ').slice(1).join(' · ')) : undefined;
+      const lower = comparison ?? (!key ? '' : !unscored ? entry ?? compare(c, key, true, map.hint) :
         `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       return {

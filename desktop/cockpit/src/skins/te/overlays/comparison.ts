@@ -11,7 +11,7 @@ import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
 // Ruling 1216 A3: the multiplier sign leads, one decimal, two below ×0.2 (×1.0, ×1.3, ×0.13).
-const multiplier = (ratio: number | null | undefined) => ratio == null ? '—' : '×' + ratio.toFixed(ratio < 0.2 ? 2 : 1);
+export const multiplier = (ratio: number | null | undefined) => ratio == null ? '—' : '×' + ratio.toFixed(ratio < 0.2 ? 2 : 1);
 
 const clampCells = (cells: number) => Math.max(1, Math.min(12, Math.round(cells)));
 const numbers = (list: readonly (number | null | undefined)[]) => list.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
@@ -31,7 +31,7 @@ function barScale(targets: readonly { costRatio?: number | null; speedRatio?: nu
   };
 }
 
-function abilityChange(change: number | null | undefined) {
+export function abilityChange(change: number | null | undefined) {
   if (change == null) return '—';
   const sign = change === 0 ? '±' : change < 0 ? '−' : '+';
   return `${sign}${Math.abs(change)}%`;

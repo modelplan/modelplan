@@ -72,10 +72,10 @@ export function snapshot() {
   const chartPoints = shown('svg[data-role=te-effort-map] circle', screen);
   out.comparison = {
     used: shown('.used-model', screen).length,
-    focus: shown('[data-role=te-effort-map] g.focus', screen).length,
+    lit: shown('[data-role=te-effort-map] g.lit', screen).length,
     // The horizontal SVG cross has width but zero height in its bounding rect.
     selected: shown('[data-role=te-selected-cross]', screen, true).length,
-    names: shown('[data-role=te-effort-map] g.focus title', screen).map(el => el.textContent),
+    names: shown('[data-role=te-effort-map] g.lit title', screen).map(el => el.textContent),
     text: screen.textContent,
   };
   out.provider = {
@@ -181,9 +181,10 @@ export function judge(s, ctx) {
     add('provider-field-regression', 'Retained login quota rendered as current');
   }
   if (ctx.scenario === 'provider-codex-comparison' && ctx.view.kind === 'deck' && ctx.view.page === 3 && ctx.view.scope === 'all') {
-    if (s.comparison.used !== 8) add('provider-field-regression', 'Comparison eight used positions');
-    if (ctx.view.beyondCap && (s.comparison.focus !== 1 || !s.comparison.selected)) {
-      add('provider-field-regression', 'Comparison selected model beyond cap');
+    // #2098: every used model has its point (the fixture uses ten); the lit one stands under the dotted cross.
+    if (s.comparison.used !== 10) add('provider-field-regression', 'Comparison used positions');
+    if (ctx.view.beyondCap && (s.comparison.lit !== 1 || !s.comparison.selected)) {
+      add('provider-field-regression', 'Comparison selected model beyond name cap');
     }
   }
   if (ctx.expect.variant === 'bound' && ctx.expect.provider?.shortModelName && ctx.view.page === 1 && ctx.view.scope !== 'all') {

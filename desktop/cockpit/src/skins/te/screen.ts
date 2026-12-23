@@ -8,6 +8,7 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
+import { comparisonOf, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -47,6 +48,23 @@ export function refresh(c: TE, deliveredAt: number) {
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
   c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
+  // #2098: a light nobody chose leaves an unused model once the range used another, and off the Models page. With
+  // nothing used, the entry view lights the most recently used model, else the strongest. "Nothing used" is a reading:
+  // with no local history bound to the scope (quota only), no key lights and the chart alone marks the strongest.
+  if (c.modelID !== c.pickedModelID) {
+    const lit = c.modelID;
+    const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
+    if ((c.screenPage !== 3 || !nothingUsed) && c.chartModels.some(entry => entry.model.id === c.modelID && entry.unused)) c.modelID = '';
+    if (c.screenPage === 3 && nothingUsed) {
+      const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
+      const history = c.model?.data.history;
+      const read = history?.coverage === 'local-history' &&
+        history.subscriptions.some(binding => scopedRows.some(row => row.id === binding.subscriptionRef));
+      const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
+      c.modelID = base && (read || usage.lastUsedAt.has(base)) ? base : '';
+    }
+    if (c.modelID !== lit) c.preview = null;
+  }
   c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);

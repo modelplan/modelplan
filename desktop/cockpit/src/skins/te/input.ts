@@ -232,11 +232,11 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action.startsWith('chart-model:')) {
     const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
-    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
   }
   keepTape(c);
   const before = snapshotGlass(c, action === 'next');
@@ -739,6 +739,7 @@ export function wireInput(c: TE) {
     const held = drag;
     drag = null;
     held?.hold?.cancel();
+    c.draggingDial = false;
     dial.style.removeProperty('cursor');
     if (held && dial.hasPointerCapture(held.pointer)) dial.releasePointerCapture(held.pointer);
     return held;
@@ -804,7 +805,7 @@ export function wireInput(c: TE) {
     if (event.pointerId !== d.pointer || c.holdingDial || d.subject !== subject()) return;
     const pos = position(event, d), last = d.last;
     if (!d.moved && Math.hypot(pos.x - d.origin.x, pos.y - d.origin.y) < knob.dragStartPt) return;
-    d.moved = true;
+    d.moved = c.draggingDial = true;
     d.hold?.cancel();
     dial.style.cursor = d.rim ? 'grabbing' : 'ns-resize';
     d.last = pos;
@@ -850,7 +851,8 @@ export function wireInput(c: TE) {
     const d = release()!;
     const held = c.holdingDial;
     c.holdingDial = false;
-    if (held) c.refresh();
+    // A drag that ends on the current level leaves nothing to preview: paint the folded view.
+    if (held || d.moved) c.refresh();
     if (d.subject !== subject()) return;
     if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');
     settleNeedle(held ? dialAngle(dialModel(c)?.base) : d.angle, dialAngle(c.preview ?? dialModel(c)?.base));

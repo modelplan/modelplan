@@ -281,7 +281,7 @@ extension G1SettingsJourneys {
                 _ = try await web.callAsyncJavaScript(script + "; return true", arguments: [:], in: nil, contentWorld: .page)
             }
             try await press("key-page-models")
-            try await waitDOM("\(usedCount) === 8 && \(ringCount) === 0")
+            try await waitDOM("\(usedCount) === 9 && \(ringCount) === 0")
             images.append(try await image("deck-models-nine-used"))
             try await press("key-model-more")
             try await waitDOM("!!document.querySelector('[data-act=\"extra:5\"]')")
@@ -295,7 +295,7 @@ extension G1SettingsJourneys {
                     characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
                 if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
             }
-            try await waitDOM("\(chart)?.querySelector('g.focus .model-name')?.textContent.includes('Model 9')")
+            try await waitDOM("\(chart)?.querySelector('g.lit .model-name')?.textContent.includes('Model 9')")
             images.append(try await image("deck-models-ninth-selected"))
             // Supply the display-only appearance flag to the synthetic page, without editing Settings.
             let allModels = CockpitAppearance(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
@@ -372,12 +372,12 @@ extension G1SettingsJourneys {
             try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")
             try await press("key-model-1")
             let provisional = locale == "en-US" ? "provisional" : "暂定"
-            try await waitDOM("document.querySelector('.te-comparison')?.textContent.includes('\(provisional)')")
+            try await waitDOM("document.querySelector('[data-role=te-verdict]')?.textContent.includes('\(provisional)')")
             images.append(try await image("deck-models-provisional"))
             fixture = try edgeData("models-recommended", clock: clock)
             coordinator.refresh()
-            let recommended = locale == "en-US" ? "Recommended" : "推荐"
-            try await waitDOM("document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(recommended)') && document.querySelector('[data-role=comparison-value]')?.textContent === '±0%'")
+            // At rest the page compares models; a model with a recommendation has a verdict to give again.
+            try await waitDOM("!!document.querySelector('[data-role=te-verdict][data-verdict]')")
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()

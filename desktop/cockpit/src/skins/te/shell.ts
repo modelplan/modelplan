@@ -39,7 +39,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
   c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
-    const { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover,
+    const { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover,
       alerts, openedAlertIDs, more, gap, widgetTapeMinute } = c;
     const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
     const wireframe = c.pages.models.wireframe;
@@ -49,7 +49,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetTape(c);
       c.tapeTimer?.cancel();
       const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
-      Object.assign(c, { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover, tapeOffset,
+      Object.assign(c, { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover, tapeOffset,
         alerts, openedAlertIDs, more, gap, widgetTapeMinute });
       if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
       restoreTapeReading(c);
