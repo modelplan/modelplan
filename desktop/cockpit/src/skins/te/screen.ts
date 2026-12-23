@@ -14,6 +14,7 @@ import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
+import { fitHistoryNotices } from './usage-data.js';
 import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
@@ -177,6 +178,7 @@ export function refresh(c: TE, deliveredAt: number) {
     if (tapeRange && tape && tapeRange !== tape.dataset.range) c.refreshTapeLegend?.();
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
       fitQuotaConclusion(c);
+      fitHistoryNotices(c.screen);
       paintTapeCursor(c);
       c.syncKnobHint?.();
     });
@@ -187,6 +189,7 @@ export function refresh(c: TE, deliveredAt: number) {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
+  fitHistoryNotices(c.screen);
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);

@@ -112,7 +112,7 @@ test("#2430: the inventory counts online runners with every required label, over
     return { ok: true, json: async () => ({ total_count: groups[group].length, runners: groups[group].slice((page - 1) * 3, page * 3) }) };
   };
   const result = await readInventory({ token: "synthetic-token", fetch: paged, now: () => now });
-  assert.deepEqual(result, { at: now, pools: { [L]: { online: 2, idle: 1 }, "modelplan-mac-nongui": { online: 1, idle: 1 }, "modelplan-compile": { online: 0, idle: 0 } } });
+  assert.deepEqual(result, { at: now, pools: { [L]: { online: 2, idle: 1 }, "modelplan-mac-nongui": { online: 1, idle: 1 }, "modelplan-compile": { online: 0, idle: 0 } }, seed_slots: {} });
   assert.equal(calls.length, 3, "two pages of group 3 and one of group 5");
   assert.doesNotMatch(JSON.stringify(result), /secret-host|synthetic-token/);
   const failures = [
@@ -128,6 +128,20 @@ test("#2430: the inventory counts online runners with every required label, over
     assert.doesNotMatch(JSON.stringify(failed), /synthetic-token/, name);
     assert.equal(decide({ ...base, inventory: failed }).pool, "hosted", name);
   }
+});
+
+test("#2259: the inventory gives the numeric IDs of the runners that hold each seed slot, and nothing else about them", async () => {
+  const mac = (id, status, ...labels) => ({ id, name: `secret-host-${id}`, status, busy: false, labels: ["self-hosted", "macOS", "ARM64", ...labels].map((name) => ({ name })) });
+  const slots = async (...runners) => {
+    const fetch = async (url) => { const list = url.includes("/5/") ? runners : []; return { ok: true, json: async () => ({ total_count: list.length, runners: list }) }; };
+    const result = await readInventory({ token: "synthetic-token", fetch, now: () => now });
+    assert.doesNotMatch(JSON.stringify(result), /secret-/);
+    return result.seed_slots;
+  };
+  const C = "modelplan-compile", ONE = `${C}-slot-1`, TWO = `${C}-slot-2`;
+  assert.deepEqual(await slots(mac(11, "online", C, ONE), mac(22, "offline", C, TWO, "secret-label")), { [ONE]: [11], [TWO]: [22] }, "an offline runner still holds its slot");
+  assert.deepEqual(await slots(mac(22, "offline", C, TWO), mac(33, "online", C, TWO)), { [TWO]: [33] }, "a replaced runner left registered offline does not count");
+  assert.deepEqual(await slots(mac(44, "online", ONE), mac(55, "online", C)), {}, "a runner that cannot take the leg");
 });
 
 test("#2430: the inventory token reaches one step of one main-only job, and callers get counts only", () => {
