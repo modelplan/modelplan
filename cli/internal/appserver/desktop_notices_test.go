@@ -24,6 +24,10 @@ func TestP241NoticeReplays(t *testing.T) {
 		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
 		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, Accounts: []rows.Account{account}}}}}
 	candidates := func(at time.Time) []noticeCandidate {
+		// Each replay stands for a view built from a card reading taken at that moment.
+		for _, a := range view.Projection.Rows[0].Accounts {
+			a.ResetCards.Sources = []rows.ResetCardSource{{Source: rows.ResetCardCodexAccount, ObservedAt: at}}
+		}
 		return desktopNoticeCandidates(view, settings, at, nil)
 	}
 	marks := noticeMarks{}
@@ -243,14 +247,17 @@ func TestP241_StaleAndOtherKindsAreOffUnlessTheClientTurnsThemOn(t *testing.T) {
 	ref, scope := "0123456789abcdef", "codex.runtime_usage"
 	expiry := now.Add(25 * time.Hour)
 	account := rows.Account{SubscriptionRef: &ref, Route: rows.RouteRuntimeRPC, ValueState: rows.ValueStateCurrent, ObservedAt: &now,
-		ResetCards: &rows.ResetCards{State: rows.ResetCardComplete, Items: []rows.ResetCardItem{{ID: "card", ExpiresAt: &expiry}}}}
+		ResetCards: &rows.ResetCards{State: rows.ResetCardComplete, Items: []rows.ResetCardItem{{ID: "card", ExpiresAt: &expiry}},
+			Sources: []rows.ResetCardSource{{Source: rows.ResetCardCodexAccount, ObservedAt: now}}}}
 	view := View{Stamp: Stamp{Epoch: "test"}, Scopes: []string{scope}, Consent: wire.ConsentFacts{
 		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
 		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, Accounts: []rows.Account{account}}}}}
 	later := now.Add(2 * time.Hour)
 	at := func(settings DesktopNoticeSettings) []DesktopNotice {
-		return stepNotices(stepNotices(noticeState{}, nil, now, desktopNoticeCandidates(view, settings, now, DesktopQuotaPace)), nil,
-			later, desktopNoticeCandidates(view, settings, later, DesktopQuotaPace)).active
+		account.ResetCards.Sources[0].ObservedAt = now
+		first := stepNotices(noticeState{}, nil, now, desktopNoticeCandidates(view, settings, now, DesktopQuotaPace))
+		account.ResetCards.Sources[0].ObservedAt = later // the cards were read again, the quota was not
+		return stepNotices(first, nil, later, desktopNoticeCandidates(view, settings, later, DesktopQuotaPace)).active
 	}
 	if got := at(DesktopNoticeSettings{Enabled: true}); len(got) != 0 {
 		t.Fatalf("a client that sent no kind got notices: %+v", got)
@@ -288,5 +295,36 @@ func TestP241_D889_WeeklyPaceEndsAtTheNextDayBegun(t *testing.T) {
 	}
 	if got := DesktopQuotaPace(quota.Report{}, rows.Row{}, rows.Account{}, window, boundary); len(got) != 0 {
 		t.Fatalf("40%% used with two days begun is not too fast: %+v", got)
+	}
+}
+
+// A reset card is unknown an hour after its source observed it, however fresh the account's quota is.
+func TestP241_ExtraResetNoticeEndsWithItsCardSources(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	ref, scope := "0123456789abcdef", "codex.runtime_usage"
+	settings := DesktopNoticeSettings{Enabled: true, Expiring: true}
+	expiry, fresh := now.Add(24*time.Hour+30*time.Second), now.Add(time.Hour)
+	older := rows.ResetCardSource{Source: rows.ResetCardCodexBar, ObservedAt: now.Add(-59 * time.Minute)}
+	newer := rows.ResetCardSource{Source: rows.ResetCardCodexAccount, ObservedAt: now}
+	cards := &rows.ResetCards{State: rows.ResetCardComplete, Items: []rows.ResetCardItem{{ID: "card", ExpiresAt: &expiry}},
+		Sources: []rows.ResetCardSource{newer, older}}
+	view := View{Stamp: Stamp{Epoch: "test"}, Scopes: []string{scope}, Consent: wire.ConsentFacts{
+		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
+		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, Accounts: []rows.Account{{
+			SubscriptionRef: &ref, Route: rows.RouteRuntimeRPC, FreshUntil: &fresh, ResetCards: cards}}}}}}
+	tick := func(state noticeState, at time.Time) noticeState {
+		return stepNotices(state, state.marks, at, desktopNoticeCandidates(view, settings, at, nil))
+	}
+	due, stale := now.Add(30*time.Second), now.Add(time.Minute)
+	state := tick(tick(noticeState{}, now), due)
+	if len(state.active) != 1 || !state.active[0].ExpiresAt.Equal(stale) || !state.next.Equal(stale) {
+		t.Fatalf("notice at the 24-hour boundary = %+v, next %v", state.active, state.next)
+	}
+	if got := tick(state, stale); len(got.active) != 0 {
+		t.Fatalf("the notice outlived its oldest card source: %+v", got.active)
+	}
+	cards.Sources = nil
+	if got := tick(tick(noticeState{}, now), due); len(got.active) != 0 {
+		t.Fatalf("cards without a source gave a notice: %+v", got.active)
 	}
 }

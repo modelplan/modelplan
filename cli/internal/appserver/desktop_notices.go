@@ -105,7 +105,7 @@ func desktopNoticeCandidates(view View, settings DesktopNoticeSettings, now time
 			if seen := account.ObservedAt; seen != nil && !seen.After(now) && seen.After(latest[ref]) {
 				latest[ref] = *seen
 			}
-			if cards := account.ResetCards; settings.Expiring && cards != nil && cards.State != rows.ResetCardUnknown {
+			if cards := account.ResetCards; settings.Expiring && cards != nil && cards.State != rows.ResetCardUnknown && len(cards.Sources) > 0 {
 				for _, card := range cards.Items {
 					if card.ExpiresAt == nil || card.ID == "" || len(card.ID) > 128 {
 						continue
@@ -114,6 +114,11 @@ func desktopNoticeCandidates(view View, settings DesktopNoticeSettings, now time
 					end := expiry
 					if account.FreshUntil != nil && account.FreshUntil.Before(end) {
 						end = *account.FreshUntil
+					}
+					// Cards are unknown an hour after their source observed them (rows.sanitizeResetCards).
+					// A merged set does not say which source gave which card, so the oldest one bounds all.
+					for _, source := range cards.Sources {
+						end = minTime(end, source.ObservedAt.Add(time.Hour))
 					}
 					// The card ID in the slot identifies the reset even if its expiry is corrected.
 					add(DesktopNotice{Kind: DesktopNoticeExpiring, SubscriptionRef: ref, WindowID: card.ID,
