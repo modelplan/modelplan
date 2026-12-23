@@ -760,6 +760,30 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
   assert.deepEqual(said([[day(4, 14)]], 'today'), ['Hatching = peak, from 14:00', '斜线 = 高峰 14:00 起'], 'an open peak that starts today');
   assert.deepEqual(said([[day(5, 22), day(6, 2)]]), ['Hatching = peak, Thu 22:00–Fri 02:00', '斜线 = 高峰 周四 22:00–周五 02:00'], 'an end on another day');
   assert.deepEqual(said([[day(5, 22), day(6, 2)], [day(6, 22), day(7, 2)]]), ['Hatching = peak, 22:00–02:00', '斜线 = 高峰 22:00–02:00'], 'the same hours every night');
+  // Each peak has its own status: the line says "tentative" of all peaks only when all are, and never of a confirmed one without "some".
+  const [wed, thu, fri] = [[day(4, 14), day(4, 18)], [day(5, 14), day(5, 18)], [day(6, 12), day(6, 16)]];
+  const status = (...peaks) => {
+    data.details.peaks = peaks.map(([[startsAt, endsAt], status]) => ({ rowId: row.id, startsAt, endsAt, status }));
+    return ['en', 'zh-CN'].map(locale => note(locale, { range: '7d' }));
+  };
+  const [c, t] = ['confirmed', 'tentative'];
+  for (const [first, second, en, zh] of [[c, c, '', ''], [t, t, ' (tentative)', '（暂定）'], [c, t, ' (some tentative)', '（部分暂定）'], [t, c, ' (some tentative)', '（部分暂定）']]) {
+    const label = first + ', ' + second;
+    assert.deepEqual(status([wed, first], [thu, second]), ['Hatching = peak, 14:00–18:00' + en, '斜线 = 高峰 14:00–18:00' + zh], label);
+    // In English a list with the word behind it does not surely fit, so the short sentence stands in for it.
+    assert.deepEqual(status([wed, first], [fri, second]), ['Hatching = peak, ' + (en ? 'hours differ' : 'Wed 14:00–18:00, Fri 12:00–16:00') + en,
+      '斜线 = 高峰 周三 14:00–18:00、周五 12:00–16:00' + zh], label + ', different hours');
+    // The same hours on Thursday and Friday, other hours from Saturday on: five entries, never a list that ends in "…".
+    const five = [[day(5, 1), day(5, 5)], [day(6, 1), day(6, 5)], [day(7, 2), day(7, 6)], [day(8, 2), day(8, 6)], [day(9, 2), day(9, 6)]];
+    assert.deepEqual(status(...five.map((peak, index) => [peak, index ? second : first])), ['Hatching = peak, hours differ' + en, '斜线 = 高峰 各段时间不同' + zh], label + ', five peaks');
+  }
+  // Pointing at a peak gives its own day, hours and status, also with fewer than four lanes. The Glance stays as it is.
+  const [only] = quotaRows(data, now);
+  const tips = compact => [...tapeHTML(data, [only], only, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, compact, { span: 7 * 86_400_000, strip: true })
+    .matchAll(/class="te-tape-peak" data-tip="[^"]*? · ([^"]*)"/g)].map(([, tip]) => tip);
+  status([[day(5, 1), day(5, 5)], c], [[day(9, 2), day(9, 6)], t]);
+  assert.deepEqual([...new Set(tips())], ['Official peak, counts faster · Thu 01:00–05:00', 'Peak (tentative), counts faster · Mon 02:00–06:00']);
+  assert.deepEqual([...new Set(tips(() => 'GLM'))], ['Official peak, counts faster', 'Peak (tentative), counts faster']);
   // With four lanes the line above the strip says the same about the peak pointed at.
   const lanes = quotaRows(data, now)[0];
   const four = { ...lanes, windows: Array.from({ length: 4 }, () => lanes.windows[0]) };

@@ -49,6 +49,9 @@ export function tapeNoteText(locale: 'en' | 'zh-CN', note: TapeNote, local: (nam
 
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
 export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : range === '7d' ? 3 * HOUR : DAY;
+/** The peak line's room under the lanes, and an upper bound of a text's width there (500 11 pt DM Sans), both in pt. */
+const PEAK_LINE = 330;
+const peakLineWidth = (text: string) => [...text].reduce((width, char) => width + (char > '\u2e80' ? 11 : ' ,:1'.includes(char) ? 3.7 : 7.6), 0);
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
 export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean }
 export { escapeHTML } from './label.js';
@@ -196,10 +199,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     rows.map(row => ({ row, name: row.row.name, windows: row.windows.filter(planWide) })));
   if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, name: selected.row.name, windows: [] });
   // #2710: what the strip says in text: rows whose peak rules are missing, and the hours of the hatching drawn.
-  // A fourth lane takes the free line under the lanes; the line above the strip then says both on pointing.
+  // A fourth lane takes the free line under the lanes. The line above the strip says both on pointing, whatever the number.
   const roomBelow = lanes.length < 4;
   const unknownPeaks = new Set<string>(), hatchedHours = new Set<string>();
-  let hatchedTentative = false;
+  const hatchedStatus = new Set<boolean>();
   const clockTime = (at: string) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const sameDay = (from: string, to: string) => new Date(from).toDateString() === new Date(to).toDateString();
   const clockHours = (peak: { startsAt: string; endsAt?: string | null }) => clockTime(peak.startsAt) + '–' + (peak.endsAt ? clockTime(peak.endsAt) : '');
@@ -266,9 +269,9 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         // A kept lane shows its grey band instead: it draws no hatching that the line could explain.
         if (drawn.length && !retained) {
           hatchedHours.add(hours);
-          hatchedTentative ||= peak.status === 'tentative';
+          hatchedStatus.add(peak.status === 'tentative');
         }
-        return drawn.map(([from, to]) => item('peak', label + ' · ' + hint + (selected && !roomBelow ? ' · ' + hours : ''), from, to));
+        return drawn.map(([from, to]) => item('peak', label + ' · ' + hint + (selected && !compactMark ? ' · ' + hours : ''), from, to));
       }).join('');
     // A lane with data carries no text: missing rules are said by its accessible name, tooltip and the lines around the strip.
     if (missingRules) unknownPeaks.add(local(row.row.name) + unknown);
@@ -308,8 +311,14 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   }).join('');
   if (!html) return '';
   // One line, on the Deck's strip only. The hatching is explained where one subscription is shown.
-  const note = !view.strip || compactMark || !roomBelow ? '' : [...unknownPeaks, ...(selected && hatchedHours.size ?
-    [teTapeLegend[locale].peakHatch([...hatchedHours].join(teTapeLegend[locale].peakList), hatchedTentative)] : [])].join(' · ');
+  const peakNote = () => {
+    const { peakHatch, peakHatchTentative, peakHoursDiffer, peakList } = teTapeLegend[locale];
+    const tail = peakHatchTentative[!hatchedStatus.has(true) ? 'none' : hatchedStatus.has(false) ? 'some' : 'all'];
+    const full = peakHatch([...hatchedHours].join(peakList)) + tail;
+    // A cut line would lose hours and the word "tentative": a list that is too long gives way to one short sentence.
+    return hatchedHours.size > 1 && peakLineWidth(full) > PEAK_LINE ? peakHatch(peakHoursDiffer) + tail : full;
+  };
+  const note = !view.strip || compactMark || !roomBelow ? '' : [...unknownPeaks, ...(selected && hatchedHours.size ? [peakNote()] : [])].join(' · ');
   return `<div class="te-time" data-role="quota-tape" data-range="${range}"${view.strip ? ' data-strip' : ''} data-lanes="${lanes.length}" ${compactMark ? 'data-read-only' : 'tabindex="0"'} role="group" aria-label="${review("tapeLabel")}">
     <div class="te-tape-days">${view.before ? ticks(view.before, ' data-tick="old"') + ticks(range, ' data-tick="new"') : ticks(range)}</div>${html}${
     note ? `<p class="te-tape-peaks-note" data-role="te-peak-note" title="${escapeHTML(note)}">${escapeHTML(note)}</p>` : ''}
