@@ -1197,6 +1197,7 @@ func askCodexModelsOnly(ctx context.Context, codex string) []string {
 
 // codexPluginsOff starts the app-server without plugins: #2474 reports that with them on, Codex
 // 0.145.0 downloads the whole global plugin directory on every start before it answers.
+// The flag and the single retry in askCodexWith follow Pulse f0dd7b1 CodexAppServer.swift.
 var codexPluginsOff = []string{"-c", "features.plugins=false"}
 
 // askCodexWith asks the app-server with plugins off. A CLI that exits with a failure before it
