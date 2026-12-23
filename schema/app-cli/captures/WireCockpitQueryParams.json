@@ -1,3 +1,6 @@
 {
-  "redBelow": 25
+  "redBelow": 25,
+  "hiddenSubscriptions": [
+    "0123456789abcdef"
+  ]
 }
