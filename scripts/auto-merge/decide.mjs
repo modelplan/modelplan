@@ -102,11 +102,17 @@ export function requiredNotGreen(contexts, required) {
 // can only be earlier than the push, so a removal of the previous head may be counted: that holds, never arms.
 // A removal that names the head it removed (beforeCommit) counts only for that exact head; one that does not name it
 // falls back to the date rule.
+// #2598: merge-gates-probe.yml (job invalidate) dequeues a PR that gets a landing blocker, becomes a draft or is closed. GitHub
+// records every dequeue request as "manual"; only the actor tells that job, which uses the workflow token, from a person. Such
+// a removal says nothing about the head: the blocker itself holds the PR while it is there. Any other or unreadable actor
+// counts as a person.
+export const WORKFLOW_BOT_ID = 41898282;
+export const withdrawnByGate = (r) => r?.reason === "manual" && r.actor?.__typename === "Bot" && r.actor.databaseId === WORKFLOW_BOT_ID;
 const byTime = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
 export function removalsAt(removals, headCommittedAt, head) {
   const since = Date.parse(headCommittedAt ?? "");
   const belongs = (r) => (r.beforeCommit?.oid ? !!head && r.beforeCommit.oid === head : !(Date.parse(r.createdAt) < since));
-  return (removals ?? []).filter((r) => r && r.reason !== "merged" && belongs(r)).sort(byTime);
+  return (removals ?? []).filter((r) => r && r.reason !== "merged" && !withdrawnByGate(r) && belongs(r)).sort(byTime);
 }
 
 // When a PR used up its automatic submissions of a day: the time of the next one, else null. Every submission that did not
