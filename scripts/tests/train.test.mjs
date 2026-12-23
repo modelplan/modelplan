@@ -1225,6 +1225,38 @@ test("issue 2207: issue-shaped outcomes keep capacity, test evidence and cancell
   assert.equal(daily[0].withAcquisitionMiss, 2, "mixed failures retain their confirmed capacity miss");
 });
 
+test("#2283: a missing pinned Xcode on app-smoke is not a product test failure; a failed smoke check still is", async () => {
+  const { dailyRates } = await import("../train/outcomes.mjs");
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8"));
+  // The names come from the workflow, so renaming the step there cannot silently bring the misclassification back.
+  const steps = doc.jobs["app-smoke"].steps;
+  const pin = steps.find((s) => s.run?.includes("is not installed on this runner"))?.name;
+  const checks = steps.filter((s) => s.run?.includes("desktop/native/tools/app-smoke")).map((s) => s.name);
+  assert.ok(pin, "app-smoke still fails explicitly when the pinned Xcode is missing");
+  assert.equal(checks.length, 2);
+  const judge = (step) => {
+    const r = run(A, { conclusion: "failure", created_at: "2026-12-18T12:00:00Z" });
+    const records = jobs(r, { "desktop:app-smoke": { conclusion: "failure", steps: [
+      { number: 1, name: "Set up job", conclusion: "success" }, { number: 2, name: step, conclusion: "failure" }] } });
+    const verdict = trainVerdict({ run: r, jobs: records, sha: A });
+    assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [["desktop:app-smoke", "product"]]);
+    return { record: classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }), red: evidence(verdict, records) };
+  };
+
+  const setup = judge(pin);
+  assert.equal(setup.record.outcome, "incomplete evidence");
+  assert.deepEqual(setup.record.failures, [{ key: "desktop:app-smoke", stage: pin, tests: [], outcome: "incomplete evidence" }]);
+  assert.equal(dailyRates([setup.record])[0].counts["test failure"], 0);
+  assert.deepEqual(setup.red.map((f) => [f.cls, f.step]), [["infrastructure", pin]]);
+
+  for (const step of checks) {
+    const product = judge(step);
+    assert.equal(product.record.outcome, "test failure", step);
+    assert.equal(dailyRates([product.record])[0].counts["test failure"], 1, step);
+    assert.deepEqual(product.red.map((f) => [f.cls, f.step]), [["product", step]]);
+  }
+});
+
 test("issue 2207: candidate reservation selects exact older SHA in the next free pending train window", async () => {
   const { reservationPlan } = await import("../train/requeue.mjs");
   const candidate = run(A, { conclusion: "cancelled" });
