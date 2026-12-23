@@ -220,13 +220,11 @@
     {
       "source": "codex",
       "sums": {
-        "totalTokens": 10075,
-        "reasoningTokens": 10,
-        "inputTokens": 1000,
-        "cacheReadTokens": 9000,
-        "cacheWriteTokens": 50,
-        "observedRequests": 1,
-        "observedOutputTokens": 25,
+        "inputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "observedRequests": 11,
+        "observedOutputTokens": 1025,
         "eligibleRequests": 10,
         "eligibleOutputTokens": 1000,
         "genMs": 91000,
@@ -474,16 +472,14 @@
       "observedRequests": 1
     },
     {
-      "totalTokens": 10075,
-      "reasoningTokens": 10,
-      "inputTokens": 1000,
-      "cacheReadTokens": 9000,
-      "cacheWriteTokens": 50,
+      "inputTokens": null,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
       "day": "2026-10-20",
       "source": "codex",
       "model": "native-z",
-      "observedOutputTokens": 25,
-      "observedRequests": 1
+      "observedOutputTokens": 1025,
+      "observedRequests": 11
     }
   ],
   "dailyCoverage": {

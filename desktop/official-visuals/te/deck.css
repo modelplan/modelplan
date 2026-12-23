@@ -978,6 +978,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-tape-track { height:5px }
 .te-deck[data-form=glance] .te-tape-track :is(.te-tape-available,.te-tape-retained,.te-tape-peak) { height:5px }
 .te-deck[data-form=glance] .te-tape-available { background:var(--te-month-band-fill,#e9e9e5) }
+/* The strip's dark peak pattern: the grey one is nearly invisible on this light band. Reset marks stay on top. */
+.te-deck[data-form=glance] .te-tape-track .te-tape-peak { background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1 }
 .te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
 .te-deck[data-form=glance] .te-tape-metered { top:1px; height:3px; background:var(--te-ink) }
 .te-deck .te-tape-empty-rail { top:2px; height:1px; background:var(--te-rule) }

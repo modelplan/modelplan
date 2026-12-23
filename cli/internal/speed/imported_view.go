@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"math"
 	"sort"
 	"time"
 
@@ -86,8 +85,8 @@ func (v PerfView) ImportedProjects(imp ImportLedger, a consent.Admission) []Impo
 // WithImportedProjects adds imported project days to a ranking, by folder name: a project the live
 // sessions already label with the same name takes the tokens, any other becomes a project of its own.
 // Shares are over the window's total, which now includes the imported tokens. cache names the
-// ledger whose key makes the reference of a project known only from import. Projects outside the
-// live ranking's top ten are not matched by name. rows are the admitted imported usage rows (ImportedRows):
+// ledger whose key makes the reference of a project known only from import. All live projects are
+// eligible for matching before the merged ranking is cut. rows are the admitted imported usage rows (ImportedRows):
 // their tokens are in the window's total, and the part that no named folder accounts for is unattributed,
 // as for a live session that records no working directory.
 func (r ProjectRanking) WithImportedProjects(cache string, now time.Time, ps []ImportProject, rows []PerfRow) ProjectRanking {
@@ -135,13 +134,14 @@ func (w ProjectWindow) withImported(cache, from string, ps []ImportProject, rows
 	w.TotalObservedOutputTokens += imported
 	w.UnattributedOutputTokens += imported - named
 	sort.Strings(names)
-	top := append([]RankedProject{}, w.Top...)
+	all := append([]RankedProject{}, w.Top...)
+	all = append(all, w.remaining...)
 	for _, name := range names {
 		s := by[name]
 		matched := false
-		for i := range top {
-			if top[i].Label != nil && *top[i].Label == name {
-				top[i].ObservedOutputTokens += s.tokens
+		for i := range all {
+			if all[i].Label != nil && *all[i].Label == name {
+				all[i].ObservedOutputTokens += s.tokens
 				matched = true
 				break
 			}
@@ -156,23 +156,11 @@ func (w ProjectWindow) withImported(cache, from string, ps []ImportProject, rows
 		}
 		label := name
 		last, _ := time.ParseInLocation("2006-01-02", s.last, time.Local)
-		top = append(top, RankedProject{Ref: importedProjectRef(key, name), Label: &label, SubscriptionRefs: []string{},
+		all = append(all, RankedProject{Ref: importedProjectRef(key, name), Label: &label, SubscriptionRefs: []string{},
 			LastAt: last, ObservedOutputTokens: s.tokens, Configs: []SessionConfig{}})
 		w.Projects++
 	}
-	sort.SliceStable(top, func(i, j int) bool {
-		if top[i].ObservedOutputTokens != top[j].ObservedOutputTokens {
-			return top[i].ObservedOutputTokens > top[j].ObservedOutputTokens
-		}
-		return top[i].LastAt.After(top[j].LastAt)
-	})
-	if len(top) > rankedProjects {
-		top = top[:rankedProjects]
-	}
-	for i := range top {
-		top[i].Share = math.Round(float64(top[i].ObservedOutputTokens)/float64(w.TotalObservedOutputTokens)*1000) / 1000
-	}
-	w.Top = top
+	w.rank(all)
 	return w
 }
 
