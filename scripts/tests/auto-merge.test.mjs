@@ -3,12 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS } from "../auto-merge/decide.mjs";
+import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChecks, requiredContexts, requiredNotGreen, RETRY_AFTER_MS, unfinishedRun } from "../auto-merge/decide.mjs";
 import { GATE_CREATOR } from "../auto-merge/shadow.mjs";
 import { errorCode, FREEZE_WAIT_MS, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
 import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence } from "../auto-merge/evidence.mjs";
 import os from "node:os";
 import path from "node:path";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
 
 const REPO = "modelplan/modelplan";
@@ -165,10 +166,16 @@ function restPull(p, list) {
     labels: p.labels.nodes, ...(p.stack ? { stack: { number: stackNumber(p) } } : {}),
   };
 }
+const headRunsOf = path => /^\/actions\/runs\?head_sha=([0-9a-f]{40})&event=pull_request$/.exec(path)?.[1];
+// One completed run of every workflow behind a required check, as GitHub lists them for a head. more: runs beside them.
+const headRuns = (head, more = []) => [...more.map(run => ({ head_sha: head, event: "pull_request", ...run })),
+  ...Object.keys(resultNames).map(path => ({ head_sha: head, event: "pull_request", path, status: "completed", conclusion: "success" }))];
+// headRunPage(head, calls): the page of workflow runs at a PR head; an error it throws is a failed read.
 // prs: the PRs as the first reads see them. fresh: what every read sees from the first fresh read on (a push or a
 // label in between). afterPut: what GitHub reports once a merge request was accepted. statuses: REST statuses by head.
 function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup, rollupOid, statuses = {}, commits = {}, runs = {},
-  stacks = null, reviews = {}, atCandidate = null, putError = null, response = { status: "enqueued" }, before = null, compare = {}, listing = p => p, trialFiles = {} } = {}) {
+  stacks = null, reviews = {}, atCandidate = null, putError = null, response = { status: "enqueued" }, before = null, compare = {}, listing = p => p, trialFiles = {},
+  headRunPage = head => ({ complete: true, items: headRuns(head) }) } = {}) {
   const calls = [];
   let world = prs;
   const find = (list, number) => list.find(p => p.number === number) ?? null;
@@ -202,6 +209,7 @@ function fakeGh(prs, { rules = RULES, fresh = null, afterPut = null, nextRollup,
       const status = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path);
       if (status) return { complete: true, items: statuses[status[1]] ?? [TRUSTED_GATE] };
       if (runs[path]) return { complete: true, items: runs[path] };
+      if (headRunsOf(path)) return headRunPage(headRunsOf(path), calls);
       const review = /^\/pulls\/(\d+)\/reviews$/.exec(path);
       if (review) {
         if (reviews instanceof Error) throw reviews;
@@ -509,6 +517,8 @@ test("a rejected submission is logged without its secrets and the next PR is sti
 });
 
 const EXPECTED_CHECK = 'Pull request could not be added to the merge queue: Required status check "repo-checks result" is expected.';
+// #2705: the wording of runs 51140773167 and 51142168392, whose log masks the quote characters.
+const ASYNC_EXPECTED_CHECK = 'Pull request could not be added to the merge queue: Pull request Required status check "repo-checks result" is expected.';
 const MERGE_UUID = "12345678-1234-1234-1234-123456789abc";
 function refusedMerge(prs, path, message = EXPECTED_CHECK) {
   const gh = fakeGh(prs);
@@ -537,6 +547,17 @@ for (const path of ["submit", "async"]) {
     assert.equal(lines.at(-1), "LANDER_SWEEP completed");
   });
 
+  test(`#2705 ${path}: the refusal in the wording of the async merge is a warning and a wait`, async () => {
+    for (const [open, close] of ['""', "''", "``", "\u201c\u201d", "\u2018\u2019"]) {
+      const message = ASYNC_EXPECTED_CHECK.replace('"repo-checks result"', `${open}repo-checks result${close}`);
+      const { result, lines } = await deliver("status", { context: "modelplan-gates", sha: H }, refusedMerge([pr()], path, message));
+      assert.deepEqual(result, { acted: [], failed: 0 }, message);
+      assert.ok(lines.includes("::warning::#7: awaiting a required status check; will reconsider on a later run"));
+      assert.ok(!lines.some(line => line.startsWith("::error::")));
+      assert.equal(lines.at(-1), "LANDER_SWEEP completed");
+    }
+  });
+
   test(`#2625 ${path}: the same head is submitted on the next event`, async () => {
     const gh = refusedMerge([pr()], path);
     const first = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
@@ -558,6 +579,13 @@ for (const path of ["submit", "async"]) {
       EXPECTED_CHECK.replace("is expected", "was cancelled"),
       EXPECTED_CHECK + " Merge conflict.",
       "Merge conflict. " + EXPECTED_CHECK,
+      // #2705: the same for the wording of the async merge.
+      ASYNC_EXPECTED_CHECK.replace("is expected", "has failed"),
+      ASYNC_EXPECTED_CHECK + " Merge conflict.",
+      ASYNC_EXPECTED_CHECK + "\nMerge conflict.",
+      ASYNC_EXPECTED_CHECK.replace("Pull request Required", "Pull request Merge conflict. Required"),
+      ASYNC_EXPECTED_CHECK.replace(" is expected.", ' is expected. Required status check "ci result" has failed.'),
+      ASYNC_EXPECTED_CHECK.replace(" is expected.", ' has failed. Required status check "ci result" is expected.'),
     ]) {
       const gh = refusedMerge([pr()], path, message);
       const { result } = await deliver("status", { context: "modelplan-gates", sha: H }, gh);
@@ -1651,12 +1679,12 @@ test("#2480 a delayed queue retry is not carried past its end", async () => {
 
 test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
   const entry = { number: 8, mark: "a".repeat(64), by: 8, stack: null, gate: null, at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
-  const parse = over => parseEvidence(JSON.stringify({ version: 4, entries: [{ ...entry, ...over }] }), NOW).size;
+  const parse = over => parseEvidence(JSON.stringify({ version: 5, entries: [{ ...entry, ...over }] }), NOW).size;
   assert.equal(parse({}), 1);
   for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 },
     { by: undefined }, { by: 0 }, { by: 7 }, { stack: "x" }, { stack: undefined }, { gate: "x" }, { gate: undefined }])
     assert.equal(parse(over), 0, JSON.stringify(over));
-  for (const raw of ["", "null", "[]", JSON.stringify({ version: 3, entries: [entry] }), '{"version":4}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
+  for (const raw of ["", "null", "[]", JSON.stringify({ version: 4, entries: [entry] }), '{"version":5}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
   try {
     const file = path.join(dir, "evidence.json");
@@ -2053,6 +2081,93 @@ test("#2598 an app-bound requirement fails closed for every other status and kee
   }
   const other = await lander([pr({ contexts: [appGate(), ...actionsRuns()] })], "on", {}, { rules: boundRules(15368) });
   assert.deepEqual(writes(other.gh), []);
+});
+
+// ---- #2705: a workflow run that has not reported its required check yet ----
+const REPO_CHECKS = ".github/workflows/repo-checks.yml";
+const greenPr = (over = {}) => pr({ contexts: [appGate(), ...actionsRuns()], ...over });
+const runReads = gh => gh.calls.filter(([kind, path]) => kind === "PAGES" && headRunsOf(path)).length;
+const withRuns = (...more) => ({ rules: boundRules(), headRunPage: head => ({ complete: true, items: headRuns(head, more) }) });
+
+test("#2705 an older success with a newer unfinished run of the same required check is not submitted", async () => {
+  for (const status of ["queued", "in_progress", "waiting", "pending", "requested"]) {
+    const { gh, lines, result } = await lander([greenPr()], "on", {}, withRuns({ path: REPO_CHECKS, status, conclusion: null }));
+    assert.deepEqual(writes(gh), [], status);
+    assert.equal(result.failed, 0);
+    assert.ok(lines.includes(`#7: none (a workflow run of repo-checks result is ${status} at the head)`), lines.join("\n"));
+  }
+  // An unfinished run that reports no required check holds nobody.
+  const other = await lander([greenPr()], "on", {}, withRuns({ path: ".github/workflows/review-label.yml", status: "queued", conclusion: null }));
+  assert.deepEqual(submissions(other.gh), [["/pulls/7/merge-async", H]]);
+  assert.equal(runReads(other.gh), 3, "collection, fresh read, final read");
+});
+
+test("#2705 an unreadable list of workflow runs waits and is not an error", async () => {
+  const without = headRuns(H).filter(r => r.path !== REPO_CHECKS);
+  const pages = [
+    () => { throw new Error("HTTP 502"); }, () => ({ complete: false, items: headRuns(H) }), () => ({ complete: true, items: null }), () => null,
+    ...[{ status: undefined }, { status: null }, { path: undefined }, { head_sha: H2 }, { event: undefined }]
+      .map(over => () => ({ complete: true, items: headRuns(H, [{ path: REPO_CHECKS, status: "completed", ...over }]) })),
+  ];
+  for (const headRunPage of pages) {
+    const { gh, lines, result } = await lander([greenPr()], "on", {}, { rules: boundRules(), headRunPage });
+    assert.deepEqual(writes(gh), []);
+    assert.equal(result.failed, 0);
+    assert.ok(lines.includes("#7: none (workflow runs at the head are unreadable)"), lines.join("\n"));
+  }
+  for (const items of [[], without]) {
+    const { gh } = await lander([greenPr()], "on", {}, { rules: boundRules(), headRunPage: () => ({ complete: true, items }) });
+    assert.deepEqual(writes(gh), [], "a green check without any run of its workflow");
+  }
+});
+
+test("#2705 a run that is queued after the PR was judged stops the submission on the fresh and on the final read", async () => {
+  for (const [from, line] of [[2, /action dropped on fresh read \(a workflow run of repo-checks result is queued/], [3, /submission dropped on final read \(a workflow run of repo-checks result is queued/]]) {
+    let reads = 0;
+    const headRunPage = head => ({ complete: true, items: headRuns(head, ++reads >= from ? [{ path: REPO_CHECKS, status: "queued" }] : []) });
+    const { gh, lines } = await lander([greenPr()], "on", {}, { rules: boundRules(), headRunPage });
+    assert.deepEqual(writes(gh), []);
+    assert.match(lines.join("\n"), line);
+  }
+});
+
+test("#2705 a waiting PR keeps an earlier auto-merge request, holds no lower priority and leaves no evidence", async () => {
+  const queued = { rules: boundRules(), headRunPage: head => ({ complete: true, items: headRuns(head, head === H ? [{ path: REPO_CHECKS, status: "queued" }] : []) }) };
+  assert.deepEqual(writes((await lander([greenPr(armed)], "on", {}, queued)).gh), []);
+  const low = greenPr({ number: 8, headRefOid: H2, labels: ["priority:P2"] });
+  assert.deepEqual(submissions((await lander([greenPr(), low], "on", {}, queued)).gh), [["/pulls/8/merge-async", H2]]);
+  const store = memory();
+  const red = Array.from({ length: 20 }, (_, i) => greenPr({ number: 100 + i, headRefOid: sha(100 + i), contexts: [appGate("FAILURE"), ...actionsRuns()] }));
+  // The waiting PR is evaluated first; the sweep that cannot evaluate everything saves its evidence.
+  await run(env("on"), { gh: fakeGh([greenPr({ labels: ["priority:P0"] }), ...red], queued), now: NOW, out: quiet, store });
+  const kept = parseEvidence(store.raw(), NOW);
+  assert.ok(kept.size > 0);
+  assert.ok(!kept.has(7));
+});
+
+test("#2705 a stack waits for an unfinished run of any included member", async () => {
+  const green = [appGate(), ...actionsRuns()];
+  const stack = [parent({ contexts: green }), child({ contexts: green })];
+  const at = held => ({ rules: boundRules(), headRunPage: head => ({ complete: true, items: headRuns(head, head === held ? [{ path: REPO_CHECKS, status: "queued" }] : []) }) });
+  assert.deepEqual(submissions((await lander(stack, "on", stacked(), at(stack[0].headRefOid))).gh), []);
+  // The verified parent below a waiting child still lands alone.
+  assert.deepEqual(submissions((await lander(stack, "on", stacked(), at(C))).gh), [[`/pulls/${stack[0].number}/merge-async`, stack[0].headRefOid]]);
+});
+
+test("#2705 the workflow runs are read only for a PR that nothing else holds back, and only for checks that a workflow reports", async () => {
+  const held = await lander([greenPr({ labels: ["priority:P1", "hold"] })], "on", {}, { rules: boundRules() });
+  assert.equal(runReads(held.gh), 0);
+  const gateOnly = await lander([pr()], "on");
+  assert.deepEqual([runReads(gateOnly.gh), submissions(gateOnly.gh).length], [0, 1]);
+  const required = requiredChecks(boundRules());
+  assert.equal(unfinishedRun(headRuns(H), required, H), null);
+  assert.equal(unfinishedRun(undefined, required, H), "workflow runs at the head are unreadable");
+  // A required check whose workflow is not known waits for every run at the head.
+  const probe = { path: ".github/workflows/merge-gates-probe.yml", status: "in_progress" };
+  assert.match(unfinishedRun(headRuns(H, [probe]), ["new result"], H), /new result is in_progress/);
+  assert.equal(unfinishedRun(headRuns(H, [probe]), required, H), null);
+  // A check of another app is not reported by a workflow run.
+  assert.equal(unfinishedRun([], [{ context: "other", integrationId: 1 }], H), null);
 });
 
 test("#2598 the proof before a write covers the bound gate status and its publisher", async () => {

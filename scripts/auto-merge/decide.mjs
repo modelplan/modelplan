@@ -13,6 +13,7 @@
 // actor only), and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is
 // withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 
 // #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
 export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
@@ -94,6 +95,33 @@ export function requiredNotGreen(contexts, required) {
     if (!statuses.length && !runs.length) return `${name} has not reported at the head`;
     if (statuses.some((s) => s.state !== "SUCCESS")) return `${name} is ${statuses.find((s) => s.state !== "SUCCESS").state.toLowerCase()}`;
     if (runs.length && !(runs[0].status === "COMPLETED" && CHECK_OK.has(runs[0].conclusion))) return `${name} is ${String(runs[0].conclusion ?? runs[0].status).toLowerCase()}`;
+  }
+  return null;
+}
+
+// The app that GitHub Actions reports its check runs as.
+const ACTIONS_APP = 15368;
+// #2705: the required checks that a workflow run reports. The gate App publishes modelplan-gates as a commit status.
+export const actionsChecks = (required) => required.map((r) => (typeof r === "string" ? { context: r, integrationId: null } : r))
+  .filter(({ context, integrationId }) => context !== "modelplan-gates" && (integrationId ?? ACTIONS_APP) === ACTIONS_APP)
+  .map(({ context }) => context);
+// #2705: a queued run has no check run of its result job yet, so an older success of the same check still looks green
+// (requiredNotGreen), while GitHub already expects the new one and refuses the submission. runs: every pull_request workflow
+// run at the head. Returns null when every run that reports a required check has completed, else the reason to wait. A list
+// that is not readable in full is a reason to wait, and so is one without any run of the workflow behind a check. The
+// workflow of a required check that results.json does not name is unknown: any unfinished run may report it.
+export const RUNS_UNREADABLE = "workflow runs at the head are unreadable";
+export function unfinishedRun(runs, required, head) {
+  const checks = actionsChecks(required);
+  if (!checks.length) return null;
+  if (!SHA.test(head) || !Array.isArray(runs) || runs.some((r) => r?.head_sha !== head || r.event !== "pull_request"
+    || typeof r.path !== "string" || !r.path || typeof r.status !== "string" || !r.status)) return RUNS_UNREADABLE;
+  for (const name of checks) {
+    const path = Object.keys(resultNames).find((p) => resultNames[p] === name);
+    const mine = path ? runs.filter((r) => r.path === path) : runs;
+    if (!mine.length) return `no workflow run of ${name} is listed at the head`;
+    const open = mine.find((r) => r.status !== "completed");
+    if (open) return `a workflow run of ${name} is ${open.status} at the head`;
   }
   return null;
 }
