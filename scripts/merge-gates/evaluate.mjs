@@ -579,7 +579,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
   }
   // #2791: a standing native "changes requested" blocks the head and every group with it, like a block verdict.
-  const requested = changesRequestedBy(reviews);
+  const requested = changesRequestedBy(reviews, head);
   if (requested.length && result.state !== FAILURE) result = { ...result, state: FAILURE, why: `changes requested by ${requested.join(", ")}` };
   return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }

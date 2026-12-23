@@ -51,6 +51,31 @@ of the feeds it writes; the GitHub releases keep every build.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
+### Release freeze
+
+**Nothing merges during a release freeze, without exception.** A fix that a release needs: end the freeze, merge the fix,
+freeze again. No PR or head is exempt, and the merge gate publishes no success for a PR head or a queue group while the
+repository variable `RELEASE_FREEZE` is on.
+
+Pause landing in step 2 with this command, not by setting the variable by hand: a change of the variable starts no gate
+run, so a PR that already has its success could still merge. From a reviewed main checkout, an operator whose token may
+write Actions variables and pull requests and read Actions runs:
+
+```sh
+GH_TOKEN=... GITHUB_REPOSITORY=modelplan/modelplan node scripts/merge-gates/release-freeze.mjs start
+GH_TOKEN=... GITHUB_REPOSITORY=modelplan/modelplan node scripts/merge-gates/release-freeze.mjs end
+```
+
+`start` sets the variable, waits until every gate run created before that has finished, turns auto-merge off for the
+queued PRs and empties the merge queue (from its first look on), reads both back and saves the list in
+`.release-freeze.json` at the repository root (git ignores it; `RELEASE_FREEZE_LIST` names another file). The freeze is
+active only when it prints `Release freeze active`. Otherwise run it again: it keeps the first change time and the saved
+list. A long line of gate runs can make this take a while.
+
+`end` sets the variable to `off` and restores exactly the saved list: each PR goes back into the queue, or gets auto-merge
+if it cannot enter yet. It skips a closed or merged PR, does not restore a PR whose head moved, and keeps what GitHub
+refused in the file for the next run. Run `end` from the same checkout as `start`, or point both at one file.
+
 ### Candidate evidence
 
 Keep a single candidate record keyed by the full `expected_sha` and the release run ID. Before accepting a candidate,

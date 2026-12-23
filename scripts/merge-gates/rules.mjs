@@ -108,14 +108,16 @@ export const releaseFrozen = (raw) => !["", "off", "false"].includes(String(raw 
 export const freezeOn = (env) => typeof env[FREEZE_VAR] !== "string" || releaseFrozen(env[FREEZE_VAR]);
 
 // #2791: the accounts whose native "changes requested" review stands. Per account the latest approval, change request or
-// dismissal counts; a comment leaves it in place. Only the trusted account, the reviewer App and accounts with a role in
-// the repository count, so a stranger's review on this public repository cannot hold a PR.
+// dismissal counts; a comment leaves it in place. A request by the trusted account or an account with a role in the
+// repository stays across pushes, until that account approves or it is dismissed, as GitHub does it. The reviewer App
+// judges one commit, so only its reviews of the current head count. A stranger's review on this public repository cannot
+// hold a PR.
 const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
 const ROLES = ["OWNER", "MEMBER", "COLLABORATOR"];
-export function changesRequestedBy(reviews = []) {
+export function changesRequestedBy(reviews = [], head) {
   const latest = new Map();
   for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
-    if (isTrusted(r.user) || isReviewerApp(r.user) || ROLES.includes(r.author_association)) latest.set(r.user.id, r);
+    if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user) || ROLES.includes(r.author_association)) latest.set(r.user.id, r);
   }
   return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
 }
