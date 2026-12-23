@@ -86,7 +86,7 @@ import ModelPlanTEShell
         readouts = [:]
         recordKeys = [:]
         let openRow = shortcutRow(.openCockpit, chord: p.openShortcut, registration: policy.openRegistration,
-                                  title: t("打开完整面板", "Open the full panel"),
+                                  title: t("打开完整面板", "Open the Deck"),
                                   note: t("在任何应用里按下都能打开", "Opens from any app"))
         let findRow = shortcutRow(.toggleDock, chord: p.dockShortcut, registration: policy.dockRegistration,
                                   title: t("找到额度条", "Find the Quota Bar"),
@@ -125,7 +125,7 @@ import ModelPlanTEShell
             ]),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
-                      note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the full panel"), controls: [hints]),
+                      note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the Deck"), controls: [hints]),
             ]),
         ])
     }

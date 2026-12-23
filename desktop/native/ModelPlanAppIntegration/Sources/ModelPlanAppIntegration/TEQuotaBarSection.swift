@@ -119,7 +119,7 @@ import ModelPlanTEShell
             .init(id: "order", title: t("顺序", "ORDER"), rows: [
                 .init(id: "order", title: t("订阅顺序", "Subscription order"),
                       note: t("在订阅管理里拖动；额度条、速览、完整面板用同一个顺序",
-                              "Drag in subscription management; the Quota Bar, glance and full panel share one order"), controls: [order]),
+                              "Drag in subscription management; the Quota Bar, glance and Deck share one order"), controls: [order]),
             ]),
         ])
     }

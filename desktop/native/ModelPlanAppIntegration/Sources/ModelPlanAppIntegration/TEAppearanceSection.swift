@@ -96,11 +96,11 @@ import ModelPlanTEShell
             ]),
             .init(id: "sound", title: t("声音与触感", "SOUND AND HAPTICS"), rows: [
                 .init(id: "teKeySounds", title: t("按键声音", "Key sound"),
-                      note: t("只在完整面板上按键时响", "Only when keys on the full panel are pressed"), controls: [sounds]),
+                      note: t("只在完整面板上按键时响", "Only when keys on the Deck are pressed"), controls: [sounds]),
                 .init(id: "teHaptics", title: t("触感", "Haptics"),
                       note: t("转旋钮过一档时轻震一下（触控板）", "A light tap on each knob detent (trackpad)"), controls: [haptics]),
                 .init(id: "teSelfTest", title: t("启动自检", "Start-up self test"),
-                      note: t("你打开完整面板时全亮 0.3 秒，再落到读数", "All lamps for 0.3 s when you open the full panel, then the readings"), controls: [selfTest]),
+                      note: t("你打开完整面板时全亮 0.3 秒，再落到读数", "All lamps for 0.3 s when you open the Deck, then the readings"), controls: [selfTest]),
             ]),
         ])
     }
