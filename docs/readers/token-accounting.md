@@ -27,12 +27,12 @@ Fork replay follows ccusage@9ac3e355 (`rust/adapters/codex/src/{replay,parser}.r
 the parent's prefix or the end of the parent's usage, both cut at the parent's first record later than
 the fork. Usage that matches nothing is the fork's own, also when it follows the fork at once.
 Compaction responses neither match nor end the replay; one the parent has by the fork time is dropped
-by its response ID.
+by its response ID, also when the parent paired it with an ordinary count.
 A typed usage record or settings event that names the fork's own thread ends its replay, whatever
 the time or counters. So does a typed usage record without a thread in a spawned subagent.
 Records between a marker naming another thread and the fork's own are copies even when no parent
 usage matches. Only a rollout's first header gives its identity; a copied parent header does
-not. Equal responses that two threads each recorded as their own are both counted.
+not. A header that is not the first line names no parent. Equal responses that two threads each recorded as their own are both counted.
 A fork whose header has a `history_base` object, and a rotated rollout
 (`rollout-<time>-<thread>_<rollout>.jsonl`), copy no usage and are not filtered.
 
