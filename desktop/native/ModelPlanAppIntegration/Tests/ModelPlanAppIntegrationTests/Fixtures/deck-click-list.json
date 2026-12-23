@@ -235,7 +235,7 @@
     {"element": "subscriptions", "event": "click", "target": "lcd", "scenes": "quota/tool-1/format", "visibleChange": "Settings opens at Subscriptions", "expect": {"host": "openSettingsSubscriptions"}},
     {"element": "subscriptions", "event": "click", "target": "lcd", "scenes": "quota/tool-1/failed", "visibleChange": "Settings opens at Subscriptions", "expect": {"host": "openSettingsSubscriptions"}},
     {"element": "subscriptions", "event": "click", "target": "lcd", "scenes": "quota/tool-2/failed", "visibleChange": "Settings opens at Subscriptions", "expect": {"host": "openSettingsSubscriptions"}},
-    {"element": "subscriptions", "event": "click", "target": "lcd", "scenes": "(quota|models)/all/empty", "visibleChange": "Settings opens at Subscriptions", "expect": {"host": "openSettingsSubscriptions"}},
+    {"element": "subscriptions", "event": "click", "target": "lcd", "scenes": "(quota|usage|where|models)/all/empty", "visibleChange": "Settings opens at Subscriptions", "expect": {"host": "openSettingsSubscriptions"}},
     {"element": "subscriptions", "event": "click", "target": "lcd", "scenes": "(?!alerts).*/tool-1/waiting", "visibleChange": "Settings opens at Codex", "expect": {"host": "openSettingsRow codex"}},
     {"element": "subscriptions", "event": "click", "target": "lcd", "scenes": ".*/tool-2/waiting", "visibleChange": "Settings opens at Claude Code", "expect": {"host": "openSettingsRow claude"}},
     {"element": "reminder-retry", "event": "click", "target": "lcd", "scenes": "alerts/.*/failed", "visibleChange": "Alerts close and the host reads all subscriptions again", "expect": {"host": "retryReadings", "lamp:key-alert": "off"}},

@@ -62,7 +62,7 @@ export function emptyState(c: TE) {
     ${intro(words.emptyFound.replace('{names}', () => found.map(tool => tool.name).join(words.toolSeparator)))}
     <div class="te-empty-actions">${connect}</div>
     <p class="te-muted">${words.emptyOther}</p>
-    <div class="te-empty-actions"><button type="button" class="te-outline" data-act="all-subscriptions">${words.emptyManage}</button></div>
+    <div class="te-empty-actions"><button type="button" class="te-outline" data-act="subscriptions" data-general>${words.emptyManage}</button></div>
     <hr><p class="te-muted">${words.emptyDoctor}</p>
     <code>${DOCTOR_COMMAND}</code></section>`;
 }
