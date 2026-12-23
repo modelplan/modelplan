@@ -834,9 +834,17 @@ func antigravityNoReset(raw json.RawMessage) bool {
 
 // antigravityThirdParty names the model families of a third-party group: Claude, GPT, Claude/GPT, or "" when
 // the report does not say. agy can keep an older group name, so only an explicit model list overrides the name,
-// never incidental prose. Neither text is stored or shown.
+// never incidental prose. A list that cannot be read in full never narrows: a name of one family then keeps the
+// shared pool. Neither text is stored or shown.
 // Reference: CodexBar@4f9045bfa AntigravityStatusProbe.swift:displayTitle(forQuotaGroup:).
 func antigravityThirdParty(display string, description json.RawMessage) string {
+	named := ""
+	switch lower := strings.ToLower(strings.Join(strings.Fields(display), " ")); {
+	case lower == toolid.Claude || lower == toolid.Claude+" models":
+		named = rows.PoolClaude
+	case lower == "gpt" || lower == "gpt models":
+		named = rows.PoolGPT
+	}
 	var text string
 	if json.Unmarshal(description, &text) == nil {
 		if list, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(text)), "models within this group:"); ok {
@@ -845,15 +853,12 @@ func antigravityThirdParty(display string, description json.RawMessage) string {
 			if family := antigravityModelFamily(list); every && family != "" {
 				return family
 			}
+			if named != "" {
+				return "Claude/GPT"
+			}
 		}
 	}
-	switch lower := strings.ToLower(strings.Join(strings.Fields(display), " ")); {
-	case lower == toolid.Claude || lower == toolid.Claude+" models":
-		return rows.PoolClaude
-	case lower == "gpt" || lower == "gpt models":
-		return rows.PoolGPT
-	}
-	return ""
+	return named
 }
 
 // antigravityModelFamily reads lower-case text for the two third-party families.

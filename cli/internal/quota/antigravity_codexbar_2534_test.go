@@ -141,6 +141,9 @@ func TestAntigravityGroupNamedFromTheReportedModelList(t *testing.T) {
 		{"gpt group name", "GPT models", `null`, "claude_gpt", "GPT"},
 		{"unnamed group with a list", "Third-party models", `"` + roster + `Claude Opus"`, "claude_gpt", "Claude"},
 		{"list wins over the name", "Claude models", `"` + roster + `Claude Opus, GPT-OSS"`, "claude_gpt", "C/GPT"},
+		{"an unknown entry under a Claude name", "Claude models", `"` + roster + `Claude Sonnet, Fictional Fable"`, "claude_gpt", "C/GPT"},
+		{"an unknown entry under a GPT name", "GPT models", `"` + roster + `GPT-OSS, Fictional Fable"`, "claude_gpt", "C/GPT"},
+		{"an unreadable list under a Claude name", "Claude models", `"` + roster + `Fictional Fable"`, "claude_gpt", "C/GPT"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := agyRows(t, `{"name":"`+c.group+`","description":`+c.description+`,"buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.25}]}`)
@@ -148,6 +151,14 @@ func TestAntigravityGroupNamedFromTheReportedModelList(t *testing.T) {
 				t.Fatalf("%+v", got)
 			}
 		})
+	}
+}
+
+// A list that cannot be read in full says nothing about a group the name does not place in the shared pool.
+func TestAntigravityUnknownListDoesNotMoveAnUnnamedGroup(t *testing.T) {
+	got := agyRows(t, `{"name":"Third-party models","description":"Models within this group: Claude Sonnet, Fictional Fable","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.25}]}`)
+	if len(got) != 1 || got[0].LimitKey != "other" {
+		t.Fatalf("%+v", got)
 	}
 }
 
