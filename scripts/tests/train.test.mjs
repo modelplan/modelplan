@@ -29,7 +29,7 @@ const placement = { "owner-gui": OWNER_GUI, "owner-nongui": OWNER_NONGUI, "poole
 
 let nextId = 1000;
 function run(head, over = {}) {
-  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, html_url: "https://x/run", ...over };
+  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, created_at: "2026-01-01T00:00:00Z", html_url: "https://x/run", ...over };
 }
 function jobs(r, over = {}) {
   const out = [{ name: "plan", status: "completed", conclusion: "success", run_attempt: r.run_attempt, head_sha: r.head_sha, ...HOSTED, labels: ["ubuntu-latest"] }];

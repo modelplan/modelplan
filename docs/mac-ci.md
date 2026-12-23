@@ -241,16 +241,22 @@ lacks or shares with the GUI Mac's session.
 
 ## Main train (D587 WP2)
 
-The protected-main `train-cadence.yml` dispatches `train.yml` at 17 minutes past every third UTC hour if
-main has moved since the last train request. The train runs every leg on one commit at a time.
-The dispatch is also available manually. Only main's protected ref joins the serialized train group.
+The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. A
+successful `ci` run of a push to main starts it, and so does 17 minutes past every third UTC hour, because GitHub
+schedule delivery is unreliable (#2481, #2804). It can also be started manually. Every start reads main's current head.
+The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
 
-The hourly read-only watchdog at :47 reports a failure if main changed and no train has started for four hours.
-GitHub schedule delivery is unreliable (#2481), so the GitHub three-hour schedule is the primary trigger and
-the AO automation is the independent missed-tick check. Configure the AO check to run hourly in a reviewed
+One admission rule (`recentTrain` in `scripts/train/cadence.mjs`) holds for every trigger and for a candidate
+reservation: no new train within three hours of the last one. A waiting request counts from when it was made, and a
+rerun from its own start. A run cancelled before any job, a run with a skipped plan and a dispatch that main had left do
+not count. If the recent trains cannot be read, no train starts. A held merge or tick dispatches nothing: the next one
+reads main again. A held reservation fails and has to be made again.
+
+The cadence run fails if main changed and no train has started for four hours. The AO automation is the missed-tick
+check that does not depend on GitHub starting a run. Configure the AO check to run hourly in a reviewed
 protected-main checkout of modelplan/modelplan, with Node.js 24 and a read-only Actions/contents token injected
 as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train/cadence.mjs check` from the
-repository root. Cancelled attempts with zero jobs cannot satisfy either watchdog. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
+repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac (with
