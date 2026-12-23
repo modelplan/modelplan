@@ -92,6 +92,9 @@ type SharedBackend struct {
 	cleanupStop   atomic.Bool
 	cleanupNext   atomic.Int64
 	cleanupDelay  atomic.Int64
+	reportMu      sync.Mutex // guards reportStopped, reportedAt and the start of a write
+	reportStopped bool
+	reports       sync.WaitGroup
 	reportedAt    time.Time
 	config        SharedConfig
 	resetMemo     *resetevents.Memo
@@ -1219,7 +1222,9 @@ func (b *SharedBackend) observeActivity(ctx context.Context, now time.Time) {
 	}
 }
 func (b *SharedBackend) reported(report quota.Report, now time.Time) {
-	if b.config.Reported == nil || !b.reportBusy.CompareAndSwap(false, true) {
+	b.reportMu.Lock()
+	defer b.reportMu.Unlock()
+	if b.config.Reported == nil || b.reportStopped || !b.reportBusy.CompareAndSwap(false, true) {
 		return
 	}
 	if !now.After(b.reportedAt.Add(time.Minute)) {
@@ -1227,7 +1232,19 @@ func (b *SharedBackend) reported(report quota.Report, now time.Time) {
 		return
 	}
 	b.reportedAt = now
-	go func() { defer b.reportBusy.Store(false); b.config.Reported(report, now) }()
+	b.reports.Add(1)
+	go func() { defer b.reports.Done(); defer b.reportBusy.Store(false); b.config.Reported(report, now) }()
+}
+
+// StopWriters joins the background writers the backend started (the quota-history write and the
+// cleanup retry) and starts no more, so neither touches the cache once the engine has returned.
+// A view still being built by then can ask for a write; it starts none.
+func (b *SharedBackend) StopWriters() {
+	b.reportMu.Lock()
+	b.reportStopped = true
+	b.reportMu.Unlock()
+	b.reports.Wait()
+	b.stopCleanup()
 }
 
 func (b *SharedBackend) activityFor(stamp Stamp) []rows.ActivityInput {
