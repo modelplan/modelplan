@@ -23,6 +23,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
 	"net/http"
@@ -393,7 +394,7 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 	if subject != "" {
 		identity = subject + "\x00" + project.ID
 	}
-	if out, hidden := hiddenAccountsOf(ctx).managed(r, "gemini", "native:gemini", "gemini-cli-account-project", "gemini-cli-local-account-project", identity, meta); hidden {
+	if out, hidden := hiddenAccountsOf(ctx).managed(r, toolid.Gemini, "native:gemini", "gemini-cli-account-project", "gemini-cli-local-account-project", identity, meta); hidden {
 		return out
 	}
 	var quota geminiQuota

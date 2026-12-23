@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // A read of the scheduler learns whose login it is before it asks for that login's usage. When the
@@ -54,7 +55,7 @@ func (h *hiddenAccounts) ref(ref string) bool {
 func (h *hiddenAccounts) unverified(tool string) bool {
 	source := "native:" + tool
 	route := string(RouteForSource(source))
-	if tool == "codex" {
+	if tool == toolid.Codex {
 		route = "runtime_rpc"
 	}
 	return h != nil && h.hidden(tool+"#"+route)
@@ -63,7 +64,7 @@ func (h *hiddenAccounts) unverified(tool string) bool {
 // codex is the check of both Codex routes, made before the usage request.
 func (h *hiddenAccounts) codex(identity string) bool {
 	if identity == "" || IdentityOff() {
-		return h.unverified("codex")
+		return h.unverified(toolid.Codex)
 	}
 	_, hidden := h.account("codex-account", identity)
 	return hidden
@@ -134,7 +135,7 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 		key = manual.Key
 	case granted && g.ConfigSource != nil:
 		return e, "", false
-	case x.Provider == "opencodego":
+	case x.Provider == toolid.OpenCodeGo:
 		switch openCodeGoSource(p, x.KeyEnv) {
 		case openCodeGoFromStore:
 			scope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore

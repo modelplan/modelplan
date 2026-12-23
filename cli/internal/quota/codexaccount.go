@@ -11,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -834,7 +835,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 					s.LoginChangedAt = &at
 				}
 			}
-			if err := finishReaderAttempt(ctx, cache, "codex", "", now.Add(AccountEvery)); err != nil {
+			if err := finishReaderAttempt(ctx, cache, toolid.Codex, "", now.Add(AccountEvery)); err != nil {
 				return err
 			}
 			lease.hold()
@@ -1635,7 +1636,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		}
 	}
 	if s != nil && s.Withheld {
-		account := Account{Source: "codex", ObservedAt: s.ObservedAt, Via: "codex-account"}
+		account := Account{Source: toolid.Codex, ObservedAt: s.ObservedAt, Via: "codex-account"}
 		if s.SubscriptionRef != "" && !IdentityOff() {
 			account.Subscription = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
 		}

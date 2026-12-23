@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
 	"net/http"
@@ -288,7 +289,7 @@ func collectGrok(ctx context.Context, c *http.Client, r readerContext) readerOut
 	if credentialKey == "" || accountKey == "" {
 		return fail("unavailable", "Identity key unavailable")
 	}
-	if out, hidden := hiddenAccountsOf(ctx).managed(r, "grok", "native:grok", "grok-auth-principal", "grok-auth-principal", identity, readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey}); hidden {
+	if out, hidden := hiddenAccountsOf(ctx).managed(r, toolid.Grok, "native:grok", "grok-auth-principal", "grok-auth-principal", identity, readerMetadata{CredentialKey: credentialKey, AccountKey: accountKey}); hidden {
 		return out
 	}
 	var billing grokBilling

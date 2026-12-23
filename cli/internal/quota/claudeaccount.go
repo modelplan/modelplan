@@ -26,6 +26,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type claudeAdapter struct{}
@@ -280,8 +281,8 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			binding = r.Previous.Account.Subscription
 		}
 	}
-	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified("claude") {
-		return hiddenOutcome(r, "claude-code", binding, meta)
+	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified(toolid.Claude) {
+		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
 	}
 	meta.FromKeychain = !fromFile
 	var usage json.RawMessage
