@@ -366,3 +366,92 @@ func TestAReadOfAnUnknownAccountCarriesTheList(t *testing.T) {
 		t.Fatal("the named refresh did not run")
 	}
 }
+
+// A reader with two profiles takes them in turn. The read after one is shown again goes to that one, and never to a
+// profile that was hidden again meanwhile.
+func TestShowingAProfileReadsThatProfile(t *testing.T) {
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	backend, pathsFor, _ := claudeGrantFixture(t)
+	roots := []string{t.TempDir(), t.TempDir()}
+	two := func(admission consent.Admission) quota.Paths {
+		p := pathsFor(admission)
+		grant := p.ReaderAccess.Grants["claude"]
+		grant.Profiles = []quota.ReaderProfile{{Root: roots[0]}, {Root: roots[1]}}
+		p.ReaderAccess = &quota.ReaderAccess{Grants: map[string]quota.ReaderGrant{"claude": grant}}
+		return p
+	}
+	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	// One turn each gives both profiles their locator. There is no sign-in, so nothing is sent.
+	for i := range roots {
+		_ = quota.ExecuteScopeRefresh(context.Background(), two(consent.Capture()), scope, now.Add(time.Duration(i)*2*time.Hour))
+	}
+	input := rows.Input{Now: now}
+	quota.AppendManagedRows(&input, two(consent.Capture()))
+	if len(input.Profiles) != 2 || input.Profiles[0].AccountLocator == nil || input.Profiles[1].AccountLocator == nil {
+		t.Fatalf("the fixture has no two profiles: %+v", input.Profiles)
+	}
+	refs := []string{}
+	for _, root := range roots {
+		for _, locator := range []string{*input.Profiles[0].AccountLocator, *input.Profiles[1].AccountLocator} {
+			narrowed, ok := quota.NarrowMemberPaths(two(consent.Capture()), "claude", locator, "")
+			if ok && narrowed.ReaderAccess.Grants["claude"].Profiles[0].Root == root {
+				refs = append(refs, locator)
+			}
+		}
+	}
+	if len(refs) != 2 {
+		t.Fatalf("no locator for each profile: %v", refs)
+	}
+	backend.view.Scopes = []string{scope}
+	backend.view.Projection.Rows = []rows.Row{{ID: "claude", Accounts: []rows.Account{
+		{Route: rows.RouteSavedLoginAPI, SubscriptionRef: &refs[0], AccountLocator: &refs[0]},
+		{Route: rows.RouteSavedLoginAPI, SubscriptionRef: &refs[1], AccountLocator: &refs[1]},
+	}}}
+	read := make(chan []string, 4)
+	start := func() *RefreshScheduler {
+		return NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: two,
+			Now: func() time.Time { return now.Add(24 * time.Hour) },
+			Plan: func(_ quota.Paths, _ string, at time.Time) (quota.ScopeRefreshPlan, error) {
+				return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: at}, nil
+			},
+			Run: func(_ context.Context, p quota.Paths, _ string, _ time.Time) error {
+				got := []string{}
+				for _, profile := range p.ReaderAccess.Grants["claude"].Profiles {
+					got = append(got, profile.Root)
+				}
+				read <- got
+				return nil
+			}})
+	}
+	next := func() []string {
+		t.Helper()
+		select {
+		case got := <-read:
+			return got
+		case <-time.After(20 * time.Second):
+			t.Fatal("nothing was read")
+			return nil
+		}
+	}
+	s := start()
+	defer s.Close()
+	s.Exclude(excludeList(refs[1]))
+	raw, _ := json.Marshal(excludeList())
+	if _, err := s.ExclusionsHandler().Handle(context.Background(), raw, backend.view.Stamp); err != nil {
+		t.Fatal(err)
+	}
+	if got := next(); !slices.Equal(got, roots[1:]) {
+		t.Fatalf("showing the second profile read %v", got)
+	}
+
+	hidden := start()
+	defer hidden.Close()
+	hidden.prefer(scope, backend.view.Projection.Rows[0].Accounts[1])
+	hidden.Exclude(excludeList(refs[1]))
+	if _, _, err := hidden.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{scope}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := next(); !slices.Equal(got, roots[:1]) {
+		t.Fatalf("a profile hidden again was read: %v", got)
+	}
+}

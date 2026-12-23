@@ -69,6 +69,8 @@ type refreshJob struct {
 	exclusions uint64
 }
 type RefreshScheduler struct {
+	// shown: per scope, the account just shown again that its next read takes (read_exclusions.go).
+	shown          map[string]shownAccount
 	credentialWait map[string]bool
 	config         RefreshConfig
 	ctx            context.Context
@@ -703,6 +705,10 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	} else {
 		job.exclusions = revision
 	}
+	var shown *shownAccount
+	if job.member == nil {
+		paths, shown = s.preferred(paths, job.scope)
+	}
 	plan, err := s.plan(paths, job.scope, s.now())
 	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending {
 		return
@@ -813,6 +819,9 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	outcome, reason := refreshNotAttempted, refreshUnavailable
 	// Lost to another reader before reading anything: nothing failed, so try again soon.
 	busy := errors.Is(err, consent.ErrReaderBusy) || errors.Is(err, consent.ErrBusy)
+	if shown != nil && !busy {
+		s.served(job.scope, *shown)
+	}
 	if busy {
 		outcome, reason = refreshDeferred, refreshBudget
 	} else if err != nil {

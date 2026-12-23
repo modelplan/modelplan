@@ -82,12 +82,66 @@ func (s *RefreshScheduler) readShown(ctx context.Context, before, after map[stri
 		for i := range accounts {
 			if before[ids[i]] && !after[ids[i]] {
 				scopes = append(scopes, scope)
+				s.prefer(scope, accounts[i])
 				break
 			}
 		}
 	}
 	if len(scopes) > 0 {
 		_, _, _ = s.Request(ctx, wire.RefreshRequestParams{Scopes: scopes})
+	}
+}
+
+// shownAccount names the profile that the next read of a scope takes, by its locator or else its reference.
+type shownAccount struct{ locator, subscription string }
+
+// prefer remembers a shown account of a reader with separate profiles. Such a reader takes its profiles in turn, and
+// after reads that left a hidden one out the turn can be another profile's.
+func (s *RefreshScheduler) prefer(scope string, account rows.Account) {
+	definition, ok := consent.Definition(scope)
+	if !ok || !quota.MemberProfilesAreScoped(definition.Tool) {
+		return
+	}
+	var want shownAccount
+	switch {
+	case account.AccountLocator != nil:
+		want.locator = *account.AccountLocator
+	case account.SubscriptionRef != nil:
+		want.subscription = *account.SubscriptionRef
+	default:
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shown == nil {
+		s.shown = map[string]shownAccount{}
+	}
+	s.shown[scope] = want
+}
+
+// preferred narrows paths, already without the hidden profiles, to the shown account. One that is hidden again, or no
+// longer there, narrows nothing.
+func (s *RefreshScheduler) preferred(paths quota.Paths, scope string) (quota.Paths, *shownAccount) {
+	s.mu.Lock()
+	want, ok := s.shown[scope]
+	s.mu.Unlock()
+	if !ok {
+		return paths, nil
+	}
+	definition, _ := consent.Definition(scope)
+	narrowed, ok := quota.NarrowMemberPaths(paths, definition.Tool, want.locator, want.subscription)
+	if !ok {
+		return paths, nil
+	}
+	return narrowed, &want
+}
+
+// served forgets the preference that a read has taken, unless a newer one replaced it.
+func (s *RefreshScheduler) served(scope string, want shownAccount) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shown[scope] == want {
+		delete(s.shown, scope)
 	}
 }
 
