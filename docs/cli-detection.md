@@ -81,7 +81,8 @@ call) allowed without a prompt through the normal grant path (D240). Its other
 scopes (saved login, runtime, API key) stay opt-in: if nothing is allowed it is
 offered in the status menu as detected-not-enabled. Readers that are on by default
 (Claude Code, Codex, ZCode) start without an offer. Tools present at the baseline
-are not changed.
+are not changed. After a confirmed consent reset nothing is allowed this way:
+every permission must be given again.
 
 `modelplan detect` 仅检测工具是否存在，不代表登录、订阅或剩余额度。
 不读取凭据内容（唯一例外：OpenCode Go 只检查 OpenCode 密钥库里是否存在 `opencode-go` 条目，不读取密钥值，D230）、不启动工具、不联网、不写缓存。使用已核验的本地公开目录；
