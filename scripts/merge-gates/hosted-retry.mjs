@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { onHostedMac } from "./hosted.mjs";
+import { HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "./hosted.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
 export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smoke.yml", ".github/workflows/macos-updater-compile.yml"];
@@ -23,6 +23,19 @@ const unassigned = (job) => job?.status === "completed"
 
 export const unstarted = (job) => unassigned(job) && job.conclusion === "cancelled";
 export const trainUnstarted = (job) => unassigned(job) && ["cancelled", "failure"].includes(job.conclusion);
+
+// #2751: an owner Mac took the job, and its job-started hook refused it (admission) before the commit was even checked out.
+// GitHub records the hook as the step "Set up runner". Steps with always() still run and fail after it, so the conclusions of
+// later steps say nothing; a checkout that was skipped does. Such a job measured nothing: the pool was unavailable to it.
+// Anything less certain (no step record, a checkout that started, another first failure) stays a failure on the owner Mac.
+const CHECKOUT = /^(?:Run actions\/checkout@|Check ?out\b)/i;
+export function admissionRefused(job) {
+  if (job?.status !== "completed" || job.conclusion !== "failure" || !job.runner_name || !Array.isArray(job.steps)) return false;
+  if (!(job.labels ?? []).some((l) => /^self-hosted$/i.test(l)) || unassignedGroup(job.runner_group_name) || job.runner_group_name === HOSTED_RUNNER_GROUP) return false;
+  const hook = job.steps.findIndex((s) => s.name === "Set up runner"), checkouts = job.steps.filter((s) => CHECKOUT.test(s.name));
+  return hook >= 0 && job.steps[hook].conclusion === "failure" && job.steps.slice(0, hook).every((s) => s.name === "Set up job" && s.conclusion === "success")
+    && checkouts.length > 0 && checkouts.every((s) => s.conclusion === "skipped");
+}
 
 export async function capacityNotes(gh, jobs, eligible = unstarted) {
   const candidates = new Set(jobs.filter(eligible).map((job) => job.id));
@@ -110,7 +123,7 @@ export async function cancelledWithoutJobs(gh, run) {
 export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = true, say = () => {} }) {
   const done = { pending: false };
   // Train code is absent from the evaluator and GUI deferral sparse checkouts.
-  const { matchesRequestedSha } = await import("../train/train.mjs");
+  const { matchesRequestedSha, POLICY } = await import("../train/train.mjs");
   const runs = await trainRuns(gh, matchesRequestedSha);
   // Select the newest completed train that produced a job before inspecting its
   // conclusion. Native queue: max lets first attempts wait alongside one outstanding rerun.
@@ -135,7 +148,17 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
     history.set(job.id, job);
     byName.set(job.name, history);
   }
-  const latest = [...byName.values()].map((history) => [...history.values()].at(-1));
+  // #2751: a leg that an owner Mac refused at admission gets one hosted retry: the pool choice of train.yml counts only for the
+  // attempt that made it. Any later record of the leg, whatever its name or result, has used that retry. With
+  // MAC_POOL_INVENTORY off the leg would go back to the owner Mac, so nothing is retried.
+  const policyLeg = (job) => switchOn && admissionRefused(job) && POLICY.legs.find((l) => l.job === job.name && l.runner !== "any");
+  const retriedLater = (job, leg) => attempts.flat().some((x) => x.run_attempt > job.run_attempt
+    && [leg.job, leg.job.split(" / ")[0], leg.hostedFallback?.job].includes(x.name));
+  // The refused record of a leg that ran again under its hosted name is history, not a job to retry. A refused owner fallback
+  // is none either: the hosted miss that it was to replace is retried in its place.
+  const latest = [...byName.values()].map((history) => [...history.values()].at(-1))
+    .filter((job) => { const leg = policyLeg(job);
+      return !(leg && retriedLater(job, leg)) && !(switchOn && admissionRefused(job) && job.name.startsWith("train-fallback (")); });
   const notes = await capacityNotes(gh, attempts.flat(), trainUnstarted);
   const misses = latest.filter((j) => isCapacityMiss(j, notes, trainUnstarted));
   // The evaluator and GUI deferral use sparse checkouts without train code.
@@ -149,6 +172,8 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
     const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
     return confirmed.length < limit;
   });
+  const refused = latest.filter((job) => policyLeg(job) && [...byName.get(job.name).values()].filter(admissionRefused).length === 1);
+  eligible.push(...refused);
   if (!eligible.length) return done;
   // With newer trains waiting, only a single capacity-only failed-jobs retry
   // is allowed. On idle main, an eligible miss can still be retried alone.
@@ -174,6 +199,6 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
     return done;
   }
   await gh.post(path, {}, { retry: false });
-  say({ autoRetry: "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
+  say({ autoRetry: jobs.some((j) => refused.includes(j)) ? "owner Mac refused the job" : "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
   return { ...done, pending: true };
 }

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolUnavailable } from "../ci-pool/select.mjs";
+import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { compileRunProblem } from "../pr-review/sol.mjs";
 import { POOLS, readInventory } from "../ci-pool/inventory.mjs";
 import { parseWorkflowYaml, runnerInventoryProblems, workflowProblems } from "../workflow-policy.mjs";
@@ -317,6 +317,30 @@ test("a pool that looks down is flagged so the summary can warn", () => {
   assert.equal(decide({ ...base, jobs: [job("queued", 20)] }).down, true);
   assert.equal(decide({ ...base, inventory: inventory(0, 0) }).down, true);
   assert.notEqual(decide({ ...base, jobs: [job("in_progress"), job("in_progress")] }).down, true, "saturated, not down");
+});
+
+test("#2751: an occupied pool with an old queue is not down; an offline pool is", () => {
+  const old = job("queued", 20);
+  for (const label of LABELS) {
+    const at = (value, jobs) => decide({ ...base, label, inventory: value, jobs: jobs.map((j) => ({ ...j, labels: ["self-hosted", label] })) });
+    const busy = at(inventory(0, 2), [old]);
+    assert.deepEqual([busy.pool, busy.down], ["hosted", false], label + ": every online runner has work");
+    assert.match(busy.reason, /occupied, not offline \(0 of 2 online runner\(s\) idle/);
+    assert.equal(at(inventory(1, 2), [old, job("in_progress")]).down, false, label + ": a Mac just came free, the pool works");
+    const offline = at(inventory(0, 0), [old]);
+    assert.deepEqual([offline.pool, offline.down], ["hosted", true], label);
+    assert.match(offline.reason, /no .* runner is online/);
+    const stalled = at(inventory(2, 2), [old]);
+    assert.deepEqual([stalled.pool, stalled.down], ["hosted", true], label + ": idle runners that take no job");
+    assert.match(stalled.reason, /takes no work/);
+  }
+});
+
+test("#2751: poolState names an outage only when a fresh inventory proves it", () => {
+  const state = (value) => poolState({ label: L, inventory: value, now });
+  assert.deepEqual([state(inventory(0, 2)), state(inventory(1, 2)), state(inventory(0, 0))], ["online", "online", "offline"]);
+  for (const [value, name] of unavailable.filter(([, n]) => n !== "offline")) assert.equal(state(value), "unknown", name);
+  assert.equal(state(inventory(0, 0, now - 91_000)), "unknown", "an old reading proves no outage");
 });
 
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
