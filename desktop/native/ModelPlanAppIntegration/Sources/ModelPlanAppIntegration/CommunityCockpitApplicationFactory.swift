@@ -138,6 +138,7 @@ import ModelPlanResources
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
+            application.cockpitRecovery = { [weak coordinator] in coordinator?.recover() }
             let onRenderVerified = coordinator.onRenderVerified
             coordinator.onRenderVerified = { [weak application] in
                 onRenderVerified?()
@@ -205,6 +206,9 @@ import ModelPlanResources
         owner.settingsSubscriptions = { [weak application] in
             Task { await application?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
         }
+        owner.coordinator?.onTEUpdateAcknowledged = { [weak application] id in application?.acknowledgeTEUpdate(id) }
+        owner.teUpdateAlert = { [weak application] in application?.teUpdateAlert }
+        application.onTEReminderChange = { [weak owner] in owner?.publishTEUpdateReminder() }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.deckConsent = { [weak application, weak owner] tool, sources in
@@ -375,6 +379,16 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
+    var teUpdateAlert: (() -> TEUpdateAlert?)?
+    private weak var currentGlancePage: TEGlancePage?
+
+    func publishTEUpdateReminder() {
+        let alert = teUpdateAlert?()
+        currentPage?.bridge.teUpdateAlert = alert
+        currentGlancePage?.bridge.teUpdateAlert = alert
+        coordinator?.updateAppearance(appearance)
+    }
+
     var checkTEUpdates: (() -> Void)?
     var canCheckTEUpdates: (() -> Bool)?
     var hasSubscriptions: () -> Bool = { false }
@@ -559,6 +573,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
         guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
         let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
+        page.bridge.teUpdateAlert = teUpdateAlert?()
+        currentGlancePage = page
         #if MODELPLAN_TEST_ONLY_SPI
         CommunityCockpitApplicationFactory.verificationGlancePage?(page)
         #endif
@@ -591,6 +607,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
+        page.bridge.teUpdateAlert = teUpdateAlert?()
         page.hasSubscriptions = hasSubscriptions
         page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
@@ -895,7 +912,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.

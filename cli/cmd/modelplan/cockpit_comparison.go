@@ -4,11 +4,13 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -17,6 +19,8 @@ import (
 const (
 	cockpitComparisonBudget = 96 << 10
 	cockpitComparisonModels = 32
+	// cockpitFallbackLadderMax is the wire's limit on FallbackLadders.
+	cockpitFallbackLadderMax = 256
 )
 
 type comparisonEntry struct {
@@ -25,7 +29,9 @@ type comparisonEntry struct {
 	model   *digest.Model // nil for a model the publication does not list
 	tokens  int64
 	lastAt  time.Time // the aggregates' latest observation, for the ranking's tie-break only
-	latest  *comparisonEvidence
+	// position is the earliest subscription that used the model, len(order) when none did, for the tie-break only.
+	position int
+	latest   *comparisonEvidence
 }
 
 // cockpitComparisons computes the knob's comparison (arch K2) from one verified client publication (the same one
@@ -35,8 +41,9 @@ type comparisonEntry struct {
 // (cockpit_current_effort.go). Day totals only rank, and dated fallback (≈) models are never observed. Then each model
 // and current effort gets one K1 comparison per published effort. A scope without a current effort can use
 // FallbackLadders, which carry the public recommendation or just detents when there is no recommendation.
+// order lists the subscriptions as the client shows them by default, for the ranking's tie-break.
 // Nil without a verified client publication or local history.
-func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources map[string]bool, verified map[string]bool) *wire.CockpitEffortComparisons {
+func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources map[string]bool, verified map[string]bool, order ...string) *wire.CockpitEffortComparisons {
 	if published == nil || published.Source != digest.ComponentClient || published.PublicationID == "" || len(published.PublicationID) > 128 || !perf.OK {
 		return nil
 	}
@@ -113,7 +120,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 	}{{u.Today, 1}, {u.Recent7d, 7}, {u.Recent30d, 30}}
 	lists := make([][]comparisonScope, len(ranges))
 	for i, r := range ranges {
-		lists[i] = comparisonScopes(r.window, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, resolve, evidence)
+		lists[i] = comparisonScopes(r.window, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, order, resolve, evidence)
 	}
 	subscriptions := 0
 	for _, scopes := range lists {
@@ -158,6 +165,10 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 				}
 				entry := wire.CockpitComparisonScope{Scope: scope.name, Models: list(scope.entries), LiveModels: list(scope.live)}
 				entry.OtherModels = len(scope.entries) - len(entry.Models)
+				// OtherModels counts measured models only; a cut live list also leaves membership incomplete.
+				if len(entry.LiveModels) < len(scope.live) {
+					out.Truncated = true
+				}
 				result = append(result, entry)
 			}
 			return result
@@ -172,6 +183,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 		})
 		sort.Slice(out.FallbackLadders, func(i, j int) bool { return out.FallbackLadders[i].Model < out.FallbackLadders[j].Model })
 		if b, err := json.Marshal(out); err == nil && len(b) <= cockpitComparisonBudget {
+			addUnusedFallbackLadders(out, published, listed, len(b))
 			return out
 		}
 		switch {
@@ -194,10 +206,16 @@ type comparisonScope struct {
 // comparisonScopes builds one range's scopes, "all" first and then the verified subscriptions in reference order.
 // "all" holds the sessions bound to no subscription and every verified one; a session bound to an unverified
 // subscription is in no scope (its aggregates are never built). Tokens come only from the aggregates.
-func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.LiveSession, verified map[string]bool,
+func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.LiveSession, verified map[string]bool, order []string,
 	resolve func(raw, source string) (string, *string, *digest.Model), evidence effortEvidence) []comparisonScope {
 	scopes := map[string]map[string]*comparisonEntry{}
-	add := func(scope string, key speed.UsageModelKey, o speed.UsageModelObservation) {
+	position := func(ref string) int {
+		if i := slices.Index(order, ref); i >= 0 {
+			return i
+		}
+		return len(order)
+	}
+	add := func(scope, ref string, key speed.UsageModelKey, o speed.UsageModelObservation) {
 		id, display, m := resolve(key.Model, key.Source)
 		if id == "" {
 			return
@@ -207,24 +225,25 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 		}
 		entry := scopes[scope][id]
 		if entry == nil {
-			entry = &comparisonEntry{key: id, display: display, model: m}
+			entry = &comparisonEntry{key: id, display: display, model: m, position: len(order)}
 			scopes[scope][id] = entry
 		}
+		entry.position = min(entry.position, position(ref))
 		entry.tokens += min(max(o.Tokens, 0), math.MaxInt64-entry.tokens)
 		if o.LastAt.After(entry.lastAt) {
 			entry.lastAt = o.LastAt
 		}
 	}
 	for key, o := range w.UnboundModels {
-		add("all", key, o)
+		add("all", "", key, o)
 	}
 	for _, scope := range w.ProjectScopes {
 		if !verified[scope.SubscriptionRef] {
 			continue
 		}
 		for key, o := range scope.Models {
-			add(scope.SubscriptionRef, key, o)
-			add("all", key, o)
+			add(scope.SubscriptionRef, scope.SubscriptionRef, key, o)
+			add("all", scope.SubscriptionRef, key, o)
 		}
 	}
 	// The aggregates only rank: a day rollup dates no configuration. A live record never adds tokens or enters the
@@ -243,11 +262,14 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 			if liveOnly[scope] == nil {
 				liveOnly[scope] = map[string]*comparisonEntry{}
 			}
-			if entry := liveOnly[scope][id]; entry == nil {
-				liveOnly[scope][id] = &comparisonEntry{key: id, display: display, model: m, lastAt: s.LastAt}
+			entry := liveOnly[scope][id]
+			if entry == nil {
+				entry = &comparisonEntry{key: id, display: display, model: m, lastAt: s.LastAt, position: len(order)}
+				liveOnly[scope][id] = entry
 			} else if s.LastAt.After(entry.lastAt) {
 				entry.lastAt = s.LastAt
 			}
+			entry.position = min(entry.position, position(subscriptionOf(s)))
 		}
 	}
 	for scope := range liveOnly {
@@ -281,16 +303,24 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 	return out
 }
 
-// ranked: the entries by tokens, then the newest first.
+// ranked: the entries by tokens. On equal use the model whose current effort is the recommended one (the key's ★)
+// leads, then subscription order; the newest and then the model key only make the rest stable.
 func ranked(models map[string]*comparisonEntry) []*comparisonEntry {
 	entries := make([]*comparisonEntry, 0, len(models))
 	for _, entry := range models {
 		entries = append(entries, entry)
 	}
+	star := func(e *comparisonEntry) bool { return e.latest != nil && e.latest.effort == e.model.Recommended }
 	sort.Slice(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
 		if a.tokens != b.tokens {
 			return a.tokens > b.tokens
+		}
+		if star(a) != star(b) {
+			return star(a)
+		}
+		if a.position != b.position {
+			return a.position < b.position
 		}
 		if !a.lastAt.Equal(b.lastAt) {
 			return a.lastAt.After(b.lastAt)
@@ -298,6 +328,20 @@ func ranked(models map[string]*comparisonEntry) []*comparisonEntry {
 		return a.key < b.key
 	})
 	return entries
+}
+
+// cockpitSubscriptionOrder is the engine's default subscription order: the rows' accounts as the projection lists
+// them. A client's saved order stays in the client.
+func cockpitSubscriptionOrder(projection rows.Projection) []string {
+	order := []string{}
+	for _, row := range projection.Rows {
+		for _, account := range row.Accounts {
+			if ref := account.SubscriptionRef; ref != nil && !slices.Contains(order, *ref) {
+				order = append(order, *ref)
+			}
+		}
+	}
+	return order
 }
 
 // cockpitEffortLadder: the model's published effort order and one K1 comparison per effort against current.
@@ -317,4 +361,34 @@ func cockpitEffortLadder(m *digest.Model, current string) wire.CockpitEffortLadd
 			CostTarget: c.CostTarget, CostRatio: c.CostRatio, TimeCurrent: c.TimeCurrent, TimeTarget: c.TimeTarget, SpeedRatio: c.SpeedRatio})
 	}
 	return out
+}
+
+// addUnusedFallbackLadders gives the models no scope lists (a subscription's unused models, which the client draws as
+// hollow rings and can select) the same comparison against their baseline, so a client never has to compute one:
+// only Go knows the within-model chain. They follow the scoped ladders and take only what is left of the budget, in
+// the publication's order; a model that does not fit keeps bare detents on the client. size is the encoded size of out.
+func addUnusedFallbackLadders(out *wire.CockpitEffortComparisons, published *digest.Digest, listed map[string]*digest.Model, size int) {
+	have := map[string]bool{}
+	for _, l := range out.FallbackLadders {
+		have[l.Model] = true
+	}
+	added := false
+	for i := range published.Models {
+		m := &published.Models[i]
+		if listed[m.ID] != m || have[m.ID] || len(m.Efforts) == 0 || len(out.FallbackLadders) >= cockpitFallbackLadderMax {
+			continue
+		}
+		ladder := cockpitFallbackLadder(m)
+		b, err := json.Marshal(ladder)
+		if err != nil || size+len(b)+1 > cockpitComparisonBudget {
+			continue
+		}
+		size += len(b) + 1
+		have[m.ID] = true
+		out.FallbackLadders = append(out.FallbackLadders, ladder)
+		added = true
+	}
+	if added {
+		sort.Slice(out.FallbackLadders, func(i, j int) bool { return out.FallbackLadders[i].Model < out.FallbackLadders[j].Model })
+	}
 }

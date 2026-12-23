@@ -43,6 +43,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// The enlarged field's panel carries this identifier. It opens from the cockpit and is wider than it, so a press on
   /// it outside the cockpit's frame is not an outside click either (audit A-1: it closed both windows).
   public static let fieldWindowIdentifier = NSUserInterfaceItemIdentifier("modelplan.field")
+  #if DEBUG && !MODELPLAN_E2E_JOURNEY
+  public static let debugFeelTuningIdentifier = NSUserInterfaceItemIdentifier("modelplan.te-feel-tuning")
+  #endif
   /// D88: the detach / put-back key, at the prototype strip position (Settings 460, this 502, Close 544).
   static let attachmentKeyX: CGFloat = 502, attachmentKeySize: CGFloat = 32
   let bundle: VerifiedCockpitBundle

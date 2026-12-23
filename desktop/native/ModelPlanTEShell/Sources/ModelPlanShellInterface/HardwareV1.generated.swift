@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 7783d204a8e55fcda45e8508f293ec9eccbe44246418b28aac4944b6a94e388f
+// Schema SHA-256: 1e2772364f052012724b219a2ce4d7099e38d0e2431b6c131544075ae7bdf955
 
 import Foundation
 
@@ -542,6 +542,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let currentTier: HardwareTier?
   public let previewTier: HardwareTier?
   public let recommendedTier: HardwareTier?
+  public let fallbackTier: HardwareTier?
   public let sliderPosition: Int?
   public let sliderPreview: Int?
   public let a11ySummary: String
@@ -558,6 +559,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     currentTier: HardwareTier? = nil,
     previewTier: HardwareTier? = nil,
     recommendedTier: HardwareTier? = nil,
+    fallbackTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
     sliderPreview: Int? = nil,
     a11ySummary: String,
@@ -573,6 +575,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.currentTier = currentTier
     self.previewTier = previewTier
     self.recommendedTier = recommendedTier
+    self.fallbackTier = fallbackTier
     self.sliderPosition = sliderPosition
     self.sliderPreview = sliderPreview
     self.a11ySummary = a11ySummary

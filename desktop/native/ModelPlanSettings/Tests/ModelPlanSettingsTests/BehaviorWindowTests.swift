@@ -43,6 +43,51 @@ import XCTest
         popup.selectItem(at: index); XCTAssertTrue(popup.sendAction(popup.action, to: popup.target))
         await fulfillment(of: [committed], timeout: 3)
     }
+    func testD831AboutUpdateStatesAndSeparateDiagnostics() async throws {
+        let editor = try await makeEditor()
+        editor.onHostRequest = { _ in }
+        var context = editor.context
+        context.capabilities.updateServiceAvailable = true
+        context.capabilities.diagnosticsExportAvailable = true
+        context.updateState = .current
+        editor.update(context: context)
+        let controller = SettingsWindowController(editor: editor, environmentProvider: { .init() })
+        controller.usesTESettingsContent = true
+        await controller.prepare()
+        controller.selectPane("about")
+        XCTAssertEqual(controller.selectedPaneID, "about")
+        XCTAssertNil(controller.choice(key: .updateChannel))
+        func verify(_ text: String, enabled: Bool, picture: String) throws {
+            XCTAssertTrue(labels(try XCTUnwrap(controller.window?.contentView)).contains(text))
+            XCTAssertEqual(try XCTUnwrap(controller.actionControl(key: .updateStatus)).isEnabled, enabled)
+            try capture(picture, controller: controller)
+        }
+        try verify("Up to date", enabled: true, picture: "about-up-to-date")
+        context.updateState = .checking
+        editor.update(context: context)
+        try verify("Checking for updates…", enabled: false, picture: "about-checking")
+        context.updateState = .available
+        context.availableUpdateVersion = "1.2.3"
+        editor.update(context: context)
+        try verify("Available: 1.2.3", enabled: true, picture: "about-update-found")
+        XCTAssertEqual(controller.actionControl(key: .updateStatus)?.title, "Install update")
+        controller.selectPane("general")
+        try await choose("false", key: .automaticUpdates, controller: controller)
+        controller.selectPane("about")
+        context.updateState = .notChecked
+        context.availableUpdateVersion = nil
+        editor.update(context: context)
+        try verify("Automatic checks off", enabled: true, picture: "about-automatic-checks-off")
+        context.capabilities.updateServiceAvailable = false
+        editor.update(context: context)
+        try verify("Update service unavailable", enabled: false, picture: "about-service-unavailable")
+        controller.selectPane("diagnostics")
+        XCTAssertEqual(controller.selectedPaneID, "diagnostics")
+        XCTAssertNil(controller.actionControl(key: .exportDiagnostics))
+        XCTAssertTrue(labels(try XCTUnwrap(controller.window?.contentView)).contains("About › Export diagnostics…"))
+        controller.close()
+    }
+
     func testGeneralChoicesKeepObservedLoginSeparateAndGateNativeOnlyActions() async throws {
         let editor = try await makeEditor()
         var context = editor.context; context.capabilities.login = .requiresApproval; editor.update(context: context)

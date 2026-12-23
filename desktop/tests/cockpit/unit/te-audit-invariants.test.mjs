@@ -53,9 +53,10 @@ test('D863: ids, references, legends, clipping, logos, errors and bad text', () 
   assert.deepEqual(judge(ring, ctx()), []);
   assert.deepEqual(ids(judge({ ...clean(), backgrounds: ['http://x/assets/te/logo/other.svg'] }, ctx())), ['logos-library-only']);
 });
+// The title keeps its decision-test wording; "confirmed" here now means any published peak, tentative ones included.
 test('D863: a peak band needs a confirmed peak, and a confirmed one inside the range must be drawn', () => {
   const lanes = [{ label: 'A', classes: ['te-tape-peak'] }];
-  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-confirmed']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-published']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } })), []);
   assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-available'] }] }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } }))), ['peak-drawn']);
 });
@@ -71,7 +72,7 @@ test('D863: whoIs reads failed, consent, unknown-reset, api and peak rows from t
   const row = (id, state, extra = {}, windows = [win(50, 'x')]) => ({ id, state, consent: 'allowed', name: { en: id, zh: id + 'z' }, accounts: [{ windows, ...extra }] });
   const data = { projection: { rows: [row('ok', 'fresh'), row('bad', 'failed'), { ...row('nc', 'needs_consent'), consent: 'unset' }, row('u', 'fresh', {}, [win(0, null)]), row('k', 'fresh', { kind: 'api' }), row('zc', 'fresh')] },
     details: { peaks: [{ rowId: 'zc', status: 'confirmed' }, { rowId: 'ok', status: 'tentative' }] } };
-  assert.deepEqual(whoIs(data, 'zh'), { rows: ['okz', 'badz', 'ncz', 'uz', 'kz', 'zcz'], failed: ['badz'], consent: ['ncz'], unknownReset: ['uz'], api: ['kz'], peak: ['zcz'] });
+  assert.deepEqual(whoIs(data, 'zh'), { rows: ['okz', 'badz', 'ncz', 'uz', 'kz', 'zcz'], failed: ['badz'], consent: ['ncz'], unknownReset: ['uz'], api: ['kz'], peak: ['okz', 'zcz'] });
 });
 test('D863: a known bug is expected while it reproduces and flips when it stops, but only a full run judges that', () => {
   const v = { invariant: 'no-clipped-text', scenario: 's1', view: { kind: 'deck', page: 1 }, detail: 'outside: x' };
@@ -121,6 +122,22 @@ test('provider contract detects loss of each rendered surface while its wire evi
     assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
     const broken = { ...clean(), provider: { ...facts, [field]: otherData } };
     assert.deepEqual(judge(broken, state), [{ invariant: 'provider-data-visible', detail: surface + ': Codex has no matching rendered data' }]);
+  }
+});
+
+test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {
+  const provider = { name: 'Kimi' };
+  const state = ctx({
+    view: { kind: 'deck', page: 3, range: 'today', scope: 'all' },
+    who: who({ withData: { ref: 'member', quota: true, usage: 0, bound: false } }),
+    expect: { provider, variant: 'quota-only' },
+  });
+  const facts = { chart: ['Kimi · unused'], nonRingPoints: 0, keys: [] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  for (const invalid of [{ nonRingPoints: 1 }, { keys: ['Kimi'] }]) {
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, ...invalid } }, state), [{
+      invariant: 'provider-data-visible', detail: 'Models (unexpected model data on quota-only input): Kimi has no matching rendered data',
+    }]);
   }
 });
 
@@ -282,9 +299,13 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     const attributes = new Map();
     const button = { setAttribute(name, value) { attributes.set(name, value); }, removeAttribute(name) { attributes.delete(name); } };
     const legends = new Map();
-    paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
-      buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
-      range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
+        buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
+        range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    } finally { globalThis.document = originalDocument; }
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-name-fits', scenario, detail, view: { kind: 'deck', page: 1, scope: 0 } });
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
@@ -396,6 +417,39 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
 // Missing and provisional recommendations come from the publication producer.
 // A missing recommendation cannot gain a star; a provisional tier retains its
 // flag and remains visible within its own model's ladder.
+test('comparison rosters only infer unused models from complete rankings', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const data = engineProviders()['codex-comparison'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now);
+  const ref = rows[0].id;
+  const idle = { ...data.details.publishedModels[0], id: 'fixture-unused' };
+  data.details.publishedModels.push(idle);
+  data.details.subscriptions[0].reportedModels = data.details.publishedModels.map(model => model.id);
+
+  for (const [all, scope] of [[true, 'all'], [false, ref]]) {
+    const comparisons = data.details.effortComparisons;
+    const ranked = comparisons.today.find(entry => entry.scope === scope);
+    const original = ranked.models;
+    for (const showAll of [false, true]) {
+      const keys = () => modelKeys(data, rows, 'today', now, all, true, true, showAll);
+      assert.deepEqual(keys().filter(key => key.unused).map(key => key.model.id), [idle.id]);
+
+      ranked.models = original.slice(0, 1);
+      ranked.otherModels = original.length - 1;
+      assert.deepEqual(keys().map(key => [key.model.id, !!key.unused]), [[original[0].model, false]]);
+      ranked.models = original;
+      ranked.otherModels = 0;
+
+      comparisons.truncated = true;
+      assert.equal(keys().length, original.length);
+      assert.ok(keys().every(key => !key.unused));
+      comparisons.truncated = false;
+    }
+  }
+});
+
 test('comparison roster preserves missing and provisional recommendations', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');

@@ -37,8 +37,9 @@ final class AppUpdateTests: XCTestCase {
     }
 
     func testOutcomesMapToTheAboutRowAndDismissalKeepsIt() {
-        XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.0, .available)
-        XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.1, "1.2.0")
+        let offer = AppUpdateOffer(buildVersion: "120", displayVersion: "1.2.0")
+        XCTAssertEqual(AppUpdateOutcome.found(offer).settingsState?.0, .available)
+        XCTAssertEqual(AppUpdateOutcome.found(offer).settingsState?.1, offer)
         XCTAssertEqual(AppUpdateOutcome.noUpdate.settingsState?.0, .current)
         XCTAssertEqual(AppUpdateOutcome.unreachable.settingsState?.0, .failed)
         XCTAssertNil(AppUpdateOutcome.dismissed.settingsState)

@@ -15,8 +15,9 @@ import ModelPlanShellInterface
 /// - an input made on another page's frame does nothing here, now or later: that page's numbers and focus are not ours;
 /// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since.
 ///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
-/// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input. The
-///   focused part is state, so its last value is delivered late rather than never.
+/// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input, as
+///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late. The focused part is
+///   state, so its last value is delivered late rather than never.
 @MainActor final class CockpitHardwareLink {
   private let bridge: CockpitBridgeState
   private unowned let delivery: CockpitPageDelivery
@@ -50,7 +51,7 @@ import ModelPlanShellInterface
   }
 
   func deliveryAdvanced() {
-    guard resumeInput != nil else { return }
+    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture }) else { return }
     sync()
     flush()
     guard !owed.contains(where: { $0.event.terminatesGesture }),
@@ -204,7 +205,9 @@ import ModelPlanShellInterface
     // An accepted termination must also be reflected in the page's frame before input resumes.
     if !refused, calling[sequence]?.event.terminatesGesture == true { return }
     let input = calling.removeValue(forKey: sequence)
-    if unknown, let input { lost(input) }
+    // Calls complete in order, so a tape gesture still in `calling` began after this end. A second end would stop that
+    // gesture; its own end releases the tape for both.
+    if unknown, let input, !(input.event.endsTape && calling.values.contains { $0.event.beginsTape }) { lost(input) }
     if refused, unanswered.remove(sequence) != nil { settle() }
     flush()
   }
@@ -221,6 +224,8 @@ import ModelPlanShellInterface
     // A hold has no number of its own. The newest one sent closes it without refusing a press that is still held.
     case .knobHold(let hold) where hold.phase == .ended:
       owe(.init(partId: hold.partId, pointerGen: sentPointerGen, reason: .superseded))
+    case .tapeScroll(let scroll) where scroll.phase == .ended:
+      if !owed.contains(where: { $0.event.endsTape }) { owed.append(input) }
     default: break
     }
   }
@@ -260,9 +265,11 @@ private extension HardwareInputEvent {
     case .cancel: return true
     case .knobDrag(let drag): return drag.phase == .ended || drag.phase == .cancelled
     case .knobHold(let hold): return hold.phase == .ended
-    default: return false
+    default: return endsTape
     }
   }
+  var beginsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .began } else { return false } }
+  var endsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .ended } else { return false } }
   var isFocusChange: Bool { if case .focusChanged = self { return true } else { return false } }
   var pointerGen: Int? {
     switch self {
@@ -277,6 +284,7 @@ private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
           currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
+          fallbackTier: fallbackTier,
           sliderPosition: sliderPosition, sliderPreview: sliderPreview, a11ySummary: a11ySummary, focus: focus, inputLock: inputLock, tour: tour)
   }
 }

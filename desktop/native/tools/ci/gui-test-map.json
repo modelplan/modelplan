@@ -84,6 +84,7 @@
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
+          "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
@@ -127,7 +128,7 @@
     {
       "area": "widget-window",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{QuotaWidgetSpotlight,ShowQuotaWidgetRequest,HostVerifiedWindowAdapter,HostPairedProjection,ProductionDockFactory,T2ProductionAppearance,WidgetEmptyReason}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{QuotaWidgetSpotlight,ShowQuotaWidgetRequest,HostVerifiedWindowAdapter,HostPairedProjection,HostHeldContent,ProductionDockFactory,T2ProductionAppearance,WidgetEmptyReason}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -141,6 +142,7 @@
           "ResourceDockBridgeTests",
           "SettingsFrameWindowServerTests",
           "ShowQuotaWidgetRequestTests",
+          "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -205,6 +207,7 @@
           "SET926SystemFallbackJourneyTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "SurfaceRecoveryTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
@@ -289,6 +292,7 @@
           "SettingsPluginsRefreshTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "SurfaceRecoveryTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",

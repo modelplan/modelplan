@@ -20,7 +20,23 @@ registered ids. An empty line fails too.
 | id | runs | verifier |
 | --- | --- | --- |
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
-| `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (Settings About/Diagnostics and TE Alerts, light and dark) | `design-capture-pilot/verify.py` |
+| `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
+| `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x) | `design-capture-pilot/verify2487.py` |
+| `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
+| `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |
+
+The `2487-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
+before you declare one.
+
+## When a run fails
+
+The failed job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
+verifier's last line, or the missing output. Scenarios after the failed one do not run; the images of those that passed
+before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
+runner has no such line; GitHub's own annotation says so, and a re-run is enough.
+
+A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
+merge `main` into the PR.
 
 ## Trust boundary
 

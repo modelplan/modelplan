@@ -100,10 +100,18 @@ jobs:
           sw_vers
           xcodebuild -version
           launchctl managername
+          # Every failure is one error annotation that names the scenario and the first cause in the command's output.
+          fail() {
+            local reason="${1//\%/%25}"
+            echo "::error title=Design capture $id::$id: ${reason:0:500}"
+            exit 1
+          }
+          first() { grep -m1 -E "$1" "$log" | sed "s|${GITHUB_WORKSPACE:-$PWD}/||" || true; }
           built=
           for id in $(jq -r '.scenarios[].id' <<< "$PLAN"); do
             s=$(jq -c --arg id "$id" '.scenarios[] | select(.id == $id)' <<< "$PLAN")
             echo "::group::$id"
+            log="$RUNNER_TEMP/design-capture-$id.log"
             export MODELPLAN_DESIGN_CAPTURE_OUT="$RUNNER_TEMP/design-captures/$id"
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT"
             # Every scenario starts from the PR's own test target, then gets its trusted harness files.
@@ -114,18 +122,30 @@ jobs:
               cp "trusted/$file" "capture-subject/$tests/$(basename "$file")"
             done < <(jq -r '.harnessFiles[]' <<< "$s")
             if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
-              npm ci --prefix capture-subject/desktop/cockpit --ignore-scripts
-              npm run build:official --prefix capture-subject/desktop/cockpit
+              npm ci --prefix capture-subject/desktop/cockpit --ignore-scripts || fail "npm ci of the cockpit failed"
+              npm run build:official --prefix capture-subject/desktop/cockpit || fail "the official cockpit build failed"
               built=1
             fi
             flags=()
             while IFS= read -r flag; do flags+=(-Xswiftc "$flag"); done < <(jq -r '.swiftFlags[]' <<< "$s")
-            swift test --package-path capture-subject/desktop/native/ModelPlanAppIntegration \
+            # --filter is a regular expression: the end anchor keeps ...Deck from also running ...DeckWaiting.
+            if ! swift test --package-path capture-subject/desktop/native/ModelPlanAppIntegration \
               --scratch-path "$RUNNER_TEMP/design-capture-build" --jobs 2 \
-              "${flags[@]}" --filter "$(jq -r .filter <<< "$s")"
+              "${flags[@]}" --filter "$(jq -r .filter <<< "$s")\$" 2>&1 | tee "$log"; then
+              reason=$(first '\.swift:[0-9]+(:[0-9]+)?: error:')
+              [ -n "$reason" ] || reason=$(first 'Fatal error|^error:')
+              fail "${reason:-swift test failed; see the log of this step}"
+            fi
             verifier=$(jq -r '.verifier // empty' <<< "$s")
-            if [ -n "$verifier" ]; then python3 "trusted/$verifier"; fi
-            while IFS= read -r out; do test -s "$MODELPLAN_DESIGN_CAPTURE_OUT/$out"; done < <(jq -r '.outputs[]' <<< "$s")
+            if [ -n "$verifier" ] && ! python3 "trusted/$verifier" 2>&1 | tee "$log"; then
+              fail "verifier: $(tail -n 1 "$log")"
+            fi
+            while IFS= read -r out; do
+              [ -s "$MODELPLAN_DESIGN_CAPTURE_OUT/$out" ] || fail "missing or empty output $out"
+            done < <(jq -r '.outputs[]' <<< "$s")
+            # Kept apart so that a later scenario's failure does not lose them.
+            mkdir -p "$RUNNER_TEMP/design-captures-passed"
+            cp -R "$MODELPLAN_DESIGN_CAPTURE_OUT" "$RUNNER_TEMP/design-captures-passed/"
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@v4
@@ -133,4 +153,13 @@ jobs:
           name: design-captures-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
           path: ${{ runner.temp }}/design-captures/
           if-no-files-found: error
+          retention-days: 14
+      # Only the scenarios that passed, under a name that is never taken for a complete capture.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: design-captures-partial-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
+          path: ${{ runner.temp }}/design-captures-passed/
+          if-no-files-found: ignore
+          overwrite: true
           retention-days: 14

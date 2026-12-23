@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Design rulings 12-16 (accept-1216/design-rulings-zh.md) for the Full Panel web pages. The number in each test name is the question.
+import { teGlanceConclusion } from '../../../cockpit/.tmp/compiled/src/strings/te/quota.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -64,8 +65,9 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\)"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
-  assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Readings[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.doesNotMatch(markup, /te-tape-note/);
 });
 
 test('section 5: a subscription the engine says lasts to its reset (on_track, surplus, full) covers the gap', () => {
@@ -379,6 +381,43 @@ test('#2233: the next return within quota stays visible alongside an expired-rea
   const forecast = row('claude', 'Claude Code', [win(five, { runOut: now + 2 * HOUR, pace: 'tight' })]);
   const rows = [expired, metered, forecast];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\)"/);
-  assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+  assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\) · /);
+  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.doesNotMatch(markup, /te-tape-note/);
+});
+
+test('#2013: returning within quota requires every exhausted plan window to reset', () => {
+  const metered = row('cursor', 'Cursor', [
+    win(five, { remaining: 0, full: true, reset: now + HOUR }),
+    win(week, { remaining: 0, full: true, reset: now + 3 * HOUR }),
+  ]);
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [metered, forecast];
+  const render = () => conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(render(), /Claude 5-hour runs out ~14:00/);
+  forecast.windows[0].runOut = now + 4 * HOUR;
+  assert.match(render(), /Cursor back within quota 15:00/);
+  for (const reset of [NaN, now]) {
+    metered.windows[1].reset = reset;
+    assert.doesNotMatch(render(), /back within quota/);
+  }
+  metered.windows[1].reset = now + 3 * HOUR;
+  metered.windows[1].stale = true;
+  assert.doesNotMatch(render(), /back within quota/);
+});
+
+test('spec section 5: without a time every event kind reads as the preview text after the plate', () => {
+  const texts = locale => {
+    const words = teGlanceConclusion[locale], window = locale === 'en' ? 'weekly' : '周';
+    return [words.restore(''), words.overage(''), words.forecast(window, ''), words.forecast('', ''),
+      words.reset(window, ''), words.reset('', ''), words.announced(''), words.confirmed('')];
+  };
+  assert.deepEqual(texts('en'), ['back', 'back within quota (pay-as-you-go now)', 'weekly runs out (at current pace)',
+    'runs out (at current pace)', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
+  assert.deepEqual(texts('zh-CN'), ['恢复', '回到额度内（现在按量）', '周额用完（按当前速度）', '用完（按当前速度）',
+    '周额重置', '重置', '官宣重置（待确认）', '额外重置（已确认）']);
+  // The live line keeps its time.
+  assert.equal(teGlanceConclusion.en.reset('weekly', '13:00'), 'weekly resets 13:00');
+  assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额 13:00 重置');
+  assert.equal(teGlanceConclusion['zh-CN'].reset('', '13:00'), '13:00 重置');
 });

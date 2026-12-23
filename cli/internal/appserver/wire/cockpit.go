@@ -85,8 +85,8 @@ type CockpitEffortComparisons struct {
 	// FallbackLadders has one scope-independent ladder per listed model with published efforts. Current is
 	// empty and Baseline, when present, is the publication's recommendation.
 	FallbackLadders []CockpitEffortLadder `json:"fallbackLadders,omitempty" schema:"maxItems=256" null:"forbidden"`
-	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
-	// scope has no comparison; the client shows none for it.
+	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is), or a scope's
+	// live models were cut to the per-scope cap. A missing scope has no comparison; the client shows none for it.
 	Truncated bool `json:"truncated"`
 }
 
@@ -133,7 +133,7 @@ type CockpitEffortLadder struct {
 // CockpitLadderBaseline is the effort Go chose to compare against in place of a current one, and why.
 type CockpitLadderBaseline struct {
 	Effort string `json:"effort" schema:"minLength=1,maxLength=64"`
-	Basis  string `json:"basis"` // recommended
+	Basis  string `json:"basis"` // recommended | fallback (a model with no recommendation: the effort its page shows)
 }
 
 // CockpitEffortComparison is digest.EffortComparison (arch K1) for one target effort. A value that cannot be stated
