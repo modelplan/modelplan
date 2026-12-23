@@ -181,12 +181,51 @@ enum WP15Rows {
 }
 
 /// An engine that serves the WP-15 rows and counts the card's "重新读取" refresh requests.
+/// The widget form `surfaces/query` gives for one used-up subscription: a dimmed mark over a bar and the return time.
+func engineUsedUp(_ ref: String, hours: Double?) throws -> WireSurfaces {
+    let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
+    let time = hours.map { String(Int($0)) } ?? "—"
+    let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: true,
+        name: empty, plan: empty, label: back, labelLong: back, value: RowsText(en: time, zh: time),
+        unit: hours == nil ? empty : RowsText(en: "h", zh: "时"), detail: empty, mark: .none, emphasis: .value,
+        bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
+    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
+                                 rows: [row], restRows: [], days: [])
+    return try WireSurfaces(glance: widget, widget: widget)
+}
+
+/// The widget form for one subscription in paid use: it keeps its number and carries the return time as its detail.
+func enginePaidUse(_ ref: String, zh: String, en: String) throws -> WireSurfaces {
+    let empty = try RowsText(en: "", zh: ""), week = try RowsText(en: "wk", zh: "周余")
+    let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: false,
+        name: empty, plan: empty, label: week, labelLong: week, value: RowsText(en: "0", zh: "0"),
+        unit: RowsText(en: "%", zh: "%"), detail: RowsText(en: en, zh: zh), mark: .none, emphasis: .value,
+        bar: WireSurfaceBar(lit: 0), peak: false, spoken: week)
+    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
+                                 rows: [row], restRows: [], days: [])
+    return try WireSurfaces(glance: widget, widget: widget)
+}
+
 actor WP15Engine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore, rows: WireRowsSnapshot
     let context = EngineDeliveryContext(sessionID: "wp15", floor: .init(storeEpoch: "wp15", generation: 1), revision: 1)
     private(set) var refreshes = 0
-    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    /// The `surfaces/query` reply; nil is an engine without the query.
+    let finished: WireSurfaces?
+    private(set) var asked: [[String]] = []
+    init(store: EngineStore, rows: WireRowsSnapshot, finished: WireSurfaces? = nil) {
+        self.store = store; self.rows = rows; self.finished = finished
+    }
+    func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        guard let finished else { throw EngineClientError.unsupportedCapability }
+        asked.append(query.order)
+        let id = WireRequestID.string("wp15-surfaces")
+        let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+            consentGeneration: 1, data: finished), delivery: context)
+        await store.consume(.response(requestID: id, .surfaces(reply)))
+        return .init(requestID: id)
+    }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         try await publishLifecycleConsent(store, for: context)
@@ -221,7 +260,8 @@ actor WP15Engine: EngineClient {
 
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english,
                         sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true,
-                        snapshot: WireRowsSnapshot? = nil) async throws -> (EngineDockMenuApplication, WP15Engine?) {
+                        snapshot: WireRowsSnapshot? = nil,
+                        finished: WireSurfaces? = nil) async throws -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
@@ -233,7 +273,7 @@ actor WP15Engine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
-            makeClient: { _, store in let value = WP15Engine(store: store, rows: rows); engine = value; return value },
+            makeClient: { _, store in let value = WP15Engine(store: store, rows: rows, finished: finished); engine = value; return value },
             activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -395,10 +435,17 @@ actor WP15Engine: EngineClient {
             let snapshot = try WP15Rows.snapshot([member], base: base, sessionResetKnown: fixture.sessionResetKnown,
                                                  weeklyRemaining: fixture.weekly, weeklyResetKnown: fixture.weeklyResetKnown,
                                                  weeklyForecastMinutes: 50, sessionRemaining: fixture.session)
-            let (app, _) = try await launch([member], snapshot: snapshot)
+            // The tile's return time is the engine's (#2850): a used-up tile's spoken state quotes it.
+            let finished: WireSurfaces? = try fixture.session == 0 ? engineUsedUp(member.ref, hours: fixture.recoveryHours) : nil
+            let (app, _) = try await launch([member], snapshot: snapshot, finished: finished)
             _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(member.ref, .fiveHour))
             let view = app.composition.dock.dockView
             let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
+            if fixture.session == 0, fixture.recoveryHours != nil {
+                for _ in 0..<500 where view.teReturnTextForChecks(member.ref) == nil {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
             let help = try XCTUnwrap(node.accessibilityHelp())
@@ -412,7 +459,8 @@ actor WP15Engine: EngineClient {
                 if let hours = fixture.recoveryHours {
                     let recovery = hours == 58 ? "in 2d 10h" : "in 2h"
                     XCTAssertEqual(basis, recovery)
-                    XCTAssertTrue(help.hasSuffix("0% · Used up · \(recovery)"))
+                    // The card still words its own row; the widget tile speaks the engine's whole hours.
+                    XCTAssertTrue(help.hasSuffix("0% · Used up · in \(Int(hours))h"))
                 } else {
                     XCTAssertNil(basis)
                     XCTAssertTrue(help.hasSuffix("0% · Used up"))

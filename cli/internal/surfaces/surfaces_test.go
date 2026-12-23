@@ -800,3 +800,57 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		t.Errorf("next change %v", s.NextChangeAt)
 	}
 }
+
+// #2850: one square screen per subscription. Two sign-ins of one vendor are two subscriptions and two tiles.
+func TestWidgetGivesEverySubscriptionItsOwnTile(t *testing.T) {
+	second := claudeOK
+	second.ref = "00000000000000ff"
+	rowsOf := at(project(codexOK, claudeOK, second, gravity), now).Widget.Rows
+	seen := map[string]bool{}
+	for _, row := range rowsOf {
+		if row.Kind != wire.SurfaceRowSubscription || row.MemberID == "" || seen[row.MemberID] {
+			t.Errorf("tile %+v is not one subscription's own", row)
+		}
+		seen[row.MemberID] = true
+	}
+	if len(rowsOf) != 4 {
+		t.Errorf("%d tiles for 4 subscriptions", len(rowsOf))
+	}
+}
+
+// #2850: the native widget finds its used-up tiles by the dimmed mark over a bar and writes their value and unit as they
+// are. It leads the order with them, so they have a tile of their own however many subscriptions there are.
+func TestWidgetUsedUpTilesCarryTheReturnTimeForTheClient(t *testing.T) {
+	spent := sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{week(0, 140*hour)}, ref: "00000000000000ee"}
+	old, failed := codexOK, claudeOK
+	old.age, failed.failed, failed.age = 12*time.Minute, "network", 11*hour
+	others := []sub{old, failed, {tool: "antigravity", consent: rows.ConsentUnset}, zcodeRisk, gemini, kimi, wallet, minimax}
+	got := at(project(append(slices.Clone(others), spent)...), now, func(in *Input) {
+		in.Params.Order, in.Params.GlanceSlots = []string{spent.ref}, 4
+	}).Widget.Rows
+	used := []wire.SurfaceRow{}
+	for _, row := range got {
+		if row.Kind == wire.SurfaceRowSubscription && row.MarkDimmed && row.Bar != nil {
+			used = append(used, row)
+		}
+	}
+	if len(used) != 1 || used[0].MemberID != spent.ref || used[0].Value != text("5.9", "5.9") || used[0].Unit != text("天", "d") {
+		t.Errorf("used-up tiles = %+v", used)
+	}
+}
+
+// #2850: a tile in paid use keeps its number, and the client still gets when the included quota comes back, rounded up
+// like a used-up tile's time. No other tile carries a detail.
+func TestWidgetOverageTileCarriesTheReturnTimeForTheClient(t *testing.T) {
+	paid := week(0, 140*hour)
+	paid.Forecast = &rows.WindowForecast{Pace: "full", Basis: "recent-rate"}
+	got := at(project(sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{paid}}), now).Widget.Rows
+	if len(got) != 1 || got[0].MarkDimmed || got[0].Value != same("0") || got[0].Detail != text("5.9天", "5.9d") {
+		t.Errorf("overage tile = %+v", got)
+	}
+	for _, row := range at(project(codexOK, claudeOK), now).Widget.Rows {
+		if row.Detail != (rows.Text{}) {
+			t.Errorf("a tile with quota left has a detail: %+v", row)
+		}
+	}
+}

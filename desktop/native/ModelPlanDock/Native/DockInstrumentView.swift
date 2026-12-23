@@ -484,11 +484,12 @@ enum DockGripInk {
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
                               notices: [String: DockNotice] = [:],
-                              retainedFailureReadAt: [String: Date] = [:]) throws {
+                              retainedFailureReadAt: [String: Date] = [:],
+                              returnTimes: [String: TEWidgetReturnTime] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
-                                retainedFailureReadAt: retainedFailureReadAt,
+                                retainedFailureReadAt: retainedFailureReadAt, returnTimes: returnTimes,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
@@ -501,6 +502,11 @@ enum DockGripInk {
         #endif
     }
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
+    /// The return time the tile draws for this subscription, as value and unit; nil when it draws its number.
+    @_spi(DockResourceChecks) public func teReturnTextForChecks(_ id: String) -> String? {
+        guard let face = teFace, let reading = readings[id], let time = face.returnTime(reading) else { return nil }
+        return time.value(chinese: face.chinese) + time.unit(chinese: face.chinese)
+    }
     @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }

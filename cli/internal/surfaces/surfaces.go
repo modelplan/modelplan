@@ -238,6 +238,11 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 			row.LabelLong = plus(short, same(" "), value, unit)
 		}
 		row.Value, row.Unit = b.number(m)
+		// Paid use goes on past the included quota; the client writes when that quota comes back (#2850).
+		if at := m.window.ResetsAt; m.overage() && at != nil && at.After(b.in.Now) {
+			value, unit := b.compact(at)
+			row.Detail = plus(value, unit)
+		}
 		row.Bar = b.bar(m)
 		if m.risk() {
 			row.Mark = wire.SurfaceMarkInverted

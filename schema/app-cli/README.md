@@ -377,7 +377,9 @@ display preferences only. A client draws the rows and decides nothing. It asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
 The time strip is in `days` and in each row's
-`lane`: instants, not positions, so the strip moves without a new query. While
+`lane`: instants, not positions, so the strip moves without a new query. A widget
+tile in paid use keeps its number and carries the included quota's return time,
+rounded up, in `detail`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`.
