@@ -229,7 +229,8 @@ private let fakeKey = "fake-test-key-0001"
             backend.setTestOutcome(.ok)
             await view.entry.useFound()
             XCTAssertEqual(backend.calls.last, .init(verb: "use", key: nil, region: .china))
-            XCTAssertEqual(backend.allowed, [.zai], "it ends as Save does")
+            XCTAssertTrue(backend.allowed.isEmpty, "the backend granted it before the test; a second grant could undo a withdrawal")
+            XCTAssertEqual(view.entry.message, ReaderKeyOutcome.saved.message)
             XCTAssertTrue(button(view, "usefound").isHidden); XCTAssertTrue(button(view, "test").isEnabled)
         }
         let backend = FakeKeyBackend(stored: .init(present: false, region: nil, foundInKeychain: true))

@@ -99,7 +99,8 @@ protocol ReaderKeyItems: Sendable {
                 return Kept(before: before, written: Self.other(account, of: provider))
             case .unreadable:
                 guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items) else { return nil }
-                return Kept(before: .absent, written: Self.other(account, of: provider)) // the old item cannot be put back
+                // The old item is gone and cannot be put back, so `restore` leaves the new one: it is the only checked copy.
+                return Kept(before: before, written: Self.other(account, of: provider))
             case .absent:
                 if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) {
                     return Kept(before: before, written: account)

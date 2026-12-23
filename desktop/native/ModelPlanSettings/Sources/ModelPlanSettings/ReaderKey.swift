@@ -129,7 +129,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply
-    /// Use the key found in the Keychain without a record (`foundInKeychain`): test it, then record it.
+    /// Use the key found in the Keychain without a record (`foundInKeychain`): record it, grant the provider's
+    /// consent, then test it as a saved key. `.saved` means that all three worked; otherwise it is still offered.
     func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply
     /// Whether the last comparison found such a key, for a host that builds its rows without waiting.
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool
@@ -203,11 +204,14 @@ public struct ReaderKeyReply: Equatable, Sendable {
         let reply = await backend.set(provider, key: key, region: effectiveRegion)
         await finishSave(reply)
     }
-    /// Use the key an unfinished save left in the Keychain. It ends as Save does.
+    /// Use the key an unfinished save left in the Keychain. The backend grants the consent before the key is read,
+    /// so nothing is granted here: a consent withdrawn in the meantime stays withdrawn.
     public func useFound() async {
         guard canUseFound else { return }
         begin()
-        await finishSave(await backend.useFound(provider, region: effectiveRegion))
+        let reply = await backend.useFound(provider, region: effectiveRegion)
+        if reply.outcome == .saved { typed = ""; verifiedKey = nil }
+        finish(reply)
     }
     private func finishSave(_ reply: ReaderKeyReply) async {
         guard reply.outcome == .saved else { finish(reply); return }

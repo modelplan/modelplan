@@ -101,22 +101,32 @@ import ModelPlanWire
         if outcome(result.outcome) != .saved { await vault.restore(kept.before, for: wire(provider).rawValue) }
         return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
     }
-    /// Finishes a save that ended before the engine recorded it. Like a paste this is the user's own act: the key is
-    /// tested for the chosen region first, and only a key that works is recorded. On any failure the item stays.
+    /// Finishes a save that ended before the engine recorded it: recorded for the chosen region, allowed, then tested
+    /// as a saved key. The app reads no key here. The engine takes it only while its own scope is allowed, and checks
+    /// that again when it sends it. After a refused grant or test only the record goes, so the item is offered again.
     func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply {
         guard let vault else { return .init(outcome: .failed, status: await current(provider)) }
-        return await vault.serially { await self.recordFound(provider, region: region, in: vault) }
+        return await vault.serially { await self.recordFound(provider, region: region) }
     }
-    private func recordFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?, in vault: ReaderKeyVault) async -> ReaderKeyReply {
+    private func recordFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply {
         let before = await current(provider)
         guard before.foundInKeychain else { return .init(outcome: .failed, status: before) }
-        guard case .key(let key) = await vault.read(wire(provider).rawValue) else { return .init(outcome: .keychainUnavailable, status: before) }
-        let check = reply(await call(.test, provider, key: key, region: region)).outcome
-        guard check == .ok else { return .init(outcome: check, status: before) }
         guard let result = await call(.kept, provider, key: "", region: region) else {
             return .init(outcome: .failed, status: await current(provider))
         }
-        return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
+        guard outcome(result.outcome) == .saved else {
+            return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
+        }
+        // Never before the record: a scope is granted for a key that is in use, not for one that may not be.
+        guard await allowReading(provider) else { return await dropRecord(provider, because: .notAllowed) }
+        let check = reply(await call(.test, provider, key: "", region: region)).outcome
+        guard check == .ok else { return await dropRecord(provider, because: check) }
+        return .init(outcome: .saved, status: await current(provider))
+    }
+    /// Takes back the engine's record alone. The item stays and is offered again.
+    private func dropRecord(_ provider: ReaderKeyProvider, because outcome: ReaderKeyOutcome) async -> ReaderKeyReply {
+        _ = await call(.remove, provider, key: "", region: nil)
+        return .init(outcome: outcome, status: await current(provider))
     }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply {
         // A saved key is never read here: the engine checks the live consent first, then takes the key from its
