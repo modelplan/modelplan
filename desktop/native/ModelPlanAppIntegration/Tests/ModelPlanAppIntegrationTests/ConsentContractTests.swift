@@ -14,6 +14,22 @@ final class ConsentContractTests: XCTestCase {
         try .init(generation: 12, consentTextVersion: 3, mode: mode, tools: tools,
                   consentText: .init("Exact synthetic English text", "精确的合成中文说明"))
     }
+    /// The generated provider table must keep the values the hand copies had (#2107).
+    func testProviderIdentityLookupsKeepTheReplacedCopies() {
+        let harnesses = ["claude-code": "claude", "zcode": "zai", "opencode": "opencodego",
+                         "codex": "codex", "claude": "claude", "zai": "zai", "opencodego": "opencodego", "cursor": "cursor",
+                         "glm": "glm", "ZCODE": "ZCODE", "future-tool": "future-tool", "": ""]
+        for (id, expected) in harnesses { XCTAssertEqual(ProviderIdentity.tool(harness: id), expected, id) }
+        let tools: [String: SettingsConnectionTool] = ["claude-code": .claude, "zcode": .zai, "opencode": .opencodego, "codex": .codex]
+        for (id, expected) in tools {
+            XCTAssertEqual(tool(id).tool, expected, id)
+        }
+        XCTAssertNil(tool("glm").tool)
+        XCTAssertEqual(CockpitFieldFleet.toolDevelopers, [
+            "codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai",
+            "minimax": "minimax", "qwen": "alibaba",
+        ])
+    }
     func testPreviewMapsPresenceAndCanonicalConsentWithoutInventingReadings() throws {
         let facts = try preview([tool(), tool("cursor", access: .browserSession), tool("future-tool")])
         let snapshot = try facts.projecting()

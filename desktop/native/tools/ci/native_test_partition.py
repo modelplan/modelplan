@@ -65,6 +65,9 @@ SKIP_APIS = {"XCTSkip", "XCTSkipIf", "XCTSkipUnless"}
 # Matched against the text before `func`: the declaration is invisible outside its own file.
 FILE_PRIVATE_RE = re.compile(
     r"\b(?:private|fileprivate)\s+(?:(?:static|class|final|override|mutating|nonmutating|nonisolated|@\w+)\s+)*$")
+# The instance methods XCTest itself calls before each test. Only a throwing override can skip.
+SETUP_METHODS = {"setUp", "setUpWithError"}
+INSTANCE_OVERRIDE_RE = re.compile(r"\boverride\s+(?:(?:public|open|internal|final|nonisolated|@\w+)\s+)*$")
 
 
 def hosted_disabled(manifest: dict) -> bool:
@@ -289,6 +292,7 @@ class SwiftFunction:
     calls: list[tuple[str | None, str]]
     skips: set[str]
     file_private: bool
+    test_setup: bool
 
 
 def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]) -> dict[tuple[Path, int], SwiftFunction]:
@@ -321,7 +325,10 @@ def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]
             test_id = f"{test_class}/{name}" if declaration.end(1) in tests else None
             function_calls, skips = scan(content, close, function_id)
             file_private = bool(FILE_PRIVATE_RE.search(top[:declaration.start()]))
-            functions[function_id] = SwiftFunction(scope, name, test_id, function_calls, skips, file_private)
+            test_setup = bool(test_class and name in SETUP_METHODS and not args.strip()
+                              and re.search(r"\bthrows\b", header.group())
+                              and INSTANCE_OVERRIDE_RE.search(top[:declaration.start()]))
+            functions[function_id] = SwiftFunction(scope, name, test_id, function_calls, skips, file_private, test_setup)
             first, last = declaration.start(), close - start + 1
             code_without_declarations[first:last] = " " * (last - first)
         calls, skips, seen = [], set(), set()
@@ -403,10 +410,19 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
         functions.update(_swift_functions(file, root, code, classes))
     index = defaultdict(list)
     members = defaultdict(list)
+    setups = defaultdict(list)
     for function_id, function in functions.items():
         index[function.scope, function.name].append(function_id)
         if isinstance(function.scope, str):
             members[function.name].append(function_id)
+        if function.test_setup:
+            setups[function.scope].append(function_id)
+
+    def type_of(function_id):
+        scope = functions[function_id].scope
+        while isinstance(scope, tuple):
+            scope = functions[scope].scope
+        return scope
 
     def callees(function_id, qualifier, name):
         # Prefer lexical members over free functions, as Swift does for unqualified calls.
@@ -431,7 +447,8 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
     for function_id, function in functions.items():
         if function.test_id is None:
             continue
-        pending = [(function_id, False, False)]
+        # XCTest runs the class's setup before the test, so a skip there skips this test (#2278).
+        pending = [(entry_point, False, False) for entry_point in (function_id, *setups.get(function.scope, []))]
         visited = set()
         certain, ambiguous, guessed = set(), set(), set()
         while pending:
@@ -442,6 +459,9 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
             target = functions[current]
             (guessed if guess else ambiguous if uncertain else certain).update(target.skips)
             for qualifier, name in target.calls:
+                # A test class inherits XCTestCase directly: its `super` is never another class's member.
+                if qualifier == "super" and type_of(current) in classes:
+                    qualifier = "XCTestCase"
                 candidates = callees(current, qualifier, name)
                 # A matching name suffices to flag ambiguity, but not to choose a Swift overload.
                 pending.extend((candidate, uncertain or len(candidates) != 1, guess) for candidate in candidates)

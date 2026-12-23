@@ -22,6 +22,7 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
   set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
   A stored capture counts for a set only when the run's latest attempt uploaded
   `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
+  A rerun replaces the images artifact, whose name carries no attempt number, so the images are the latest upload's.
 - **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
   the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
 - **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
@@ -30,7 +31,8 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
   dispatches.
 - **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
   readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository
-  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed.
+  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed. The request
+  that opens it is never retried: when it fails, the readiness run fails, and the next sweep opens one only if none is open.
 
 Each dispatched run is a cold `swift test` build on `macos-15`; nothing from `mac-compile` is reused. Jobs measured on
 2026-12-21 ran 4.5 to 6.6 minutes.
@@ -55,6 +57,8 @@ registered ids. An empty line fails too.
 | `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x) | `design-capture-pilot/verify2487.py` |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
 | `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |
+| `2776-te-widget-lamp` | the TE widget's top lamp off, unread and with the Deck open: silver and black, 1x and 3x. Only for a PR that contains #2776, which adds the unread state | none |
+| `2794-te-widget-float` | the TE widget on the right edge, and released away from every edge: silver and black, the whole display at 1x and the widget at 2x, with the words of the Settings position line in `position-line.txt`. Only for a PR that contains #2794; without it the widget returns to an edge and the scenario fails | none |
 | `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black. Only for a PR that contains #2404 | none |
 | `2404-te-window-frames` | the PR's own `TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested` (TE shell package): the window frame in silver and black under light and dark system appearance, and the pressed, keyboard-focus and disabled states. `frontmost.png` is added when the runner lets the window become key | none |
 | `2592-te-widget-timeout` | the TE widget after a ZCode quota timeout that follows a good read: S, M and L, silver and black, en and zh-CN, 2x | none |

@@ -138,7 +138,7 @@ export const teTapeWords = {
   en: {
     today: 'Today',
     sevenDays: '7 days',
-    thirtyDays: '30 days',
+    thirtyDays: '30d',
     tapeAvailable: 'Available (estimated)',
     tapeUnavailable: 'Unavailable (estimated)',
     tapeNoReading: 'No current reading',
@@ -240,6 +240,11 @@ export const teTapeLegend = {
     peak: 'Official peak, counts faster',
     peakTentative: 'Peak (tentative), counts faster',
     peakMissing: 'Peak rules unavailable',
+    peakHatch: (hours: string) => 'Hatching = peak, ' + hours,
+    peakHatchTentative: { none: '', all: ' (tentative)', some: ' (some tentative)' },
+    peakHoursDiffer: 'hours differ',
+    peakFrom: (start: string) => 'from ' + start,
+    peakList: ', ',
   },
   'zh-CN': {
     available: '额度内可用',
@@ -248,6 +253,11 @@ export const teTapeLegend = {
     forecast: '按当前速度会用完（估算）',
     peak: '官方高峰，扣得快',
     peakTentative: '高峰（暂定），扣得快',
-    peakMissing: '暂无高峰规则',
+    peakMissing: '读不到高峰规则',
+    peakHatch: (hours: string) => '斜线 = 高峰 ' + hours,
+    peakHatchTentative: { none: '', all: '（暂定）', some: '（部分暂定）' },
+    peakHoursDiffer: '各段时间不同',
+    peakFrom: (start: string) => start + ' 起',
+    peakList: '、',
   },
 } as const;
