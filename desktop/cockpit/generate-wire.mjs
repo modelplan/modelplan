@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Derive the web DTOs and the validator's reachable schema from the Go wire schema.
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 const source = await readFile(new URL('../../schema/app-cli/app-server.json', import.meta.url));
 const schema = JSON.parse(source), found = new Set();
@@ -35,7 +35,22 @@ output+=`// Schema SHA-256: ${createHash('sha256').update(source).digest('hex')}
 output+="import type { Schema } from '../src/schema.js';\n\n";
 output+=names.map(name=>`export type Wire${name} = ${type(schema.$defs[name])};`).join('\n\n');
 output+='\n\nexport const definitions: Readonly<Record<string, Schema>> = '+JSON.stringify(Object.fromEntries(names.map(name=>[name,schema.$defs[name]])),null,2)+';\n';
-const destination=new URL('./generated/wire.ts',import.meta.url);
-if (process.argv.includes('--check')) {
+const generatedDir = new URL('./generated/', import.meta.url);
+const checking = process.argv.includes('--check');
+const destination = new URL('wire.ts', generatedDir);
+if (checking) {
   if (await readFile(destination,'utf8')!==output) throw Error('Web wire drift: npm run generate');
-} else { await mkdir(new URL('./generated/',import.meta.url),{recursive:true}); await writeFile(destination,output); }
+} else { await mkdir(generatedDir,{recursive:true}); await writeFile(destination,output); }
+
+const providersSource = await readFile(new URL('../../schema/app-cli/provider-descriptors.json', import.meta.url), 'utf8');
+const providersOutput = '// SPDX-License-Identifier: MIT\n// Generated from schema/app-cli/provider-descriptors.json. DO NOT EDIT.\nexport const providerCatalogue = '+providersSource.trim()+' as const;\n';
+const providersDestination = new URL('providers.ts', generatedDir);
+if (checking) {
+  if (await readFile(providersDestination, 'utf8') !== providersOutput) throw Error('Provider catalogue drift: npm run generate');
+  // The hardware and TE parameter generators check their own outputs.
+  const expected = new Set(['wire.ts', 'providers.ts', 'hardware.ts', 'te-params.ts']);
+  const unexpected = (await readdir(generatedDir)).filter(name => !expected.has(name)).sort();
+  if (unexpected.length) throw Error(`Unexpected generated cockpit entries: ${unexpected.join(', ')}`);
+} else {
+  await writeFile(providersDestination, providersOutput);
+}

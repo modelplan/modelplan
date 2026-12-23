@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// FR-9-04 / E2: what the first-run page can say about a tool before the reader answers.
 /// The signals mirror the reader's bundled detector list (`cli/internal/detect/catalogue.go`, `Fallback()`):
@@ -16,25 +17,10 @@ public struct FirstRunPresenceTool: Equatable, Sendable {
 
 public enum FirstRunPresenceCatalogue {
     /// In the reader's order.
-    public static let tools: [FirstRunPresenceTool] = [
-        .init(id: "claude", commands: ["claude"], paths: [".claude"]),
-        .init(id: "codex", commands: ["codex"], paths: [".codex"]),
-        .init(id: "zai", commands: ["zcode", "zcode-cli"],
-              paths: [".zcode", ".local/share/zcode-community", ".local/share/zcode-cli", "Library/Application Support/ZCode"]),
-        .init(id: "cursor", commands: ["cursor"], paths: [".cursor"]),
-        .init(id: "copilot", commands: ["copilot"], paths: [".copilot"]),
-        .init(id: "gemini", commands: ["gemini"], paths: [".gemini/oauth_creds.json", ".gemini/tmp"]),
-        .init(id: "kimi", commands: ["kimi"], paths: [".kimi-code"]),
-        .init(id: "qwen", commands: ["qwen"], paths: [".qwen"]),
-        .init(id: "opencodego", commands: ["opencode"], paths: [".config/opencode"]),
-        .init(id: "kiro", commands: ["kiro-cli"], paths: []),
-        // D543: API only; the reader's signal is the DEEPSEEK_API_KEY variable, which a command or folder check cannot see.
-        .init(id: "deepseek", commands: [], paths: []),
-        .init(id: "amp", commands: ["amp"], paths: [".local/share/amp"]),
-        .init(id: "droid", commands: ["droid"], paths: [".factory"]),
-        .init(id: "grok", commands: ["grok"], paths: [".grok"]),
-        .init(id: "antigravity", commands: ["antigravity"], paths: [".gemini/antigravity"]),
-    ]
+    public static let tools: [FirstRunPresenceTool] = GeneratedProviders.catalogue.providers.compactMap { provider -> (Int, FirstRunPresenceTool)? in
+        guard let presence = provider.firstRunPresence else { return nil }
+        return (presence.order, .init(id: provider.id, commands: presence.commands, paths: presence.paths))
+    }.sorted { $0.0 < $1.0 }.map { $0.1 }
 }
 
 /// Finds which catalogue tools are on this Mac. `exists` is the only file-system access, so a test supplies its own.

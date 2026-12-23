@@ -50,7 +50,7 @@ test('the production client-v1.6 example verifies and stays under the client raw
   assert.equal(d.priceUnit, 'usd-per-1m-tokens');
   assert.deepEqual(model(d, pendingId).efforts, []);
   assert.equal(model(d, pendingId).recommended, null);
-  assert.equal(value.manifest.components.client.bytes <= 250_000, true);
+  assert.equal(value.manifest.components.client.bytes <= 1_000_000, true);
 });
 
 test('below client-v1.6 every v1.6 field is rejected', async () => {

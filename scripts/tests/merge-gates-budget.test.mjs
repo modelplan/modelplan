@@ -37,13 +37,12 @@ test("immutable reads are recognised by full sha only", () => {
   assert.equal(B.isImmutable("/pulls/7"), false);
 });
 
-test("sweep picks only queue heads with no status or a pending one, capped", () => {
+test("2323: sweep keeps distinct live queue heads eligible regardless of status", () => {
   const refs = ["s1", "s2", "s3", "s4", "s5", "s5"].map((sha) => ({ object: { sha } }));
-  const st = { s1: "success", s2: "pending", s3: undefined, s4: "failure", s5: "pending" };
-  assert.deepEqual(B.sweepTargets(refs, (s) => st[s]), ["s2", "s3", "s5"]);
-  assert.deepEqual(B.sweepTargets(refs, (s) => st[s], 2), ["s2", "s3"]);
-  assert.deepEqual(B.sweepTargets([], () => "pending"), []);
-  assert.deepEqual(B.sweepTargets([{}, { object: {} }], () => "pending"), []);
+  assert.deepEqual(B.sweepTargets(refs), ["s1", "s2", "s3"]);
+  assert.deepEqual(B.sweepTargets(refs, 2, 2), ["s5", "s1"]);
+  assert.deepEqual(B.sweepTargets([]), []);
+  assert.deepEqual(B.sweepTargets([{}, { object: {} }]), []);
 });
 
 test("reuse reads once inside the window and again after it", () => {
@@ -75,18 +74,33 @@ test("client: a rate limit with a long reset throws RateLimitError naming the re
   } finally { globalThis.fetch = real; }
 });
 
-test("workflow runs a scheduled sweep (its own run_id group, so it never cancels an event evaluation)", () => {
+test("2323: a targeted PR wake cannot replace a pending scheduled catch-up", () => {
   const y = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   assert.match(y, /schedule:\s*\n\s*- cron: "\*\/10 \* \* \* \*"/);
-  assert.match(y, /github\.event_name == 'schedule'\) \|\| |github\.event_name == 'schedule' \}\}/);
+  const group = /^    concurrency:\n      group: merge-gates-\$\{\{ (.+) \}\}\n      queue: max\n      cancel-in-progress: false$/m.exec(y)?.[1];
+  assert.ok(group);
+  const concurrencyKey = new Function("github", "inputs", "format", "matrix", `return (${group});`);
+  const schedule = { event_name: "schedule", ref: "refs/heads/main", event: { workflow_run: {} } };
+  const targeted = { ...schedule, event_name: "workflow_run", event: { workflow_run: { event: "pull_request" } } };
+  const pending = new Map();
+  const queue = (context, id, mode) => {
+    const key = concurrencyKey(context, {}, () => assert.fail("not a targeted group or probe"), { mode });
+    const jobs = pending.get(key) ?? [];
+    jobs.push(id);
+    pending.set(key, jobs);
+  };
+  queue(schedule, "catch-up", "sweep");
+  queue(schedule, "PR catch-up", "pr");
+  for (let i = 0; i < 30; i++) queue(targeted, i, "event");
+  assert.deepEqual([...pending.values()], [["catch-up", "PR catch-up", ...Array.from({ length: 30 }, (_, i) => i)]]);
 });
 
 test("macrevb-1473-4: pending heads past the cap are visited within a bounded number of sweeps", () => {
-  const refs = ["a", "b", "c", "d"].map((sha) => ({ object: { sha } }));
+  const refs = ["a", "b", "c", "d", "e", "f"].map((sha) => ({ object: { sha } }));
   const seen = new Set();
-  for (let tick = 0; tick < 2; tick++) for (const s of B.sweepTargets(refs, () => "pending", 3, tick)) seen.add(s);
-  assert.deepEqual([...seen].sort(), ["a", "b", "c", "d"]);
-  assert.equal(B.sweepTargets(refs, () => "pending", 3, 7).length, 3);
+  for (let tick = 0; tick < 2; tick++) for (const s of B.sweepTargets(refs, 3, tick)) seen.add(s);
+  assert.deepEqual([...seen].sort(), ["a", "b", "c", "d", "e", "f"]);
+  assert.equal(B.sweepTargets(refs, 3, 7).length, 3);
 });
 
 test("macrevb-1473-1: event evaluations reserve more than the sweep needs", () => {
@@ -137,4 +151,79 @@ test("macrev2-1941-2: every ready head gets the first slot across cacheless budg
   const first = (window) => orderPrBatch(pulls, {}, hour * window)[0].number;
   assert.deepEqual(new Set([10, 11, 12, 13].map(first)), new Set([2, 3, 5, 9]));
   assert.equal(orderPrBatch(pulls, { 2: 50, 3: 30, 5: 10, 9: 40 }, hour * 10)[0].number, 5);
+});
+
+test("2338: only event evaluations younger than five minutes can coalesce", () => {
+  const now = 1_000_000;
+  const fiveMinutes = 300_000;
+  assert.equal(B.withinEventWindow("workflow_run", now, now), true);
+  assert.equal(B.withinEventWindow("issue_comment", now - fiveMinutes + 1, now), true);
+  assert.equal(B.withinEventWindow("workflow_run", now - fiveMinutes, now), false);
+  assert.equal(B.withinEventWindow("schedule", now, now), false);
+  assert.equal(B.withinEventWindow("workflow_dispatch", now, now), false);
+  assert.equal(B.withinEventWindow("workflow_run", undefined, now), false);
+  assert.equal(B.withinEventWindow("workflow_run", now + 1, now), false);
+});
+
+test("#2652: serving the head group is bounded, and only a publication that began in time may go past the read limits", () => {
+  const { SERVE_LIMITS, serveBudget } = B;
+  assert.deepEqual(SERVE_LIMITS, { requests: 150, ms: 60_000, publishRequests: 30, publishMs: 15_000, writeMs: 3_000, writesMs: 10_000 });
+  assert.ok(B.OWN_WORK_RESERVE > 502, "the largest measured batch");
+  assert.equal(B.SERVE_MIN_REMAINING, B.EVENT_RESERVE + B.OWN_WORK_RESERVE + 180);
+  let now = 0;
+  const budget = () => { now = 0; return serveBudget(SERVE_LIMITS, () => now); };
+  const reads = (b, n) => { for (let i = 0; i < n; i++) b.before("GET", "/x"); };
+  const count = budget();
+  reads(count, 149);
+  count.publish();
+  reads(count, 31);
+  assert.throws(() => reads(count, 1), /limit reached/);
+  const write = (b, ms) => {
+    const signal = b.before("POST", "/statuses/a");
+    assert.ok(signal instanceof AbortSignal, "every status write has a time limit");
+    now += ms;
+    b.after("POST", "/statuses/a");
+  };
+  for (const ms of [3_000, 3_000, 3_000, 1_000]) write(count, ms);
+  assert.throws(() => write(count, 0), /10000 ms of status writes/);
+  count.evaluate();
+  assert.throws(() => reads(count, 1), /150 requests/);
+  const refused = budget();
+  reads(refused, 150);
+  assert.throws(() => reads(refused, 1), /150 requests/);
+  assert.throws(() => refused.publish(), /not published/);
+  const time = budget();
+  assert.equal(time.mayWait("GET", "/x", 59_000), true);
+  now = 59_000;
+  time.publish();
+  now = 74_000;
+  reads(time, 1);
+  now = 75_000;
+  assert.throws(() => reads(time, 1), /60000 ms/);
+  now = 80_000;
+  assert.ok(time.before("POST", "/statuses/a"), "a green can be withdrawn after the limits");
+  const wait = budget();
+  assert.equal(wait.mayWait("GET", "/x", 60_000), false);
+  assert.throws(() => wait.publish(), /not published/, "the failed answer is not evidence");
+  const closed = budget();
+  closed.close();
+  assert.throws(() => reads(closed, 1), /closed/);
+});
+
+test("#2652: a sweep always covers the head group within its cap, and still reaches every other group", () => {
+  for (const size of [1, 2, 3, 4, 7, 10]) {
+    const shas = Array.from({ length: size }, (_, i) => String(i).repeat(40));
+    const refs = shas.map((sha) => ({ object: { sha } }));
+    for (const head of shas) {
+      const seen = new Set();
+      for (let tick = 0; tick < size; tick++) {
+        const targets = B.sweepTargets(refs, 3, tick, head);
+        assert.equal(targets[0], head);
+        assert.equal(targets.length, Math.min(3, size));
+        assert.equal(new Set(targets).size, targets.length);
+        for (const sha of targets) seen.add(sha);
+      }
+      assert.equal(seen.size, size);
+    }
+  }
 });

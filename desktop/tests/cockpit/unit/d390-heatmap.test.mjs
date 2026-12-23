@@ -4,8 +4,8 @@ process.env.TZ='America/Los_Angeles'; // 2026-11-01 DST end sits inside the 7-da
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {overview,heatCells} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 globalThis.document??={documentElement:{}};
 
 const HOUR=36e5,now=new Date(2026,10,4,12,30).getTime(),top=new Date(2026,10,4,12).getTime();

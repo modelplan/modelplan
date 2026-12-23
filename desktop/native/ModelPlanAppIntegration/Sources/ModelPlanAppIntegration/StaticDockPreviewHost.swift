@@ -1168,11 +1168,7 @@ struct DockHelpInteraction: Equatable {
     }()
 
     private static func teWidgetIsDark(_ appearance: SettingsTheme, in view: DockInstrumentView) -> Bool {
-        switch appearance {
-        case .day: return false
-        case .night: return true
-        case .system: return view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        }
+        TEAppearanceRule.isDark(appearance, systemIsDark: TEAppearanceRule.systemIsDark(view.effectiveAppearance))
     }
     private static var cardStores: [Bool: DockArtworkStore] = [:]
     static func cardResourceStore(zaiMarkEnabled: Bool) -> DockArtworkStore? {
@@ -1601,6 +1597,8 @@ struct DockHelpInteraction: Equatable {
         setPresentationAllowed(false)
     }
     func resumeFromLifecycle() { lifecycleSuspended = false }
+    /// Whether the widget may be on screen now (checks only).
+    var presentationPermittedForChecks: Bool { permitted && !lifecycleSuspended }
     public func setPresentationAllowed(_ allowed: Bool) {
         guard !retired else { return }
         inputGeneration &+= 1

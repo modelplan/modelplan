@@ -20,6 +20,8 @@ const (
 	canaryPrompt = "CANARY-PROMPT-TEXT-7731"
 	canaryID     = "CANARY-SESSION-ID-4410"
 	canaryPath   = "CANARY-PROJECT-DIR-9902"
+	// canaryParent lies above a project folder in a log's working directory: it must never be kept.
+	canaryParent = "CANARY-PARENT-DIR-5521"
 )
 
 func admitted(sources ...string) *consent.Admission {
@@ -82,7 +84,7 @@ func (f *fixture) claudeLog(name string, offsets ...float64) string {
 func (f *fixture) codexLog(name string, offsets ...float64) string {
 	var lines []string
 	for _, o := range offsets {
-		lines = append(lines, cxTurnLines(o*dayS, `{"model":"codex-fixture","effort":"high","cwd":"/`+canaryPath+`"}`, 30, req{out: 300, gen: 10, ttft: 1})...)
+		lines = append(lines, cxTurnLines(o*dayS, `{"model":"codex-fixture","effort":"high","cwd":"/`+canaryParent+`/codex-proj"}`, 30, req{out: 300, gen: 10, ttft: 1})...)
 	}
 	p := filepath.Join(f.home, "sessions", "2026", "10", name)
 	writeLines(f.t, p, lines...)
@@ -107,6 +109,12 @@ func total(l ImportLedger, source string) (reqs int, out int64) {
 		}
 	}
 	return
+}
+
+func TestImportConsentToolForOpenCode(t *testing.T) {
+	if got := consentTool("opencode"); got != "opencodego" {
+		t.Fatalf("OpenCode import consent tool = %q, want opencodego", got)
+	}
 }
 
 func TestImportReadsBothSourcesTaggedAndPrivate(t *testing.T) {
@@ -136,7 +144,7 @@ func TestImportReadsBothSourcesTaggedAndPrivate(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(ImportPath(f.cache))
-	for _, c := range []string{canaryPrompt, canaryID, canaryPath, f.claude, f.home} {
+	for _, c := range []string{canaryPrompt, canaryID, canaryPath, canaryParent, f.claude, f.home} {
 		if strings.Contains(string(b), c) {
 			t.Fatalf("ledger holds %q", c)
 		}
@@ -144,7 +152,7 @@ func TestImportReadsBothSourcesTaggedAndPrivate(t *testing.T) {
 	// nothing else was written under the cache either
 	filepath.WalkDir(f.cache, func(p string, d os.DirEntry, _ error) error {
 		if !d.IsDir() {
-			if b, _ := os.ReadFile(p); strings.Contains(string(b), canaryPrompt) || strings.Contains(string(b), canaryPath) {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), canaryPrompt) || strings.Contains(string(b), canaryPath) || strings.Contains(string(b), canaryParent) {
 				t.Fatalf("%s holds a canary", p)
 			}
 		}
@@ -491,8 +499,13 @@ func TestImportRetriesAnUnreadableLogWithoutRecountingTheRest(t *testing.T) {
 	f := newFixture(t)
 	f.claudeLog("a.jsonl", -3)
 	b := f.claudeLog("b.jsonl", -2)
-	if err := os.Chmod(b, 0); err != nil {
-		t.Fatal(err)
+	open := importOpen
+	t.Cleanup(func() { importOpen = open })
+	importOpen = func(path string) (*os.File, error) { // an injected open error, which root cannot bypass
+		if path == b {
+			return nil, fs.ErrPermission
+		}
+		return open(path)
 	}
 	f.run(30, both())
 	l, _ := LoadImported(f.cache)
@@ -512,9 +525,7 @@ func TestImportRetriesAnUnreadableLogWithoutRecountingTheRest(t *testing.T) {
 	if r, _ := total(l, "claude-code"); r != 1 || len(l.Coverage["claude-code"].Retry) != 1 {
 		t.Fatalf("second run: %d %+v", r, l.Coverage)
 	}
-	if err := os.Chmod(b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	importOpen = open
 	f.run(30, both())
 	l, _ = LoadImported(f.cache)
 	if r, _ := total(l, "claude-code"); r != 2 {

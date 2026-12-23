@@ -1,0 +1,1919 @@
+// SPDX-License-Identifier: MIT
+// Generated from schema/app-cli/provider-descriptors.json. DO NOT EDIT.
+export const providerCatalogue = {
+  "schemaRevision": 1,
+  "providers": [
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 0,
+        "commands": [
+          "claude"
+        ],
+        "paths": [
+          ".claude"
+        ]
+      },
+      "readDisclosure": {
+        "en": "Reads the Claude Code sign-in saved in its credentials file or the Keychain, and its local history.",
+        "zh": "读取 Claude Code 保存在凭据文件或钥匙串里的登录，以及本机历史记录。"
+      },
+      "regions": [
+        "oauth"
+      ],
+      "id": "claude",
+      "en": "Claude Code",
+      "zh": "Claude Code",
+      "brandKey": "claude",
+      "logoKey": "claude",
+      "defaultMakers": [
+        "anthropic"
+      ],
+      "aliases": [
+        "claude-code"
+      ],
+      "historySources": [
+        "claude-code"
+      ],
+      "countSources": [],
+      "consentScopes": [
+        "claude.local_history",
+        "claude.account_usage.saved_login"
+      ],
+      "routeIds": [
+        "claude.saved_login"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "generationSpeed": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "statusLine": {
+          "support": "partial",
+          "limitation": "provider_specific_fields"
+        },
+        "titles": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 1,
+        "commands": [
+          "codex"
+        ],
+        "paths": [
+          ".codex"
+        ]
+      },
+      "firstRunDisclosure": {
+        "en": "Also reads Codex's saved sign-in ({authFile}, read-only, sent only to {host}); you can turn it off in Settings.",
+        "zh": "同时读取 Codex 已保存的登录（{authFile}，只读，仅发往 {host}）；可在设置中关闭。"
+      },
+      "readDisclosure": {
+        "en": "Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
+        "zh": "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。"
+      },
+      "regions": [],
+      "id": "codex",
+      "en": "Codex",
+      "zh": "Codex",
+      "brandKey": "openai",
+      "logoKey": "openai",
+      "defaultMakers": [
+        "openai"
+      ],
+      "aliases": [],
+      "historySources": [
+        "codex"
+      ],
+      "countSources": [],
+      "consentScopes": [
+        "codex.local_history",
+        "codex.runtime_usage",
+        "codex.account_usage.saved_login"
+      ],
+      "routeIds": [
+        "codex.app_server",
+        "codex.oauth",
+        "codex.session_logs"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "generationSpeed": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "unsupported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "supported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 3,
+        "commands": [
+          "cursor"
+        ],
+        "paths": [
+          ".cursor"
+        ]
+      },
+      "readDisclosure": {
+        "en": "Reads the sign-in Cursor saved in its local database, and its local history.",
+        "zh": "读取 Cursor 本地数据库里保存的登录，以及本机历史记录。"
+      },
+      "regions": [
+        "global"
+      ],
+      "id": "cursor",
+      "en": "Cursor",
+      "zh": "Cursor",
+      "brandKey": "cursor",
+      "logoKey": "cursor",
+      "defaultMakers": [],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "cursor"
+      ],
+      "consentScopes": [
+        "cursor.local_history",
+        "cursor.account_usage.saved_login"
+      ],
+      "routeIds": [
+        "cursor.saved_login"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "partial",
+          "limitation": "provider_specific_fields"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "partial",
+          "limitation": "provider_specific_fields"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 4,
+        "commands": [
+          "copilot"
+        ],
+        "paths": [
+          ".copilot"
+        ]
+      },
+      "regions": [
+        "local"
+      ],
+      "id": "copilot",
+      "en": "GitHub Copilot",
+      "zh": "GitHub Copilot",
+      "brandKey": "copilot",
+      "logoKey": "copilot",
+      "defaultMakers": [],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "copilot"
+      ],
+      "consentScopes": [
+        "copilot.local_history",
+        "copilot.runtime_usage"
+      ],
+      "routeIds": [
+        "copilot.runtime"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "partial",
+          "limitation": "provider_specific_fields"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "partial",
+          "limitation": "provider_specific_fields"
+        },
+        "runtime": {
+          "support": "supported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 5,
+        "commands": [
+          "gemini"
+        ],
+        "paths": [
+          ".gemini/oauth_creds.json",
+          ".gemini/tmp"
+        ]
+      },
+      "regions": [
+        "oauth"
+      ],
+      "id": "gemini",
+      "en": "Gemini CLI",
+      "zh": "Gemini CLI",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [
+        "google"
+      ],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "gemini"
+      ],
+      "consentScopes": [
+        "gemini.local_history",
+        "gemini.account_usage.saved_login",
+        "gemini.account_usage.token_refresh"
+      ],
+      "routeIds": [
+        "gemini.saved_login"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 13,
+        "commands": [
+          "grok"
+        ],
+        "paths": [
+          ".grok"
+        ]
+      },
+      "readDisclosure": {
+        "en": "Reads the sign-in Grok saved in ~/.grok, and its local history.",
+        "zh": "读取 Grok 保存在本机的登录，以及本机历史记录。"
+      },
+      "regions": [
+        "oauth"
+      ],
+      "id": "grok",
+      "en": "Grok Build",
+      "zh": "Grok Build",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [
+        "xai"
+      ],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "grok"
+      ],
+      "consentScopes": [
+        "grok.local_history",
+        "grok.account_usage.saved_login"
+      ],
+      "routeIds": [
+        "grok.saved_login"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 6,
+        "commands": [
+          "kimi"
+        ],
+        "paths": [
+          ".kimi-code"
+        ]
+      },
+      "regions": [
+        "china",
+        "international"
+      ],
+      "id": "kimi",
+      "en": "Kimi Code",
+      "zh": "Kimi Code",
+      "brandKey": "kimi",
+      "logoKey": "kimi",
+      "defaultMakers": [
+        "kimi"
+      ],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "kimi"
+      ],
+      "consentScopes": [
+        "kimi.local_history",
+        "kimi.account_usage.saved_login",
+        "kimi.account_usage.api_key"
+      ],
+      "routeIds": [
+        "kimi.api_key",
+        "kimi.saved_login"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "partial",
+          "limitation": "configured_key_sources"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 2,
+        "commands": [
+          "zcode",
+          "zcode-cli"
+        ],
+        "paths": [
+          ".zcode",
+          ".local/share/zcode-community",
+          ".local/share/zcode-cli",
+          "Library/Application Support/ZCode"
+        ]
+      },
+      "firstRunDisclosure": {
+        "en": "QR-code sign-in found · tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded). macOS may ask once for Keychain access; choose “Always Allow”.",
+        "zh": "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）。macOS 可能询问一次钥匙串权限，请选“始终允许”。"
+      },
+      "readDisclosure": {
+        "en": "Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
+        "zh": "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。"
+      },
+      "regions": [
+        "global",
+        "bigmodel-cn"
+      ],
+      "id": "zai",
+      "en": "ZCode / GLM",
+      "zh": "ZCode / GLM",
+      "brandKey": "glm",
+      "logoKey": "zai-white",
+      "defaultMakers": [
+        "zhipuai"
+      ],
+      "aliases": [
+        "glm",
+        "zcode"
+      ],
+      "historySources": [
+        "zcode"
+      ],
+      "countSources": [],
+      "consentScopes": [
+        "zai.local_history",
+        "zai.account_usage.api_key",
+        "zai.account_usage.saved_login"
+      ],
+      "routeIds": [
+        "zai.claude_code_settings_key",
+        "zai.env_key",
+        "zai.manual_key",
+        "zcode.provider_file_key",
+        "zcode.signin"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "generationSpeed": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "partial",
+          "limitation": "configured_key_sources"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 7,
+        "commands": [
+          "qwen"
+        ],
+        "paths": [
+          ".qwen"
+        ]
+      },
+      "regions": [],
+      "id": "qwen",
+      "en": "Qwen",
+      "zh": "Qwen",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [
+        "alibaba"
+      ],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "qwen"
+      ],
+      "consentScopes": [
+        "qwen.local_history"
+      ],
+      "routeIds": [],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "unsupported"
+        },
+        "regions": {
+          "support": "unsupported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": true,
+      "firstRunTitle": true,
+      "displayAliases": {
+        "opencode": "OpenCode"
+      },
+      "firstRunPresence": {
+        "order": 8,
+        "commands": [
+          "opencode"
+        ],
+        "paths": [
+          ".config/opencode"
+        ]
+      },
+      "firstRunDisclosure": {
+        "en": "OpenCode Go key found in OpenCode · tick to read it and send it only to opencode.ai to look up quota (never stored)",
+        "zh": "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它，只发送给 opencode.ai 查询额度（不保存）"
+      },
+      "readDisclosure": {
+        "en": "Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
+        "zh": "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。"
+      },
+      "regions": [
+        "global"
+      ],
+      "id": "opencodego",
+      "en": "OpenCode Go",
+      "zh": "OpenCode Go",
+      "brandKey": "opencode",
+      "logoKey": "opencode",
+      "defaultMakers": [],
+      "aliases": [
+        "opencode"
+      ],
+      "historySources": [
+        "opencode"
+      ],
+      "countSources": [],
+      "consentScopes": [
+        "opencode.local_history",
+        "opencodego.local_history",
+        "opencodego.account_usage.api_key",
+        "opencodego.account_usage.opencode_store"
+      ],
+      "routeIds": [
+        "opencodego.api_key",
+        "opencodego.opencode_store"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "generationSpeed": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "partial",
+          "limitation": "configured_key_sources"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "supported"
+        },
+        "sessions": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        }
+      }
+    },
+    {
+      "sessionDisplay": false,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 9,
+        "commands": [
+          "kiro-cli"
+        ],
+        "paths": []
+      },
+      "readDisclosure": {
+        "en": "Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
+        "zh": "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。"
+      },
+      "regions": [
+        "local"
+      ],
+      "id": "kiro",
+      "en": "Kiro",
+      "zh": "Kiro",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [],
+      "consentScopes": [
+        "kiro.runtime_usage"
+      ],
+      "routeIds": [
+        "kiro.runtime"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "unsupported"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "unsupported"
+        },
+        "overage": {
+          "support": "partial",
+          "limitation": "provider_specific_fields"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "partial",
+          "limitation": "provider_specific_fields"
+        },
+        "runtime": {
+          "support": "supported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": false,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 11,
+        "commands": [
+          "amp"
+        ],
+        "paths": [
+          ".local/share/amp"
+        ]
+      },
+      "regions": [],
+      "id": "amp",
+      "en": "Amp",
+      "zh": "Amp",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "amp"
+      ],
+      "consentScopes": [
+        "amp.local_history"
+      ],
+      "routeIds": [],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "unsupported"
+        },
+        "regions": {
+          "support": "unsupported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": false,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 12,
+        "commands": [
+          "droid"
+        ],
+        "paths": [
+          ".factory"
+        ]
+      },
+      "regions": [],
+      "id": "droid",
+      "en": "Droid",
+      "zh": "Droid",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "droid"
+      ],
+      "consentScopes": [
+        "droid.local_history"
+      ],
+      "routeIds": [],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "unsupported"
+        },
+        "regions": {
+          "support": "unsupported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": false,
+      "firstRunTitle": true,
+      "firstRunPresence": {
+        "order": 14,
+        "commands": [
+          "antigravity"
+        ],
+        "paths": [
+          ".gemini/antigravity"
+        ]
+      },
+      "regions": [
+        "local"
+      ],
+      "id": "antigravity",
+      "en": "Antigravity",
+      "zh": "Antigravity",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [
+        "antigravity"
+      ],
+      "consentScopes": [
+        "antigravity.runtime_usage",
+        "antigravity.local_history"
+      ],
+      "routeIds": [
+        "antigravity.agy_cli",
+        "antigravity.hub",
+        "antigravity.language_server",
+        "antigravity.local_history"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "partial",
+          "limitation": "source_specific_fields"
+        },
+        "manualKey": {
+          "support": "unsupported"
+        },
+        "modelUsage": {
+          "support": "partial",
+          "limitation": "recorded_fields_only"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "supported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": false,
+      "firstRunTitle": true,
+      "regions": [
+        "international",
+        "china"
+      ],
+      "id": "minimax",
+      "en": "MiniMax",
+      "zh": "MiniMax",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [
+        "minimax"
+      ],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [],
+      "consentScopes": [
+        "minimax.account_usage.api_key"
+      ],
+      "routeIds": [
+        "minimax.api_key"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "unsupported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "unsupported"
+        },
+        "manualKey": {
+          "support": "partial",
+          "limitation": "configured_key_sources"
+        },
+        "modelUsage": {
+          "support": "unsupported"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "supported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    },
+    {
+      "sessionDisplay": false,
+      "firstRunTitle": false,
+      "firstRunPresence": {
+        "order": 10,
+        "commands": [],
+        "paths": []
+      },
+      "regions": [
+        "global"
+      ],
+      "id": "deepseek",
+      "en": "DeepSeek API",
+      "zh": "DeepSeek API",
+      "brandKey": "",
+      "logoKey": "",
+      "defaultMakers": [],
+      "aliases": [],
+      "historySources": [],
+      "countSources": [],
+      "consentScopes": [
+        "deepseek.account_usage.api_key"
+      ],
+      "routeIds": [
+        "deepseek.api_key"
+      ],
+      "capabilities": {
+        "balance": {
+          "support": "supported"
+        },
+        "endToEndTiming": {
+          "support": "unsupported"
+        },
+        "generationSpeed": {
+          "support": "unsupported"
+        },
+        "localHistory": {
+          "support": "unsupported"
+        },
+        "manualKey": {
+          "support": "partial",
+          "limitation": "configured_key_sources"
+        },
+        "modelUsage": {
+          "support": "unsupported"
+        },
+        "overage": {
+          "support": "unsupported"
+        },
+        "projects": {
+          "support": "unsupported"
+        },
+        "quotaWindows": {
+          "support": "unsupported"
+        },
+        "regions": {
+          "support": "supported"
+        },
+        "requests": {
+          "support": "unsupported"
+        },
+        "runtime": {
+          "support": "unsupported"
+        },
+        "savedLogin": {
+          "support": "unsupported"
+        },
+        "sessions": {
+          "support": "unsupported"
+        },
+        "statusLine": {
+          "support": "unsupported"
+        },
+        "titles": {
+          "support": "unsupported"
+        }
+      }
+    }
+  ],
+  "scopes": [
+    {
+      "id": "opencode.local_history",
+      "owner": "opencodego",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "claude.local_history",
+      "owner": "claude",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "claude.account_usage.saved_login",
+      "owner": "claude",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": true,
+      "conditionalKeychain": true,
+      "requires": ""
+    },
+    {
+      "id": "codex.local_history",
+      "owner": "codex",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "codex.runtime_usage",
+      "owner": "codex",
+      "class": "runtime",
+      "route": "runtime_rpc",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "codex.account_usage.saved_login",
+      "owner": "codex",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": "codex.runtime_usage"
+    },
+    {
+      "id": "cursor.local_history",
+      "owner": "cursor",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "cursor.account_usage.saved_login",
+      "owner": "cursor",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "gemini.local_history",
+      "owner": "gemini",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "gemini.account_usage.saved_login",
+      "owner": "gemini",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "gemini.account_usage.token_refresh",
+      "owner": "gemini",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": "gemini.account_usage.saved_login"
+    },
+    {
+      "id": "grok.local_history",
+      "owner": "grok",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "grok.account_usage.saved_login",
+      "owner": "grok",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "kimi.local_history",
+      "owner": "kimi",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "kimi.account_usage.saved_login",
+      "owner": "kimi",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "kimi.account_usage.api_key",
+      "owner": "kimi",
+      "class": "explicit-key",
+      "route": "api_key_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "kiro.runtime_usage",
+      "owner": "kiro",
+      "class": "runtime",
+      "route": "runtime_rpc",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "copilot.local_history",
+      "owner": "copilot",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "copilot.runtime_usage",
+      "owner": "copilot",
+      "class": "runtime",
+      "route": "runtime_rpc",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "antigravity.runtime_usage",
+      "owner": "antigravity",
+      "class": "runtime",
+      "route": "runtime_rpc",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "antigravity.local_history",
+      "owner": "antigravity",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "zai.local_history",
+      "owner": "zai",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "zai.account_usage.api_key",
+      "owner": "zai",
+      "class": "explicit-key",
+      "route": "api_key_api",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "zai.account_usage.saved_login",
+      "owner": "zai",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": false,
+      "conditionalKeychain": true,
+      "requires": ""
+    },
+    {
+      "id": "opencodego.local_history",
+      "owner": "opencodego",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "opencodego.account_usage.api_key",
+      "owner": "opencodego",
+      "class": "explicit-key",
+      "route": "api_key_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "opencodego.account_usage.opencode_store",
+      "owner": "opencodego",
+      "class": "credential",
+      "route": "saved_login_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "minimax.account_usage.api_key",
+      "owner": "minimax",
+      "class": "explicit-key",
+      "route": "api_key_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "deepseek.account_usage.api_key",
+      "owner": "deepseek",
+      "class": "explicit-key",
+      "route": "api_key_api",
+      "defaultCheck": false,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "amp.local_history",
+      "owner": "amp",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "droid.local_history",
+      "owner": "droid",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    },
+    {
+      "id": "qwen.local_history",
+      "owner": "qwen",
+      "class": "local",
+      "route": "local_log",
+      "defaultCheck": true,
+      "conditionalKeychain": false,
+      "requires": ""
+    }
+  ],
+  "routes": [
+    {
+      "id": "zcode.provider_file_key",
+      "owner": "zai",
+      "adapter": "",
+      "scope": "zai.account_usage.api_key",
+      "configSource": "zcode"
+    },
+    {
+      "id": "zcode.signin",
+      "owner": "zai",
+      "adapter": "",
+      "scope": "zai.account_usage.saved_login",
+      "configSource": "zcode-login"
+    },
+    {
+      "id": "antigravity.hub",
+      "owner": "antigravity",
+      "adapter": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "configSource": ""
+    },
+    {
+      "id": "antigravity.agy_cli",
+      "owner": "antigravity",
+      "adapter": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "configSource": ""
+    },
+    {
+      "id": "antigravity.language_server",
+      "owner": "antigravity",
+      "adapter": "antigravity",
+      "scope": "antigravity.runtime_usage",
+      "configSource": ""
+    },
+    {
+      "id": "codex.oauth",
+      "owner": "codex",
+      "adapter": "",
+      "scope": "codex.runtime_usage",
+      "configSource": ""
+    },
+    {
+      "id": "codex.app_server",
+      "owner": "codex",
+      "adapter": "",
+      "scope": "codex.runtime_usage",
+      "configSource": ""
+    },
+    {
+      "id": "codex.session_logs",
+      "owner": "codex",
+      "adapter": "",
+      "scope": "codex.local_history",
+      "configSource": ""
+    },
+    {
+      "id": "zai.env_key",
+      "owner": "zai",
+      "adapter": "",
+      "scope": "zai.account_usage.api_key",
+      "configSource": "env"
+    },
+    {
+      "id": "zai.claude_code_settings_key",
+      "owner": "zai",
+      "adapter": "",
+      "scope": "zai.account_usage.api_key",
+      "configSource": "claude-code"
+    },
+    {
+      "id": "zai.manual_key",
+      "owner": "zai",
+      "adapter": "",
+      "scope": "zai.account_usage.api_key",
+      "configSource": "manual"
+    },
+    {
+      "id": "claude.saved_login",
+      "owner": "claude",
+      "adapter": "claude",
+      "scope": "claude.account_usage.saved_login",
+      "configSource": ""
+    },
+    {
+      "id": "gemini.saved_login",
+      "owner": "gemini",
+      "adapter": "",
+      "scope": "gemini.account_usage.saved_login",
+      "configSource": ""
+    },
+    {
+      "id": "grok.saved_login",
+      "owner": "grok",
+      "adapter": "",
+      "scope": "grok.account_usage.saved_login",
+      "configSource": ""
+    },
+    {
+      "id": "kimi.saved_login",
+      "owner": "kimi",
+      "adapter": "",
+      "scope": "kimi.account_usage.saved_login",
+      "configSource": ""
+    },
+    {
+      "id": "kimi.api_key",
+      "owner": "kimi",
+      "adapter": "",
+      "scope": "kimi.account_usage.api_key",
+      "configSource": ""
+    },
+    {
+      "id": "cursor.saved_login",
+      "owner": "cursor",
+      "adapter": "",
+      "scope": "cursor.account_usage.saved_login",
+      "configSource": ""
+    },
+    {
+      "id": "minimax.api_key",
+      "owner": "minimax",
+      "adapter": "",
+      "scope": "minimax.account_usage.api_key",
+      "configSource": ""
+    },
+    {
+      "id": "deepseek.api_key",
+      "owner": "deepseek",
+      "adapter": "",
+      "scope": "deepseek.account_usage.api_key",
+      "configSource": ""
+    },
+    {
+      "id": "opencodego.api_key",
+      "owner": "opencodego",
+      "adapter": "",
+      "scope": "opencodego.account_usage.api_key",
+      "configSource": ""
+    },
+    {
+      "id": "opencodego.opencode_store",
+      "owner": "opencodego",
+      "adapter": "",
+      "scope": "opencodego.account_usage.opencode_store",
+      "configSource": ""
+    },
+    {
+      "id": "kiro.runtime",
+      "owner": "kiro",
+      "adapter": "kiro",
+      "scope": "kiro.runtime_usage",
+      "configSource": ""
+    },
+    {
+      "id": "copilot.runtime",
+      "owner": "copilot",
+      "adapter": "copilot",
+      "scope": "copilot.runtime_usage",
+      "configSource": ""
+    },
+    {
+      "id": "antigravity.local_history",
+      "owner": "antigravity",
+      "adapter": "",
+      "scope": "antigravity.local_history",
+      "configSource": ""
+    }
+  ]
+} as const;

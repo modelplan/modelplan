@@ -13,6 +13,11 @@ import (
 // No installer, shell, credentials or network: this executable is symlinked as
 // the two host tools solely to record the real CLI's fixed argv and return a status.
 func pluginHost() int {
+	for _, key := range []string{"DEEPSEEK_API_KEY", "KIMI_CODE_API_KEY", "MINIMAX_CODING_API_KEY", "OPENCODE_API_KEY", "Z_AI_API_KEY"} {
+		if _, present := os.LookupEnv(key); present {
+			return 98
+		}
+	}
 	host := filepath.Base(os.Args[0])
 	var commands [][]string
 	switch host {
@@ -23,7 +28,7 @@ func pluginHost() int {
 	default:
 		return 99
 	}
-	path := os.Getenv("MODELPLAN_CONTRACT_PLUGIN_CALLS")
+	path := filepath.Join(os.Getenv("HOME"), "plugin-calls.jsonl")
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return 99
@@ -46,7 +51,11 @@ func pluginHost() int {
 	}
 	// The JSON CLI must forward host stdout to stderr, keeping its own stdout clean.
 	fmt.Fprintln(os.Stdout, "synthetic host progress")
-	switch os.Getenv("MODELPLAN_CONTRACT_PLUGIN_MODE") {
+	mode, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), "plugin-mode"))
+	if err != nil {
+		return 99
+	}
+	switch string(mode) {
 	case "failed-first":
 		fmt.Fprintln(os.Stderr, "synthetic host command error")
 		return 17

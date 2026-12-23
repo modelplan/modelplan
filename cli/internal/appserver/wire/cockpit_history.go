@@ -32,6 +32,14 @@ type CockpitHistory struct {
 	// Usage ranks every project and session by total tokens over today, 7 and 30 days (owner decision D470).
 	// Present whenever local history is. Titles and labels cross only while project labels are on.
 	Usage *CockpitUsage `json:"usage,omitempty" null:"forbidden"`
+	// Provider status is independent of quota consent and subscription totals.
+	ProviderHistory []CockpitProviderHistory `json:"providerHistory,omitempty" null:"forbidden" schema:"maxItems=128"`
+}
+
+// CockpitProviderHistory carries only closed reader availability codes.
+type CockpitProviderHistory struct {
+	Tool         string `json:"tool"`
+	Availability string `json:"availability"`
 }
 
 // CockpitCycleGroup is one window kind of one subscription.
@@ -210,6 +218,8 @@ type CockpitUsage struct {
 // share is a part of Tokens.Total, so the listed rows, Other and BackgroundReview add up to 1. Rows are the
 // largest first, at most 200 each; the rest are summed in Other.
 type CockpitUsageWindow struct {
+	// Bindings are the complete session attribution before the row cap. Omitted by older engines.
+	Bindings         *[]CockpitUsageBinding   `json:"bindings,omitempty" null:"forbidden"`
 	Tokens           CockpitUsageTokens       `json:"tokens"`
 	CostUsd          *float64                 `json:"costUsd" null:"coalesced"`
 	CostState        CockpitCostState         `json:"costState"`
@@ -224,6 +234,18 @@ type CockpitUsageWindow struct {
 	SubscriptionProjects *[]CockpitUsageProjectScope `json:"subscriptionProjects,omitempty" schema:"maxItems=128" null:"forbidden"`
 	// UnboundModels lists admitted observations with no subscription attribution before the session cap.
 	UnboundModels []CockpitUsageScopedModel `json:"unboundModels,omitempty" schema:"maxItems=128" null:"forbidden"`
+}
+
+type CockpitUsageBinding struct {
+	Source          string               `json:"source"`
+	SubscriptionRef *string              `json:"subscriptionRef" null:"coalesced" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	State           CockpitBindingState  `json:"state"`
+	Reason          CockpitBindingReason `json:"reason,omitempty" null:"forbidden"`
+	Sessions        int                  `json:"sessions" schema:"minimum=0"`
+	Tokens          CockpitUsageTokens   `json:"tokens"`
+	CostUsd         *float64             `json:"costUsd" null:"coalesced"`
+	PricedTokens    int64                `json:"pricedTokens" schema:"minimum=0"`
+	Approximate     bool                 `json:"approximate,omitempty" null:"forbidden"`
 }
 
 // CockpitUsageProjectScope ranks projects within one verified subscription using its full session history for this window.

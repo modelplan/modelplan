@@ -81,11 +81,10 @@ func TestHostInheritsAppProxyEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "codex")
 	output := filepath.Join(dir, "proxy")
-	if err := os.WriteFile(fixture, []byte("#!/bin/sh\nprintf '%s' \"$HTTPS_PROXY\" > \"$FIXTURE_PROXY_OUTPUT\"\n"), 0700); err != nil {
+	if err := os.WriteFile(fixture, []byte("#!/bin/sh\nprintf '%s' \"$HTTPS_PROXY\" > \"${0%/*}/proxy\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HTTPS_PROXY", "http://fixture-proxy.invalid:8080")
-	t.Setenv("FIXTURE_PROXY_OUTPUT", output)
 	if _, err := Install(context.Background(), "codex", true, nil, io.Discard, io.Discard, Environment{LookPath: func(string) (string, error) { return fixture, nil }}); err != nil {
 		t.Fatal(err)
 	}

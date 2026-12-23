@@ -6,9 +6,7 @@ import (
 	"time"
 )
 
-// The notice rule for pushed quota notices (owner decision D889). A working-hours peak is not
-// a pace: the weekly window is judged against the even share of the days begun since its reset
-// (elapsed time rounded up to whole days), so only use far ahead of that is "too fast".
+// The notice rules for pushed quota notices.
 const (
 	// FastFactor: the used share must reach this many times the even share of the days begun.
 	FastFactor = 2.0
@@ -16,6 +14,8 @@ const (
 	// than a day to the reset.
 	NearLeftPercent     = 15.0
 	NearMinResetMinutes = 24 * 60
+	weeklyRecentLead    = 24 * 60
+	weeklyRecentLook    = 3 * time.Hour
 	// FiveHourMinUsed and FiveHourMinLead: the 5-hour window is named only when half is used
 	// and the recent rate runs it out at least this many minutes before its reset.
 	FiveHourMinUsed = 50.0
@@ -26,19 +26,21 @@ const (
 
 // WeeklyFacts are the numbers a weekly notice states: the share used, the days begun of the
 // window's days, the even share of those days, and when the window runs out at the average
-// pace so far (nil when nothing has been used).
+// pace so far (nil when nothing has been used). RecentRunout is the displayed recent
+// forecast when the last three hours also ran faster than the pace needed to last.
 type WeeklyFacts struct {
 	Used, Left, EvenShare float64
 	DaysBegun, DaysTotal  int
 	ResetsIn              int
 	RunsOutIn             *int
+	RecentRunout          *int
 }
 
 // WeeklyFacts reads a fresh weekly window with a known reset. ok is false for any other window,
 // a stale or missing reading, a window that is used up, or an unreadable reset time.
 func (w Window) WeeklyFacts(now time.Time) (f WeeklyFacts, ok bool) {
 	if w.Kind != "weekly" || w.UsedPercent == nil || w.ResetsAt == nil || w.ResetsInMinutes == nil ||
-		w.UnknownReason != "" || w.ResetMode == "rolling" || w.DurationUnreported || w.WindowMinutes < 1440 ||
+		w.Stale || w.UnknownReason != "" || w.ResetMode == "rolling" || w.DurationUnreported || w.WindowMinutes < 1440 ||
 		w.ObservedAt.IsZero() || w.ObservedAt.After(now) || now.Sub(w.ObservedAt) > noticeFresh ||
 		!w.ResetsAt.After(now) {
 		return f, false
@@ -62,6 +64,11 @@ func (w Window) WeeklyFacts(now time.Time) (f WeeklyFacts, ok bool) {
 	if used > 0 && elapsed > 0 {
 		out := int(math.Ceil((100 - used) / (used / float64(elapsed))))
 		f.RunsOutIn = &out
+	}
+	if w.RecentPercentPerHour != nil && *w.RecentPercentPerHour > 0 &&
+		w.RunsOutInMinutes != nil && *w.RunsOutInMinutes < f.ResetsIn-weeklyRecentLead &&
+		w.sampledRise(now, weeklyRecentLook)/weeklyRecentLook.Hours() > f.Left/w.ResetsAt.Sub(now).Hours() {
+		f.RecentRunout = w.RunsOutInMinutes
 	}
 	return f, true
 }

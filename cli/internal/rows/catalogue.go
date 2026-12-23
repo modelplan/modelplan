@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type title struct{ ID, EN, ZH, Vendor string }
@@ -31,23 +33,8 @@ var refPattern = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
 // CanonicalTool uses fixed source aliases only; it never creates a tool id from
 // an arbitrary profile, login, endpoint, or provider label.
-func CanonicalTool(value string) string {
-	if strings.HasPrefix(value, "native:") {
-		value = strings.TrimPrefix(value, "native:")
-	} else if strings.HasPrefix(value, "codexbar:") {
-		value = strings.TrimPrefix(value, "codexbar:")
-	}
-	switch value {
-	case "claude-code":
-		return "claude"
-	case "zcode", "glm":
-		return "zai"
-	case "opencode":
-		return "opencodego"
-	}
-	return value
-}
-func declaredID(plan string) string { return "declared:" + url.PathEscape(plan) }
+func CanonicalTool(value string) string { return toolid.Canonical(value) }
+func declaredID(plan string) string     { return "declared:" + url.PathEscape(plan) }
 func declaredKey(id string) (string, bool) {
 	if !strings.HasPrefix(id, "declared:") {
 		return "", false
@@ -283,7 +270,7 @@ func SafeScopeName(raw string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
+func windowLabel(r Role, duration *int64, key string, scope *ModelScope, name string) Text {
 	if scope != nil && len(scope.Models) == 1 {
 		if name, ok := scopeLabels[scope.Models[0]]; ok {
 			return Text{EN: name, ZH: name}
@@ -307,6 +294,9 @@ func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
 	}
 	if key == "other" {
 		return Text{EN: "Other limit", ZH: "其他限额"}
+	}
+	if r == RoleSession && duration != nil && *duration == 5*3600 {
+		return Text{EN: "5 hours", ZH: "5 小时"}
 	}
 	_, label := role(string(r))
 	return label

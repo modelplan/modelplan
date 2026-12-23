@@ -1,5 +1,5 @@
 // Fader strings (P3 owns this file). [class, zh-CN, en]. Effort names (Low … Max) are published data, not strings.
-import {register} from '../i18n.js';
+import {register} from '../../../shared/runtime/i18n.js';
 
 register('fad', {
   // silkscreen

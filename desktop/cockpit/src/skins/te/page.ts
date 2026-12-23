@@ -21,6 +21,7 @@ export interface PageContext {
   readonly visible: readonly QuotaRow[];
   readonly selected?: QuotaRow;
   readonly models: readonly ModelKey[];
+  readonly chartModels?: readonly ModelKey[];
   readonly modelKey?: ModelKey;
   /** The effort being previewed, or null while nothing is previewed or the dial is held. */
   readonly preview: string | null;
@@ -40,6 +41,8 @@ export interface PageView {
   header?: (marker: string) => string;
   /** The page keeps its lower area when the selected subscription failed to read. */
   showsFailed?: boolean;
+  /** The page's temporary comparison takes precedence over the selected effort preview. */
+  overridesEffortPreview?: boolean;
 }
 
 export interface TEPage {

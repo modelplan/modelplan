@@ -18,6 +18,8 @@ private actor P1SyntheticEngine: EngineClient {
     init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        try await publishLifecycleConsent(store, for: context)
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
         return context
     }
     func retry() async throws -> EngineDeliveryContext { try await start() }
@@ -28,6 +30,7 @@ private actor P1SyntheticEngine: EngineClient {
         let delivery = EngineDeliveryContext(sessionID: context.sessionID, floor: context.floor, revision: revision)
         await store.consume(.connection(.ready(delivery)))
         await store.consume(.context(delivery))
+        try await publishLifecycleConsent(store, for: delivery)
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: delivery.floor.generation, data: next), delivery: delivery), invalidRowCount: next.projection.invalidRowCount))
     }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion {
