@@ -694,6 +694,31 @@ test("#2552: a green walkthrough run counts only when its synthetic walk and geo
   assert.ok(walkthrough["notch-geometry"] && !walkthrough["notch-geometry"].name);
 });
 
+test("#2552: a rerun of the failed walkthrough job is judged with the jobs that passed in earlier attempts", async () => {
+  const ra = run(A), walk = { ...walkOf(A), run_attempt: 2 }, [synthetic, geometry] = WALKTHROUGH_JOBS;
+  const attempt = (n, names, over = {}) => walkJobs(walk).filter((j) => names.includes(j.name)).map((j) => ({ ...j, run_attempt: n, ...over }));
+  // As GitHub answers: filter=latest lists only the newest attempt's jobs, filter=all those of every attempt.
+  const check = async (first, second) => {
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: A, runsById: { [walk.id]: walk } });
+    const all = gh.all;
+    gh.all = async (path, ...rest) => path.startsWith("/actions/runs/" + walk.id + "/jobs?")
+      ? (path.includes("filter=all") ? [...second, ...first] : second) : all(path, ...rest);
+    return buildCheck({ gh, git: lineGit([A, G0]), sha: A, walkthroughRun: String(walk.id) });
+  };
+  for (const [kept, rerun] of [[synthetic, geometry], [geometry, synthetic]]) {
+    const first = [...attempt(1, [kept]), ...attempt(1, [rerun], { conclusion: "failure" })];
+    assert.deepEqual((await check(first, attempt(2, [rerun]))).problems, [], rerun + " rerun");
+    for (const over of [{ conclusion: "failure" }, { conclusion: "cancelled" }, { conclusion: "skipped" }, { status: "in_progress", conclusion: null }]) {
+      // Both a rerun that did not pass and a newer result of a job that passed before.
+      assert.equal((await check(first, attempt(2, [rerun], over))).ok, false, rerun + " " + JSON.stringify(over));
+      assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [kept], over)])).ok, false, kept + " " + JSON.stringify(over));
+    }
+    assert.equal((await check(attempt(1, [rerun], { conclusion: "failure" }), attempt(2, [rerun]))).ok, false, kept + " never ran");
+    assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [rerun])])).ok, false, "two records of the newest attempt");
+    assert.equal((await check(first, attempt(undefined, [rerun]))).ok, false, "records that cannot be ordered");
+  }
+});
+
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
   assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
