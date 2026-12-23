@@ -311,8 +311,12 @@ func SetBrowserSession(s *State, tool string, browser bool) {
 // AutoLocalLogScopes lists the scopes D240 (owner 2026-11-13) allows without a prompt for
 // tools installed after the first run: local-log scopes only (session/history logs on this
 // Mac; no credential read, no network call), on by default, for a tool with no decision yet.
-// Saved-login, runtime and key scopes stay opt-in. Sorted.
+// Saved-login, runtime and key scopes stay opt-in. A store the user reset allows nothing by
+// itself: every permission is given again. Sorted.
 func AutoLocalLogScopes(s State, tools map[string]bool) []string {
+	if s.RequireConsent {
+		return nil
+	}
 	var out []string
 	for _, d := range Definitions() {
 		if !tools[d.Tool] || d.Class != Local || d.Route != "local_log" || !d.DefaultCheck || d.Keychain {

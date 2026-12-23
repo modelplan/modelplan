@@ -102,6 +102,19 @@ export function appReviewVerdict(r) {
   return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
 }
 
+// #2791: the accounts whose native "changes requested" review stands: the trusted account and the reviewer App, nobody else
+// (author_association does not say who may write). Per account the latest approval, change request or dismissal counts; a
+// comment leaves it in place. The trusted account's request stays across pushes until it approves or the request is
+// dismissed, as GitHub does it. The reviewer App judges one commit, so only its reviews of the current head count.
+const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
+export function changesRequestedBy(reviews = [], head) {
+  const latest = new Map();
+  for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
+    if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user)) latest.set(r.user.id, r);
+  }
+  return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
+}
+
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
 // submission time (a pending draft review) is not visible to anyone and never counts.
 // A counting native review from the reviewer App (appReviewVerdict) enters as an item whose body is exactly the equivalent
@@ -1468,18 +1481,22 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
 
+  // #2695: the flag is held by a finding whose clearance does not count here. Name it and the next step: codex-request.mjs never asks the
+  // connector on a head Claude reviews, only once the label hands it over; on every other head it asks once by itself.
+  const cleanCodex = !codex?.staleClearance ? null
+    : `fresh Codex review (${codex.why}): ${claude ? "add label review:codex" : highRisk ? "asked once, else push" : "asked once, then fallback"}`;
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
   if (rv.connectorOnly) {
-    if (!merged([CODEX_LANE]) && !claudeAdmits) missing.push(claude ? `readable Codex findings (${codex?.why ?? "not read"})` : "clean Codex review at the exact head");
+    if (!merged([CODEX_LANE]) && !claudeAdmits) missing.push(cleanCodex ?? (claude ? `readable Codex findings (${codex?.why ?? "not read"})` : "clean Codex review at the exact head"));
   } else if (lo && !highRisk && (tier === 1 || tier === 2)) {
     // D870: both results at the exact head. Connector: clean (or its own timeout passed, so the local verdict alone decides); local: a local Sol merge.
     const local = eligibleLanes(tier, glmTiers, route.cls, "local");
     if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
-    if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
+    if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if (highRisk) {
     if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
-    if (codex?.state !== "pass") missing.push("clean Codex review at the exact head");
+    if (codex?.state !== "pass") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if ((tier === 2 || tier === 1 && (!dataSync || connectorScope)) && !merged(eligible) && !claudeAdmits) {
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);

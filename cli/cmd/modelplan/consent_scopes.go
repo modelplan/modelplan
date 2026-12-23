@@ -40,7 +40,8 @@ func grantScopes(r consentRequest, stdout io.Writer, st *store.Store) int {
 			}
 			return record, nil
 		},
-		Cleanup: func(scope string, forget bool) error { return cleanupScope(st, scope, forget) },
+		Cleanup:     func(scope string, forget bool) error { return cleanupScope(st, scope, forget) },
+		HistoryOnly: func(id string) bool { return tools[id].HistoryOnly() },
 	})
 	if err != nil {
 		code := err.Error()

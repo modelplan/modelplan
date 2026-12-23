@@ -84,18 +84,18 @@ public struct CockpitAppearance: Equatable, Sendable {
   /// entry with no member key); session data remains available to the tape.
   public let hiddenMembers: [String]
   public let skin: Skin
-  public let teContrast: Bool, teKeySounds: Bool, teSelfTest: Bool, teMotionOff: Bool, teTour: Bool, teCanUpdate: Bool
+  public let teContrast: Bool, teKeySounds: Bool, teSelfTest: Bool, teMotionOff: Bool, teTour: Bool, teCanUpdate: Bool, teSteadyLamp: Bool
   fileprivate var teFields: [String: Bool] {
     guard skin.usesTE else { return [:] }
-    return ["teContrast": teContrast, "teKeySounds": teKeySounds, "teSelfTest": teSelfTest, "teMotionOff": teMotionOff, "teTour": teTour, "teCanUpdate": teCanUpdate]
+    return ["teContrast": teContrast, "teKeySounds": teKeySounds, "teSelfTest": teSelfTest, "teMotionOff": teMotionOff, "teTour": teTour, "teCanUpdate": teCanUpdate, "teSteadyLamp": teSteadyLamp]
   }
   /// The same appearance with another theme. The Glance page takes its theme from its own plate's finish; the Deck keeps its own.
   public func withTheme(_ theme: Theme) -> CockpitAppearance {
-    CockpitAppearance(theme: theme, locale: locale, profile: profile, reduceMotion: reduceMotion, reduceTransparency: reduceTransparency, shutterClosed: shutterClosed, detached: detached, redBelow: redBelow, yellowBelow: yellowBelow, showProjectNames: showProjectNames, showUsedPercent: showUsedPercent, showAllModels: showAllModels, size: size, memberOrder: memberOrder, hiddenMembers: hiddenMembers, skin: skin, teContrast: teContrast, teKeySounds: teKeySounds, teSelfTest: teSelfTest, teMotionOff: teMotionOff, teTour: teTour, teCanUpdate: teCanUpdate)
+    CockpitAppearance(theme: theme, locale: locale, profile: profile, reduceMotion: reduceMotion, reduceTransparency: reduceTransparency, shutterClosed: shutterClosed, detached: detached, redBelow: redBelow, yellowBelow: yellowBelow, showProjectNames: showProjectNames, showUsedPercent: showUsedPercent, showAllModels: showAllModels, size: size, memberOrder: memberOrder, hiddenMembers: hiddenMembers, skin: skin, teContrast: teContrast, teKeySounds: teKeySounds, teSelfTest: teSelfTest, teMotionOff: teMotionOff, teTour: teTour, teCanUpdate: teCanUpdate, teSteadyLamp: teSteadyLamp)
   }
-  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite, teContrast: Bool = false, teKeySounds: Bool = false, teSelfTest: Bool = false, teMotionOff: Bool = false, teTour: Bool = false, teCanUpdate: Bool = false) {
+  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite, teContrast: Bool = false, teKeySounds: Bool = false, teSelfTest: Bool = false, teMotionOff: Bool = false, teTour: Bool = false, teCanUpdate: Bool = false, teSteadyLamp: Bool = false) {
     self.skin = skin
-    self.teContrast = teContrast; self.teKeySounds = teKeySounds; self.teSelfTest = teSelfTest; self.teMotionOff = teMotionOff; self.teTour = teTour; self.teCanUpdate = teCanUpdate
+    self.teContrast = teContrast; self.teKeySounds = teKeySounds; self.teSelfTest = teSelfTest; self.teMotionOff = teMotionOff; self.teTour = teTour; self.teCanUpdate = teCanUpdate; self.teSteadyLamp = teSteadyLamp
     self.showProjectNames = showProjectNames; self.showUsedPercent = showUsedPercent; self.showAllModels = showAllModels; self.size = size
     var seen = Set<String>()
     self.memberOrder = Array(memberOrder.filter { $0 != "all" && CockpitMemberScopes.isValidKey($0) && seen.insert($0).inserted }.prefix(256))

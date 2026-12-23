@@ -97,3 +97,31 @@ func TestD507RetentionTransitions(t *testing.T) {
 		})
 	}
 }
+
+// The same retention through the production report and rows for Claude Code's status line (issue 2582):
+// a render without limits keeps the reading, a window goes at its reset and the rest at the ceiling.
+func TestD507ClaudeStatusLineRetentionTransitions(t *testing.T) {
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(6*24*time.Hour), now.Add(3*time.Hour)
+	s.render("open", 40, 30)
+	answered := s.at
+	shown := func(step string, at time.Time, windows int) {
+		t.Helper()
+		o := lcObserveAt(lcPaths(s.cache), "claude", "claude-code", at)
+		got := 0
+		if o.row != nil {
+			for _, a := range o.row.Accounts {
+				got += len(a.Windows)
+			}
+		}
+		if o.rowsErr != nil || got != windows || o.account == nil || len(o.account.Windows) != windows {
+			t.Fatalf("%s: row shows %d windows (%v), report %+v, want %d", step, got, o.rowsErr, o.account, windows)
+		}
+	}
+	shown("first reading", s.at, 2)
+	s.render("open", -1, -1)
+	shown("a render without limits", s.at, 2)
+	shown("at the five-hour reset", s.five, 1)
+	shown("a minute before the ceiling", answered.Add(QuotaWindowKeep-time.Minute), 1)
+	shown("at the ceiling", answered.Add(QuotaWindowKeep), 0)
+}
