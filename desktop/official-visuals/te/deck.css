@@ -228,7 +228,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 @keyframes te-breathe { 0%,100% { opacity:1 } 60% { opacity:.35 } }
 @media (prefers-reduced-motion:no-preference) {
-  .te-deck[data-active=true][data-reduce-motion=false] :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {
+  .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {
     animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;
   }
 }

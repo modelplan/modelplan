@@ -387,6 +387,31 @@ private func testHover() throws {
         try at(&stay, 1395, 585, 1.28)
         try expect(stay.visibleCard == "c1", "after 220 ms the switch happens")
     }
+    try test("#2608 line 5: the safe area towards the card holds the switch for 220 ms and lets go when the pointer turns away") {
+        let card = CGRect(x: 1100, y: 456, width: 282, height: 200)
+        var area = DockHoverSafeArea()
+        area.sample(CGPoint(x: 1425, y: 632))
+        try expect(!area.protects(card: card), "one position has no direction")
+        area.sample(CGPoint(x: 1420, y: 625)); area.sample(CGPoint(x: 1405, y: 598)); area.sample(CGPoint(x: 1405, y: 598))
+        try expect(area.protects(card: card), "heading for the card; a repeated read does not erase the direction")
+        var away = area
+        away.sample(CGPoint(x: 1415, y: 612)); away.sample(CGPoint(x: 1425, y: 630))
+        try expect(!away.protects(card: card), "turned back")
+        area.sample(nil)
+        try expect(!area.protects(card: card), "a lost pointer clears the trail")
+
+        var cards = DockCardInteraction()
+        func step(_ id: String, delay: TimeInterval, _ at: TimeInterval) throws {
+            try cards.step(catalogue: ["c0", "c1"], hoveredID: id, insideShared: true, parentOwnsHide: true,
+                           parentExpanded: true, menuActuallyOpen: false, hoverDelay: delay, at: at)
+        }
+        try step("c0", delay: 0, 0)
+        try step("c1", delay: 0.22, 1.0)
+        try step("c1", delay: 0.22, 1.12)
+        try expect(cards.visibility.subscriptionID == "c0", "protected past 120 ms")
+        try step("c1", delay: 0.12, 1.13)
+        try expect(cards.visibility.subscriptionID == "c1", "protection gone: the 120 ms counted from arrival has passed")
+    }
     try test("D817 S73 safe triangle needs movement towards the card: a stationary or sideways pointer switches after 120 ms") {
         let card = CGRect(x: 1100, y: 456, width: 282, height: 200)
         try expect(!DockHoverTriangle.approaches(from: CGPoint(x: 1400, y: 570), to: CGPoint(x: 1400, y: 570), card: card), "stationary: not approaching")
