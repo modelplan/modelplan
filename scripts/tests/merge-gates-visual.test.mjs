@@ -239,7 +239,7 @@ test("queue-scope: the visual path list is the gate's; the visual job runs on th
   const queuePaths = /QUEUE_PATHS: (.*)$/m.exec(workflow)[1];
   for (const part of V.VISUAL_PATHS.slice(2, -1).split("|")) assert.ok(queuePaths.includes(part), part + " is in QUEUE_PATHS too");
   const visualJob = workflow.slice(workflow.indexOf("\n  visual:\n"));
-  assert.match(visualJob, /if: \$\{\{ !cancelled\(\) && needs\.queue-scope\.outputs\.visual == 'true' \}\}/);
+  assert.match(visualJob, /if: \$\{\{ !cancelled\(\) && \(needs\.queue-scope\.outputs\.visual == 'true' \|\| inputs\.queue_visual == 'true'\) \}\}/);
   assert.doesNotMatch(visualJob.split("\n").slice(0, 6).join("\n"), /outputs\.run/, "the visual job never follows the tree-equal reuse");
 });
 
@@ -465,6 +465,8 @@ test("evaluateGroup: an earlier entry's own visual comparison failing blocks the
 test("evaluate.mjs reads every earlier entry's own visual report and base", () => {
   const src = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(src, /readQueueVisual\(groupSha, own\.queueRuns\)/);
+  assert.match(src, /const runs = await memberRuns\(step\.sha, await gh\.all\(/);
+  assert.match(src, /memberVisualRuns\(runs, \{ latest, workflow: VISUAL_WORKFLOW, /);
   assert.match(src, /readQueueVisual\(step\.sha, runs\)/);
   assert.doesNotMatch(src, /readQueueCommit\(step\.sha/);
 });
