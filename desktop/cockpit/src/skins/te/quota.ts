@@ -207,7 +207,9 @@ export function selectedModelID(previous: string, keys: readonly ModelKey[], dat
     if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);
   }
   if (all) for (const model of history?.unboundModels ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);
-  const scope = all && !hasHiddenMembers(data) ? 'all' : !all && refs.size === 1 ? rows[0]?.id : undefined;
+  // As in modelKeys, Go's "all" scope counts only when it left out exactly the subscriptions hidden here.
+  const scope = all && hidesExactly(data, data.details?.effortComparisons?.hiddenSubscriptions ?? []) ? 'all' :
+    !all && refs.size === 1 ? rows[0]?.id : undefined;
   const ranked = data.details?.effortComparisons?.recent30d.find(entry => entry.scope === scope);
   for (const model of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
     if (model.current) observe(model.model, model.modelDisplay, model.current.observedAt);

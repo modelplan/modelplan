@@ -5,6 +5,7 @@ import { linkCompiledStudy } from "../compiled-study-link.mjs";
 linkCompiledStudy();
 const quota = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const { dotMatrix, effortMark } = await import('../../../cockpit/.tmp/compiled/src/skins/te/dot.js');
+const { setHiddenMembers } = await import('../../../cockpit/.tmp/compiled/src/members.js');
 
 const now = Date.parse('2026-12-18T12:00:00Z');
 const keys = ['popular', 'latest', 'working'].map(id => ({ model: { id } }));
@@ -27,6 +28,25 @@ test('#2119 page change and later sessions keep the selection', () => {
 test('#2119 missing selection falls back to the last used listed model', () => {
   assert.equal(choose('working', keys.slice(0, 2)), 'latest');
   assert.equal(choose('working', []), '');
+});
+test('#2119 All reads the current evidence of Go only when Go left out exactly what is hidden here', t => {
+  const SHOWN = 'a'.repeat(16), HIDDEN = 'b'.repeat(16);
+  const account = ref => ({ route: 'runtime', valueState: 'current', subscriptionRef: ref });
+  const observedAt = new Date(now - 60000).toISOString();
+  const feed = applied => ({
+    projection: { rows: [{ id: 'codex', surfaces: ['dock'], accounts: [account(SHOWN), account(HIDDEN)] }] },
+    subscriptions: [{ subscriptionRef: SHOWN }, { subscriptionRef: HIDDEN }],
+    details: { effortComparisons: { ...(applied && { hiddenSubscriptions: applied }),
+      recent30d: [{ scope: 'all', models: [{ model: 'working', current: { effort: 'high', observedAt } }] }] } },
+  });
+  const inAll = applied => quota.selectedModelID('', keys, feed(applied), [{ id: SHOWN, account: account(SHOWN) }], true, now);
+  t.after(() => setHiddenMembers([]));
+  setHiddenMembers([HIDDEN]);
+  assert.equal(inAll([HIDDEN]), 'working', 'the reply left out the hidden one');
+  assert.equal(inAll(undefined), 'popular', 'the reply still counts the hidden one');
+  setHiddenMembers([]);
+  assert.equal(inAll(undefined), 'working', 'nothing is hidden');
+  assert.equal(inAll([HIDDEN]), 'popular', 'a reply from before the subscription was shown again');
 });
 test('#2119 unfamiliar tier uses its published label', () => {
   assert.equal(effortMark('extreme'), 'EXTR');
