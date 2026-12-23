@@ -8,19 +8,19 @@ import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
-import type { QuotaRow } from './quota.js';
+import { modelKeys, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { quotaOnlyUsage, quotaUsageView, usageNumber } from './usage-data.js';
 
-export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
-  const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range);
-  const today = homeUsage(c, currentDay, countedAt, 'today');
-  const week = homeUsage(c, currentDay, countedAt, '7d');
+export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number, now: number) {
+  const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range, now);
+  const today = homeUsage(c, currentDay, countedAt, 'today', now);
+  const week = homeUsage(c, currentDay, countedAt, '7d', now);
   return { column: all.column, detailRows: (row: QuotaRow) => [today.detailRow(row), week.detailRow(row)] };
 }
 
-function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange: CockpitRange) {
+function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange: CockpitRange, now: number) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
   const range = teRangeNames[locale][committedRange];
@@ -64,7 +64,9 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   function detail(row: QuotaRow) {
     const usage = values.get(row.id);
     if (!usage || usage.tokens === 0) return '';
-    const model = c.models[0];
+    // The row's own range ranks its models and says which effort ran; c.models follows the lever.
+    const keys = c.model ? modelKeys(c.model.data, [row], committedRange, now, false, currentDay) : [];
+    const model = keys[0];
     const effort = model?.current ? effortMark(model.current) : '';
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
     const compatible = [...values.values()].filter(value => value.unit === usage.unit);
@@ -74,7 +76,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';
-    const short = !model ? '' : model.unlisted ? model.model.name : shortModelName(model.model.name, c.models.map(key => key.model.name));
+    const short = !model ? '' : model.unlisted ? model.model.name : shortModelName(model.model.name, [...keys, ...c.models].map(key => key.model.name));
     return '<span class="te-home-usage-detail" role="cell">' +
       (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + ' ' + effort) + '">' +
         (marker ? '<span class="te-name">' + words.mainModel + ' ' + html(short) + '</span>' + unlistedHTML(marker, effort) :

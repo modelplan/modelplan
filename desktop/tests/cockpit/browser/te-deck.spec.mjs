@@ -477,6 +477,48 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   await expect(detail).toContainText('100% of 2 subscriptions');
 });
 
+test('Single Quota names the top model and effort of each usage row\'s own range, whatever the lever says', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  const { subscriptionRef } = data.history.subscriptions[0];
+  const [alpha, bravo] = data.details.publication.models;
+  const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+  const none = { tokens: tokens(0), costUsd: null, costState: 'unpriced', count: 0, share: 0 };
+  // Alpha leads today, Bravo the week and Alpha the month, there last at another effort.
+  const leaders = { today: [alpha, bravo, 'medium'], recent7d: [bravo, alpha, 'medium'], recent30d: [alpha, bravo, 'low'] };
+  const observed = ([first, second, effort]) => [[first, 200], [second, 100]].map(([model, count]) =>
+    ({ model: model.id, tokens: count, effort: model === alpha ? effort : 'high', lastObservedAt: '2026-11-04T11:00:00Z' }));
+  const range = leading => ({ tokens: tokens(300), costUsd: null, costState: 'unpriced', projectCount: 0, sessionCount: 0,
+    projects: [], sessions: [], otherProjects: none, otherSessions: none, backgroundReview: null,
+    subscriptionProjects: [{ subscriptionRef, sessionCount: 1, projects: [], otherProjects: 0, models: observed(leading) }] });
+  data.history.usage = { measure: 'total-tokens' };
+  for (const [id, leading] of Object.entries(leaders)) data.history.usage[id] = range(leading);
+  data.details.recentSessions = [];
+  // The engine's own ranking carries the efforts; an older snapshot without one still ranks the models.
+  const ranked = structuredClone(data), ladders = new Map();
+  for (const [id, leading] of Object.entries(leaders)) {
+    const { effortComparisons } = withEffortComparisons(structuredClone(data), observed(leading).map(entry => ({ ...entry,
+      subscriptionRef, source: 'codex', totalTokens: entry.tokens }))).details;
+    for (const ladder of effortComparisons.ladders) ladders.set(ladder.model + ':' + ladder.current, ladder);
+    ranked.details.effortComparisons = { ...effortComparisons, ...ranked.details.effortComparisons, [id]: effortComparisons[id] };
+  }
+  ranked.details.effortComparisons.ladders = [...ladders.values()];
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('[data-role=te-subscription]').first().press('Enter');
+  const top = id => page.locator(`[data-role=quota-home-single-usage][data-range="${id}"] .te-home-usage-detail .te-home-line-one`);
+  const leading = page.locator('[data-role=te-model-key]').first();
+  for (const [shown, today, week] of [[data, 'Top model Alpha', 'Top model Bravo'], [ranked, 'Top model Alpha ★M', 'Top model Bravo ★H']]) {
+    expect(await receive('display', { data: shown })).toBe(true);
+    for (const [lever, key] of [[0, 'Alpha'], [1, 'Bravo'], [2, 'Alpha']]) {
+      await page.locator('[data-role=te-range-key]').nth(lever).press('Enter');
+      // The model keys follow the lever; the two rows keep the range they name.
+      await expect(leading).toHaveAttribute('title', key);
+      await expect.soft(top('today')).toHaveText(new RegExp('^' + today + '\\s*$'));
+      await expect.soft(top('7d')).toHaveText(new RegExp('^' + week + '\\s*$'));
+    }
+  }
+});
+
 test('Signed Deck redesign: overview usage follows the range and distinguishes zero from no record', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
