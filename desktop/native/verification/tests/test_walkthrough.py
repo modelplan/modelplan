@@ -1558,6 +1558,58 @@ class NewChecks(unittest.TestCase):
         self.assertEqual(second["status"], "pass")
 
 
+class KeychainLeg(unittest.TestCase):
+    """#2587: the reported launch had one reader that needs Keychain access beside readable ones."""
+    STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
+
+    def seed(self, name):
+        return json.loads((ROOT / name).read_text(encoding="utf-8"))
+
+    def test_the_seed_holds_a_claude_sign_in_that_only_the_keychain_has(self):
+        seed, plain = self.seed("seed-keychain.json"), self.seed("seed.json")
+        self.assertEqual([f["path"] for f in seed["files"]], [".claude/settings.json"])  # no .credentials.json
+        self.assertNotIn("consent", seed)  # first run grants it, with the Keychain left for later
+        self.assertEqual((seed["declared"], seed["codex"]), (plain["declared"], plain["codex"]))
+        ids = [s["id"] for s in d.select_steps(self.STEPS, seed, "en")]
+        self.assertEqual(ids, seed["walk"]["only"])
+        self.assertEqual(ids[:3], ["first-run-window", "keychain-later", "first-run-done"])
+        self.assertNotIn("keychain-later", [s["id"] for s in d.select_steps(self.STEPS, plain, "en")])
+        workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
+        self.assertRegex(workflow, r"- leg: keychain\s+seed: seed-keychain\.json\s+language: en\s")
+
+    def test_a_readable_tile_missing_at_launch_or_after_restart_fails(self):
+        class Process:
+            pid = 42
+
+            def __init__(self, host):
+                self.host, self.before = host, self.presses(host)
+
+            def presses(self, host):
+                return sum(1 for call in host.calls if call[0] == "press")
+
+            def poll(self):
+                return 0 if self.presses(self.host) > self.before else None  # exits on the Quit menu item
+
+        class App(FakeHost):
+            def launch(self, command, env, log):
+                return Process(self)
+
+            def run(self, command, env=None, stdin=None, timeout=None):
+                return argparse.Namespace(returncode=0, stdout=json.dumps({"readers": [{"provider": "codex"}]}), stderr="")
+
+        window = widget()  # its tiles read 50% and 20%
+        tree = {"windows": [window], "extras": {"children": [{"role": "AXMenuBarItem", "frame": [700, 0, 60, 24]}]}}
+        for expected, status, missing in ((["20%", "50%"], "pass", None), (["50%", "20%", "41%"], "fail", ["41%"])):
+            with tempfile.TemporaryDirectory() as out:
+                host = App(tree, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
+                walk = walker(host, Path(out), [])
+                walk.seed = {"walk": {"readable": expected}}
+                checks = {c["check"]: c for c in w.walk_app_logged(host, walk, "app", "cli", {}, Path(out))}
+                for name in ("readable-tiles", "restart-readings"):
+                    self.assertEqual(checks[name]["status"], status, (name, checks[name]))
+                    self.assertEqual(checks[name]["detail"].get("missing") or None, missing, name)
+
+
 class Guard(unittest.TestCase):
     def test_refuses_to_post_input_outside_a_hosted_runner(self):
         args = argparse.Namespace(out="unused", home="unused", app="unused")
