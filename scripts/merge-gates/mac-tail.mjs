@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { client } from "./github.mjs";
 import { ACTIVE, readQueue } from "./gui-defer.mjs";
+import { queueFamilyRun, queueRunSources } from "./queue-mac.mjs";
 import { MAC_COVER_MARKER, MAC_COVERED_STEP, MAC_RAN_STEP, macCoverCandidate, macCoverRunState, queuePrOf, SUCCESS } from "./rules.mjs";
 
 export const COVER_MARKER_LINE = `export const MAC_COVER_MARKER = "${MAC_COVER_MARKER}";`;
@@ -48,12 +49,14 @@ export function laterEntries(entries, { pr, sha }) {
   return entries.filter((e) => e !== mine && ACTIVE.has(e?.state) && Number(e?.position) > Number(mine.position));
 }
 
-// A later merge_group run of `workflow` whose commit contains `sha` and whose macOS legs ran green.
+// A later merge_group run that holds the jobs of `workflow` (its own run, or the ci.yml run that calls it) and whose commit contains `sha` and whose macOS legs ran green.
 // `contained` caches the (immutable) compare answers per commit; read errors skip a candidate for this round.
 export async function findCover({ gh, repo, sha, runId, workflow, sinceMs, contained = new Map(), log = () => {} }) {
-  const runs = await gh.all(`/actions/workflows/${workflow.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
+  const runs = [];
+  for (const source of queueRunSources(workflow))
+    runs.push(...await gh.all(`/actions/workflows/${source.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100));
   for (const r of runs) {
-    if (!macCoverCandidate(r, { workflow, repo, runId, groupSha: sha })) continue;
+    if (!macCoverCandidate({ ...r, path: workflow }, { workflow, repo, runId, groupSha: sha })) continue;
     if (!(Date.parse(r.created_at) >= sinceMs)) continue;
     if (!contained.has(r.head_sha)) {
       try {
@@ -66,7 +69,9 @@ export async function findCover({ gh, repo, sha, runId, workflow, sinceMs, conta
     let jobs;
     try { jobs = await gh.all(`/actions/runs/${r.id}/jobs?filter=latest`, "jobs", 500); }
     catch (e) { log(`jobs of ${r.id}: ${String(e).slice(0, 120)}`); continue; }
-    const s = macCoverRunState(r, jobs, workflow);
+    const view = queueFamilyRun(r, jobs, workflow);
+    if (!view) { log(`run ${r.id} holds no proven jobs of ${workflow}`); continue; }
+    const s = macCoverRunState(view, view.jobs, workflow);
     if (s.state === SUCCESS) return { run: r, runs };
     log(`run ${r.id} (#${queuePrOf(r.head_branch)}) contains this group: ${s.why}`);
   }

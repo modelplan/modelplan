@@ -1,0 +1,1 @@
+On the TE Deck and the Glance, published peak hours stay hatched on a kept reading: on its bar while it is under ten minutes old, and on the grey band after that. The Glance now draws the bar of such a reading until its row turns grey, instead of an empty lane.

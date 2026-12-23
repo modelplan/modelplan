@@ -771,7 +771,16 @@
     {
       "file": "RowsWidgetRefill.json",
       "type": "RowsWidgetRefill",
-      "optional": [],
+      "optional": [
+        {
+          "field": "fromEmpty",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "windowId",
         "at"
@@ -3197,6 +3206,17 @@
       ]
     },
     {
+      "file": "WireReaderKeyHandoff.json",
+      "type": "WireReaderKeyHandoff",
+      "optional": [],
+      "required": [
+        "schemaVersion",
+        "provider",
+        "region",
+        "key"
+      ]
+    },
+    {
       "file": "WireReaderKeyParams.json",
       "type": "WireReaderKeyParams",
       "optional": [],
@@ -3215,6 +3235,7 @@
         "provider",
         "region",
         "present",
+        "inKeychain",
         "otherKeyFound",
         "outcome"
       ]

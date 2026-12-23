@@ -281,6 +281,20 @@ def compare_package(current: dict, baseline: dict | None = None) -> tuple[list[d
     return checks, render_checks(checks, "WP-17 packaged Mac app measurements")
 
 
+def missing_reasons(current: dict, baseline: dict | None) -> str:
+    """Why a packaged value is missing, one line per distinct reason."""
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for column, values in (("Measured", current), ("Before", baseline or {})):
+        reasons = values.get("notMeasured")
+        for key, reason in (reasons if isinstance(reasons, dict) else {}).items():
+            if key in PACKAGE_LIMITS and key not in values:
+                grouped.setdefault((column, str(reason).replace("\n", " ")), []).append(PACKAGE_LIMITS[key][0])
+    if not grouped:
+        return ""
+    return "\nNot measured:\n\n" + "".join(
+        f"- {column}: {', '.join(labels)}: {reason}\n" for (column, reason), labels in grouped.items())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", type=Path, required=True)
@@ -291,14 +305,24 @@ def main() -> int:
     parser.add_argument("--baseline-engine", type=Path)
     parser.add_argument("--baseline-scheduler", type=Path)
     parser.add_argument("--report-only", action="store_true")
+    parser.add_argument("--packaged-collect", action="store_true",
+                        help="with --packaged: print the table without judging it, while the budgets await first numbers")
     parser.add_argument("--meta", nargs="*", default=[])
     args = parser.parse_args()
     if args.packaged:
         if args.engine or args.scheduler or args.baseline_engine or args.baseline_scheduler:
             parser.error("package comparison and fixture measurements are separate modes")
         current = json.loads(args.packaged.read_text())
-        baseline = json.loads(args.baseline_packaged.read_text()) if args.baseline_packaged else None
+        baseline = None
+        if args.baseline_packaged:
+            try:
+                baseline = json.loads(args.baseline_packaged.read_text())
+            except ValueError:
+                pass
+            if not isinstance(baseline, dict):
+                parser.error("--baseline-packaged must contain a JSON object")
         checks, table = compare_package(current, baseline)
+        table += missing_reasons(current, baseline)
         meta = dict(item.split("=", 1) for item in args.meta)
         table += (f"\nBefore commit: {meta.get('baselineSha', 'open')}  \n"
                   f"After commit: {meta.get('sha', 'open')}\n")
@@ -307,9 +331,11 @@ def main() -> int:
         args.dir.mkdir(parents=True, exist_ok=True)
         write_summary(args.dir, "packaged-reader-perf-summary", result, table)
         print(table, end="")
+        if args.packaged_collect:
+            return 0
         return int(any(c["status"] == "missing" or
                        (c["status"] == "over" and not args.report_only) for c in checks))
-    if args.baseline_packaged or not args.engine or not args.scheduler:
+    if args.baseline_packaged or args.packaged_collect or not args.engine or not args.scheduler:
         parser.error("supply --engine and --scheduler or --packaged")
     if sys.platform not in ("linux", "darwin"):
         parser.error("engine process measurements require Linux or macOS")
@@ -325,9 +351,7 @@ def main() -> int:
               "baseline": baseline, "current": current, "budgetCheck": checks}
     args.dir.mkdir(parents=True, exist_ok=True)
     if sys.platform == "darwin":
-        table += "\nPackaged-app values remain open; see docs/mac-ci.md for the measurement procedure.\n"
-        result["packagedBudgetCheck"], package_table = compare_package({})
-        table += "\n" + package_table
+        table += "\nThe packaged app is measured in its own job of this workflow; see docs/mac-ci.md.\n"
     write_summary(args.dir, "reader-perf-summary", result, table)
     print(table, end="")
     return int(not args.report_only and any(c["status"] == "over" for c in checks))

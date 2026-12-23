@@ -15,6 +15,18 @@ import (
 // credentialQuiet keeps automatic reads off a provider just after an explicit read.
 const credentialQuiet = 15 * time.Second
 
+// manualKeyScopes: the consent scope of each pasted key the app can keep in its Keychain item.
+// The scope table names the provider.
+var manualKeyScopes = func() map[string]string {
+	out := map[string]string{}
+	for _, id := range []string{consent.ScopeZaiAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey} {
+		if d, ok := consent.Definition(id); ok {
+			out[d.Tool] = id
+		}
+	}
+	return out
+}()
+
 type credentialReply struct {
 	result wire.CredentialResult
 	err    error
@@ -47,7 +59,7 @@ func validCredential(p wire.CredentialResult) bool {
 	switch p.Outcome {
 	case wire.OutcomeOK:
 		return p.AccessToken != nil && len(*p.AccessToken) > 0 && len(*p.AccessToken) <= 64<<10 && (p.ExpiresAt == nil || p.ExpiresAt.After(time.Now()))
-	case wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError, wire.OutcomeLoginExpired:
+	case wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError, wire.OutcomeLoginExpired, wire.OutcomeTemporarilyUnavailable:
 		return p.AccessToken == nil && p.ExpiresAt == nil
 	default:
 		return false
@@ -124,8 +136,16 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 		return wire.CredentialResult{}, context.Canceled
 	}
 }
+
+// ownKeyNeed: a pasted key the app keeps itself (P2-54). Its scope needs no Keychain choice, because the
+// item is the app's own, and no read of it is ever interactive.
+func ownKeyNeed(need CredentialNeed) bool {
+	return manualKeyScopes[need.Provider] != "" && manualKeyScopes[need.Provider] == need.Scope
+}
+
 func (s *Server) openCredential(parent context.Context, need CredentialNeed, explicit bool, reply chan credentialReply, grant *deferredCredentialGrant) (string, error) {
-	if need.Provider != "claude" && need.Provider != "zai" || need.Interactive && !explicit {
+	own := ownKeyNeed(need)
+	if !own && need.Provider != "claude" && need.Provider != "zai" || need.Interactive && (!explicit || own) {
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}
 	if _, ok := s.backend.(CredentialReceiver); !ok {
@@ -148,12 +168,13 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 	if !s.initialized || s.stopping || s.ctx.Err() != nil {
 		return "", ProtocolError{wire.CodeNotInitialized}
 	}
-	if !s.clientCapabilities["credentials"] || grant != nil && !grant.current(s.view.Stamp) {
+	own := ownKeyNeed(need)
+	if capability := map[bool]string{true: CapabilityReaderKeyVault, false: "credentials"}[own]; !s.clientCapabilities[capability] || grant != nil && !grant.current(s.view.Stamp) {
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}
 	allowed := false
 	for _, scope := range s.view.Consent.Scopes {
-		if scope.Scope != need.Scope || scope.Tool != need.Provider || scope.State != wire.ConsentAllowed || scope.Keychain == nil || *scope.Keychain != wire.KeychainAllow || scope.Disabled != nil {
+		if scope.Scope != need.Scope || scope.Tool != need.Provider || scope.State != wire.ConsentAllowed || !own && (scope.Keychain == nil || *scope.Keychain != wire.KeychainAllow) || scope.Disabled != nil {
 			continue
 		}
 		if scope.CleanupPending && grant != nil && need.Interactive {
@@ -291,12 +312,13 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 			}()
 		}
 	}
+	recovery := s.clientCapabilities[CapabilityCredentialRecoveryV1]
 	valid := ok && op.session == s.session && op.stamp == s.view.Stamp && time.Now().Before(op.expires)
 	s.mu.Unlock()
 	if !valid {
 		return ProtocolError{wire.CodeCredentialRejected}
 	}
-	if p.Outcome == wire.OutcomeLoginExpired && op.need.Provider != "claude" {
+	if p.Outcome == wire.OutcomeLoginExpired && op.need.Provider != "claude" || p.Outcome == wire.OutcomeTemporarilyUnavailable && !recovery {
 		op.reject()
 		return ProtocolError{wire.CodeCredentialRejected}
 	}

@@ -4,6 +4,38 @@ The `design-captures` workflow renders the production windows of a ready native 
 images as the artifact `design-captures-pr-<pr>-<full head sha>` (14 days). It is report-only: it is not a required
 check and stays in the merge gate's ignored-workflow list.
 
+## Automatic dispatch
+
+`design-capture-readiness` (hosted Linux, `scripts/design-capture-readiness.mjs`) dispatches this workflow for an open,
+non-draft, owner-authored, same-repository PR into `main` whose current head has no stored capture of its scenario set.
+
+- **Which PRs.** A ready PR with a `Design-captures:` line, or one that changes `desktop/native` and has a
+  `Visual-change:` line other than `none` (default scenario). A draft is never captured automatically (dispatch it by
+  hand); the hold label does not stop a capture.
+- **When.** The build proof at that head is `mac-compile` success for Swift or `desktop/native` changes. Other PRs get no
+  `mac-compile`, so their `U11 cockpit web` success at the head stands in (`ci` for paths U11 does not watch). A ready
+  native PR already starts its own capture through this workflow's `pull_request` trigger, so a finished `mac-compile`
+  does not wake the readiness run. A finished `U11 cockpit web` or `design-captures` run wakes it, and a sweep every 30
+  minutes covers missed captures.
+- **Once.** The key is PR, head SHA and scenario set, recorded by every capture run as the artifact
+  `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for, however old. A run that finds its
+  set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
+  A stored capture counts for a set only when the run's latest attempt uploaded
+  `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
+- **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
+  the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
+- **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
+  run that read it and found another head does not. Failed runs are asked for by conclusion, so newer runs do not renew
+  the allowance. At most two captures are queued or running when it
+  dispatches.
+- **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
+  readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository
+  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed. The request
+  that opens it is never retried: when it fails, the readiness run fails, and the next sweep opens one only if none is open.
+
+Each dispatched run is a cold `swift test` build on `macos-15`; nothing from `mac-compile` is reused. Jobs measured on
+2026-12-21 ran 4.5 to 6.6 minutes.
+
 ## Choosing scenarios
 
 Add one line to the PR body:
@@ -24,9 +56,18 @@ registered ids. An empty line fails too.
 | `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x) | `design-capture-pilot/verify2487.py` |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
 | `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |
+| `2776-te-widget-lamp` | the TE widget's top lamp off, unread and with the Deck open: silver and black, 1x and 3x. Only for a PR that contains #2776, which adds the unread state | none |
+| `2794-te-widget-float` | the TE widget on the right edge, and released away from every edge: silver and black, the whole display at 1x and the widget at 2x, with the words of the Settings position line in `position-line.txt`. Only for a PR that contains #2794; without it the widget returns to an edge and the scenario fails | none |
+| `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black. Only for a PR that contains #2404 | none |
+| `2404-te-window-frames` | the PR's own `TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested` (TE shell package): the window frame in silver and black under light and dark system appearance, and the pressed, keyboard-focus and disabled states. `frontmost.png` is added when the runner lets the window become key | none |
+| `2592-te-widget-timeout` | the TE widget after a ZCode quota timeout that follows a good read: S, M and L, silver and black, en and zh-CN, 2x | none |
 
 The `2487-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
 before you declare one.
+
+The `2404-*` scenarios run capture tests that live in the PR. The workflow sets only `MODELPLAN_DESIGN_CAPTURE_OUT`, so
+`design-capture-pilot/DesignCapture2404.swift` starts each test in its own process with the variable that test reads,
+and builds the TE shell package for the second one.
 
 ## When a run fails
 
@@ -37,6 +78,11 @@ runner has no such line; GitHub's own annotation says so, and a re-run is enough
 
 A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
 merge `main` into the PR.
+
+`lamps not settled after 10.0 s` comes from a `2487-*` or `2525-*` Deck scenario. Before each image the harness compares the
+lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
+names each lamp that differs, the hull's draw count, and whether one more redraw request brought the hull up to date. If
+it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to re-run.
 
 ## Trust boundary
 

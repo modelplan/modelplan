@@ -71,6 +71,7 @@ import ModelPlanResources
                             makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil,
                             makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)? = nil,
                             installsResourcePlugin: Bool = false,
+                            readerKeyVault: ReaderKeyVault? = nil,
                             resourceReader: (() -> ResourceReader)? = nil,
                             credentialReader: (any FixedItemReading)? = nil,
                             activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
@@ -101,7 +102,7 @@ import ModelPlanResources
                 #endif
                 let client = ProcessEngineClient(configuration: configuration, makeCredentialAgent: { isCurrent in
                     credentialReader.map { NativeCredentialAgent(reader: $0, isCurrent: isCurrent) }
-                }, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
+                }, makeReaderKeyAgent: { isCurrent in readerKeyVault?.agent(isCurrent: isCurrent) }, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
                 coordinator.bind(client:client) // borrowed; hiding cockpit must not stop Dock/Settings.
                 coordinator.currentDate = deadlineNow
                 coordinator.scopeMemory = FileCockpitScopeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-scope.json"))
@@ -125,6 +126,7 @@ import ModelPlanResources
                 #endif
                 return SharedEngineCockpitConsole(owner:owner,composition:composition)
             },activateSettings:activateSettings)
+        application.readerKeyVault = readerKeyVault
         // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
         application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
@@ -135,6 +137,11 @@ import ModelPlanResources
             case .subscription(let key): owner?.coordinator?.selectScope(key)
             }
         }
+        application.teDeckScope = { [weak owner] in
+            guard let scope = owner?.coordinator?.selectedScope, scope != "all" else { return .all }
+            return .subscription(scope)
+        }
+        owner.closesDeck = { [weak application] in application?.teDeckAsksToClose() ?? false }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
@@ -395,6 +402,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var finishTETour: (() -> Void)?
     var historyConsent: ((String) -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
+    /// #2624: the app's entry decision for a close the Deck's page asks for (`teDeckAsksToClose`).
+    var closesDeck: (() -> Bool)?
     var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
@@ -613,6 +622,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
+        page.closesThroughEntry = { [weak self] in self?.closesDeck?() ?? false }
         // Spec item 4: a detached cockpit gives the app its Dock icon and Cmd-Tab entry, through the one presence.
         if let presence {
             let adapter = DetachedCockpitPresence(page: page)
@@ -955,7 +965,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
     var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
-    func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
+    var isOverlapped: Bool { wantsVisible && owner.coordinator?.isOverlapped == true }
+    func goHome() {
+        guard wantsVisible else { return }
+        // Not shown yet: the open that is under way takes the attached place.
+        if owner.coordinator?.presented == true { owner.coordinator?.goHome() } else { owner.shell.detached = false }
+    }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
@@ -1036,7 +1051,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             let alert = NSAlert()
             alert.icon = NSApplication.shared.applicationIconImage
             if !notice.history {
-                alert.messageText = english ? "The Full Panel can’t open right now" : "完整面板暂时打不开"
+                alert.messageText = english ? "The Deck can’t open right now" : "完整面板暂时打不开"
                 alert.informativeText = notice.fullPanelMessage(english: english)
                 alert.addButton(withTitle: english ? "OK" : "好")
                 if let feedback = owner.feedback {

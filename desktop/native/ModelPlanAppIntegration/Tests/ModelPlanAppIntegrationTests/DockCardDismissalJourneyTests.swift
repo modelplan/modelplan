@@ -315,8 +315,9 @@ private actor CardDismissalClient: EngineClient {
 /// G3-98 normal entry with motion on: the result arrives through the engine store, a failure through the adapter.
 @MainActor private final class LandingMemberRefresh: DockMemberRefreshAdapting {
     var requests: [String] = []
+    var admissions: [String] = []
     var onRequest: () async throws -> Void = {}
-    func admission(for member: EngineAccountMember, delivery: EngineDeliveryContext, now: Date) -> DockMemberRefreshAdmission { .ready }
+    func admission(for member: EngineAccountMember, delivery: EngineDeliveryContext, now: Date) -> DockMemberRefreshAdmission { admissions.append(member.id); return .ready }
     func request(member: EngineAccountMember, delivery: EngineDeliveryContext) async throws { requests.append(member.id); try await onRequest() }
 }
 
@@ -467,5 +468,84 @@ private actor CardDismissalClient: EngineClient {
         XCTAssertEqual(refresh.requests.count, expected.count + 1)
         XCTAssertEqual(refresh.requests.last, memberID, "a rendered key reads that member only")
         await app.composition.stop()
+    }
+
+    private let hideableMemberID = "0123456789abcdef"
+
+    /// The normal entry with one stable, visible member that Settings can hide, and a recording refresh adapter.
+    private func makeHideableEntry() async throws -> (app: EngineDockMenuApplication, refresh: LandingMemberRefresh) {
+        _ = NSApplication.shared
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("hidden-refresh-" + UUID().uuidString)
+        let rows = try fixture(remaining: 42.5)
+        let config = EngineClientConfiguration(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-05T12:00:00Z"))
+        let app = EngineRowsEntry.make(configuration: config,
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"]),
+            createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
+            deadlineNow: { now }, makeClient: { _, store in CardDismissalClient(store: store, rows: rows) }, activateSettings: {})
+        addTeardownBlock { @MainActor in
+            await app.composition.stop()
+            try? FileManager.default.removeItem(at: profile)
+        }
+        await app.prepare()
+        let refresh = LandingMemberRefresh(); app.memberRefreshAdapter = refresh
+        app.allowDockPresentation()
+        await app.composition.start()
+        let id = hideableMemberID
+        for _ in 0..<200 where !app.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id })
+            || !app.currentSettingsContext.subscriptions.contains(where: { $0.id == id && !$0.isUnstable }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(app.composition.accountMembers.members.contains { $0.id == id && $0.isStable })
+        XCTAssertTrue(app.currentSettingsContext.subscriptions.contains { $0.id == id && !$0.isUnstable })
+        return (app, refresh)
+    }
+
+    private func hide(_ app: EngineDockMenuApplication) async throws {
+        try await app.settingsCoordinatorForChecks.editor.commit(SettingsB21Edit.visible(hideableMemberID, false))
+        // The precondition of the defect: the engine snapshot still carries the hidden member.
+        XCTAssertTrue(app.composition.presentedContent.snapshot.inputs.contains { $0.id == hideableMemberID })
+    }
+
+    private func assertShowingRestoresRefresh(_ app: EngineDockMenuApplication, _ refresh: LandingMemberRefresh, key: String) async throws {
+        try await app.settingsCoordinatorForChecks.editor.commit(SettingsB21Edit.visible(hideableMemberID, true))
+        app.refreshFromCockpit(key)
+        for _ in 0..<200 where !refresh.requests.contains(hideableMemberID) { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(refresh.requests.filter { $0 == hideableMemberID }.count, 1, "a shown subscription refreshes once")
+    }
+
+    /// #2670: Refresh all skips a subscription hidden in Settings.
+    func testRefreshAllSendsNothingForAHiddenSubscription() async throws {
+        let (app, refresh) = try await makeHideableEntry()
+        try await hide(app)
+        app.refreshFromCockpit("all")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(refresh.requests.contains(hideableMemberID), "Refresh all reads no hidden subscription")
+        try await assertShowingRestoresRefresh(app, refresh, key: "all")
+    }
+
+    /// #2670: a refresh of the hidden subscription's own key sends nothing.
+    func testRefreshOfOneKeySendsNothingForAHiddenSubscription() async throws {
+        let (app, refresh) = try await makeHideableEntry()
+        try await hide(app)
+        app.refreshFromCockpit(hideableMemberID)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(refresh.requests, [], "its own key reads no hidden subscription")
+        try await assertShowingRestoresRefresh(app, refresh, key: hideableMemberID)
+    }
+
+    /// #2670: a refresh admitted while the subscription was visible stops when the hide lands before it is sent.
+    func testHidingWhileARefreshIsPreparedStopsIt() async throws {
+        let (app, refresh) = try await makeHideableEntry()
+        let id = hideableMemberID
+        // The barrier runs on the main actor right before the hide reaches the editor, with no suspension between them.
+        // The refresh is therefore admitted as visible, and its queued send runs only after the hide.
+        app.settingsCoordinatorForChecks.editor.storeReceiptBarrierForChecks = { app.refreshFromCockpit(id) }
+        try await hide(app)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(refresh.admissions, [id], "the refresh was admitted once, before the hide")
+        XCTAssertEqual(refresh.requests, [], "the prepared refresh is not sent")
+        try await assertShowingRestoresRefresh(app, refresh, key: id)
     }
 }

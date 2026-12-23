@@ -18,7 +18,7 @@ The usage object’s required rolling five-hour meter and supported weekly/month
 
 | Path | Carrier | Auth | Endpoint status | Side effects | Red-line check |
 | --- | --- | --- | --- | --- | --- |
-| Key you enter in the app (manual key) | H | K | Undocumented compatibility usage GET | One request | Chosen, first source (D90, owner 2026-11-14) |
+| Key you enter in the app (manual key) | H | K | Undocumented compatibility usage GET | One request | Chosen, first source (D90, owner 2026-11-14); a signed app keeps it in its own Keychain item (P2-54, ADR 0003 addendum) |
 | Explicit ModelPlan key (OPENCODE_API_KEY or the selected variable) | H | K | Same GET | One request, only when no key is entered | Chosen, second source |
 | Borrow OpenCode auth store | L → H | K (OpenCode’s saved OpenCode Go key) | Same GET | Reads another tool’s credential store, read-only | Chosen, third source, only under `opencodego.account_usage.opencode_store` (D529) |
 | Console session/billing/history | S → H | C | Undocumented console paths | Browser/session and multi-request capability | Excluded |

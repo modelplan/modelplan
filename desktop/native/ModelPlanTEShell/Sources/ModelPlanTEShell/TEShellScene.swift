@@ -36,6 +36,8 @@ public struct TEShellScene: Codable, Sendable {
   public let pixels: [Int]
   public let dpr: Double
   public let uniforms: [String: [Double]]
+  /// The hull finish of Glance and the edge widget where it differs from the Deck's (TECompactPlate).
+  public var compact: [String: [Double]]?
   /// Material parameters (D833): every light, shadow and finish constant of the shader, by name.
   public let params: [String: Double]
 

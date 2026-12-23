@@ -35,13 +35,17 @@ export const FAILURE_CLASSES = ["missing_credential", "needs_refresh", "unauthor
   "network", "timeout", "invalid_response", "unsupported", "no_figures", "runtime_missing", "runtime_error", "any"];
 const SHA = /^[0-9a-f]{40}$/;
 const HASH = /^sha256:[0-9a-f]{64}$/;
+const JS_LINE_TERMINATOR = /\r\n|[\n\r\u2028\u2029]/;
 
 // ---- body extraction ------------------------------------------------------------------------------------------------------
 
-// Scans src from i and returns the index just past a string or comment starting at i, or -1 when none starts there.
+// Scans src from i and returns the index just past a literal or comment starting at i, or -1 when none starts there.
 function skipLexeme(src, i, lang) {
   const c = src[i], n = src[i + 1];
-  if (c === "/" && n === "/") { const e = src.indexOf("\n", i); return e < 0 ? src.length : e; }
+  if (c === "/" && n === "/") {
+    const end = src.slice(i + 2).search(lang === "js" ? JS_LINE_TERMINATOR : /\n/);
+    return end < 0 ? src.length : i + 2 + end;
+  }
   if (c === "/" && n === "*") {
     // Swift block comments nest.
     let depth = 0, j = i;
@@ -57,7 +61,7 @@ function skipLexeme(src, i, lang) {
   if (quotes.includes(c) || (lang === "go" && c === "'")) {
     let j = i + 1;
     while (j < src.length && src[j] !== c) {
-      if (src[j] === "\\" && c !== "\x60") j++;
+      if (src[j] === "\\" && c !== "\x60") j += lang === "js" && src.startsWith("\r\n", j + 1) ? 2 : 1;
       else if (c !== "\x60" && src[j] === "\n") break; // unterminated: stop at the line end
       j++;
     }
@@ -69,7 +73,7 @@ function skipLexeme(src, i, lang) {
     while (k >= 0 && /\s/.test(src[k])) k--;
     if (k < 0 || "(,=:[!&|?{};+-*%<>~^".includes(src[k]) || /\b(return|typeof|case|of|in)$/.test(src.slice(Math.max(0, k - 6), k + 1))) {
       let j = i + 1, cls = false;
-      while (j < src.length && src[j] !== "\n") {
+      while (j < src.length && !JS_LINE_TERMINATOR.test(src[j])) {
         if (src[j] === "\\") { j += 2; continue; }
         if (src[j] === "[") cls = true; else if (src[j] === "]") cls = false;
         else if (src[j] === "/" && !cls) return j + 1;
@@ -129,7 +133,7 @@ function codeMatches(src, re, from, to, lang) {
   return out;
 }
 
-// src with every string and comment replaced by spaces (same length), so patterns only see code.
+// src with literals and comments masked (same length and line boundaries), so patterns only see code.
 const maskCache = new Map();
 function maskLexemes(src, lang) {
   const key = lang + "\0" + src;
@@ -137,7 +141,11 @@ function maskLexemes(src, lang) {
   let out = "";
   for (let i = 0; i < src.length; i++) {
     const e = skipLexeme(src, i, lang);
-    if (e >= 0) { out += src.slice(i, e).replace(/[^\n]/g, " "); i = e - 1; continue; }
+    if (e >= 0) {
+      out += src.slice(i, e).replace(lang === "js" ? /[^\n\r\u2028\u2029]/g : /[^\n]/g, " ");
+      i = e - 1;
+      continue;
+    }
     out += src[i];
   }
   maskCache.set(key, out);
@@ -195,20 +203,23 @@ function pick(hits, symbol) {
   return { at: hits[0] };
 }
 
-// Normalizes a body for hashing: comments dropped, string literals kept byte for byte, and outside them each run of
-// whitespace collapsed to one newline when it holds a line break (a line break can change meaning: JavaScript's automatic
-// semicolons, Swift statements) or to one space otherwise. So re-indenting, blank lines and comments do not count as a
-// change, while a changed literal (even its spacing) or a moved line break does (macrevb-1503-3).
+// Keep literals verbatim and collapse each run of whitespace to one newline or one space.
+// In JavaScript a line terminator in a block comment also counts for automatic semicolon insertion.
 export function normalize(text, lang) {
   const parts = [];
   let code = "";
-  const flush = () => { if (code) parts.push(code.replace(/[^\S\n]*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")); code = ""; };
+  const flush = () => {
+    if (lang === "js") code = code.replace(/\r\n|[\r\u2028\u2029]/g, "\n");
+    if (code) parts.push(code.replace(/[^\S\n]*\n\s*/g, "\n").replace(/[^\S\n]+/g, " "));
+    code = "";
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i], n = text[i + 1];
     const e = skipLexeme(text, i, lang);
     if (e >= 0) {
-      if (c === "/" && (n === "/" || n === "*")) code += " ";
-      else if (lang === "js" && c === "/") code += text.slice(i, e); // a regex literal is code
+      if (c === "/" && (n === "/" || n === "*")) {
+        code += lang === "js" && n === "*" && JS_LINE_TERMINATOR.test(text.slice(i, e)) ? "\n" : " ";
+      }
       else { flush(); parts.push(text.slice(i, e)); }
       i = e - 1;
       continue;
@@ -228,11 +239,12 @@ export function extract(src, path, symbol) {
   const close = open < 0 ? -1 : matchBrace(src, open, lang);
   if (close < 0) return { error: "symbol " + symbol + " has no balanced body" };
   // From the start of the declaration's line (so attributes and modifiers on that line count).
-  const start = src.lastIndexOf("\n", f.at) + 1;
+  const newline = lang === "js" ? JS_LINE_TERMINATOR : /\n/;
+  const beforeSymbol = src.slice(0, f.at).split(newline);
+  const start = f.at - beforeSymbol.at(-1).length;
   const body = src.slice(start, close + 1);
-  const line = (i) => src.slice(0, i).split("\n").length;
   const hash = "sha256:" + createHash("sha256").update(normalize(body, lang)).digest("hex");
-  return { lines: line(start) + "-" + line(close), body, bodyHash: hash };
+  return { lines: beforeSymbol.length + "-" + (beforeSymbol.length - 1 + body.split(newline).length), body, bodyHash: hash };
 }
 
 // ---- registry ---------------------------------------------------------------------------------------------------------------

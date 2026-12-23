@@ -99,4 +99,32 @@ import XCTest
       XCTAssertFalse(CockpitWindowController.collectionBehavior(detached: detached).contains(.canJoinAllSpaces))
     }
   }
+
+  /// #2624: the TE Deck stays open beside other windows, so it is an ordinary window at every place, and it opens above
+  /// another app's full screen wherever it was dragged.
+  func testTheTEDeckIsAnOrdinaryWindowThatOpensOverFullScreenAtEveryPlace() {
+    for detached in [false, true] {
+      XCTAssertEqual(CockpitWindowController.level(detached: detached, te: true), .normal)
+      let behavior = CockpitWindowController.collectionBehavior(detached: detached, te: true)
+      XCTAssertTrue(behavior.contains([.moveToActiveSpace, .fullScreenAuxiliary]))
+      XCTAssertFalse(behavior.contains(.canJoinAllSpaces))
+    }
+    XCTAssertEqual(CockpitWindowController.level(detached: false), CockpitWindowController.panelLevel)
+  }
+
+  /// #2624: which windows of the window server's list count as lying over the Deck.
+  func testOnlyAnOrdinaryWindowOverTheDeckCoversIt() {
+    func window(_ number: Int, _ frame: CGRect, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
+      [kCGWindowNumber as String: number, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,
+       kCGWindowBounds as String: frame.dictionaryRepresentation as NSDictionary]
+    }
+    let deck = window(7, CGRect(x: 100, y: 30, width: 580, height: 528))
+    let over = CGRect(x: 600, y: 500, width: 400, height: 400)
+    XCTAssertTrue(CockpitWindowController.overlapped(7, windows: [window(8, over), deck]), "a corner is enough")
+    XCTAssertFalse(CockpitWindowController.overlapped(7, windows: [deck]))
+    XCTAssertFalse(CockpitWindowController.overlapped(7, windows: [window(8, CGRect(x: 680, y: 30, width: 300, height: 300)), deck]), "side by side")
+    XCTAssertFalse(CockpitWindowController.overlapped(7, windows: [window(8, over, layer: 4), deck]), "the widget stays above whatever is raised")
+    XCTAssertFalse(CockpitWindowController.overlapped(7, windows: [window(8, over, alpha: 0), deck]), "an invisible window")
+    XCTAssertFalse(CockpitWindowController.overlapped(7, windows: [window(8, over)]), "the Deck itself is not on screen")
+  }
 }

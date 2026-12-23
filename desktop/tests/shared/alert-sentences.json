@@ -616,6 +616,7 @@
   "readers_off",
   "no_dock_rows",
   "not_admitted",
-  "cleanup_pending"
+  "cleanup_pending",
+  "keychain_temporarily_unavailable"
  ]
 }

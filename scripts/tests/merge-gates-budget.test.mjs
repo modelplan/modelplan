@@ -77,22 +77,21 @@ test("client: a rate limit with a long reset throws RateLimitError naming the re
 test("2323: a targeted PR wake cannot replace a pending scheduled catch-up", () => {
   const y = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   assert.match(y, /schedule:\s*\n\s*- cron: "\*\/10 \* \* \* \*"/);
-  const group = /^    concurrency:\n      group: merge-gates-\$\{\{ (.+) \}\}\n      queue: max\n      cancel-in-progress: false$/m.exec(y)?.[1];
-  assert.ok(group);
-  const concurrencyKey = new Function("github", "inputs", "format", "matrix", `return (${group});`);
+  const jobGroup = /^    concurrency:\n      group: merge-gates-publish\n      queue: max\n      cancel-in-progress: false$/m.test(y);
+  const runGroup = /^concurrency:\n  group: >-\n    \$\{\{ ([^]+?) \}\}\n  cancel-in-progress: false$/m.exec(y)?.[1];
+  assert.ok(jobGroup && runGroup, "GitHub keeps one waiting run per run key; the job slot keeps every admitted job");
+  const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").includes(b);
+  const runKey = new Function("github", "format", "contains", "startsWith", "fromJSON", "inputs = {}", `return (${runGroup});`);
   const schedule = { event_name: "schedule", ref: "refs/heads/main", event: { workflow_run: {} } };
-  const targeted = { ...schedule, event_name: "workflow_run", event: { workflow_run: { event: "pull_request" } } };
-  const pending = new Map();
-  const queue = (context, id, mode) => {
-    const key = concurrencyKey(context, {}, () => assert.fail("not a targeted group or probe"), { mode });
-    const jobs = pending.get(key) ?? [];
-    jobs.push(id);
-    pending.set(key, jobs);
+  const targeted = { ...schedule, event_name: "workflow_run", event: { action: "completed", workflow_run: { event: "pull_request", conclusion: "success" } } };
+  const waiting = new Map();
+  const queue = (context, id) => {
+    const key = runKey({ ...context, run_id: id }, (text, value) => text.replace("{0}", value), contains, (a, b) => String(a ?? "").startsWith(b), JSON.parse);
+    waiting.set(key, id);
   };
-  queue(schedule, "catch-up", "sweep");
-  queue(schedule, "PR catch-up", "pr");
-  for (let i = 0; i < 30; i++) queue(targeted, i, "event");
-  assert.deepEqual([...pending.values()], [["catch-up", "PR catch-up", ...Array.from({ length: 30 }, (_, i) => i)]]);
+  queue(schedule, "catch-up");
+  for (let i = 0; i < 30; i++) queue(targeted, i);
+  assert.deepEqual([...waiting], [["merge-gates-run-catch-up", "catch-up"], ["merge-gates-drain", 29]]);
 });
 
 test("macrevb-1473-4: pending heads past the cap are visited within a bounded number of sweeps", () => {
@@ -210,6 +209,55 @@ test("#2652: serving the head group is bounded, and only a publication that bega
   assert.throws(() => reads(closed, 1), /closed/);
 });
 
+test("#2723: after the deadline a withdrawal may still be published, a success not", () => {
+  let now = 0;
+  const budget = () => { now = 0; return B.serveBudget(B.SERVE_LIMITS, () => now); };
+  const inTime = budget();
+  assert.equal(inTime.publish("failure"), false);
+  const late = budget();
+  now = 60_000;
+  assert.throws(() => late.publish("success"), /not published/);
+  assert.equal(late.publish("failure"), true);
+  assert.equal(late.publish("pending"), true);
+  assert.throws(() => late.before("GET", "/x"), /60000 ms/, "a late withdrawal buys no more reads");
+  // Its own short limit: the allowance of the status writes.
+  for (const ms of [3_000, 3_000, 3_000, 1_000]) {
+    assert.ok(late.before("POST", "/statuses/a") instanceof AbortSignal);
+    now += ms;
+    late.after("POST", "/statuses/a");
+  }
+  assert.throws(() => late.before("POST", "/statuses/a"), /10000 ms of status writes/);
+  const refused = budget();
+  refused.mayWait("GET", "/x", 60_000);
+  assert.throws(() => refused.publish("success"), /not published/);
+  assert.equal(refused.publish("pending"), true);
+  // A green whose last checks used up the publication's own time is not written either.
+  const slow = budget();
+  slow.publish("success");
+  now = 75_000;
+  assert.throws(() => slow.publish("success"), /not published/);
+});
+
+test("#2723: closing cancels outstanding reads and retry waits, and waits for the code behind them", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => String(url).endsWith("/retried") ? Promise.resolve(new Response("", { status: 502 }))
+    : new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
+  try {
+    const budget = B.serveBudget({ ...B.SERVE_LIMITS, ms: 30_000 });
+    const gh = client({ token: "t", repo: "o/r", api: "http://x", guard: budget });
+    const ended = [];
+    for (const path of ["/pulls/1", "/retried"]) {
+      gh.get(path).catch(async () => { await null; ended.push([path, budget.gitTimeout()]); return gh.get("/pulls/2"); })
+        .catch((e) => ended.push([path, /closed/.test(e.message)]));
+    }
+    await new Promise((ok) => setTimeout(ok, 50)); // the 502 is answered and its 2 s wait has begun
+    const started = Date.now();
+    await budget.close();
+    assert.ok(Date.now() - started < 1_000, "nothing is waited out");
+    assert.deepEqual(ended.sort(), [["/pulls/1", 1], ["/pulls/1", true], ["/retried", 1], ["/retried", true]]);
+  } finally { globalThis.fetch = real; }
+});
+
 test("#2652: a sweep always covers the head group within its cap, and still reaches every other group", () => {
   for (const size of [1, 2, 3, 4, 7, 10]) {
     const shas = Array.from({ length: size }, (_, i) => String(i).repeat(40));
@@ -226,4 +274,93 @@ test("#2652: a sweep always covers the head group within its cap, and still reac
       assert.equal(seen.size, size);
     }
   }
+});
+
+test("#2737: a serving counts as complete only without a refusal and within its time", () => {
+  const limits = { ...B.SERVE_LIMITS, ms: 100, requests: 1 };
+  let now = 0;
+  const budget = B.serveBudget(limits, () => now);
+  budget.before("GET", "/x");
+  assert.equal(budget.complete, true);
+  now = 100;
+  assert.equal(budget.complete, false, "git gave up without a refusal");
+  now = 0;
+  assert.throws(() => budget.before("GET", "/x"), /1 requests/);
+  assert.equal(budget.complete, false);
+});
+
+test("#2723, #2737: a serving that published a late withdrawal is never complete, also in the last moment before the deadline", () => {
+  const limits = { ...B.SERVE_LIMITS, ms: 100 };
+  let now = 0;
+  const budget = B.serveBudget(limits, () => now);
+  assert.equal(budget.publish("pending"), false);
+  assert.equal(budget.complete, true, "a withdrawal in time is a complete result");
+  budget.evaluate();
+  now = 60; // Too late for a success, but the limit itself is not reached.
+  assert.equal(budget.publish("failure"), true);
+  assert.equal(budget.complete, false);
+});
+
+// #2425: what a repeated read costs, and which budget counts.
+const served = async (answers, check, options) => {
+  const real = globalThis.fetch, asked = [];
+  globalThis.fetch = async (url, { headers }) => {
+    const { body, etag, link, status = 200, more } = answers(String(url), asked.length);
+    asked.push(headers["if-none-match"] ?? null);
+    const matched = etag && headers["if-none-match"] === etag;
+    return new Response(matched ? null : JSON.stringify(body), { status: matched ? 304 : status, headers: { ...(etag && { etag }), ...(link && { link }), ...more } });
+  };
+  const requestCounts = new Map(), unchangedCounts = new Map();
+  try { await check({ gh: client({ token: "t", repo: "o/r", api: "http://x", requestCounts, unchangedCounts, etags: new Map(), ...options }), asked, requestCounts, unchangedCounts }); }
+  finally { globalThis.fetch = real; }
+};
+
+test("#2425: a repeated read asks with the ETag; an unchanged answer is a fresh copy, a changed one is read", async () => {
+  let version = 1;
+  await served(() => ({ body: { version, labels: [] }, etag: `"v${version}"` }), async ({ gh, asked, requestCounts, unchangedCounts }) => {
+    const first = await gh.get("/pulls/7");
+    first.labels.push("added by the evaluator");
+    assert.deepEqual(await gh.get("/pulls/7"), { version: 1, labels: [] });
+    version = 2;
+    assert.equal((await gh.get("/pulls/7")).version, 2);
+    assert.equal((await gh.get("/pulls/7")).version, 2);
+    assert.deepEqual(asked, [null, '"v1"', '"v1"', '"v2"']);
+    assert.deepEqual([[...requestCounts.values()], [...unchangedCounts.values()], gh.stats.unchanged], [[4], [2], 2]);
+  });
+  // Without a shared map nothing is kept, and an answer without an ETag is always read again.
+  await served(() => ({ body: {}, etag: '"a"' }), async ({ gh, asked }) => { await gh.get("/pulls/7"); await gh.get("/pulls/7"); assert.deepEqual(asked, [null, null]); }, { etags: undefined });
+  await served(() => ({ body: {} }), async ({ gh, asked }) => { await gh.get("/pulls/7"); await gh.get("/pulls/7"); assert.deepEqual(asked, [null, null]); });
+});
+
+test("#2425: a kept page still leads to the next one, and a full last page is read again", async () => {
+  const runs = (n) => ({ workflow_runs: Array.from({ length: n }, (_, id) => ({ id })) });
+  const next = (url) => `<${url.split("&page=")[0]}&page=2>; rel="next"`;
+  await served((url) => /page=2/.test(url) ? { body: runs(1), etag: '"two"' } : { body: runs(100), etag: '"one"', link: next(url) }, async ({ gh, asked }) => {
+    for (let i = 0; i < 2; i++) assert.equal((await gh.pages("/actions/runs?head_sha=x", "workflow_runs", 500)).items.length, 101);
+    assert.deepEqual(asked, [null, null, '"one"', '"two"']);
+  });
+  await served(() => ({ body: runs(100), etag: '"full"' }), async ({ gh, asked }) => {
+    for (let i = 0; i < 2; i++) await gh.pages("/actions/runs?head_sha=x", "workflow_runs", 500);
+    assert.deepEqual(asked, [null, null], "a new page after it might not change the ETag");
+  });
+});
+
+test("#2425: the budget that refuses requests counts, not only the one that GET /rate_limit names", async () => {
+  const now = Date.now(), soon = Math.floor(now / 1000) + 900, later = soon + 1650;
+  const headers = (remaining, reset, resource = "core") => ({ "x-ratelimit-resource": resource, "x-ratelimit-remaining": String(remaining), "x-ratelimit-reset": String(reset), "x-ratelimit-limit": "5000" });
+  const budgets = new Map();
+  for (const [remaining, reset, resource] of [[2, soon], [0, soon], [1, soon], [3000, later], [0, later, "graphql"]]) B.noteBudget(budgets, H(headers(remaining, reset, resource)));
+  B.noteBudget(budgets, H({}));
+  B.noteBudget(budgets, undefined);
+  const reported = { remaining: 2876, limit: 5000, reset: later };
+  assert.deepEqual(B.lowestBudget(reported, budgets, now), { remaining: 0, limit: 5000, reset: soon });
+  assert.deepEqual(B.lowestBudget(reported, budgets, (soon + 1) * 1000), reported, "that hour is over");
+  assert.deepEqual(B.lowestBudget(reported, new Map(), now), reported);
+  assert.equal(B.lowestBudget(undefined, budgets, now), undefined, "an unreadable budget stays unreadable");
+  // Measured on 2026-12-23: 2,876 left by GET /rate_limit, while the list of runs had almost none.
+  await served((url) => url.endsWith("/rate_limit") ? { body: { resources: { core: reported } }, more: headers(2876, later) } : { body: {}, more: headers(3, soon) }, async ({ gh }) => {
+    assert.equal((await gh.rateLimit()).remaining, 2876);
+    await gh.get("/actions/runs/1");
+    assert.deepEqual(await gh.rateLimit(), { remaining: 3, limit: 5000, reset: soon });
+  });
 });

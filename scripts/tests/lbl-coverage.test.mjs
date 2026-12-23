@@ -28,6 +28,9 @@ const swiftForms = [
   [new RegExp(`==\\s*\\.chinese\\s*\\?\\s*${quoted}\\s*:\\s*${quoted}`, "g"), 2, 1],
   [new RegExp(`==\\s*\\.english\\s*\\?\\s*${quoted}\\s*:\\s*${quoted}`, "g"), 1, 2],
 ];
+// The TE Settings pages (#2404) pair their strings as t(zh, en). Scoped to their files: other `t` helpers differ.
+const teSettingsPage = /^TE\w+Section\.swift$/;
+const teSettingsForms = [[new RegExp(`\\bt\\(\\s*${quoted}\\s*,\\s*${quoted}\\s*\\)`, "g"), 2, 1]];
 const single = "'((?:[^'\\\\\\n]|\\\\.)*)'";
 const webForms = [
   [new RegExp(`\\['[^']*',\\s*${single},\\s*${single}`, "g"), 1, 2],
@@ -49,7 +52,7 @@ function walk(dir, extension, forms) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) { if (e.name !== "Tests" && e.name !== "node_modules" && e.name !== ".tmp") walk(p, extension, forms); continue; }
     if (!e.name.endsWith(extension)) continue;
-    collect(path.relative(root, p), fs.readFileSync(p, "utf8"), forms);
+    collect(path.relative(root, p), fs.readFileSync(p, "utf8"), teSettingsPage.test(e.name) ? [...forms, ...teSettingsForms] : forms);
   }
 }
 walk(path.join(root, "desktop", "native"), ".swift", swiftForms);
@@ -132,8 +135,24 @@ test("LBL-2.2-09 relative times only; no calendar dates for resets or expiries",
 });
 
 test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () => {
-  const mismatches = pairs.filter(({ en, zh }) =>
-    /full panel/i.test(en) !== zh.includes("完整面板") || (/widget/i.test(en) && !en.includes("Quota Bar")));
+  const deckPairs = [...pairs];
+  // These TE strings are stored in separate locale blocks with matching keys.
+  for (const [file, key, literal] of [
+    ["common.ts", "expandLabel", quoted],
+    ["common.ts", "toDeckLabel", quoted],
+    ["consent.ts", "allowInDeck", single],
+    ["tour.ts", "label", single],
+  ]) {
+    const at = `desktop/cockpit/src/strings/te/${file}`;
+    const text = fs.readFileSync(path.join(root, at), "utf8");
+    const matches = [...text.matchAll(new RegExp(`^\\s+${key}:\\s*${literal}`, "gm"))];
+    assert.equal(matches.length, 2, `expected both languages for ${key} in ${at}`);
+    deckPairs.push({ en: matches[0][1], zh: matches[1][1], at });
+  }
+  const mismatches = deckPairs.filter(({ en, zh }) =>
+    /\bDeck\b/.test(en) !== zh.includes("完整面板") ||
+    /\bfull panel\b/i.test(en) ||
+    (/widget/i.test(en) && !en.includes("Quota Bar")));
   assert.deepEqual(mismatches, []);
 });
 
@@ -152,7 +171,7 @@ test("LBL-2.2-12 quota is what is left (额度 · 剩余 / Quota · left)", todo
 });
 
 test("LBL-2.2-13 user-visible surface and part names (glossary)", todo("LBL-2.2-13"), () => {
-  const glossary = [["额度条", "Quota Bar"], ["完整面板", "Full Panel"], ["舷窗", "Porthole"], ["公共屏", "Main screen"],
+  const glossary = [["额度条", "Quota Bar"], ["完整面板", "Deck"], ["舷窗", "Porthole"], ["公共屏", "Main screen"],
     ["档位推杆", "Effort sliders"], ["告警灯", "Alert lamp"], ["启动键", "Launch button"], ["细条", "Sliver"]];
   const missing = glossary.filter(([z]) => !zh.some((s) => s.includes(z)));
   assert.deepEqual(missing, []);
