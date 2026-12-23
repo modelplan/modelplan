@@ -243,6 +243,8 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
     if (at > now && at <= end) events.push({ row, at, kind, window, dateOnly });
   };
   const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
+  // Every trusted run-out, also one past the thirty days the events stop at (a month can have 31).
+  const runOuts: QuotaEvent[] = [];
   let allBlocked = scope.length > 0;
   for (const row of scope) {
     const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
@@ -259,7 +261,10 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
     }
     const returns = returnsWithinQuota(row, now);
     for (const window of windows) {
-      if (!blocked.length && window.runOut !== null) add(row, window.runOut, 'forecast', window);
+      if (!blocked.length && window.runOut !== null) {
+        add(row, window.runOut, 'forecast', window);
+        if (window.runOut > now) runOuts.push({ row, at: window.runOut, kind: 'forecast', window });
+      }
       const overage = window.remaining === 0 && window.reset === returns;
       const long = (window.wire.durationSeconds ?? 0) >= 24 * HOUR / 1000;
       if (c.glance || overage || long || window.runOut !== null) {
@@ -273,7 +278,7 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
       if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced', undefined, event.schedule?.precision === 'date');
     }
   }
-  return { ordered: events.sort((a, b) => a.at - b.at), allBlocked };
+  return { ordered: events.sort((a, b) => a.at - b.at), allBlocked, runOuts: runOuts.sort((a, b) => a.at - b.at) };
 }
 
 type Conclusion = { event?: QuotaEvent; text: string };
@@ -302,7 +307,7 @@ function judgedNames(c: TE, row: QuotaRow) {
 
 const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.kind === 'restore' || event.kind === 'overage' ? 1 : event.kind === 'reset' ? 3 : 2;
 
-function conclusion(c: TE, scope: readonly QuotaRow[], events: readonly QuotaEvent[], allBlocked: boolean, now: number,
+function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlocked, runOuts }: ReturnType<typeof quotaEvents>, now: number,
   left: readonly QuotaWindow[]): Conclusion & { named?: boolean } {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], own = teGlanceWords[locale];
   // F1: the reference's words, which fit the line.
@@ -317,9 +322,9 @@ function conclusion(c: TE, scope: readonly QuotaRow[], events: readonly QuotaEve
     return { text: restore ? nameHTML(words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text)) : html(words.unavailable) };
   }
   // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and
-  // simply resets is no news.
+  // simply resets is no news. The range limits what the strip draws and what comes after a run-out, never the run-out.
   const range = glanceRange(scope), upcoming = events.filter(item => newsRank(item) < 3 && item.at <= now + tapeSpan(range));
-  const event = upcoming.find(item => newsRank(item) === 0) ?? upcoming.find(item => newsRank(item) === 1) ?? firstQuotaEvent(upcoming);
+  const event = runOuts[0] ?? upcoming.find(item => newsRank(item) === 1) ?? firstQuotaEvent(upcoming);
   if (event) return { event, text: '' };
   if (scope.length && scope.every(lasts)) {
     const sentence = left.length ? own.lastsNamed(judgedNames(c, scope[0]!)) : scope.length === 1 ? own.lastsOne : own.lastsAll;
@@ -348,7 +353,7 @@ function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined
 }
 
 /** More subscriptions than lanes: those with something happening first, then one honest line about the others. */
-function pickLanes(c: TE, visible: readonly QuotaRow[], events: readonly QuotaEvent[], now: number): { lanes: QuotaRow[]; rest: string } {
+function pickLanes(c: TE, visible: readonly QuotaRow[], { ordered: events, runOuts }: ReturnType<typeof quotaEvents>, now: number): { lanes: QuotaRow[]; rest: string } {
   if (c.rows.length <= PAGE_SIZE) return { lanes: [...visible], rest: '' };
   const words = teGlanceWords[c.appearance.locale], range = glanceRange(c.rows);
   const news = events.filter(event => newsRank(event) < 3 && event.at <= now + tapeSpan(range));
@@ -358,20 +363,22 @@ function pickLanes(c: TE, visible: readonly QuotaRow[], events: readonly QuotaEv
   if (!rest.length) return { lanes, rest: '' };
   // Only a current reading gets a lane. With none drawn there is no "other", and nothing is known about changes.
   if (!lanes.length) return { lanes, rest: words.noneCurrent(c.rows.length) };
-  const more = rest.filter(row => changing.has(row)).length, good = rest.filter(lasts).length;
-  return { lanes, rest: more ? words.restChanges(more, range === '30d' ? 30 : 7) : good === rest.length ? words.restLasts(good) :
-    good ? words.restSome(good, rest.length) : words.restNone(rest.length) };
+  const more = rest.filter(row => changing.has(row)).length, good = rest.filter(lasts).length, days = range === '30d' ? 30 : 7;
+  // With a run-out past the days the strip draws, "none known" holds only for those days.
+  const none = runOuts.some(event => event.at > now + tapeSpan(range)) ? words.restNoneWithin(rest.length, days) : words.restNone(rest.length);
+  return { lanes, rest: more ? words.restChanges(more, days) : good === rest.length ? words.restLasts(good) :
+    good ? words.restSome(good, rest.length) : none };
 }
 
 /** D757: the compact screen has one next event and a read-only strip under it. */
 export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number) {
   const scope = selected ? [selected] : c.rows;
-  const { ordered, allBlocked } = quotaEvents(c, scope, now);
+  const events = quotaEvents(c, scope, now);
   const left = unproven(c, selected, now);
-  const { event, text, named } = conclusion(c, scope, ordered, allBlocked, now, left);
+  const { event, text, named } = conclusion(c, scope, events, now, left);
   const heading = `<h2 data-role="glance-conclusion" class="te-glance-conclusion">${event ? conclusionLine(c, event, selected, now) : text}</h2>`;
   if (!c.model) return heading;
-  const { lanes, rest } = selected ? { lanes: visible, rest: '' } : pickLanes(c, visible, ordered, now);
+  const { lanes, rest } = selected ? { lanes: visible, rest: '' } : pickLanes(c, visible, events, now);
   // Beside a sentence that names only the plan's quotas, a lane still usable would claim that the others last too.
   const drawn = selected && named ? { ...selected, windows: selected.windows.slice(0, 3).filter(window => !left.includes(window) || window.remaining === 0) } : selected;
   return heading + tapeHTML(c.model.data, lanes, drawn, now, glanceRange(c.rows), c.appearance.locale, c.local, undefined, (row, window) => window ? windowName(c, window) : memberName(c, row)) +

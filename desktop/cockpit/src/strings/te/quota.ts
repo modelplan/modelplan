@@ -62,6 +62,7 @@ export const teGlanceWords = {
     restSome: (good: number, count: number) => `${good} of the other ${count} last to their reset`,
     restChanges: (count: number, days: number) => `${count} more ${count === 1 ? 'change' : 'changes'} in these ${days} days, see the rows`,
     restNone: (count: number) => `No early run-out known for the other ${count}`,
+    restNoneWithin: (count: number, days: number) => `No early run-out known in ${days} days for the other ${count}`,
   },
   'zh-CN': {
     all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
@@ -74,16 +75,18 @@ export const teGlanceWords = {
     restSome: (good: number, count: number) => `其余 ${count} 个里，${good} 个够用到恢复`,
     restChanges: (count: number, days: number) => `还有 ${count} 个这 ${days} 天里有变化，看上面的行`,
     restNone: (count: number) => `其余 ${count} 个没有已知的提前用完`,
+    restNoneWithin: (count: number, days: number) => `其余 ${count} 个 ${days} 天内没有已知的提前用完`,
   },
 } as const;
 
-/** When a quota is back, in one rounded unit for the narrow rows: the whole form, and the one without "后" / "in".
- *  An unknown time is said, never left out. */
+/** When a quota is back, in one unit for the narrow rows: the whole form, and the one without "后" / "in". Each unit
+ *  rounds up, as teCountdown does (Q12: time still to wait is never written earlier than the truth). An unknown time is
+ *  said, never left out. */
 export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long: boolean): [string, string] {
   const zh = locale === 'zh-CN';
-  const minutes = Math.max(1, Math.round(milliseconds / 60_000)), hours = Math.round(milliseconds / 3_600_000);
+  const minutes = Math.max(1, Math.ceil(milliseconds / 60_000)), hours = Math.ceil(milliseconds / 3_600_000);
   const time = !Number.isFinite(milliseconds) ? (zh && long ? '?天' : '?') : minutes < 60 ? minutes + (zh ? '分' : 'm') :
-    hours < 24 ? hours + (zh ? '时' : 'h') : Math.round(milliseconds / 86_400_000) + (zh ? '天' : 'd');
+    hours < 24 ? hours + (zh ? '时' : 'h') : Math.ceil(milliseconds / 86_400_000) + (zh ? '天' : 'd');
   return zh ? [time + '后', time] : ['in ' + time, time];
 }
 

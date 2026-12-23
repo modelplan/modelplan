@@ -7,7 +7,7 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const { glanceConclusion, quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
-const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
+const { teBackIn, teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
 const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000, DAY = 24 * HOUR;
 const at = ms => new Date(now + ms).toISOString();
@@ -33,7 +33,7 @@ const glance = (rows, locale, details = {}) => ({
   appearance: { locale }, local: text => locale === 'en' ? text.en : text.zh, text: key => key, since: String,
   tapeOffset: 0, glance: true, page: 0, rows, model: { data: { details, projection: { rows: [] } }, now },
 });
-const line = (rows, locale, details) => glanceConclusion(glance(rows, locale, details), undefined, rows, now)
+const line = (rows, locale, details, selected) => glanceConclusion(glance(rows, locale, details), selected, rows, now)
   .match(/<h2[^>]*>(.*?)<\/h2>/s)[1].replace(/<i .*?<\/i>/, '').replace(/<[^>]+>/g, '');
 
 test('a monthly quota and the MCP call count are told apart by role and limitKey', () => {
@@ -148,3 +148,56 @@ test('with only monthly quotas the Glance looks 30 days ahead, otherwise seven',
   assert.equal(range(mixed), '7d');
   assert.equal(line(mixed, 'en'), 'No early run-out known');
 });
+
+// Review of #2733: the strip draws seven days, a monthly run-out is often further away than that.
+const far = () => member('kimi', [win('monthly', 40, 20 * DAY)], { monthly: 10 * DAY });
+const weekOnPace = () => member('codex', [win('weekly', 70, 2 * DAY)]);
+const onPaceWeek = { forecasts: [{ source: 'codex', subscriptionRef: 'codex', windowId: 'weekly', pace: 'on_track', basis: 'cycle-average', runsOutAt: null }] };
+const rest = html => html.match(/data-role="glance-lanes-rest">(.*?)<\/p>/s)?.[1];
+
+test('a monthly run-out beyond the strip’s seven days is the conclusion, not "no early run-out"', () => {
+  for (const [locale, sentence] of [['en', /^kimi monthly runs out ~.+\(at current pace\)$/], ['zh-CN', /^kimi 月额约 .+ 用完 （按当前速度）$/]]) {
+    const rows = rowsOf(weekOnPace(), far());
+    assert.match(line(rows, locale, onPaceWeek), sentence);
+    // A run-out comes before what comes back, however much nearer that is.
+    assert.match(line(rowsOf(member('zai', [win('weekly', 0, DAY)]), far()), locale), sentence);
+  }
+});
+
+test('one subscription with a week and a month says when the month runs out', () => {
+  const rows = rowsOf(member('kimi', [win('weekly', 60, 2 * DAY), win('monthly', 40, 20 * DAY)], { monthly: 10 * DAY }));
+  for (const [locale, sentence] of [['en', /^monthly runs out ~.+\(at current pace\)$/], ['zh-CN', /^月额约 .+ 用完 （按当前速度）$/]]) {
+    assert.match(line(rows, locale, {}, rows[0]), sentence);
+  }
+});
+
+test('from five rows, a run-out without a lane limits the line about the others to seven days', () => {
+  const others = ['a', 'b', 'c', 'd'].map(id => member(id, [win('weekly', 60, 2 * DAY)]));
+  const rows = rowsOf(...others, far()), without = rowsOf(...others, member('kimi', [win('monthly', 40, 20 * DAY)]));
+  // A run-out inside the seven days has a lane, which shows it.
+  const near = rowsOf(...others, member('kimi', [win('monthly', 40, 20 * DAY)], { monthly: 3 * DAY }));
+  for (const [locale, name, limited, unlimited] of [
+    ['en', /^kimi monthly runs out /, 'No early run-out known in 7 days for the other 2', 'No early run-out known for the other 2'],
+    ['zh-CN', /^kimi 月额约 /, '其余 2 个 7 天内没有已知的提前用完', '其余 2 个没有已知的提前用完'],
+  ]) {
+    const html = glanceConclusion(glance(rows, locale), undefined, rows, now);
+    assert.match(line(rows, locale), name);
+    // The forecast subscription is one of the two without a lane.
+    assert.equal(html.split('data-role="tape-lane"').length - 1, 3);
+    assert.doesNotMatch(html, /data-role="tape-lane" role="group" aria-label="kimi"/);
+    assert.equal(rest(html), limited);
+    // Without a forecast, or with one the strip can show, the line stays as it was.
+    for (const members of [without, near]) assert.equal(rest(glanceConclusion(glance(members, locale), undefined, members, now)), unlimited);
+  }
+});
+
+test('the dense rows never write a waiting time shorter than it is', () => {
+  const MINUTE = HOUR / 60;
+  for (const [wait, en, zh] of [[1, '1m', '1分'], [59 * MINUTE + 30_000, '1h', '1时'], [HOUR, '1h', '1时'], [85 * MINUTE, '2h', '2时'],
+    [23 * HOUR + 1, '1d', '1天'], [24 * HOUR, '1d', '1天'], [24 * HOUR + MINUTE, '2d', '2天'], [35 * HOUR, '2d', '2天']]) {
+    assert.deepEqual(teBackIn('en', wait, true), ['in ' + en, en], `en ${wait}`);
+    assert.deepEqual(teBackIn('zh-CN', wait, true), [zh + '后', zh], `zh ${wait}`);
+  }
+  assert.deepEqual(teBackIn('en', NaN, false), ['in ?', '?']);
+});
+
