@@ -1,0 +1,1 @@
+`usage gemini`, `usage qwen`, `qwen-usage` and `advise`, with its prompt, subagent and session-start hooks, check consent again as the last step before they print: when you withdraw a tool while the command runs, nothing read from that tool is printed. Switching a source off with `usage <tool> disable` during the run now counts too.

@@ -712,9 +712,11 @@ const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow
 // later job without one behind a skipped ancestor (#2430).
 export const MAC_COMPILE_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
 // Per-runner seed renewal: one more job on the compile runners, pinned to a literal matrix of slot labels, started only
-// by the nightly schedule or an owner dispatch (never by a PR event).
+// by the nightly schedule or an owner dispatch (never by a PR event). The plan's output may only exclude labels (#2260).
 export const MAC_COMPILE_SEED_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]';
 export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]";
+export const MAC_COMPILE_SEED_STRATEGY = ["    strategy:", "      fail-fast: false", "      matrix:", "        " + MAC_COMPILE_SEED_MATRIX, "        exclude:",
+  ...["modelplan-compile-slot-1", "modelplan-compile-slot-2"].map((slot) => `          - slot: \${{ !contains(fromJSON(needs.plan.outputs.seed_slots), '${slot}') && '${slot}' || 'none' }}`)].join("\n");
 export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
 // D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
 // the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
@@ -871,9 +873,11 @@ export function macCompileProblems(text) {
   else if (routed[0].lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_IF) problems.push("the compile-runner job's condition must be exactly MAC_COMPILE_IF");
   const seed = jobs.find((j) => j.name === "seed");
   if (seed) {
-    const lines = seed.lines.map((l) => l.trim());
-    if (seed.lines.filter((l) => /^    runs-on:/.test(l)).map((l) => l.trim()).join("\n") !== MAC_COMPILE_SEED_ROUTE || !lines.includes(MAC_COMPILE_SEED_MATRIX))
-      problems.push("the seed job runs exactly on its literal slot matrix");
+    const at = seed.lines.indexOf("    strategy:");
+    const end = seed.lines.findIndex((l, i) => i > at && /^ {4}\S/.test(l));
+    const strategy = at < 0 ? "" : significant(seed.lines.slice(at, end < 0 ? undefined : end).join("\n"));
+    if (seed.lines.filter((l) => /^    runs-on:/.test(l)).map((l) => l.trim()).join("\n") !== MAC_COMPILE_SEED_ROUTE || strategy !== MAC_COMPILE_SEED_STRATEGY)
+      problems.push("the seed job runs exactly on its literal slot matrix, less the current slots");
     if (seed.lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_SEED_IF) problems.push("the seed job's condition must be exactly MAC_COMPILE_SEED_IF");
   }
   const hosted = jobs.filter((j) => j.name === "compile-hosted");
@@ -1353,7 +1357,7 @@ function runsOnBlocks(text) {
 }
 
 // #2430: the runner inventory token. Only runner-inventory.yml names it or its environment: once, in the one step that runs
-// main's inventory.mjs, in a job that only main reaches. Everything else gets the sanitized counts.
+// main's inventory.mjs, in a job that only main reaches. Everything else gets the sanitized counts and seed-slot runner IDs.
 export const RUNNER_INVENTORY_PATH = ".github/workflows/runner-inventory.yml";
 export function runnerInventoryProblems(text, path) {
   const live = [text, decodedVariant(text)].map((t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"));

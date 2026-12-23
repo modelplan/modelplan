@@ -201,6 +201,8 @@ jobs:
           name: design-captures-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
           path: ${{ runner.temp }}/design-captures/
           if-no-files-found: error
+          # The name stays the same across attempts, so a rerun replaces the pictures; the marker above names its attempt.
+          overwrite: true
           retention-days: 14
       # Only the scenarios that passed, under a name that is never taken for a complete capture.
       - uses: actions/upload-artifact@v4

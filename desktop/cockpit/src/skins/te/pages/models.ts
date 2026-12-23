@@ -4,7 +4,7 @@ import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
-import { providerHistoryNotice } from '../usage-data.js';
+import { historySettingsOffer, historyWaiting, providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
 import { comparisonOf, entryLower, historyRead, modelUsage } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
@@ -35,10 +35,18 @@ export function createModelsPage(): ModelsPage {
       const facts = { subscription: !!v.selected, unfolded, read,
         ...modelUsage(v.model?.data, scoped, !!v.selected, c.tapeHome ?? c.range, v.now) };
       const keys = [...(v.chartModels ?? v.models)];
+      // With nothing to draw, say why: the selected tool's history, or in All the tools still waiting for permission.
+      const waiting = historyWaiting(v.selected ? undefined : v.model?.data, v.rows, v.appearance.locale, v.selected ? [] : c.detected);
+      const notice = v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale) ??
+        (keys.length ? undefined : waiting.notice || undefined);
+      // The offer to allow history stands in the chart's place; a plain sentence gives way to the chart of what is offered.
+      const settingsOffer = historySettingsOffer(notice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"');
+      // Other tools' models keep their chart; the waiting tools are named in the strip under it.
+      const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${waiting.markup}</p>` : '';
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
-      const strongest = !v.modelKey && !wireframe ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
+      const strongest = !v.modelKey && !wireframe && !settingsOffer ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
       const key = v.modelKey ?? keys.find(entry => entry.model.id === strongest);
-      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, v.models.length || key ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
+      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key ? undefined : notice, c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
       const comparison = key && other && !unscored ? compareModels(c, key, other, read) : undefined;
@@ -52,13 +60,14 @@ export function createModelsPage(): ModelsPage {
       const rings = usage?.points.some(point => !point.used &&
         (entry !== undefined || usage.mode !== 'levels' || point.modelId !== key!.model.id));
       const nothingUsed = usage?.mode === 'models' && !usage.usedCount && (entry !== undefined || rings);
-      const note = !rings && !nothingUsed ? undefined : !read ? words.noHistory :
+      // While a tool waits for history permission, All does not say that nothing was used (#2709).
+      const note = !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
         nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
       const lower = comparison ?? (!key ? '' : !unscored ? entry ?? compare(c, key, true, map.hint) :
         `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       return {
-        top: map.html, lower, labels: '', showsFailed: true,
+        top: settingsOffer || map.html + beside, lower, labels: '', showsFailed: true,
         overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
         header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${words.modelCount(count)}</small>` : ''}</span>${marker}`,
