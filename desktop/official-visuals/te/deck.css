@@ -970,17 +970,22 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-run-dot { left:3px; top:calc(var(--te-glance-line) - 6px); width:3px; height:3px; border-radius:50%; background:var(--te-ink) }
 /* The column titles are the first of these blocks, so five rows make six and seven make eight. */
 /* A 14 pt line stands on the row's line: its baseline is 12 under the top of its box, an 11 pt one's 9. */
-.te-deck[data-form=glance] .te-glance-row strong { left:30px; top:calc(var(--te-glance-line) - 11px); max-width:112px; height:16px; display:flex; align-items:baseline; font:700 14px/1 var(--te-font); letter-spacing:-.01em }
+.te-deck[data-form=glance] .te-glance-row strong { left:30px; top:calc(var(--te-glance-line) - 11px); max-width:118px; height:16px; display:flex; align-items:baseline; font:700 14px/1 var(--te-font); letter-spacing:-.01em }
 .te-deck[data-form=glance] .te-glance-row strong .te-vendor { position:absolute; left:-22px; top:-1px; width:14px; height:14px }
 .te-deck[data-form=glance] .te-glance-row .te-reading-name { flex:0 1 auto; min-width:0; line-height:16px; margin-top:-2px }
 .te-deck[data-form=glance] .te-glance-row strong small { flex:0 10 auto; min-width:16px; margin-left:5px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:500 11px/1.2 var(--te-font); letter-spacing:0; color:var(--te-ink) }
 .te-deck[data-form=glance] .te-glance-row.stale strong small { color:var(--te-muted) }
+.te-deck[data-form=glance] .te-glance-row strong small.te-glance-read { flex:none; color:var(--te-muted) }
+.te-deck[data-form=glance] .te-glance-row strong small + small.te-glance-read { margin-left:3px }
+.te-deck[data-form=glance] .te-glance-spoken { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 .te-deck .te-glance-chevron { flex:none; align-self:center; width:5px; height:5px; box-sizing:border-box; margin:0 2px 0 3px; border:solid var(--te-muted); border-width:1.4px 1.4px 0 0; transform:rotate(45deg) }
 .te-deck :is(.te-glance-row-target,.te-glance-event-name):is(:hover,:focus-visible) .te-glance-chevron { border-color:var(--te-ink) }
 .te-deck[data-form=glance] .te-glance-plan { left:30px; top:32px; max-width:114px; line-height:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-pace { left:246px; right:6px; top:11px; overflow:hidden; line-height:13px; max-height:26px; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-state { left:150px; right:6px; top:calc(var(--te-glance-line) - 10px); line-height:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck[data-form=glance] .te-glance-state small { display:block; margin-top:8px; font:inherit; color:var(--te-muted); overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=glance] .te-glance-state small small { display:inline; margin:0 }
+.te-deck[data-form=glance] .te-glance-state small small + small::before { content:' · ' }
 
 .te-deck[data-form=glance] .te-glance-row .te-value { display:block; position:static; padding:0 }
 /* The reading keeps its cell's box: a zero-height one reads as not drawn to the product audit (D863). */
@@ -997,6 +1002,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-row .te-value > small { position:absolute; left:0; top:32px; width:86px; line-height:13px; white-space:nowrap; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-row:not(.stale) .te-value[data-remaining="0"] > small { color:var(--te-ink) }
 .te-deck[data-form=glance] .te-glance-row .te-glance-wallet b { font-size:14px }
+.te-deck[data-form=glance] .te-glance-wallet-label { top:calc(var(--te-glance-line) - 10px); line-height:13px; white-space:nowrap; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-row :is(.te-glance-dense,.te-glance-wallet):not(:has(> small)) .te-reading-clip { top:calc(var(--te-glance-line) - 20px); padding-top:8px; overflow:hidden }
 .te-deck[data-form=glance] .te-glance-row .te-glance-dense b { font-size:14px }
 .te-deck[data-form=glance] .te-glance-row .te-glance-dense b.te-glance-used { font-size:11px; letter-spacing:0; padding-top:2px }

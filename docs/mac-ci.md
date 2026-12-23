@@ -587,7 +587,7 @@ python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
 ```
 
 The package report has a row for every budget, including missing values. Missing current values and missing values in a supplied baseline fail
-even with `--report-only`. The hosted job reports these package rows as missing and enforces its
+even with `--report-only`. A supplied baseline file that does not contain a JSON object, `null` included, is rejected. The hosted job reports these package rows as missing and enforces its
 fixture and engine rows. Package measurements remain open until collected and compared.
 
 ## Nightly GUI run (D169, D193)
@@ -893,28 +893,21 @@ before a job is queued: changing a variable does not retarget an existing queued
 job, and offline self-hosted jobs do not automatically migrate to hosted runners.
 Recover only the affected jobs after confirming ownership and delivery state.
 
-## Merge gate runner (owner, 2026-12-02)
+## Merge gate runs (#2737)
 
-The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
-`self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the evaluation itself never waits on
-GitHub-hosted capacity. One small job, `decide` (#2696, #2719), runs on `ubuntu-latest` before it. With one or two reads by the
-workflow's own token it skips `gates` for a run that can change no gate: a completed PR check of a head that belongs to no ready PR,
-a completed check of a merge group that left the queue, a comment batch with a newer comment batch pending, and a lifecycle probe of
-a head that belongs only to draft, closed or replaced PRs and has no `modelplan-gates` success to withdraw. Any refused, partial or
-unknown answer starts `gates`. While no hosted runner is available, those four kinds of run wait; the schedule, reviews, group creation
-probes and manual dispatches start `gates` without it. Its org runner group admits only
-`modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. The `issue_comment` and `workflow_run` triggers use the default branch's workflow definition. A manual
-`workflow_dispatch` uses its selected workflow ref; the route checks `github.ref == 'refs/heads/main'`, so a dispatch
-from another ref stays on `ubuntu-latest`. The evaluator checkout always uses the default branch. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and
-`actions/setup-node` (Node 24, arm64) only, and it holds no secret beyond the job token in memory.
+`merge-gates.yml` runs on GitHub-hosted runners only (D934); `scripts/workflow-policy.mjs` refuses any other runner for it.
 
-Fallback: `gh variable set MERGE_GATES_RUNNER --body hosted -R modelplan/modelplan` returns the gate to GitHub-hosted
-runners for future routing decisions (delete the variable, or set anything else, to go back). An already queued job
-keeps its original route; start a new evaluation after changing the variable.
-A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner even while the variable says `hosted`, checks that the
-evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
-group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
-(`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.
+Ordinary wakes (admitted comments, reviews, completed PR, group and branch checks, PR GUI runs) share one concurrency key: one runs,
+one waits, and a newer one replaces the waiting one. The run name holds the subject (a PR, a head or a group), so GitHub's run list is
+the record of what waits: the running one lists the cancelled and failed runs of the last two hours and evaluates each subject once,
+the head of the merge queue first, then oldest first (`scripts/merge-gates/waiting.mjs`, `drain` in `evaluate.mjs`). The merge groups
+that contain a subject's live head are evaluated with it, each at most once unless an approval is withdrawn. The PR evaluation
+cache remembers which runs were served. Without it they are evaluated again; if the list or a run name cannot be read, every open PR and
+live group is evaluated. A cancelled `merge-gates` run is therefore normal, and `merge-gates-wake` does not repeat it.
+
+Lifecycle probes, group creation probes, dispatches, recovery and the schedule keep a run of their own. Before a lifecycle run, the
+`decide` job (#2719) reads with the workflow's own token whether the head belongs only to draft, closed or replaced PRs and has no
+`modelplan-gates` success to withdraw. Only then `gates` is skipped, and only on an answer that is newer than the event.
 
 ### Main train outcome rates and candidate windows (#2207)
 

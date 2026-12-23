@@ -297,7 +297,14 @@ def main() -> int:
         if args.engine or args.scheduler or args.baseline_engine or args.baseline_scheduler:
             parser.error("package comparison and fixture measurements are separate modes")
         current = json.loads(args.packaged.read_text())
-        baseline = json.loads(args.baseline_packaged.read_text()) if args.baseline_packaged else None
+        baseline = None
+        if args.baseline_packaged:
+            try:
+                baseline = json.loads(args.baseline_packaged.read_text())
+            except ValueError:
+                pass
+            if not isinstance(baseline, dict):
+                parser.error("--baseline-packaged must contain a JSON object")
         checks, table = compare_package(current, baseline)
         meta = dict(item.split("=", 1) for item in args.meta)
         table += (f"\nBefore commit: {meta.get('baselineSha', 'open')}  \n"

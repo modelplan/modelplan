@@ -21,6 +21,12 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))
     }
 
+    /// Issue #2157: only a client that can answer a credential request declares its temporary outcome.
+    func testCredentialRecoveryIsDeclaredWithCredentials() {
+        XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains(ProcessEngineClient.credentialRecovery))
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains(ProcessEngineClient.credentialRecovery))
+    }
+
     func testDeclaredCapabilitiesHaveNoDuplicates() {
         let list = ProcessEngineClient.declaredCapabilities(withCredentials: true)
         XCTAssertEqual(list.count, Set(list).count)

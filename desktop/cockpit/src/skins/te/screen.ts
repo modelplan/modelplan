@@ -8,7 +8,7 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
@@ -103,9 +103,11 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageMarker = c.glance && bank ?
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
+  // A page that offers history permission leaves its upper half empty: the quota may well have been read.
+  const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   // The same row may stay visible while the scope, range, surface activity or playback changes.

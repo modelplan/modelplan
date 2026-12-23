@@ -35,6 +35,9 @@ const (
 type failureRecord struct {
 	Streak   int  `json:"streak"`
 	Withheld bool `json:"withheld"`
+	// Recovering: the newest result was a temporary Keychain failure inside its retry window. It
+	// is no failed read of the provider, so it starts no streak; the last reading stays.
+	Recovering bool `json:"recovering,omitempty"`
 }
 
 // Signal applies one report from the app. It may arrive with the handshake or later.
@@ -70,6 +73,18 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 		}
 	case wire.SignalNetworkReturned:
 		s.networkLostAt = time.Time{}
+	case wire.SignalUnlock:
+		// Only a read that stopped at a temporarily unavailable Keychain goes early, and only once
+		// per unlock: the reader state decides that from the instant (quota.Paths.UnlockedAt). A
+		// failure pace that came from the provider stays, and so does the quiet time after a wake.
+		if last := s.unlockedAt.Load(); last == nil || at.After(*last) {
+			s.unlockedAt.Store(&at)
+			for source := range s.unlockEnds {
+				delete(s.autoNext, source)
+				delete(s.autoReason, source)
+			}
+			clear(s.unlockEnds)
+		}
 	}
 	select {
 	case s.autoWake <- struct{}{}:
@@ -201,11 +216,18 @@ func (s *RefreshScheduler) beginRead(cache, scope string, stamp Stamp, manual bo
 				next = failureRecord{}
 			case refreshFailed:
 				requestStamp, requested := s.asked[tool]
-				if manual || (requested && requestStamp == stamp) || current.Streak > 0 {
+				if manual || (requested && requestStamp == stamp) || current.Streak > 0 || before.Recovering {
 					// After a failure the user saw, an automatic one is not a first one.
 					next = failureRecord{Streak: 2}
 				} else {
 					next = failureRecord{Streak: 1, Withheld: true}
+				}
+			case refreshRecovering:
+				requestStamp, requested := s.asked[tool]
+				if manual || (requested && requestStamp == stamp) {
+					next = failureRecord{Streak: 2}
+				} else if current.Streak == 0 {
+					next = failureRecord{Withheld: true, Recovering: true}
 				}
 			default:
 				if !manual && current == mark {
@@ -358,7 +380,7 @@ const CapabilitySystemSignals = "systemSignalsV1"
 
 func validSignal(signal wire.SystemSignal) bool {
 	switch signal.Kind {
-	case wire.SignalWake, wire.SignalNetworkLost, wire.SignalNetworkReturned:
+	case wire.SignalWake, wire.SignalNetworkLost, wire.SignalNetworkReturned, wire.SignalUnlock:
 		return signal.AgoMs >= 0
 	}
 	return false
