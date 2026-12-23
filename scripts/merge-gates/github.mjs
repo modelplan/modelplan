@@ -42,12 +42,21 @@ const pause = (ms, signal) => new Promise((ok, no) => {
 const LIST_KEYS = ["jobs", "workflow_runs", "check_runs", "statuses"];
 const reusable = (json, link) => /rel="next"/.test(link) || ![json, ...LIST_KEYS.map((key) => json?.[key])].some((items) => Array.isArray(items) && items.length >= 100);
 
+// #2425: a run list can still show a run as unfinished after a read by its id has shown its end, also with a 304. The end of an
+// attempt is final, so the lists name the confirmed run. A list that knows a newer attempt is the fresher one and stays.
+const withFinished = (run, finished) => {
+  const known = finished?.get(run?.id);
+  return known && known.head_sha === run.head_sha && (run.run_attempt < known.run_attempt || run.run_attempt === known.run_attempt && run.status !== "completed")
+    ? structuredClone(known) : run;
+};
+
 // etags (optional, one Map per token): every repeated GET is conditional. GitHub does not charge a 304, and it says that the kept
 // answer is the current one, so a repeated read stays a fresh read. unchangedCounts counts them per family.
+// finishedRuns (optional, run id -> completed run read by its id): see withFinished.
 // budgets: what GitHub's own headers said about the hourly budget (budget.mjs lowestBudget), shared by the clients of one token.
 // guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; after() hears that
 // it ended; mayWait() may refuse a retry wait, which the same signal ends; track() gets each request with its retries.
-export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, unchangedCounts, etags, budgets = new Map(), onRetry, guard }) {
+export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, unchangedCounts, etags, finishedRuns, budgets = new Map(), onRetry, guard }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
   const stats = { requests: 0, unchanged: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
@@ -144,7 +153,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
         const { json, link } = await req("GET", next);
         const items = key ? json?.[key] : json;
         if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
-        out.push(...items);
+        out.push(...(key === "workflow_runs" ? items.map((run) => withFinished(run, finishedRuns)) : items));
         readPage = true;
         next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
       }

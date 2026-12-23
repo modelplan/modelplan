@@ -41,8 +41,10 @@ const issuesCounts = new Map();
 const unchangedCounts = new Map();
 // The limits of the head group's evaluation while it runs (serveHeadGroup); every client here obeys them.
 let serving = null;
+// The runs that a read by id showed as completed, for every client here (github.mjs withFinished).
+const finishedRuns = new Map();
 const guard = { before: (...a) => serving?.before(...a), after: (...a) => serving?.after(...a), mayWait: (...a) => serving?.mayWait(...a) ?? true, track: (...a) => serving?.track(...a) };
-const githubOptions = { guard, token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts, unchangedCounts, etags: new Map(), budgets: new Map() };
+const githubOptions = { guard, token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts, unchangedCounts, etags: new Map(), finishedRuns, budgets: new Map() };
 const issuesOptions = { ...githubOptions, token: env.GATE_ISSUES_TOKEN || githubOptions.token, requestCounts: issuesCounts, unchangedCounts: undefined, etags: undefined, budgets: new Map() };
 const appUnavailable = env.GATE_TOKEN_SOURCE === "fallback" ||
   (env.GATE_TOKEN_SOURCE === "app" && (!githubOptions.token || githubOptions.token === env.GATE_ISSUES_TOKEN));
@@ -746,17 +748,25 @@ async function refreshGroupAndLater(groupSha, { completion = false } = {}) {
 // #2425: whether a workflow completion at this commit can be answered without an evaluation, because another required workflow
 // still runs whose completion wakes the gate again. That run is read by its id: a list can show a run as unfinished for a moment
 // after it ended, and its own wake may be the one served here. Only a commit without a success or a failure waits. Whatever
-// cannot be read is evaluated. The answer "waits" holds for the whole run: it was read after the wakes were listed.
+// cannot be read is evaluated. A run that ended meanwhile is kept for the evaluation, whose own list may be as old, and the next
+// unfinished run is asked about: several can end at once, and the wake of each may be served here. The answer "waits" holds for the whole run: it was read after the wakes were listed.
 const waitingCommits = new Set();
 async function waitsForRequired(sha, scope) {
   if (waitingCommits.has(sha)) return true;
   try {
     // The same requests as headGroupWaits and the evaluation of a PR head make, so a repeated one is free (github.mjs etags).
     const { items, complete } = await gh.pages(`/actions/runs?head_sha=${sha}${scope === groupRuns ? "&event=merge_group" : ""}`, "workflow_runs", 500);
-    const open = complete ? unfinishedRequired(items, scope(repo, sha)) : null;
-    if (!open) return false;
-    const live = await gh.get(`/actions/runs/${open.id}`);
-    if (live?.id !== open.id || live.head_sha !== sha || typeof live.status !== "string" || live.status === "completed") return false;
+    let runs = items, open;
+    for (;;) {
+      open = complete ? unfinishedRequired(runs, scope(repo, sha)) : null;
+      if (!open) return false;
+      const live = await gh.get(`/actions/runs/${open.id}`);
+      if (live?.id !== open.id || live.head_sha !== sha || typeof live.status !== "string") return false;
+      if (live.status !== "completed") break;
+      if (!(live.run_attempt >= open.run_attempt)) return false;
+      finishedRuns.set(live.id, live);
+      runs = runs.map((run) => run.id === live.id ? live : run);
+    }
     const { statuses } = await gh.get(`/commits/${sha}/status`);
     if (!Array.isArray(statuses) || ![undefined, PENDING].includes(gateStatus(statuses)?.state)) return false;
     waitingCommits.add(sha);
@@ -1304,7 +1314,7 @@ async function fromEvent() {
       : !SHA.test(wr.head_sha ?? "") ? log({ skipped: "invalid wake head" })
       : wr.event === "merge_group" ? inQueue ? { group: wr.head_sha, branch: wr.head_branch } : null
       : path === PROBE_PATH && wr.event === "pull_request" ? { head: wr.head_sha, lifecycle: true } : headOrPr(wr.head_sha, gui && wr.display_title);
-    // What a rate limit hands on. The schedule also recovers budget-limited PR-head reads without widening them into batch retries.
+    // What a rate limit hands on. The wake runs the PR batch after the queue for a queue head too: its PR need not be queued.
     const queueHead = queueHeadOfRun(wr);
     const targeted = ["pull_request", "pull_request_review"].includes(wr?.event) && (RETRY_WORKFLOWS.includes(path) || path === PROBE_PATH);
     wake = subject?.group ? [{ group_sha: subject.group }] : [...(targeted ? [] : [{ batch: true }]), ...(queueHead ? [{ queue_head: queueHead }] : [])];

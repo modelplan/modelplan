@@ -108,7 +108,8 @@ export async function main(env, io = {}) {
     const targets = notes.flatMap((note) => note.targets);
     const recovery = targets.find((t) => t.recovery && t.recovery !== "start")?.recovery ?? "start";
     const group = targets.find((t) => t.group_sha);
-    const recoverPr = targets.some((t) => t.batch || t.pr || t.sha);
+    // A queue head is the head of a PR that may not be queued. The sweep covers only the queue, so the PR batch must follow (#2425).
+    const recoverPr = targets.some((t) => t.batch || t.pr || t.sha || t.queue_head);
     const inputs = { queue_recovery: recovery, queue_reset: resetAt, wake: String(hop + 1), ...group,
       ...(recoverPr && { recover_pr: true }) };
     if (recovery === "start" && hop === 0) {

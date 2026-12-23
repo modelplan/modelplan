@@ -367,7 +367,7 @@ test("1946: a rate-limited manual repo-check completion still refreshes the grou
     const gh = fakeGh([{ message: noteMsg([{ queue_head: head }]) }]);
     assert.deepEqual(await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T02:00:00Z") }), [{ queue_head: head }]);
     const [[, dispatch]] = gh.posts;
-    assert.deepEqual(dispatch, { ref: "main", inputs: { queue_recovery: "start", queue_reset: "2026-12-05T01:54:22.000Z", wake: "1" } });
+    assert.deepEqual(dispatch, { ref: "main", inputs: { queue_recovery: "start", queue_reset: "2026-12-05T01:54:22.000Z", wake: "1", recover_pr: true } }, "the PR of the head need not be queued");
 
     const requests = [];
     const wake = await replay("workflow_dispatch", dispatch, (req, res) => {
