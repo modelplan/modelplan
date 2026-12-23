@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The models a HUD or chart scope lists, from public published data. Pure: no DOM, and no study import (the short-label function is passed in).
+import {comparableAcrossModels} from '../shared/runtime/model-display.js';
 import type {WireCockpitData} from '../generated/wire.js';
 import {brandColour} from './livery.js';
 import {FIELD_LIMIT,fieldModel,type FieldModel} from './field-model.js';
@@ -49,7 +50,7 @@ export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefine
  const {published,developerOf,usable,latest,running}=reach;
  const candidates=published.flatMap(m=>{const f=fieldModel(m,shortLabel);return f&&(usable(m.id)||latest.has(m.id))?[f]:[];});
  // D637 star answer 4: a tentative effort is not compared across models, so it neither beats nor is beaten.
- const beaten=(m:FieldModel)=>!m.provisional&&candidates.some(n=>!n.provisional&&n.id!==m.id&&n.sel[2]>0&&m.sel[2]>0&&n.sel[1]>=m.sel[1]&&n.sel[2]<=m.sel[2]&&(n.sel[1]>m.sel[1]||n.sel[2]<m.sel[2]));
+ const beaten=(m:FieldModel)=>comparableAcrossModels(m)&&candidates.some(n=>comparableAcrossModels(n)&&n.id!==m.id&&n.sel[2]>0&&m.sel[2]>0&&n.sel[1]>=m.sel[1]&&n.sel[2]<=m.sel[2]&&(n.sel[1]>m.sel[1]||n.sel[2]<m.sel[2]));
  const tokens7=historyUsage(data?.history),models=candidates.map((m):HudModel=>({...m,dominated:beaten(m),accent:brandColour(developerOf.get(m.id)),...(tokens7.has(m.id)?{tokens7d:tokens7.get(m.id)!.d7}:{}),...(latest.has(m.id)?{latestEffort:latest.get(m.id)??null}:{}),...(running.has(m.id)?{running:true}:{})}));
  const byId=new Map(models.map(m=>[m.id,m]));
  const used=[...latest.keys()].flatMap(id=>{const m=byId.get(id);return m?[m]:[];}).slice(0,usedLimit),taken=new Set(used.map(m=>m.id));
@@ -60,11 +61,11 @@ export function fleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefine
 /** D386 (supersedes the CKP-PORT-04/07 order): the ability frontier of the scope, the yellow line of the ability-vs-cost chart: models no other model
  *  beats on both ability and cost at ★ effort, best ability first. Models off the frontier are not listed. */
 export function frontierOf(fleet:readonly HudModel[]):HudModel[] {
- return fleet.filter(m=>!m.dominated&&!m.provisional).sort((a,b)=>compareByUse(useKey(a),useKey(b))||a.sel[2]-b.sel[2]);
+ return fleet.filter(m=>!m.dominated&&comparableAcrossModels(m)).sort((a,b)=>compareByUse(useKey(a),useKey(b))||a.sel[2]-b.sel[2]);
 }
 export const frontierFleetOf=(shortLabel:ShortLabel,data:WireCockpitData|null|undefined,scope='all',now=Date.now()):HudModel[]=>frontierOf(fleetOf(shortLabel,data,scope,now,Infinity));
 /** The enlarged chart's field: the frontier first, in the HUD's order, then the beaten models as dim points, up to the field limit. */
 export function chartFleetOf(shortLabel:ShortLabel,data:WireCockpitData|null|undefined,scope='all',now=Date.now(),limit=FIELD_LIMIT):HudModel[] {
  const all=fleetOf(shortLabel,data,scope,now,Infinity);
- return [...frontierOf(all),...all.filter(m=>m.dominated&&!m.provisional).sort((a,b)=>compareByUse(useKey(a),useKey(b)))].slice(0,limit);
+ return [...frontierOf(all),...all.filter(m=>m.dominated&&comparableAcrossModels(m)).sort((a,b)=>compareByUse(useKey(a),useKey(b)))].slice(0,limit);
 }
