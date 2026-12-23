@@ -3,6 +3,7 @@
 
 Synthetic values and a scripted curl only; nothing here reaches R2, Cloudflare or GitHub.
 """
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import io
@@ -10,6 +11,7 @@ import json
 from pathlib import Path
 import plistlib
 import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -292,6 +294,214 @@ class ApprovalFromRun(unittest.TestCase):
     def test_check_upload_cli_requires_the_run(self):
         with self.assertRaises(SystemExit):
             publish.main(['check-upload', '--draft', str(self.draft)])
+
+
+class Publication(unittest.TestCase):
+    """#2755: one record per signed build; a build stuck past its deadline is reported. Fixtures stand in for GitHub and
+    the update host, and the fake gh refuses anything but a read."""
+    SIGNED = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.helper = CheckUpload(); self.helper.root = Path(self.directory.name); self.helper.host = {}
+        self.host, self.runs, self.public, self.expired = self.helper.host, {}, set(), set()
+        self.unlisted = set()  # runs whose artifact is no longer in the listing
+
+    def sign(self, build, channel='beta', run=None):
+        out, approved = self.helper.draft(build, channel)
+        self.runs[run or build] = {name: (out / name).read_bytes() for name in approved}
+        return out, approved
+
+    def upload(self, build):
+        for name, data in self.runs[build].items():
+            self.host[f'{BASE}/{name}'] = data
+
+    def publish_github(self, build, channel='beta'):
+        self.public.add(f'macos-v1.0.{build}{"-beta.1" if channel == "beta" else ""}-b{build}')
+
+    def gh(self, args):
+        if args[0] == 'run':
+            self.assertEqual(args[1], 'download')
+            for name, data in self.runs[int(args[2])].items():
+                (Path(args[args.index('-D') + 1]) / name).write_bytes(data)
+            return ''
+        self.assertEqual((args[0], len(args)), ('api', 2), 'only plain GET requests')
+        path = args[1].removeprefix('repos/modelplan/modelplan/')
+        if path.startswith('actions/workflows/macos-release.yml/runs?'):
+            page = int(path.rsplit('&page=', 1)[1])
+            return json.dumps({'workflow_runs': [{'id': run} for run in sorted(self.runs, reverse=True)][100 * (page - 1):100 * page]})
+        if '/artifacts?' in path:
+            run = int(path.split('/')[2])
+            listed = self.runs[run] and run not in self.unlisted
+            return json.dumps({'artifacts': [{'expired': run in self.expired, 'created_at': '2026-12-01T12:00:00Z'}] if listed else []})
+        if path.endswith('/jobs?filter=all&per_page=100'):
+            fed = 'success' if self.runs[int(path.split('/')[2])] else 'skipped'
+            return json.dumps({'jobs': [{'name': 'sign', 'conclusion': 'success'}, {'name': 'feed', 'conclusion': fed}]})
+        if path.startswith('releases/tags/'):
+            if path.removeprefix('releases/tags/') in self.public:
+                return json.dumps({'draft': False})
+            raise subprocess.CalledProcessError(1, 'gh', stderr='gh: Not Found (HTTP 404)')
+        self.assertRegex(path, r'^actions/runs/[0-9]+$')
+        return json.dumps({'path': '.github/workflows/macos-release.yml', 'head_branch': 'main', 'event': 'workflow_dispatch',
+                           'status': 'completed', 'conclusion': 'success', 'repository': {'full_name': 'modelplan/modelplan'}})
+
+    def report(self, hours=72, **change):
+        options = {'gh': self.gh, 'fetch_live': self.host.get,
+                   'archive_digest': lambda url: sha(self.host[url]) if url in self.host else None, **change}
+        return publish.publication(self.SIGNED + timedelta(hours=hours), **options)
+
+    def healthy(self, build=10, channel='beta'):
+        self.sign(build, channel); self.upload(build); self.publish_github(build, channel)
+
+    def test_a_healthy_build_has_every_step_done(self):
+        for channel in ('beta', 'stable'):
+            with self.subTest(channel=channel):
+                self.setUp(); self.healthy(channel=channel)
+                text, problems = self.report()
+                self.assertEqual(problems, [])
+                self.assertEqual(text.count('| done |'), 5)
+                self.assertEqual(text.count('### '), 1)
+
+    def test_a_draft_is_reported_only_past_its_deadline(self):
+        self.sign(10); self.upload(10)
+        text, problems = self.report(hours=47)
+        self.assertEqual(problems, [])
+        self.assertIn('| GitHub publication | open | release owner | 2026-12-03 12:00 |', text)
+        _, problems = self.report(hours=49)
+        self.assertEqual(len(problems), 1)
+        self.assertRegex(problems[0], r'build 10\): GitHub publication is overdue .*release owner.*still a draft')
+
+    def test_a_differing_live_archive_digest_is_reported(self):
+        self.healthy()
+        self.host[f'{BASE}/ModelPlan-1.0.10-beta.1-10-arm64.zip'] = b'PK-other'
+        self.assertEqual(self.report(hours=23)[1], [])
+        _, problems = self.report()
+        self.assertEqual(len(problems), 1)
+        self.assertRegex(problems[0], 'Live archive digest is overdue .*live archive digest differs')
+
+    def test_a_differing_live_feed_digest_is_reported(self):
+        self.healthy()
+        self.host[BETA_FEED] = self.host[BETA_FEED].replace(b'Fixes.', b'Other.')
+        self.assertEqual(self.report(hours=23)[1], [])
+        _, problems = self.report()
+        self.assertEqual(len(problems), 1)
+        self.assertRegex(problems[0], 'Live feed digest is overdue .*appcast-beta.xml digest differs')
+
+    def test_a_live_feed_still_serving_the_previous_build_is_reported(self):
+        self.healthy(10)
+        self.sign(11); self.publish_github(11)
+        self.host[f'{BASE}/ModelPlan-1.0.11-beta.1-11-arm64.zip'] = self.runs[11]['ModelPlan-1.0.11-beta.1-11-arm64.zip']
+        _, problems = self.report()
+        self.assertEqual([p.split(' is overdue')[0] for p in problems],
+                         ['1.0.11-beta.1 (build 11): Upload to the update host', '1.0.11-beta.1 (build 11): Live feed digest'])
+        self.assertIn('offers build 10', problems[1])
+
+    def test_a_newer_signed_build_supersedes_an_older_one(self):
+        self.healthy(10); self.sign(11); self.healthy(12)
+        text, problems = self.report()
+        self.assertEqual(problems, [])
+        self.assertEqual(text.count('| superseded |'), 5, text)  # build 10: feed; build 11, passed over: four steps.
+        # Uploaded and then forgotten as a draft: a newer build does not hide it.
+        self.host[f'{BASE}/ModelPlan-1.0.11-beta.1-11-arm64.zip'] = self.runs[11]['ModelPlan-1.0.11-beta.1-11-arm64.zip']
+        self.assertRegex(' '.join(self.report()[1]), r'^1.0.11-beta.1 \(build 11\): GitHub publication')
+
+    def test_a_stable_release_with_a_betas_build_number_is_the_followed_procedure(self):
+        """#2817: one commit gives one build number; check-upload lets the stable release keep the live beta feed, or
+        take it when that beta never went up."""
+        for beta_published in (True, False):
+            with self.subTest(beta_published=beta_published):
+                self.setUp()
+                beta = self.sign(10)
+                if beta_published:
+                    self.helper.publish(*beta, first=('appcast-beta.xml',)); self.publish_github(10)
+                self.helper.root /= 'stable'; self.helper.root.mkdir()
+                stable = self.sign(10, 'stable', run=11)
+                if beta_published:  # A stable release that has not gone up is still reported.
+                    self.assertEqual([p.split(' is overdue')[0].split(': ')[1] for p in self.report()[1]],
+                                     ['Upload to the update host', 'Live archive digest', 'Live feed digest', 'GitHub publication'])
+                plan = self.helper.publish(*stable, first=('appcast.xml', 'appcast-beta.xml'))
+                self.publish_github(10, 'stable')
+                self.assertEqual(len(plan), 2 if beta_published else 3)
+                text, problems = self.report()
+                self.assertEqual(problems, [])
+                self.assertEqual(text.count('| done |'), 10 if beta_published else 6, text)
+                self.host[BETA_FEED] = self.host[BETA_FEED].replace(b'Fixes.', b'Other.')  # No signed build made this.
+                self.assertTrue(any('Live feed digest' in p for p in self.report()[1]))
+
+    def test_a_feed_offering_an_unknown_newer_build_supersedes_nothing(self):
+        self.healthy(10); self.helper.draft(99, 'beta')
+        self.host[BETA_FEED] = (self.helper.root / 'draft-99/appcast-beta.xml').read_bytes()
+        self.assertTrue(any('Live feed digest' in p for p in self.report()[1]))
+
+    def test_what_cannot_be_read_is_never_healthy(self):
+        self.healthy()
+        def down(url):
+            raise publish.PublishError(f'{url} answered HTTP 503')
+        self.assertTrue(any('HTTP 503' in p for p in self.report(fetch_live=down)[1]))
+        self.assertTrue(any('HTTP 503' in p for p in self.report(archive_digest=down)[1]))
+        def gh(args, broken):
+            if broken in args[1]:
+                raise subprocess.CalledProcessError(1, 'gh', stderr='HTTP 502')
+            return self.gh(args)
+        self.assertIn('could not be read', self.report(gh=lambda a: gh(a, 'releases/tags'))[1][0])
+        self.assertIn('could not be downloaded', self.report(gh=lambda a: gh(a, 'download'))[1][0])
+        with self.assertRaises(publish.PublishError):
+            self.report(gh=lambda a: gh(a, 'workflows/'))
+
+    def test_runs_without_a_signed_update_are_skipped_on_every_page_and_expiry_is_said(self):
+        self.sign(10)
+        self.runs.update({run: {} for run in range(200, 320)})  # Owner test runs, more than one page, newer than build 10.
+        self.assertTrue(self.report()[1])
+        self.expired.add(10)
+        text, problems = self.report()
+        self.assertEqual(problems, [])
+        self.assertIn('run 10: the signed artifact expired', text)
+
+    def test_a_signed_build_missing_from_the_artifact_listing_is_still_said(self):
+        """#2817: an expired or deleted artifact can leave the listing; the successful feed job proves the build."""
+        self.sign(10); self.runs[11] = {}  # Run 11 is an owner test: its feed job was skipped.
+        self.unlisted.add(10)
+        text, problems = self.report()
+        self.assertEqual(problems, [])
+        self.assertIn('run 10: the signed artifact expired or was deleted', text)
+        self.assertNotIn('run 11', text)
+
+    def test_the_live_archive_digest_reads_the_whole_file_or_refuses(self):
+        from http.client import IncompleteRead
+        from urllib.error import HTTPError
+        original = publish.urlopen; self.addCleanup(setattr, publish, 'urlopen', original)
+        url, data = f'{BASE}/a.zip', b'x' * (3 << 20)
+        publish.urlopen = lambda request, timeout: io.BytesIO(data)
+        self.assertEqual(publish.live_archive_digest(url), sha(data))
+        def failing(error):
+            def fake(request, timeout):
+                raise error
+            return fake
+        publish.urlopen = failing(HTTPError(url, 404, 'x', {}, None))
+        self.assertIsNone(publish.live_archive_digest(url))
+        for error in (HTTPError(url, 503, 'x', {}, None), IncompleteRead(b''), TimeoutError()):
+            publish.urlopen = failing(error)
+            with self.assertRaises(publish.PublishError):
+                publish.live_archive_digest(url)
+
+    def test_the_command_fails_when_a_step_is_overdue(self):
+        import contextlib
+        original = publish.publication; self.addCleanup(setattr, publish, 'publication', original)
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            publish.publication = lambda now: ('records', [])
+            publish.main(['publication'])
+            publish.publication = lambda now: ('records', ['build 10 is overdue'])
+            with self.assertRaises(publish.PublishError):
+                publish.main(['publication'])
+        self.assertEqual(out.getvalue(), 'records\nrecords\n')
+        self.assertEqual(err.getvalue(), '::error::build 10 is overdue\n')
+
+    def test_the_scheduled_check_is_read_only(self):
+        text = (Path(__file__).resolve().parents[4] / '.github/workflows/macos-publication-check.yml').read_text()
+        self.assertIn('permissions:\n  contents: read\n  actions: read\n', text)
+        self.assertEqual(text.count('permissions:'), 1)
+        self.assertNotRegex(text, r'(?m)^[^#]*(\bwrite\b|secrets\.|environment:)')
+        self.assertIn('update_publish.py publication', text)
 
 
 class FetchPublic(unittest.TestCase):

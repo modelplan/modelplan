@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -17,6 +18,10 @@ import (
 
 const childCache, childSource, childUsed, childHold = "HISTORY_TEST_CACHE", "HISTORY_TEST_SOURCE", "HISTORY_TEST_USED", "HISTORY_TEST_HOLD"
 
+// childLocks keeps the holder's unlock closures, and with them the lock files, reachable until the
+// process ends: a collected file would be closed and its lock released while the owner lives.
+var childLocks []func()
+
 // TestLedgerChildProcess is the second process of TestTwoProcessesShareTheLedgers. It either holds
 // both ledger locks until it is killed, or records one reading.
 func TestLedgerChildProcess(t *testing.T) {
@@ -26,10 +31,13 @@ func TestLedgerChildProcess(t *testing.T) {
 	}
 	if os.Getenv(childHold) != "" {
 		for _, name := range []string{"cycles.lock", "pace.lock"} {
-			if _, ok := lockNamed(cache, name); !ok {
+			unlock, ok := lockNamed(cache, name)
+			if !ok {
 				t.Fatal("child could not take", name)
 			}
+			childLocks = append(childLocks, unlock)
 		}
+		runtime.GC() // an unreachable lock file would be closed here
 		fmt.Println("locked")
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return

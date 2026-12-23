@@ -31,6 +31,46 @@
       ]
     },
     {
+      "id": "keychain-later",
+      "title": "Keychain reader left for later",
+      "expected": "Claude Code's row offers Allow and Later, because its sign-in is in the macOS Keychain. The walk presses Later, so that reader stays without Keychain access and nothing reads the Keychain.",
+      "profiles": [
+        "keychain"
+      ],
+      "requires": [
+        "first-run-window"
+      ],
+      "actions": [
+        {
+          "op": "await",
+          "target": "ax:scope.firstRun.keychain.later",
+          "timeout": 30
+        },
+        {
+          "op": "press",
+          "by": "id",
+          "value": "scope.firstRun.keychain.later"
+        },
+        {
+          "op": "awaitAbsent",
+          "target": "ax:scope.firstRun.keychain.later",
+          "timeout": 20
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax:firstRun.done",
+        "window": "window-of:ax:firstRun.done"
+      },
+      "checks": [
+        {
+          "absent": "ax:scope.firstRun.keychain.later"
+        }
+      ]
+    },
+    {
       "id": "first-run-done",
       "title": "First run finished",
       "expected": "Done closes the window and the widget stays. With the tool chooser (build 14) Done needs one tool ticked; a tool found is ticked by default, so the walk ticks one only when the page asks for it. No hint is due here: v1 hints are for a concealed widget.",
@@ -2374,6 +2414,91 @@
         },
         {
           "opened": "ax^:dock.subscription."
+        }
+      ]
+    },
+    {
+      "id": "cockpit-widget-raise",
+      "title": "Widget click raises the covered Deck",
+      "expected": "With another application active and its window over part of the detached Deck, a click on the widget's top key makes ModelPlan the frontmost application and the same Deck the front window with the keyboard focus.",
+      "requires": [
+        "widget-found"
+      ],
+      "actions": [
+        {
+          "op": "toggleCockpit",
+          "want": "open"
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "remember",
+          "target": "window:ModelPlan"
+        },
+        {
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "by": [
+            -320,
+            40
+          ]
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "raiseFromWidget"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "moved": "window:ModelPlan"
+        }
+      ],
+      "requirement": "#2097"
+    },
+    {
+      "id": "cockpit-raise-closed",
+      "title": "Raised Deck put back and closed",
+      "expected": "The Deck returns to its menu-bar position and closes, so the restart checks start from a closed Deck.",
+      "requires": [
+        "cockpit-widget-raise"
+      ],
+      "actions": [
+        {
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "toRemembered": true
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "toggleCockpit",
+          "want": "closed"
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "window:ModelPlan"
         }
       ]
     }

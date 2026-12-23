@@ -100,6 +100,13 @@ func runWidgetLogicChecks() throws {
         let r = click.release(at: CGPoint(x: 501, y: 317.5), displays: [A])
         try expect(ended(r)?.1 == .clickWithoutDrag && ended(r)?.0 == floating().start, "a click moves nothing")
     }
+    try test("D831 S14 a release 3 pt or more from the press is a drag, even with no movement sample before it") {
+        var fast = floating().drag
+        let r = fast.release(at: CGPoint(x: 700, y: 317.5), displays: [A])
+        try expect(ended(r)?.1 == .released && ended(r)?.0 == DockWidgetPlace(display: "A", edge: .floating, ratio: 0.5, x: 700), "the release position commits")
+        var short = floating().drag
+        try expect(ended(short.release(at: CGPoint(x: 503, y: 317.5), displays: [A]))?.1 == .released, "3 pt is a drag at release too")
+    }
     try test("D831 S14 release commits: floating x and ratio, snapped edge and ratio 0 / 1") {
         var f = floating().drag
         _ = f.move(to: CGPoint(x: 700, y: 317.5), displays: [A])

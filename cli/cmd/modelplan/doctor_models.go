@@ -78,7 +78,11 @@ func doctorModels(stdout, stderr io.Writer, c common) int {
 		return exitErr
 	}
 	now := time.Now().UTC()
-	rows := unlistedModels(modelid.New(d.Models), admittedModelLedger(st.Dir, now), quota.ReadPermitted(quotaPaths(st), now).Accounts)
+	index := modelid.New(d.Models)
+	rows := readLocalView(func(admission consent.Admission, _ bool) []unlistedModel {
+		return unlistedModels(index, admittedModelLedger(st.Dir, admission, now),
+			quota.ReadPermitted(quota.ProductionPathsWithAdmission(st.Dir, version, admission), now).Accounts)
+	})
 	// Raw ids are this machine's own records, so the output never claims to be safe to share (macrevb-1352-1).
 	message := "Model ids your tools recorded that the catalog does not list yet. They are local records: review them before sharing."
 	if c.lang == "zh" {
@@ -97,7 +101,7 @@ func doctorModels(stdout, stderr io.Writer, c common) int {
 		fmt.Fprintf(stdout, "%s  %s  (%s)\n", r.Source, r.Raw, r.Seen)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(stdout, "every recorded model id is listed")
+		fmt.Fprintln(stdout, "no unlisted model id to show")
 	}
 	fmt.Fprintln(stdout, message)
 	return 0
@@ -106,7 +110,7 @@ func doctorModels(stdout, stderr io.Writer, c common) int {
 // admittedModelLedger is the session ledger exactly as the history view admits it (macrevb-1352-1): nothing while
 // history is off, and only sessions recorded in the current grant epoch of a scope that is allowed now. A denied,
 // revoked or stale-epoch record never reaches the diagnostic.
-func admittedModelLedger(dir string, now time.Time) speed.PerfLedger {
+func admittedModelLedger(dir string, admission consent.Admission, now time.Time) speed.PerfLedger {
 	if speed.Off() {
 		return speed.PerfLedger{}
 	}
@@ -114,5 +118,5 @@ func admittedModelLedger(dir string, now time.Time) speed.PerfLedger {
 	if !ok {
 		return speed.PerfLedger{}
 	}
-	return speed.PerfView{Ledger: ledger, OK: ok, Now: now}.Admitted(consent.Capture()).Ledger
+	return speed.PerfView{Ledger: ledger, OK: ok, Now: now}.Admitted(admission).Ledger
 }

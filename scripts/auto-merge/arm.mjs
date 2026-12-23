@@ -79,6 +79,12 @@ export function errorCode(e) {
   if (http) return `http_${http[1]}`;
   return /^graphql:/.test(m) ? "graphql_error" : "error";
 }
+// The refusal that only says a required check has not reported yet, as the whole message. The async merge puts a second
+// "Pull request " after the colon (#2705). The run logs mask the quote characters, so every usual matching pair counts; a
+// name never contains one, so no second reason can hide in it.
+const CHECK_NAME = "[^\"'`\u201c\u201d\u2018\u2019\\r\\n]+";
+const EXPECTED_CHECK = new RegExp("^(?:Pull request could not be added to the merge queue: (?:Pull request )?)?Required status check "
+  + `(?:${["\"\"", "''", "``", "\u201c\u201d", "\u2018\u2019"].map(([open, close]) => open + CHECK_NAME + close).join("|")}) is expected\\.$`);
 const safe = (v) => String(v ?? "").replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120);
 const httpStatus = error => Number.isInteger(error?.status) ? error.status :
   /\bHTTP (\d{3})\b/.exec(String(error?.message ?? error))?.[1] ?? "unavailable";
@@ -103,8 +109,7 @@ function sweepFailures(out, token) {
       const raw = String(error?.message ?? error);
       // Match the entire refusal before redaction or truncation can hide a second reason.
       const diagnostic = action === "submit" ? raw.replace(/^HTTP (?:200|202|405|409|422) /, "") : raw;
-      if ((action === "submit" || action === "async merge") &&
-          /^(?:Pull request could not be added to the merge queue: )?Required status check "[^"\r\n]+" is expected\.$/.test(diagnostic)) {
+      if ((action === "submit" || action === "async merge") && EXPECTED_CHECK.test(diagnostic)) {
         out(`::warning::#${number}: awaiting a required status check; will reconsider on a later run`);
         return;
       }
