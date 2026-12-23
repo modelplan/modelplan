@@ -116,8 +116,10 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  for(const {key,row,account,unstable} of members){
   if(account.valueState==='retained'){
    const at=account.observedAt?Date.parse(account.observedAt):NaN,age=Number.isFinite(at)?span((now-at)/60000):null;
-   const code=account.lastFailure?.code,cause=code&&isUnreadable(code)&&unreadableCauseKey(code,row.id)?{failure:{name:subscription(row),code,tool:row.id},readFailure:{cause:unreadableCauseKey(code,row.id),lastSuccessfulAt:at}}:{};
-   grey.push({...cause,id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)}))});
+   // #2068: a real failure keeps the row listed, with or without a short cause; only a short cause changes its words.
+   const code=account.lastFailure?.code,real=code&&isUnreadable(code)?code:null,short=real&&unreadableCauseKey(real,row.id);
+   const failed=real?{failure:{name:subscription(row),code:real,tool:row.id},...(short?{readFailure:{cause:short,lastSuccessfulAt:at}}:{})}:{};
+   grey.push({...failed,id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)}))});
    continue;
   }
   if(account.valueState==='none'){

@@ -146,6 +146,19 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   await expect.poll(() => sentences(list)).toContain('Antigravity announced reset Nov 6');
 });
 
+for (const [locale, sentence, key] of [['en', 'Cursor reading from 6m ago', 'Subscriptions'],
+  ['zh-CN', 'Cursor 6 分钟前的读数', '「订阅管理」']]) {
+  test(`#2068: the ${locale} list keeps a failed read that has no short cause`, async ({ page }) => {
+    const data = listFixture();
+    data.projection.rows[2].accounts[0].lastFailure = { code: 'file_unreadable', at: later(-0.1) };
+    const { list } = await openList(page, data, locale);
+    const row = list.locator('li').filter({ hasText: 'Cursor' });
+    await expect(row.locator('[data-act=reminder-settings]')).toContainText(key);
+    await expect.poll(() => sentences(list)).toContain(sentence);
+    expect(await wrapped(list)).toEqual([]);
+  });
+}
+
 test('#2068: a list of nothing but old readings is empty', async ({ page }) => {
   const data = listFixture();
   const cursor = data.projection.rows[2];

@@ -107,6 +107,9 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
         sentence += words.separator + words.peakDuration.replace('{time}', length);
       }
       if (item.peak.tentative) sentence += words.tentative;
+    } else if (name && item.failure && item.kind === 'stale' && item.at != null && Number.isFinite(item.at)) {
+      // A failure with no short cause keeps the earlier sentence: the age of the reading still shown.
+      sentence = name + ' ' + words.stale.replace('{time}', duration((now - item.at) / 60_000));
     }
     const failure = item.readFailure;
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
