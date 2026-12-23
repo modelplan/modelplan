@@ -262,6 +262,8 @@ jobs:
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
           # WP4b: "on" lets the official Codex review decide routine (NORMAL) heads (scripts/merge-gates/codex.mjs).
+          # #2802: only words what a pending head waits for; a given review counts under every value.
+          AUTO_REVIEW_PROVIDER: ${{ vars.AUTO_REVIEW_PROVIDER }}
           CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}

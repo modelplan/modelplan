@@ -2103,6 +2103,22 @@ test("2311: repo-checks metadata events still revalidate the current head", asyn
   });
 });
 
+test("#2802: a rebuilt list of 300 files classifies CI files from their patches, as the request and prepare scripts do", async () => {
+  await gateReplay(async ({ replay, headRun, posts, statuses, pulls, first, setRefs, intercept }) => {
+    setRefs([]);
+    pulls.splice(1);
+    const review = { user: { ...R.REVIEWER_APP }, state: "APPROVED", commit_id: first, submitted_at: "2026-12-23T01:00:00Z", body: `REVIEWER-APP: merge @ ${first} (ghclaude)` };
+    intercept((path) => {
+      if (path === "/issues/7/comments") return [];
+      if (path === "/pulls/7/reviews") return [review];
+      if (path === `/commits/${first}/status`) return { statuses: [{ context: "mac-compile", state: "success" }] };
+      if (path.startsWith("/compare/")) return { files: Array.from({ length: 300 }, (_, i) => file(`docs/${i}.md`)) };
+    });
+    const r = await replay(headRun, "workflow_run", undefined, undefined, { LOCAL_REVIEW_SCOPE: "off" });
+    assert.equal(posts.get(first), R.SUCCESS, `${statuses.get(first)?.description}\n${r.out}`);
+  }, { firstPaths: [".github/actions/x/action.yml", "scripts/mac-compile/tool.mjs", ...Array.from({ length: 300 }, (_, i) => `docs/${i}.md`)] });
+});
+
 test("2311: an unreadable PR head cannot cache a green result that bypasses D493", async () => {
   await gateReplay(async ({ replay, headRun, statuses, posts, pulls, first, setRefs, intercept, evaluationFile, dir }) => {
     setRefs([]);
