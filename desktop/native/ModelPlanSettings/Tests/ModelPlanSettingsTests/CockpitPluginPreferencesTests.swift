@@ -203,7 +203,7 @@ final class CockpitPluginPreferencesTests: XCTestCase {
         XCTAssertNotNil(find("settings.cockpitPlugins.placeholder.icon", NSImageView.self)?.image, "the plugin's line icon")
         XCTAssertEqual(find("settings.cockpitPlugins.placeholder.summary", NSTextField.self)?.stringValue,
                        "Shows the last number the app sent; for trying plugins.")
-        XCTAssertEqual(find("settings.cockpitPlugins.placeholder.pinned", NSButton.self)?.title, "Pin to full panel page 1")
+        XCTAssertEqual(find("settings.cockpitPlugins.placeholder.pinned", NSButton.self)?.title, "Pin to Deck page 1")
         let enabled = try XCTUnwrap(find("settings.cockpitPlugins.placeholder.enabled", NSButton.self))
         let pin = try XCTUnwrap(find("settings.cockpitPlugins.placeholder.pinned", NSButton.self))
         let stepper = try XCTUnwrap(find("settings.cockpitPlugins.placeholder.intervalSeconds", NSStepper.self))

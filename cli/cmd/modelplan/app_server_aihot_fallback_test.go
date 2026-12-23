@@ -24,11 +24,11 @@ import (
 )
 
 // saveVerifiedPublication stores a synthetic verified publication without resets, checked now.
-func saveVerifiedPublication(t *testing.T, st *store.Store, now time.Time) {
+func saveVerifiedPublication(t *testing.T, st *store.Store, now time.Time, models ...any) {
 	t.Helper()
 	published := now.Add(-time.Minute).Format(time.RFC3339)
 	dummy := strings.Repeat("a", 64)
-	component := map[string]any{"schemaVersion": 1, "kind": "client", "dependencies": map[string]string{"models": dummy, "registry": dummy, "rules": dummy, "calendar": dummy}, "data": map[string]any{"units": map[string]string{"ability": "websiteAbility", "cost": "usdPerReferenceTask", "time": "taskTimeCrossModel"}, "models": []any{}, "lineups": []any{}, "resets": []any{}, "windows": []any{}}}
+	component := map[string]any{"schemaVersion": 1, "kind": "client", "dependencies": map[string]string{"models": dummy, "registry": dummy, "rules": dummy, "calendar": dummy}, "data": map[string]any{"units": map[string]string{"ability": "websiteAbility", "cost": "usdPerReferenceTask", "time": "taskTimeCrossModel"}, "models": append([]any{}, models...), "lineups": []any{}, "resets": []any{}, "windows": []any{}}}
 	blob, _ := json.Marshal(component)
 	hash := syntheticHash(blob)
 	refs := map[string]any{}

@@ -1050,6 +1050,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-window-scroll:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
 .te-deck .te-home-window-row > :is(span,small), .te-deck .te-home-usage-value { min-width:0; position:relative }
 .te-deck :is(.te-home-window-note,.te-home-usage-detail) { grid-column:3 / 5; color:var(--te-muted) }
+/* A zero has no detail beside it, so its line (#2609 "Unassigned history") may run past the 96 pt column instead of being cut. */
+.te-deck .te-home-single-usage > .te-home-usage-value:last-child:has(> b.te-muted) { grid-column:2 / 4 }
 .te-deck .te-home-window-label b { font-size:14px; font-weight:700 }
 .te-deck .te-home-window-label small { font:500 11px/14px var(--te-font) }
 .te-deck .te-home-line-one, .te-deck .te-home-line-two {

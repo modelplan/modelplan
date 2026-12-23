@@ -1,0 +1,1 @@
+Claude Code timing figures no longer count the entries an Agent SDK forkSession copies into the new session, so a forked conversation's replies are not timed or counted a second time when the parent transcript is not read.

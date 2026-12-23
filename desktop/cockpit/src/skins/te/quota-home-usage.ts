@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { CockpitRange } from '../../range.js';
 import { shortModelName } from '../../../shared/runtime/model-display.js';
+import { sessionTool } from '../../session-binding.js';
 import { unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -33,6 +34,16 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
+  const history = c.model?.data.history?.coverage === 'local-history' ? c.model.data.history : null;
+  const bindings = history?.usage?.[committedRange === 'today' ? 'today' : committedRange === '7d' ? 'recent7d' : 'recent30d']?.bindings;
+  // #2609: a zero counts only what the account can claim, so it is no proof of no use beside unassigned history.
+  function emptyLine(row: QuotaRow) {
+    const unassigned = bindings?.some(binding => binding.subscriptionRef === null && sessionTool(binding.source) === row.row.id &&
+      (binding.sessions || binding.tokens.total || binding.tokens.output));
+    const [title, text] = unassigned ? [teWhereWords[locale].unboundHistory, words.unassignedHistory] : [words.unusedRangeTitle, words.unusedRange];
+    return '<small class="te-home-line-two" title="' + html(title) + '">' + html(text) + '</small>';
+  }
+
   function reading(row: QuotaRow, single: boolean) {
     const usage = values.get(row.id);
     if (row.account?.kind === 'api') {
@@ -58,7 +69,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
         ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup>') + '</b>' +
       (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
         estimate ? '<small class="te-home-line-two">' + html(estimate) + (single ? '' : ' ' + usageWords.estimate) + '</small>' :
-        usage.tokens === 0 ? '<small class="te-home-line-two" title="' + html(words.unusedRangeTitle) + '">' + html(words.unusedRange) + '</small>' : '');
+        usage.tokens === 0 ? emptyLine(row) : '');
   }
 
   function detail(row: QuotaRow) {

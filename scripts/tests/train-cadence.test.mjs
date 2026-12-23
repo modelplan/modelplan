@@ -279,6 +279,23 @@ test("#2619: an unreadable older rerun keeps the finding and does not stop the d
   assert.match(warn.mock.calls[0].arguments[0], /^::warning::cannot read train 1: .*HTTP 502/);
 });
 
+test("#2619: a listed train rerun during the selection is not doubled", async () => {
+  // A candidate reservation reruns a train cancelled before any job: same run id, next attempt. A rerun that was
+  // cancelled before any job again is still no request.
+  const cancelled = { ...run(B), id: 2, conclusion: "cancelled" };
+  for (const [rerun, dispatched] of [[run(B, "queued"), false], [cancelled, true]]) {
+    const runs = [cancelled, run(A)];
+    const { gh, posts } = world({ runs });
+    const get = gh.get;
+    gh.get = async (path) => {
+      if (path.startsWith("/commits/")) runs[0] = { ...rerun, id: 2, run_attempt: 2 };
+      return get(path);
+    };
+    assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, dispatched);
+    assert.deepEqual(posts, dispatched ? [dispatchOf(B)] : []);
+  }
+});
+
 // #2756: a train started with the workflow token raises no workflow_run. Its last job starts the publisher, which waits for
 // the attempt to complete; the sweep starts it when that failed.
 const workflow = (name) => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/" + name, import.meta.url), "utf8")).doc;

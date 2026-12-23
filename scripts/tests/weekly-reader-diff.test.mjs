@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { publishDiffs, runFixture } from '../weekly-reader-diff.mjs';
+import { exitStatus, publishDiffs, runFixture } from '../weekly-reader-diff.mjs';
 
 test('altered session fixture produces DIFF and a dry-run issue body', () => {
   const dir=mkdtempSync(join(tmpdir(),'reader-diff-'));
@@ -31,7 +31,12 @@ test('altered session fixture produces DIFF and a dry-run issue body', () => {
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
-test('a renamed fixture test leaves earlier and later results publishable', () => {
+test('only an entry that could not be compared fails the run', () => {
+  assert.equal(exitStatus([{ status: 'MATCH' }, { status: 'DIFF' }]), 0);
+  assert.equal(exitStatus([{ status: 'DIFF' }, { status: 'could not compare' }, { status: 'MATCH' }]), 1);
+});
+
+test('a renamed fixture test leaves earlier and later results publishable and ends the run red', () => {
   const dir = mkdtempSync(join(tmpdir(), 'reader-diff-'));
   try {
     for (const name of ['CodexBar', 'Pulse', 'token-monitor', 'ccusage', 'tokei', 'ZCode', 'openusage']) {
@@ -79,9 +84,14 @@ test('a renamed fixture test leaves earlier and later results publishable', () =
     ].map(JSON.stringify).join('\n'));
 
     const script = fileURLToPath(new URL('../weekly-reader-diff.mjs', import.meta.url));
-    const runWeekly = () => execFileSync(process.execPath, [script, '--dry-run', `--references=${dir}`], {
-      encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '', RUNNER_TEMP: dir },
-    });
+    const runWeekly = () => {
+      const run = spawnSync(process.execPath, [script, '--dry-run', `--references=${dir}`], {
+        encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '', RUNNER_TEMP: dir },
+      });
+      // Every run here has entries that could not be compared, so it must not end green.
+      assert.equal(run.status, 1, run.stderr);
+      return run.stdout;
+    };
     const [summary, issue] = runWeekly().split('Weekly reader fixture differences\n');
     assert.match(summary, /- qwen: could not compare/);
     assert.match(summary, /- opencodego: DIFF/);
