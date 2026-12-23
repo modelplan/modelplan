@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Minimal GitHub REST client for the merge-queue gate (built-in fetch, no dependencies).
-import { RateLimitError, isRateLimit, isImmutable, resetSeconds, shouldWait } from "./budget.mjs";
+import { RateLimitError, isRateLimit, isImmutable, lowestBudget, noteBudget, resetSeconds, shouldWait } from "./budget.mjs";
 // WP2: when GitHub refuses a read, say which limit it was (primary exhaustion, secondary limit, permission) from the
 // whitelisted response headers. Never the token, never a body dump.
 const RATE_HEADERS = ["x-ratelimit-remaining", "x-ratelimit-used", "x-ratelimit-limit", "x-ratelimit-resource", "x-ratelimit-reset", "retry-after"];
@@ -37,12 +37,29 @@ const pause = (ms, signal) => new Promise((ok, no) => {
   signal?.addEventListener("abort", () => { clearTimeout(timer); no(signal.reason); }, { once: true });
 });
 
+// #2425: an answer that may be asked for again with If-None-Match. A full last page is not kept: a new page after it changes its
+// Link header, but perhaps not its ETag.
+const LIST_KEYS = ["jobs", "workflow_runs", "check_runs", "statuses"];
+const reusable = (json, link) => /rel="next"/.test(link) || ![json, ...LIST_KEYS.map((key) => json?.[key])].some((items) => Array.isArray(items) && items.length >= 100);
+
+// #2425: a run list can still show a run as unfinished after a read by its id has shown its end, also with a 304. The end of an
+// attempt is final, so the lists name the confirmed run. A list that knows a newer attempt is the fresher one and stays.
+const withFinished = (run, finished) => {
+  const known = finished?.get(run?.id);
+  return known && known.head_sha === run.head_sha && (run.run_attempt < known.run_attempt || run.run_attempt === known.run_attempt && run.status !== "completed")
+    ? structuredClone(known) : run;
+};
+
+// etags (optional, one Map per token): every repeated GET is conditional. GitHub does not charge a 304, and it says that the kept
+// answer is the current one, so a repeated read stays a fresh read. unchangedCounts counts them per family.
+// finishedRuns (optional, run id -> completed run read by its id): see withFinished.
+// budgets: what GitHub's own headers said about the hourly budget (budget.mjs lowestBudget), shared by the clients of one token.
 // guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; after() hears that
 // it ended; mayWait() may refuse a retry wait, which the same signal ends; track() gets each request with its retries.
-export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry, guard }) {
+export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, unchangedCounts, etags, finishedRuns, budgets = new Map(), onRetry, guard }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const stats = { requests: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
+  const stats = { requests: 0, unchanged: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
   const memo = new Map();
   const jobMemo = new Map();
   const jobFlight = new Map();
@@ -52,7 +69,9 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     const endpoint = requestCounts && new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
     const family = requestCounts && (ENDPOINT_FAMILIES.find(([, match]) => match.test(endpoint))?.[0] ?? "other");
     for (let attempt = 0, waited = false; ; attempt++) {
-      const requestHeaders = etag ? { ...headers, "if-none-match": etag } : headers;
+      const kept = method === "GET" && !etag ? etags?.get(url) : undefined;
+      const tag = etag ?? kept?.etag;
+      const requestHeaders = tag ? { ...headers, "if-none-match": tag } : headers;
       const requestBody = body ? JSON.stringify(body) : undefined;
       const signal = guard?.before(method, path);
       const mayWait = (ms) => guard?.mayWait(method, path, ms) ?? true;
@@ -64,7 +83,13 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
         await pause(2000 * (attempt + 1), signal);
         continue;
       }
-      if (r.status === 304 && etag) return { unchanged: true };
+      noteBudget(budgets, r.headers);
+      if (r.status === 304 && tag) {
+        stats.unchanged++;
+        if (family) unchangedCounts?.set(family, (unchangedCounts.get(family) ?? 0) + 1);
+        // Parsed again for each reader, because the evaluator adds fields to what it reads.
+        return etag ? { unchanged: true } : { json: JSON.parse(kept.text), status: 200, link: kept.link, etag: kept.etag };
+      }
       if (!r.ok) {
         const text = (await r.text()).slice(0, 200);
         if (isRateLimit(r.status, r.headers, text)) {
@@ -85,7 +110,12 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
       let json;
       try { json = text.trim() ? JSON.parse(text) : null; }
       catch { throw new Error(`${method}: HTTP ${r.status} returned invalid JSON`); }
-      return { json, status: r.status, link: r.headers.get("link") ?? "", etag: r.headers.get("etag") };
+      const link = r.headers.get("link") ?? "", received = r.headers.get("etag");
+      if (method === "GET" && etags) {
+        if (received && json && reusable(json, link)) etags.set(url, { etag: received, link, text });
+        else etags.delete(url);
+      }
+      return { json, status: r.status, link, etag: received };
     }
   }
   async function req(method, path, body, retry = true) {
@@ -110,8 +140,8 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     memo.set(path, json);
     return json;
   };
-  // GET /rate_limit does not count against the budget.
-  const rateLimit = async () => (await req("GET", `${api}/rate_limit`)).json?.resources?.core;
+  // GET /rate_limit does not count against the budget. It can report another budget than the one that refuses requests.
+  const rateLimit = async () => lowestBudget((await req("GET", `${api}/rate_limit`)).json?.resources?.core, budgets);
   // Follows rel="next"; `key` picks the array out of an object page (e.g. workflow_runs). complete: no next page was left
   // unread (a list cut at `max` is not complete).
   async function pages(path, key, max) {
@@ -123,7 +153,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
         const { json, link } = await req("GET", next);
         const items = key ? json?.[key] : json;
         if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
-        out.push(...items);
+        out.push(...(key === "workflow_runs" ? items.map((run) => withFinished(run, finishedRuns)) : items));
         readPage = true;
         next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
       }

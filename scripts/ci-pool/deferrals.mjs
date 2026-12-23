@@ -5,11 +5,14 @@
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+// A merge group's desktop jobs are in its desktop.yml run, or in the ci.yml run that calls desktop.yml (#2312).
 export const DEFER_JOB = "gui-owner-deferral";
-const QUEUE_PAGES = 8; // 100 runs each; every run read costs one jobs request against the token's hourly limit.
+const DEFER_JOBS = [DEFER_JOB, `desktop / ${DEFER_JOB}`];
+const QUEUE_PAGES = 8; // 100 runs each, per workflow.
+const JOB_REQUESTS = 800; // One or more per run read, against the token's hourly limit.
 export const prOfQueueBranch = (b) => Number(/^gh-readonly-queue\/main\/pr-([1-9][0-9]*)-/.exec(String(b ?? ""))?.[1]) || null;
 
-// runs: desktop.yml merge_group runs (newest first or not), jobsOf(run) -> its jobs. Returns [{pr, sha, run}] created at or after sinceMs.
+// runs: desktop.yml and ci.yml merge_group runs (newest first or not), jobsOf(run) -> its jobs. Returns [{pr, sha, run}] created at or after sinceMs.
 export async function collectDeferrals({ runs, jobsOf, sinceMs = 0 }) {
   const out = [];
   for (const r of runs) {
@@ -17,7 +20,7 @@ export async function collectDeferrals({ runs, jobsOf, sinceMs = 0 }) {
     const pr = prOfQueueBranch(r.head_branch);
     if (!pr) continue;
     const jobs = await jobsOf(r);
-    if (jobs.some((j) => j.name === DEFER_JOB && j.conclusion === "success")) out.push({ pr, sha: r.head_sha, run: r.id });
+    if (jobs.some((j) => DEFER_JOBS.includes(j.name) && j.conclusion === "success")) out.push({ pr, sha: r.head_sha, run: r.id });
   }
   return out;
 }
@@ -56,27 +59,52 @@ const issueTitle = (list) => {
   return title.length > 256 ? `${title.slice(0, 253)}...` : title;
 };
 
+// Every job of a run: a ci.yml group run lists more than one page.
+export async function allJobs(get, id) {
+  const jobs = [];
+  for (let page = 1; ; page++) {
+    const data = await get(`/actions/runs/${id}/jobs?filter=latest&per_page=100&page=${page}`);
+    jobs.push(...data.jobs);
+    if (data.jobs.length < 100 || jobs.length >= data.total_count) return jobs;
+  }
+}
+
 async function main(env) {
   const base = `https://api.github.com/repos/${env.GITHUB_REPOSITORY}`;
   const get = async (path) => { const r = await fetch(path.startsWith("http") ? path : base + path, { headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}`, "user-agent": "modelplan-deferrals" } }); if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status}`); return r.json(); };
   const wf = "/actions/workflows/desktop.yml/runs";
   const nightly = (await get(`${wf}?event=schedule&per_page=50`)).workflow_runs;
-  const jobsOf = async (run) => (await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs;
+  const jobsOf = (run) => allJobs(get, run.id);
   const green = await lastGreenNightly(nightly, env.OWN_RUN_ID, jobsOf);
   const sinceMs = sinceOf(green);
-  const queue = new Map(); // by id: runs that arrive while paging shift older ones onto the next page
   let truncated = false;
-  for (let page = 1; ; page++) {
-    const batch = (await get(`${wf}?event=merge_group&per_page=100&page=${page}`)).workflow_runs;
-    for (const run of batch) queue.set(run.id, run);
-    if (batch.length < 100 || Date.parse(batch.at(-1).created_at) < sinceMs) break;
-    if (page === QUEUE_PAGES) { truncated = true; break; }
-  }
+  const queueRuns = async (path) => {
+    const runs = new Map(); // by id: runs that arrive while paging shift older ones onto the next page
+    for (let page = 1; ; page++) {
+      const batch = (await get(`${path}?event=merge_group&per_page=100&page=${page}`)).workflow_runs;
+      for (const run of batch) runs.set(run.id, run);
+      if (batch.length < 100 || Date.parse(batch.at(-1).created_at) < sinceMs) break;
+      if (page === QUEUE_PAGES) { truncated = true; break; }
+    }
+    return [...runs.values()];
+  };
+  const own = await queueRuns(wf);
+  // A group with its own desktop.yml run has no desktop jobs in its ci.yml run: do not spend requests on that one.
+  const ownHeads = new Set(own.map((r) => r.head_sha));
+  const shared = (await queueRuns("/actions/workflows/ci.yml/runs")).filter((r) => !ownHeads.has(r.head_sha));
+  let requests = 0, read = 0;
+  const counted = (path) => { requests++; return get(path); };
+  const queueJobs = async (run) => {
+    if (requests >= JOB_REQUESTS) { truncated = true; return []; }
+    read++;
+    return allJobs(counted, run.id);
+  };
+  const runs = [...own, ...shared].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   // An unreadable comparison (a discarded group's commit can be gone) keeps the PR named.
   const contains = async (head, sha) => head === sha || get(`/compare/${sha}...${head}?per_page=1`)
     .then((c) => c.status === "ahead" || c.status === "identical", () => false);
-  const list = await unverified(await collectDeferrals({ runs: [...queue.values()], jobsOf, sinceMs }), green, contains);
-  const text = alertText(list) + (truncated ? ` Only the newest ${queue.size} merge-queue runs were read; older deferred PRs may be missing.` : "");
+  const list = await unverified(await collectDeferrals({ runs, jobsOf: queueJobs, sinceMs }), green, contains);
+  const text = alertText(list) + (truncated ? ` Only the newest ${read} merge-queue runs were read; older deferred PRs may be missing.` : "");
   console.log(`::error title=Nightly GUI failed::${text}`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
   if (list.length) {

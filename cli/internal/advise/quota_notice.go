@@ -31,6 +31,8 @@ type QuotaMark struct {
 	Near    bool      `json:"near,omitempty"`  // the weekly "nearly out" notice was sent
 	Out     bool      `json:"out,omitempty"`   // the used-up notice was sent
 	Surplus bool      `json:"surplus,omitempty"`
+	// Spawn: the pace facts were stated when the thread started a subagent (Claude Code).
+	Spawn bool `json:"spawn,omitempty"`
 	// Tier: the pace levels the thread was told for this cycle, comma-separated (surplus,
 	// on_track, tight, wait); each level goes out once per window cycle.
 	Tier string `json:"tier,omitempty"`
@@ -89,7 +91,19 @@ type QuotaNotice struct {
 	// and the even share of those days.
 	Used, EvenShare      float64
 	DaysBegun, DaysTotal int
+	// Began is when the window began, zero when that is not known or the notice is no pace notice.
+	Began time.Time
+	// Most says which session on this computer used the most of the window since it began:
+	// MostThis, MostOther, or "" when the use per session is not known. MostFirstAt is that other
+	// session's first recorded turn.
+	Most        string
+	MostFirstAt time.Time
 }
+
+const (
+	MostThis  = "this"
+	MostOther = "other"
+)
 
 // Low notices no longer exist: a window that lasts to its reset, however little is left, says
 // nothing, and so does one whose pace is unknown (no usable rate, stale or missing reading).
@@ -135,18 +149,19 @@ func noticeKey(a *quota.Account, w *quota.Window) string {
 
 // QuotaNotices emits at most one pace notice and one used-up notice per window cycle and thread.
 func (s *State) QuotaNotices(thread string, a *quota.Account, now time.Time) []QuotaNotice {
-	return s.quotaNotices(thread, a, now)
+	return s.quotaNotices(thread, a, now, false)
 }
 
 // SpendNotices are the notices due when the thread is about to spawn subagents: the same rule
-// and marks as QuotaNotices, so a line told on a prompt is not told again and the next prompt
-// does not repeat what this one said. At most MaxSpendWarnings per thread; past that nothing
+// and marks as QuotaNotices, so the next prompt does not repeat what this one said. In Claude
+// Code a pace notice still in force is stated once per cycle here even when a prompt told it;
+// anything else told on a prompt is not told again. At most MaxSpendWarnings per thread; past that nothing
 // is marked either.
 func (s *State) SpendNotices(thread string, a *quota.Account, now time.Time) []QuotaNotice {
 	if !noticeAccount(thread, a) || s.Quotas[thread].Spend >= MaxSpendWarnings {
 		return nil
 	}
-	out := s.quotaNotices(thread, a, now)
+	out := s.quotaNotices(thread, a, now, a.Source == "claude-code")
 	if len(out) > 0 {
 		q := s.Quotas[thread]
 		q.Spend++
@@ -188,7 +203,8 @@ func ClaimSpendNotices(cache, thread string, a *quota.Account, now time.Time, wa
 	return out
 }
 
-func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time) []QuotaNotice {
+// spawn: a subagent is starting, which states a pace notice in force once more per cycle.
+func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time, spawn bool) []QuotaNotice {
 	if !noticeAccount(thread, a) {
 		return nil
 	}
@@ -217,15 +233,15 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time) []Q
 				n.Kind, mark.Out = "out", true
 			}
 		case kind == "five_hour":
-			if runout != nil && !mark.Pace {
+			if runout != nil && (!mark.Pace || spawn && !mark.Spawn) {
 				n.Kind, n.RunsOutIn, mark.Pace = "runout", runout, true
 			}
-		case !mark.Fast && !mark.Near:
+		case !mark.Fast && !mark.Near || spawn && !mark.Spawn:
 			if f, ok := w.WeeklyFacts(now); ok {
 				switch {
 				case f.RecentRunout != nil || f.TooFast():
 					n.Kind, mark.Fast = "fast", true
-					mark.Near = f.NearlyOut() // one line states the facts for both
+					mark.Near = mark.Near || f.NearlyOut() // one line states the facts for both
 				case f.NearlyOut():
 					n.Kind, mark.Near = "near", true
 				}
@@ -235,6 +251,10 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time) []Q
 			}
 		}
 		if n.Kind != "" {
+			if n.Kind != "out" {
+				n.Began = windowBegan(w)
+				mark.Spawn = mark.Spawn || spawn
+			}
 			out = append(out, n)
 		}
 		// A thread that was told nothing about a window keeps no mark for it.
@@ -305,4 +325,12 @@ func (n *QuotaNotice) weekly(f quota.WeeklyFacts) {
 	if f.RecentRunout != nil {
 		n.RecentPace, n.RunsOutIn = true, f.RecentRunout
 	}
+}
+
+// windowBegan is when w's cycle began, zero for a window of unknown length or without a fixed reset.
+func windowBegan(w *quota.Window) time.Time {
+	if w.ResetsAt == nil || w.WindowMinutes <= 0 || w.DurationUnreported || w.ResetMode == "rolling" {
+		return time.Time{}
+	}
+	return w.ResetsAt.Add(-time.Duration(w.WindowMinutes) * time.Minute)
 }

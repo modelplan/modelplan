@@ -4,7 +4,7 @@ import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { NOT_ACQUIRED, onlyPublisherJobFailed, unstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { judgeTrain, earlierAttemptJobs, legRunner, POLICY, runnerOk } from "./train.mjs";
-import { failingStep, SETUP_STEPS } from "./red.mjs";
+import { DEPENDENCY_INSTALL_STEPS, failingStep, SETUP_STEPS } from "./red.mjs";
 import { onHostedMac, HOSTED_RUNNER_GROUP } from "../merge-gates/hosted.mjs";
 import { SHARED_MAC_LEGS, sharedMacMembers } from "./shared-mac.mjs";
 import { trainRuns } from "./requeue.mjs";
@@ -28,7 +28,7 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
       job?.runner_name && sharedMacMembers(job.name).some(([key]) => key === f.key) && (!onHostedMac(job) || job.runner_group_name !== HOSTED_RUNNER_GROUP) ||
       /^Infrastructure admission\b|owner Macs only/i.test(stage ?? "")
     )) outcome = "runner admission failure";
-    else if (f.cls === "product" && stage && !SETUP_STEPS.some((re) => re.test(stage)) && (!f.shared || tests.length)) outcome = "test failure";
+    else if (f.cls === "product" && stage && !SETUP_STEPS.some((re) => re.test(stage)) && (!(f.shared || DEPENDENCY_INSTALL_STEPS.includes(stage)) || tests.length)) outcome = "test failure";
     failures.push({ key: f.key, stage: stage ?? null, tests, outcome });
   }
   // Include physical failures outside the proof policy (e.g. called workflow Linux jobs).
@@ -75,7 +75,8 @@ export async function readOutcomes(gh, day) {
     if (!page.complete) throw new Error("incomplete train job listing");
     const jobs = page.items;
     const notes = new Map();
-    for (const job of jobs.filter((j) => j.conclusion === "failure" || unstarted(j))) {
+    // A job cancelled after a failed step still holds that step's test annotations (#2282).
+    for (const job of jobs.filter((j) => j.conclusion === "failure" || failingStep(j) || unstarted(j))) {
       notes.set(job.id, await readJobAnnotations(gh, job.id));
     }
     const verdict = await judgeTrain(gh, { run, jobs, sha: run.head_sha, policy: POLICY, carried: await earlierAttemptJobs(gh, run) });

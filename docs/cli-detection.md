@@ -41,7 +41,9 @@ Signals are OR-ed. Initial evaluator forms and boundaries:
   A root another tool shares is not a signal by itself: Gemini CLI is detected by
   `gemini`, `.gemini/oauth_creds.json` or `.gemini/tmp`, because Google
   Antigravity also creates `~/.gemini` (G3-104); Antigravity itself is detected by
-  `antigravity` or `.gemini/antigravity`. Kiro is detected by `kiro-cli` only, the
+  `antigravity` or `.gemini/antigravity`. Without either (or the `agy` program), a
+  conversation folder of the local reader detects it for its history alone, see
+  [readers/antigravity-usage.md](readers/antigravity-usage.md) (#2893). Kiro is detected by `kiro-cli` only, the
   CLI its reader uses (the Kiro IDE alone also creates `~/.kiro`). OpenCode Go is detected from the
   OpenCode app (`opencode`, `.config/opencode`); that says nothing about an
   OpenCode Go subscription (G3-105). The subscription is found only by the existence
@@ -81,7 +83,8 @@ call) allowed without a prompt through the normal grant path (D240). Its other
 scopes (saved login, runtime, API key) stay opt-in: if nothing is allowed it is
 offered in the status menu as detected-not-enabled. Readers that are on by default
 (Claude Code, Codex, ZCode) start without an offer. Tools present at the baseline
-are not changed.
+are not changed. After a confirmed consent reset nothing is allowed this way:
+every permission must be given again.
 
 `modelplan detect` 仅检测工具是否存在，不代表登录、订阅或剩余额度。
 不读取凭据内容（唯一例外：OpenCode Go 只检查 OpenCode 密钥库里是否存在 `opencode-go` 条目，不读取密钥值，D230）、不启动工具、不联网、不写缓存。使用已核验的本地公开目录；

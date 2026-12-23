@@ -32,9 +32,15 @@ const (
 	SubscriptionNotFound = "not-found"
 )
 
+// The consent package's scope id; detect does not import it.
+const antigravityRuntimeScope = "antigravity.runtime_usage"
+
 // UndetectedScopes lists the tool's paths whose own evidence is missing although the tool is
 // detected (OpenCode installed, no OpenCode Go key): consent facts report them as not detected.
 func (t Tool) UndetectedScopes() []string {
+	if t.historyOnly {
+		return []string{antigravityRuntimeScope}
+	}
 	if t.ProviderID == "opencodego" && t.Detected {
 		var out []string
 		if t.Subscription == SubscriptionNotFound {

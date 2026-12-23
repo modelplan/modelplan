@@ -1688,7 +1688,7 @@
       "reader": "antigravity",
       "scope": "antigravity.local_history",
       "status": "local",
-      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations, ~/.config/antigravity/conversations and the Orca and T3 Code per-profile folders below the home directory (~/.gemini/sessions, orca/agy-sessions, ~/.t3), protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
+      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations, ~/.config/antigravity/conversations and the Orca and T3 Code per-profile folders below the home directory (~/.gemini/sessions, orca/agy-sessions, orca/antigravity-chat, ~/.t3), protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
       "ours": [
         {
           "path": "cli/internal/localusage/antigravity_usage.go",
