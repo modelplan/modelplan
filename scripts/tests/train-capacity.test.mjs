@@ -92,6 +92,7 @@ test("(a) wiring: only a scheduled run waits; a failed check runs the job; a rel
   assert.equal(perf["train-idle"].if, "${{ github.event_name == 'schedule' }}");
   assert.deepEqual(perf["train-idle"].permissions, { contents: "read", actions: "read" });
   assert.equal(perf["reader-perf-macos"].if, "${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}");
+  assert.equal(perf["packaged-app"].if, perf["reader-perf-macos"].if, "the packaged job yields the hosted Macs too");
   const walk = doc("test-build-walkthrough.yml").jobs;
   for (const jobs of [perf, walk]) assert.deepEqual(silentlySkipped(jobs), []);
   assert.equal(walk.resolve.needs, undefined);
