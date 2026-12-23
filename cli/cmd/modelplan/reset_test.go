@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 func resetSeams(t *testing.T, running bool, runErr error, interactive bool) {
@@ -164,72 +165,111 @@ func TestResetStaysInsideAProfileRoot(t *testing.T) {
 	}
 }
 
-// On macOS the signed app may keep pasted keys in its Keychain items, which the command neither sees
-// nor removes. It says so before and after the removal, and never reports a complete reset.
+// Keys pasted in the signed Mac app stay in its Keychain items, which the command neither reads nor
+// removes. It says so before and after the removal. With the engine's record of such a key the reset
+// ends as incomplete; without one it still never claims to be complete on macOS.
 func TestResetIsTruthfulAboutKeychainKeys(t *testing.T) {
-	status := func(t *testing.T, args ...string) (string, bool) {
-		t.Helper()
-		code, out, errOut := consentRun(append([]string{"reset", "--json"}, args...), "")
-		var report struct {
-			Status                string
-			KeychainKeysMayRemain *bool
-		}
-		if err := json.Unmarshal([]byte(out), &report); code != 0 || err != nil || report.KeychainKeysMayRemain == nil {
-			t.Fatalf("%d %v %s %s", code, err, out, errOut)
-		}
-		return report.Status, *report.KeychainKeysMayRemain
-	}
 	must := map[string][]string{
-		"en": {"Keychain are not removed", "cannot tell whether there are any", "after the reset", "signed ModelPlan app", "Subscriptions", "GLM Coding Plan (z.ai)", "OpenCode Go", "choose Remove"},
-		"zh": {"钥匙串中的 API 密钥不会被删除", "无法判断是否存在", "重置后", "已签名的 ModelPlan 应用", "订阅", "GLM 编程套餐（z.ai）", "OpenCode Go", "移除"},
+		"en": {"keys pasted in the app stay in the macOS Keychain", "after the reset", "signed ModelPlan app", "Subscriptions", "GLM Coding Plan (z.ai)", "OpenCode Go", "choose Remove"},
+		"zh": {"在应用中粘贴的密钥会留在 macOS 钥匙串中", "重置后", "已签名的 ModelPlan 应用", "订阅", "GLM 编程套餐（z.ai）", "OpenCode Go", "移除"},
 	}
-	for lang, words := range must {
-		t.Run(lang, func(t *testing.T) {
-			text := resetTexts[lang]
-			for _, w := range words {
-				if !strings.Contains(text.keychain, w) {
-					t.Errorf("the Keychain text does not say %q", w)
-				}
-			}
-			_, cache := releasedState(t, nil)
-			if err := os.WriteFile(filepath.Join(cache, "reader-keys-v1.json"), []byte(`{"schemaVersion":1,"providers":{"zai":{"keychain":true}}}`), 0o600); err != nil {
+	verdict := map[string]map[bool]string{
+		"en": {true: "The reset is not complete.", false: "this may not be a complete reset"},
+		"zh": {true: "重置不完整。", false: "这可能不是完整的重置"},
+	}
+	raw := func(text string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			t.Helper()
+			if err := os.WriteFile(quota.ManualKeyPath(dir), []byte(text), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			resetSeams(t, false, nil, false)
-			resetKeychain = true
-			complete := func(out string) bool { return strings.Contains(out, text.done) || strings.Contains(out, text.nothing) }
-
-			_, out, _ := consentRun([]string{"reset", "--lang", lang}, "")
-			if !strings.Contains(out, text.keychain) || !strings.Contains(out, text.keys) || strings.Index(out, text.keychain) > strings.Index(out, text.howTo) {
-				t.Errorf("the list does not name the Keychain keys:\n%s", out)
+		}
+	}
+	for name, tc := range map[string]struct {
+		key      func(*testing.T, string)
+		mac      bool
+		recorded bool
+	}{
+		// Written by the engine itself, as when the app has saved a pasted key.
+		"record": {key: func(t *testing.T, dir string) {
+			t.Helper()
+			if err := quota.KeepManualKeyInKeychain(dir, "zai", "global"); err != nil {
+				t.Fatal(err)
 			}
-			code, out, _ := consentRun([]string{"reset", "--lang", lang, "--confirm"}, "")
-			if code != 0 || strings.Count(out, text.keychain) != 2 || !strings.HasSuffix(out, text.macDone+"\n"+text.keychain+"\n") || complete(out) {
-				t.Errorf("exit %d:\n%s", code, out)
+		}, mac: true, recorded: true},
+		"record beside a file key":     {key: raw(`{"schemaVersion":1,"providers":{"opencodego":{"key":"synthetic"},"zai":{"region":"global","keychain":true}}}`), mac: true, recorded: true},
+		"record of a newer provider":   {key: raw(`{"schemaVersion":1,"providers":{"later":{"keychain":true}}}`), mac: true, recorded: true},
+		"record in a copied profile":   {key: raw(`{"schemaVersion":1,"providers":{"zai":{"keychain":true}}}`), recorded: true},
+		"unreadable record":            {key: raw(`{"schemaVersion":1,"prov`), mac: true, recorded: true},
+		"unreadable record, no Mac":    {key: raw(`{"schemaVersion":1,"prov`)},
+		"no record: a key in the file": {key: raw(`{"schemaVersion":1,"providers":{"opencodego":{"key":"synthetic"}}}`), mac: true},
+		"no record: no key file":       {key: func(*testing.T, string) {}, mac: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := func(t *testing.T) {
+				_, cache := releasedState(t, nil)
+				tc.key(t, cache)
+				resetSeams(t, false, nil, false)
+				resetKeychain = tc.mac
 			}
-			_, out, _ = consentRun([]string{"reset", "--lang", lang}, "")
-			if !strings.Contains(out, text.keychain) || complete(out) {
-				t.Errorf("a second reset:\n%s", out)
+			named, wantCode, wantStatus, again := tc.mac || tc.recorded, 0, "done", "first_run"
+			if tc.mac {
+				wantStatus, again = "files_removed", "no_files"
+			}
+			if tc.recorded {
+				wantCode, wantStatus = exitErr, "incomplete_keychain_keys"
+			}
+			for lang, words := range must {
+				start(t)
+				text := resetTexts[lang]
+				complete := func(out string) bool { return strings.Contains(out, text.done) || strings.Contains(out, text.nothing) }
+				says := func(when, out string, want int) {
+					t.Helper()
+					for _, w := range words {
+						if got := strings.Count(out, w); (want == 0) != (got == 0) || got < want {
+							t.Errorf("%s %s: %q is said %d times, want %d:\n%s", lang, when, w, got, want, out)
+						}
+					}
+				}
+				before, after := 0, 0
+				if named {
+					before, after = 1, 2
+				}
+				code, out, _ := consentRun([]string{"reset", "--lang", lang}, "")
+				if says("list", out, before); code != 0 || complete(out) {
+					t.Errorf("%s list: exit %d:\n%s", lang, code, out)
+				}
+				code, out, errOut := consentRun([]string{"reset", "--lang", lang, "--confirm"}, "")
+				says("reset", out, after)
+				if code != wantCode || complete(out) == named || named && !strings.Contains(out, verdict[lang][tc.recorded]) || named && strings.Contains(out, verdict[lang][!tc.recorded]) {
+					t.Errorf("%s reset: exit %d, want %d:\n%s%s", lang, code, wantCode, out, errOut)
+				}
+				if _, out, _ = consentRun([]string{"reset", "--lang", lang}, ""); complete(out) == tc.mac {
+					t.Errorf("%s second reset:\n%s", lang, out)
+				}
+			}
+			start(t)
+			for _, step := range []struct {
+				status string
+				code   int
+				remain bool
+				args   []string
+			}{{"preview", 0, named, nil}, {wantStatus, wantCode, named, []string{"--confirm"}}, {again, 0, tc.mac, []string{"--confirm"}}} {
+				code, out, errOut := consentRun(append([]string{"reset", "--json"}, step.args...), "")
+				var report struct {
+					Status                string
+					Removed               []string
+					KeychainKeysMayRemain *bool
+				}
+				if err := json.Unmarshal([]byte(out), &report); err != nil || report.KeychainKeysMayRemain == nil {
+					t.Fatalf("%v %s %s", err, out, errOut)
+				}
+				if code != step.code || report.Status != step.status || *report.KeychainKeysMayRemain != step.remain {
+					t.Errorf("exit %d, status %q, keys may remain %v; want %+v", code, report.Status, *report.KeychainKeysMayRemain, step)
+				}
 			}
 		})
 	}
-	t.Run("json", func(t *testing.T) {
-		releasedState(t, nil)
-		resetSeams(t, false, nil, false)
-		resetKeychain = true
-		for _, step := range []struct {
-			want string
-			args []string
-		}{{"preview", nil}, {"files_removed", []string{"--confirm"}}, {"no_files", []string{"--confirm"}}} {
-			if got, remain := status(t, step.args...); got != step.want || !remain {
-				t.Errorf("status %q, keys may remain %v; want %q", got, remain, step.want)
-			}
-		}
-		resetKeychain = false
-		if got, remain := status(t); got != "first_run" || remain {
-			t.Errorf("without a Keychain: %q %v", got, remain)
-		}
-	})
 }
 
 func TestResetFindsTheOpenMacApp(t *testing.T) {

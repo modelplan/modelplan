@@ -137,7 +137,8 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
   modelplan reset [--confirm]          name every setting, permission, history and cache file ModelPlan keeps here, then
-                                       remove them after you confirm; other tools' files and keys in the Mac app's Keychain stay
+                                       remove them after you confirm; other tools' files stay, and
+                                       keys pasted in the app stay in the macOS Keychain
   modelplan update                     explicitly update a standalone/Skill copy from the verified publication pin
   modelplan plugin install claude-code|codex
                                        install through the host CLI; otherwise print its commands

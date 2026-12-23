@@ -16,6 +16,7 @@
 package cleanreset
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -280,6 +281,50 @@ func (p Plan) HasSavedKeys() bool {
 	return slices.ContainsFunc(p.Items, func(i Item) bool {
 		return i.Kind == LocalData && slices.Contains(i.Contents, "reader-keys-v1.json")
 	})
+}
+
+// KeychainRecord is what the engine's own key file says about keys the Mac app holds.
+type KeychainRecord int
+
+const (
+	KeychainNoRecord   KeychainRecord = iota // no file, or no entry that points to the Keychain
+	KeychainRecorded                         // at least one pasted key was moved to, or saved in, the Keychain
+	KeychainUnreadable                       // there is a file, but it does not tell
+)
+
+// KeychainRecord reads reader-keys-v1.json, where the engine marks a key that the app holds with
+// "keychain" and no key (quota/manualkey_keychain.go). It never asks the Keychain. The file goes with
+// the reset, so ask before Apply. A provider this build does not know counts too.
+func (p Plan) KeychainRecord() KeychainRecord {
+	n := slices.IndexFunc(p.Items, func(i Item) bool { return i.Kind == LocalData })
+	if n < 0 {
+		return KeychainNoRecord
+	}
+	path := filepath.Join(p.Items[n].Path, "reader-keys-v1.json")
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return KeychainNoRecord
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
+		return KeychainUnreadable
+	}
+	b, err := os.ReadFile(path)
+	var file struct {
+		SchemaVersion int `json:"schemaVersion"`
+		Providers     map[string]struct {
+			Key      string `json:"key"`
+			Keychain bool   `json:"keychain"`
+		} `json:"providers"`
+	}
+	if err != nil || json.Unmarshal(b, &file) != nil || file.SchemaVersion != 1 {
+		return KeychainUnreadable
+	}
+	for _, entry := range file.Providers {
+		if entry.Keychain && entry.Key == "" {
+			return KeychainRecorded
+		}
+	}
+	return KeychainNoRecord
 }
 
 // clearDefaults empties a preferences file through macOS's preferences service, which would
