@@ -10,11 +10,12 @@ import { renderHomeUsage } from '../../../cockpit/.tmp/compiled/src/skins/te/quo
 globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
 const now = new Date(2026, 11, 17, 12).getTime();
 const row = { id: 'zai-account', account: { subscriptionRef: 'zai-account' },
-  row: { id: 'zai', name: { en: 'ZCode', zh: 'ZCode' } }, consent: false };
+  row: { id: 'zai', name: { en: 'ZCode', zh: 'ZCode' }, consent: 'allowed', state: 'fresh' }, consent: false };
 const costRow = (model, tokens, source = 'zcode') => ({ model, source, pricedTokens: 0, unpricedTokens: tokens });
 const published = (id, name, efforts) => ({ id, name, efforts, recommended: 'max' });
 const tier = { effort: 'max', label: 'Max', ability: 90, cost: 1, time: null };
 const fixture = () => ({
+  projection: { rows: [row.row] },
   subscriptions: [{ subscriptionRef: row.id }],
   history: { coverage: 'local-history',
     subscriptions: [{ subscriptionRef: row.id, sources: [{ source: 'zcode' }] }],

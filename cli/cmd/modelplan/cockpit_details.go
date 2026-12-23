@@ -5,6 +5,7 @@ import (
 	"context"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -299,7 +300,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		// arch K2: the knob's comparison reads the same verified publication the public fields were converted from.
 		sources, verified := map[string]bool{}, map[string]bool{}
 		for source, scope := range sourceScope {
-			sources[source] = allowed[scope]
+			sources[source] = allowed[scope] && cockpitReadGranted(view.Projection, source)
 		}
 		for ref := range byRef {
 			verified[ref] = true
@@ -322,6 +323,16 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		result.Publication = selectCockpitPublication(published, view.Projection, inUse)
 	}
 	return result, ctx.Err()
+}
+
+// cockpitReadGranted reports whether the user has allowed reading the source's tool. The knob's comparison names models on
+// the Deck keys, and a default-on read with no recorded grant (implicit) must not (#2856). Retired follows permitted in
+// the rows package.
+func cockpitReadGranted(projection rows.Projection, source string) bool {
+	return slices.ContainsFunc(projection.Rows, func(row rows.Row) bool {
+		return row.ID == toolid.Canonical(source) && row.State != rows.StateNeedsConsent &&
+			(row.Consent == rows.ConsentAllowed || row.Consent == rows.ConsentNotRequired || row.Consent == rows.ConsentRetired)
+	})
 }
 
 // cockpitUnlistedModelDisplay is the one place a raw model ID the publication does not list becomes a readable name

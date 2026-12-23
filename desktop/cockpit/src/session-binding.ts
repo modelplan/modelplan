@@ -14,6 +14,11 @@ type Member=ReturnType<typeof cockpitMembers>[number];
 // A session's harness (the producer's source) to the tool row that reads its quota.
 const sessionTools:ReadonlyMap<string,string>=new Map(providerCatalogue.providers.filter(p=>p.sessionDisplay).flatMap(p=>[p.id,...p.aliases].map(source=>[source,p.id])));
 export const sessionTool=(source:string)=>sessionTools.get(source.toLowerCase())??null;
+/** Whether the user has allowed reading this tool. `implicit` is a default-on read with no recorded grant; it may be read,
+ *  but until the user allows it no Deck model key names its models (#2856). */
+export const readGranted=(row:{readonly consent:string;readonly state:string}):boolean=>row.state!=='needs_consent'&&(row.consent==='allowed'||row.consent==='not_required'||row.consent==='retired');
+/** The same for a history source. One whose tool has no row was never allowed either. */
+export const sourceReadGranted=(data:WireCockpitData,source:string):boolean=>{const tool=sessionTool(source)??source;return data.projection.rows.some(row=>row.id===tool&&readGranted(row));};
 // A subscription's tool to the developer of the models it runs (the CLI's eligibleCockpitVendors).
 export const toolDevelopers:Readonly<Record<string,string>>=Object.fromEntries(providerCatalogue.providers.flatMap(p=>p.defaultMakers.map(maker=>[p.id,maker])));
 // Identity colour and allowlisted mark per vendor key (the engine bar's palette).

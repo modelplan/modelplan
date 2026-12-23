@@ -88,3 +88,49 @@ test('PA-05 keeps pending observations out of the four Deck pages and retires th
   await assertAbsent(allowedValues);
   await expect(deck.getByText('Claude Code', { exact: true })).toHaveCount(0);
 });
+
+for (const surface of ['web page', 'native shell']) {
+  test(`#2856 no Deck model key names a model before a read is allowed: ${surface}`, async ({ page }) => {
+    const logged = 'SyntheticLog-1', observedAt = '2026-11-04T12:25:00Z';
+    // A new profile: default-on Codex history was read, and no grant is recorded.
+    const at = consent => {
+      const data = mixedDisplay();
+      const [codex] = data.projection.rows;
+      Object.assign(codex, { consent, ...(consent === 'denied' ? { state: 'needs_consent', accounts: [] } : {}) });
+      for (const account of codex.accounts) account.subscriptionRef = null;
+      Object.assign(data, { subscriptions: [], history: null });
+      data.projection.rows = [codex];
+      data.details.recentSessions = [];
+      data.details.sessions = [{ sessionRef: '00000000000000a1', subscriptionRef: null, source: 'codex', model: 'unknown', modelDisplay: logged,
+        effort: 'high', projectLabel: null, projectState: 'none', lastObservedAt: observedAt, state: 'idle', rate: null }];
+      return data;
+    };
+    await page.setViewportSize({ width: 580, height: 528 });
+    await page.clock.setFixedTime(new Date(instant));
+    await page.addInitScript(() => {
+      window.posted = [];
+      Object.defineProperty(window, 'webkit', { configurable: true, value: { messageHandlers: { cockpit: { postMessage: raw => window.posted.push(JSON.parse(raw)) } } } });
+    });
+    const native = surface === 'native shell';
+    await page.goto('/?skin=te&pageId=' + pageId + (native ? '&hardware=native' : ''));
+    const send = commands();
+    const receive = async (type, payload) => expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), send(type, payload))).toBe(true);
+    // What a key prints: the web body draws it, the native shell gets it as `legends`.
+    const keys = () => native ?
+      page.evaluate(() => window.posted.filter(message => message.type === 'hardwareFrame').at(-1).frame.legends
+        .filter(legend => legend.partId.startsWith('key-model-')).map(legend => legend.text)) :
+      page.locator('[data-role=te-model-key]').evaluateAll(buttons => buttons.filter(button => button.textContent.trim())
+        .map(button => button.title));
+    await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    await receive('visibility', { visible: true, occluded: false, key: true });
+    for (const showAllModels of [false, true]) {
+      await receive('appearance', { ...appearance, reduceMotion: true, showAllModels });
+      await receive('display', { data: at('implicit') });
+      expect(await keys()).toEqual([]);
+      await receive('display', { data: at('allowed') });
+      expect((await keys()).map(text => text.replace('\n', ''))).toEqual([logged]);
+      await receive('display', { data: at('denied') });
+      expect(await keys()).toEqual([]);
+    }
+  });
+}

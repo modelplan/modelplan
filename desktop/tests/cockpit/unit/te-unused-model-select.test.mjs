@@ -20,8 +20,9 @@ const plain = { id: 'plain', name: 'Plain', developerId: 'openai', recommended: 
   efforts: [level('high', 40, 2, 30), level('xhigh', 46, 3, 45), level('max', 46, 4, 90)] };
 const used = { ...starred, id: 'used', name: 'Used' };
 
+const row = { id: 'codex', consent: 'allowed', state: 'fresh', surfaces: [], accounts: [] };
 const data = (ladders) => ({
-  projection: { rows: [] },
+  projection: { rows: [row] },
   subscriptions: [{ subscriptionRef: 'sub1' }],
   details: {
     publication: { publicationId: 'p', models: [used, starred, plain] }, publishedModels: [], subscriptions: [{ subscriptionRef: 'sub1', reportedModels: ['used', 'starred', 'plain'] }],
@@ -30,7 +31,7 @@ const data = (ladders) => ({
       recent7d: [], recent30d: [], truncated: false },
   },
 });
-const rows = [{ id: 'sub1', row: { id: 'codex' }, account: { subscriptionRef: 'sub1', plan: { id: 'plus' } } }];
+const rows = [{ id: 'sub1', row, account: { subscriptionRef: 'sub1', plan: { id: 'plus' } } }];
 const keyOf = (value, id) => modelKeys(value, rows, 'today', now, true, true, true).find(key => key.model.id === id);
 const published = [used, starred, plain].map(fallbackLadder);
 

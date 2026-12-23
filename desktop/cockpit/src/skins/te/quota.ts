@@ -8,6 +8,7 @@ import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
+import { readGranted, sourceReadGranted } from '../../session-binding.js';
 import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
@@ -188,7 +189,10 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false): ModelKey[] {
+export function modelKeys(data: WireCockpitData, shownRows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false): ModelKey[] {
+  // #2856: a model is named only after its tool's read is allowed, whatever evidence or catalogue would supply the name.
+  if (!data.projection.rows.some(readGranted)) return [];
+  const rows = shownRows.filter(row => !row.consent && readGranted(row.row));
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -331,14 +335,17 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
     scopedPositions.add(position);
   };
-  if (all && usage?.unboundModels) addScope(Infinity, usage.unboundModels);
+  // This list names no sources. With a source not yet allowed in it, the sessions below supply the allowed ones instead.
+  const unboundGranted = !usage?.bindings?.some(binding => binding.subscriptionRef === null && !sourceReadGranted(data, binding.source));
+  if (all && usage?.unboundModels && unboundGranted) addScope(Infinity, usage.unboundModels);
   for (const scope of usage?.subscriptionProjects ?? []) {
     const position = positions.get(scope.subscriptionRef);
     if (position !== undefined && scope.models) addScope(position, scope.models);
   }
   const sessions = new Map<string, { model: string; at: number; tokens: number;
     rangeTokens?: number; position: number }>();
-  const observations = [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []];
+  const observations = [...usage?.sessions ?? [], ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]
+    .filter(session => sourceReadGranted(data, session.source));
   const thread = (session: typeof observations[number]) => session.source + ':' + session.sessionRef;
   const bound = observations.filter(session => session.subscriptionRef !== null);
   const boundThreads = new Set(bound.map(thread));

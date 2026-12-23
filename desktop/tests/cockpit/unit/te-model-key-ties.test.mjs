@@ -8,11 +8,12 @@ const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/
 const now = Date.parse('2026-12-13T12:00:00Z');
 const at = '2026-12-13T10:00:00Z';
 const model = (id, recommended) => ({ id, name: id, recommended, efforts: [{ effort: 'low' }, { effort: 'high' }] });
-const rows = ['sub1', 'sub2'].map(id => ({ id, account: { subscriptionRef: id } }));
+const row = { id: 'codex', consent: 'allowed', state: 'fresh', surfaces: [], accounts: [] };
+const rows = ['sub1', 'sub2'].map(id => ({ id, row, account: { subscriptionRef: id } }));
 
 // The scopes arrive with the later subscription first, so the incoming order alone would list B before A.
 const data = (tokensA, tokensB) => ({
-  projection: { rows: [] },
+  projection: { rows: [row] },
   subscriptions: rows.map(row => ({ subscriptionRef: row.id })),
   details: { publishedModels: [model('A', 'high'), model('B', 'low')], recentSessions: [], sessions: [] },
   history: { coverage: 'local-history', usage: { measure: 'total-tokens', today: { sessions: [], subscriptionProjects: [
@@ -46,7 +47,7 @@ const compared = (entries, live = false) => {
       .map(value => value.entry) };
   };
   return {
-    projection: { rows: [] },
+    projection: { rows: [row] },
     subscriptions: rows.map(row => ({ subscriptionRef: row.id })),
     details: {
       publication: { publicationId: 'p', models: [] },

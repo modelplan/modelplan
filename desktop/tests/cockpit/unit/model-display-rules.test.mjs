@@ -40,10 +40,11 @@ test('the no-star fallback is scored, costed and distinct from the key effort', 
 test('an empty engine scope falls back only to admitted per-source Usage without inventing a current tier', () => {
   const now = Date.parse('2026-12-18T12:00:00Z');
   const models = ['a', 'b', 'hidden'].map(id => ({ id, name: id, efforts: [], recommended: '' }));
-  const rows = [{ id: 'ref', consent: false, account: { subscriptionRef: 'ref' } }];
+  const row = { id: 'codex', consent: 'allowed', state: 'fresh' };
+  const rows = [{ id: 'ref', row, consent: false, account: { subscriptionRef: 'ref' } }];
   const data = {
     subscriptions: [{ subscriptionRef: 'ref' }, { subscriptionRef: 'other' }],
-    projection: { rows: [{ surfaces: ['dock'], accounts: [rows[0].account] }] },
+    projection: { rows: [{ ...row, surfaces: ['dock'], accounts: [rows[0].account] }] },
     details: { publishedModels: models, effortComparisons: { today: [{ scope: 'ref', models: [] }, { scope: 'all', models: [] }] } },
     history: {
       coverage: 'local-history',
