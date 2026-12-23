@@ -162,6 +162,7 @@
           "NotchStatusItemPlacementTests",
           "StatusItemAnchorTests",
           "StatusItemLaunchTests",
+          "TEGlanceMountTests",
           "U6StatusItemFrameTests",
           "WP17LaunchOpenTests"
         ]

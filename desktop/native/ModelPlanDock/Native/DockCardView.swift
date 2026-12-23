@@ -251,6 +251,8 @@ import CryptoKit
     public var onEnter:((String,UInt64)->Void)?,onDismiss:(()->Void)?,onOpenURL:((URL)->Void)?,onAction:((String)->Void)?
     /// D371 B4e: the footer row "在完整面板查看" was pressed (pointer, Return or a VoiceOver press); gets the card's ID.
     public var onOpenCockpit:((String)->Void)?
+    /// #2624: the card itself is one press target (the TE widget's card); its own buttons keep their presses.
+    public var onPress:((String)->Void)?
     public var permitsAction:((String,UInt64)->Bool)?
     public var onFocusChange:(()->Void)?
     private var content:DockCardContent?,generation:UInt64=0,style=DockCardStyle()
@@ -263,6 +265,19 @@ import CryptoKit
     public override init(frame:NSRect){super.init(frame:frame)}
     required init?(coder:NSCoder){fatalError()}
     public override var isFlipped:Bool{true}
+    public override func hitTest(_ point:NSPoint)->NSView?{
+        guard let hit=super.hitTest(point) else{return nil}
+        // The footer row is hit through its own labels, so ask for the row the hit view belongs to.
+        let inFooter=cockpitRow.map{hit.isDescendant(of:$0)} ?? false
+        return onPress == nil || hit is NSButton || inFooter ? hit:self
+    }
+    public override func acceptsFirstMouse(for event:NSEvent?)->Bool{onPress != nil || super.acceptsFirstMouse(for:event)}
+    public override func mouseDown(with event:NSEvent){if onPress == nil{super.mouseDown(with:event)}}
+    public override func mouseUp(with event:NSEvent){
+        guard let onPress else{super.mouseUp(with:event);return}
+        guard let id=content?.subscriptionID,bounds.contains(convert(event.locationInWindow,from:nil)) else{return}
+        onPress(id)
+    }
     /// Geometry read by checks: the readout window and a row's visible cells, in card coordinates.
     @_spi(DockResourceChecks) public var readoutWindowForChecks:CGRect?{windowRect}
     @_spi(DockResourceChecks) public func rowCellsForChecks(_ id:String)->[CGRect]{
@@ -910,5 +925,5 @@ import CryptoKit
         }
         for tint in tintRects{tint.color.setFill();NSBezierPath(roundedRect:tint.rect,xRadius:style.rowHighlightRadius,yRadius:style.rowHighlightRadius).fill()}
     }
-    public func dispose(){generation &+= 1;clear();setAccessibilityElement(false);onEnter=nil;onDismiss=nil;onOpenURL=nil;onAction=nil;onOpenCockpit=nil;onFocusChange=nil;permitsAction=nil}
+    public func dispose(){generation &+= 1;clear();setAccessibilityElement(false);onEnter=nil;onDismiss=nil;onOpenURL=nil;onAction=nil;onOpenCockpit=nil;onPress=nil;onFocusChange=nil;permitsAction=nil}
 }

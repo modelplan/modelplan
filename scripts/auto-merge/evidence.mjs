@@ -9,7 +9,7 @@ import { priority, statusMeets } from "./decide.mjs";
 const SHA = /^[0-9a-f]{40}$/;
 const MARK = /^[0-9a-f]{64}$/;
 // Raise the version when a decision rule changes, so evidence from older rules is not reused.
-const VERSION = 4;
+const VERSION = 5;
 // Bounds what the mark cannot see. An expired entry is evaluated again.
 export const EVIDENCE_TTL = 60 * 60 * 1000;
 

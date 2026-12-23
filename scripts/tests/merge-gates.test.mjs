@@ -2457,12 +2457,59 @@ test("minimal local review keeps only credential and privacy policy source", () 
     ["native consent layout", [file("desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift")]],
     ["tests (#1864)", [file("cli/internal/appserver/unread_test.go")], false],
     ["missing file list", null],
-    ["truncated list with a consent path", [consent, ...Array.from({ length: R.FILE_LIST_LIMIT - 1 }, (_, i) => file(`cli/a${i}.go`))]],
   ]) {
     assert.equal(R.sensitiveReview({ files: files ?? [] }).sensitive, sensitive, kind);
     assert.equal(R.connectorReviewScope("minimal", files), true, kind);
     for (const fallback of [false, true]) assert.deepEqual(route(files, "minimal", fallback), route(files, "off", fallback), kind);
   }
+});
+
+test("#2251: a file list at the API cap keeps the local review", () => {
+  const consent = file("cli/internal/consent/verify_readers.go");
+  const fill = (n, name) => Array.from({ length: n }, (_, i) => file(name(i)));
+  const go = (i) => `cli/a${i}.go`, docs = (i) => `docs/f${i}.md`;
+  const p = pr({
+    body: "Reference: none (test fixture for review routing independent of port citations)",
+    labels: [{ name: R.PORT_NONE_LABEL }],
+  });
+  const local = comment(v("merge", H, "macrevb")), hosted = comment(v("merge", H, "ghglm"));
+  const fallback = comment(C.fallbackBody("timeout", H));
+  const judge = (files, codex, comments = [], localScope = "minimal") => R.evaluatePr({
+    pr: p, files, items: R.feed(comments), runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope,
+  });
+  const pass = { state: "pass" }, waiting = { state: "pending" };
+  for (const [kind, files] of [
+    ["consent file first", [consent, ...fill(R.FILE_LIST_LIMIT - 1, go)]],
+    ["consent file last", [...fill(R.FILE_LIST_LIMIT - 1, go), consent]],
+    ["no visible match", fill(R.FILE_LIST_LIMIT, go)],
+    ["only exempt paths visible", fill(R.FILE_LIST_LIMIT, docs)],
+  ]) {
+    assert.equal(R.connectorReviewScope("minimal", files), false, kind);
+    for (const scope of ["minimal", "sensitive", "product"]) {
+      const route = R.prReview({ paths: R.prPaths(files), files, localScope: scope });
+      assert.equal(route.localOnly, true, `${kind}: ${scope}`);
+      assert.match(route.why, /file list may be truncated/, `${kind}: ${scope}`);
+    }
+    for (const [codex, comments, state] of [
+      [pass, [], R.PENDING],
+      [waiting, [local], R.PENDING],
+      [waiting, [fallback, hosted], R.PENDING],
+      [{ state: "block", why: "open finding" }, [local], R.FAILURE],
+      [pass, [local], R.SUCCESS],
+      [waiting, [fallback, local], R.SUCCESS],
+    ]) {
+      const result = judge(files, codex, comments);
+      assert.equal(result.state, state, `${kind}: ${result.why}`);
+    }
+    assert.equal(judge(files, pass, [], "off").state, R.SUCCESS, `${kind}: scope off is unchanged`);
+  }
+  // One file below the cap the list is complete, so the paths decide as before.
+  for (const name of [go, docs]) {
+    const files = fill(R.FILE_LIST_LIMIT - 1, name);
+    assert.equal(R.connectorReviewScope("minimal", files), true);
+    assert.equal(R.prReview({ paths: R.prPaths(files), files, localScope: "minimal" }).connectorOnly, true);
+  }
+  assert.equal(R.connectorReviewScope("minimal", [consent, ...fill(R.FILE_LIST_LIMIT - 2, go)]), false);
 });
 
 test("minimal scope follows the existing area patterns at the merge gate", () => {

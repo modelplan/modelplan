@@ -574,19 +574,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			return 0
 		}
-		l := history.Load(st.Dir)
 		now := time.Now()
 		observeCodexSpeed(st, now)
 		observeAgents(st, now)
-		measured := speed.Summarize(speed.Load(st.Dir), now)
+		var d *digest.Digest
+		if !c.json {
+			d, _, _ = publication.Load(st)
+		}
+		view := readHistoryView(st, d, now)
 		if c.json {
-			return printJSON(stdout, map[string]any{"schemaVersion": 1, "recording": !history.Off(), "file": history.Path(st.Dir), "cycles": nonNilCycles(l.Cycles),
-				"measured": measured, "measuredFile": speed.Path(st.Dir),
+			return printJSON(stdout, map[string]any{"schemaVersion": 1, "recording": !history.Off(), "file": history.Path(st.Dir), "cycles": nonNilCycles(view.ledger.Cycles),
+				"measured": view.measured, "measuredFile": speed.Path(st.Dir),
 				"note": "Recorded on this machine only, never uploaded: per usage window, the use at its last reading and the points each harness configuration spent (points before the first reading are not attributed); per configuration, the measured output rate, time to first token and turn time and tokens, from the harness logs' timestamps and token counts only."})
 		}
-		d, _, _ := publication.Load(st)
-		style.History(stdout, l, d, history.Path(st.Dir), now)
-		if v := history.NotifyEffortSuggestion(st.Dir, d, now); v != nil {
+		style.History(stdout, view.ledger, d, history.Path(st.Dir), now)
+		// Claimed here, where the accepted view is printed: a discarded read must not use up the week.
+		if v := history.ClaimEffortSuggestion(st.Dir, view.suggestion, now); v != nil {
 			if c.lang == "en" {
 				fmt.Fprintln(stdout, "\nDefault effort suggestion (local only)")
 			} else {
@@ -595,7 +598,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, style.EffortSuggestionLine(v))
 		}
 		fmt.Fprintln(stdout)
-		style.Measured(stdout, measured, d, true)
+		style.Measured(stdout, view.measured, d, true)
 		return 0
 
 	case "desktop":
@@ -687,29 +690,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			style.BillingHint(stdout, billing)
 		}
 	case "effort":
-		q := strings.Join(fs.Args(), " ")
-		if q == "" {
-			// No model given: the one Claude Code last reported to the status line.
-			for _, a := range quota.ReadPermitted(quotaPaths(st), time.Now()).Accounts {
-				if a.Source == "claude-code" && a.Harness != nil && a.Harness.Model != "" {
-					q, *harness = a.Harness.Model, "claude-code"
-				}
-			}
-		}
-		if q == "" {
+		view := readEffortView(st, d, strings.Join(fs.Args(), " "), *harness, time.Now())
+		if view.query == "" {
 			fmt.Fprintln(stderr, "usage: modelplan effort <model id or name>")
 			return exitUsage
 		}
-		m := d.Model(q)
+		m, measured := view.model, view.measured
 		if m == nil {
-			m = d.Match(*harness, q)
-		}
-		if m == nil {
-			fmt.Fprintf(stderr, "%s: %s\n", style.T.NotListed, q)
+			fmt.Fprintf(stderr, "%s: %s\n", style.T.NotListed, view.query)
 			return exitErr
 		}
 		tiers := d.SpeedTiers(m.ID, "")
-		measured := render.MeasuredFor(speed.Summarize(speed.Load(st.Dir), time.Now()), d, m)
 		if c.json {
 			return printJSON(stdout, struct {
 				*digest.Model
@@ -1029,7 +1020,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	var in struct {
 		SessionID      string `json:"session_id"`
 		Model          string `json:"model"`
-		TranscriptPath string `json:"transcript_path"` // Claude Code: read for local speed measurement
+		TranscriptPath string `json:"transcript_path"` // Claude Code: read for local speed measurement; also this session's key in the ledgers
 		Event          string `json:"hook_event_name"`
 		Source         string `json:"source"`   // SessionStart: startup | resume | clear | compact
 		AgentID        string `json:"agent_id"` // set inside a subagent
@@ -1149,9 +1140,12 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 				}
 			}
 		}
-		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
-			parts = append(parts, style.QuotaNotice(fact))
+		endpoint := ""
+		if acct.Harness != nil {
+			endpoint = acct.Harness.Endpoint
 		}
+		facts := nameTopSession(st, harness, in.TranscriptPath, endpoint, state.QuotaNotices(in.SessionID, acct, now), now, deadline)
+		parts = append(parts, style.PromptNotices(facts)...)
 	}
 	// Personal default-effort suggestions stay in text history and the status
 	// line. Hooks must neither expose them to plugins nor consume their notice.
@@ -1168,6 +1162,56 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	}
 	saveAdviceStateUntil(state, st.Dir, now, deadline)
 	return 0
+}
+
+// topSessionReserve is what naming the top session leaves of the hook's budget for the output
+// and the state save.
+const topSessionReserve = time.Second
+
+// nameTopSession adds to each pace notice which session used the most of its window, from the
+// ledgers the current consent admits. It opens no log. When they cannot tell, or not in time, the
+// notices stay as they are.
+func nameTopSession(st *store.Store, harness, transcript, endpoint string, ns []advise.QuotaNotice, now, deadline time.Time) []advise.QuotaNotice {
+	due := false
+	for _, n := range ns {
+		due = due || !n.Began.IsZero()
+	}
+	wait := time.Until(deadline) - topSessionReserve
+	if !due || wait <= 0 || endpoint != "" { // another endpoint's window is not the signed-in account's
+		return ns
+	}
+	named := make(chan []advise.QuotaNotice, 1)
+	go func() {
+		subscription := quota.ClaudeSubscription(st.Dir)
+		if harness == "codex" {
+			subscription = quota.CodexSubscription(st.Dir, now)
+		}
+		out := append([]advise.QuotaNotice(nil), ns...)
+		admission := consent.Capture()
+		for i, n := range out {
+			if n.Began.IsZero() {
+				continue
+			}
+			top, ok := speed.TopSessionSince(st.Dir, harness, transcript, subscription, n.Began, admission, now)
+			switch {
+			case !ok:
+			case top.This:
+				out[i].Most = advise.MostThis
+			default:
+				out[i].Most, out[i].MostFirstAt = advise.MostOther, top.FirstAt
+			}
+		}
+		if consent.Capture().Fence() != admission.Fence() {
+			out = ns // the permission changed while reading
+		}
+		named <- out
+	}()
+	select {
+	case out := <-named:
+		return out
+	case <-time.After(wait):
+		return ns
+	}
 }
 
 // threadAccount is the prompting thread's account with only that thread's model and effort.
@@ -1232,7 +1276,8 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 // spendHook is a PreToolUse hook on the tools that spawn subagents (Claude Code's Agent and
 // Workflow, Codex's spawn_agent). When a window of the main thread will not last to its
 // reset it tells the user and the model the same facts, nothing added. Notices share the
-// prompt's rule and marks and are capped per thread; a subagent's own
+// prompt's rule and marks and are capped per thread; in Claude Code a pace notice in force is
+// stated once per cycle here even when a prompt told it. A subagent's own
 // spawns say nothing. It reads cached readings only: no network, no refresh, and it never
 // blocks or changes the tool call.
 func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, agentID, spawnModel string, now, deadline time.Time) int {
@@ -1631,6 +1676,81 @@ func observeAgents(st *store.Store, now time.Time) []appserver.ObserveResult {
 func projectLabels() bool {
 	home, _ := os.UserHomeDir()
 	return speed.ProjectLabels(speed.ProjectLabelsFile(home))
+}
+
+// historyView is everything `history` prints from the local ledgers.
+type historyView struct {
+	ledger     history.Ledger
+	suggestion *history.EffortSuggestion
+	measured   []speed.Stat
+}
+
+// viewBuiltHook runs after a local view is read and before its consent is checked again (tests
+// only: a Forget another process commits in that gap must not be printed over).
+var viewBuiltHook func()
+
+// readLocalView reads what a command prints from the local ledgers under one admission and checks
+// the consent again as its last step, so the caller prints the result and reads nothing more. A
+// consent change during the read discards it and reads once more. After a second change, or when
+// the consent store cannot be read, read runs with every reader off and final set: it returns only
+// what needs no reader scope.
+func readLocalView[T any](read func(admission consent.Admission, final bool) T) T {
+	return consent.BuildStable(func(admission consent.Admission) T {
+		v := read(admission, false)
+		if viewBuiltHook != nil {
+			viewBuiltHook()
+		}
+		return v
+	}, func(admission consent.Admission) T {
+		return read(consent.NewAdmission(admission.State(), consent.Off), true)
+	})
+}
+
+// admittedMeasured is the measured speed of the tools whose local history may be read now.
+func admittedMeasured(cache string, admission consent.Admission, now time.Time) []speed.Stat {
+	ledger, _, _ := speed.LegacyAdmitted(speed.Load(cache), speed.PerfLedger{}, speed.LongLedger{}, admission)
+	return speed.Summarize(ledger, now)
+}
+
+// readHistoryView claims no weekly notice; its caller does that when it prints the suggestion.
+// d is nil for JSON, which carries none.
+func readHistoryView(st *store.Store, d *digest.Digest, now time.Time) historyView {
+	return readLocalView(func(admission consent.Admission, final bool) historyView {
+		v := historyView{ledger: history.LoadAdmitted(st.Dir, admission), measured: admittedMeasured(st.Dir, admission, now)}
+		if !final {
+			v.suggestion = history.ReadEffortSuggestion(st.Dir, d, now).Suggestion
+		}
+		return v
+	})
+}
+
+// effortView is what `effort` prints: the model asked for, or the one Claude Code last reported to
+// the status line, and its measured speed here.
+type effortView struct {
+	query    string
+	model    *digest.Model
+	measured []speed.Stat
+}
+
+func readEffortView(st *store.Store, d *digest.Digest, query, harness string, now time.Time) effortView {
+	return readLocalView(func(admission consent.Admission, _ bool) effortView {
+		v, harness := effortView{query: query}, harness
+		if v.query == "" {
+			for _, a := range quota.ReadPermitted(quota.ProductionPathsWithAdmission(st.Dir, version, admission), now).Accounts {
+				if a.Source == "claude-code" && a.Harness != nil && a.Harness.Model != "" {
+					v.query, harness = a.Harness.Model, "claude-code"
+				}
+			}
+		}
+		if v.query == "" {
+			return v
+		}
+		if v.model = d.Model(v.query); v.model == nil {
+			v.model = d.Match(harness, v.query)
+		}
+		v.measured = render.MeasuredFor(admittedMeasured(st.Dir, admission, now), d, v.model)
+		return v
+	})
 }
 
 func nonNilCycles(cs []history.Cycle) []history.Cycle {
