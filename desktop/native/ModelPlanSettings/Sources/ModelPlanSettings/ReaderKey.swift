@@ -2,8 +2,8 @@
 import Foundation
 
 /// D90 (2026-11-09): an optional manual key for the key-only providers, offered in the Subscriptions
-/// area after auto-detect. The engine owns storage (a 0600 file in the app support directory) and
-/// sends the key only to the official host of the chosen region. The app holds the typed key only
+/// area after auto-detect. A signed app keeps the key in its own Keychain item (P2-54), any
+/// other build in the engine's 0600 file; the engine sends it only to the official host of the chosen region. The app holds the typed key only
 /// while the field is on screen and never keeps, logs or echoes it.
 public enum ReaderKeyProvider: String, CaseIterable, Sendable {
     case zai, opencodego
@@ -40,6 +40,10 @@ public enum ReaderKeyRegion: String, CaseIterable, Sendable {
 /// The engine's fixed outcome words (`readerkey/set|test|remove`).
 public enum ReaderKeyOutcome: Equatable, Sendable {
     case saved, removed, ok, keyRefused, planLapsed, noKey, unreachable, failed, notAccepted, fileUnsafe
+    /// Reading is refused or revoked: the saved key was neither read nor sent.
+    case notAllowed
+    /// The Keychain item could not be read, written or deleted without asking (P2-54).
+    case keychainUnavailable
     public init(wire: String) {
         switch wire {
         case "saved": self = .saved
@@ -51,6 +55,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case "unreachable": self = .unreachable
         case "not_accepted": self = .notAccepted
         case "file_unsafe": self = .fileUnsafe
+        case "not_allowed": self = .notAllowed
+        case "keychain_unavailable": self = .keychainUnavailable
         default: self = .failed
         }
     }
@@ -67,6 +73,9 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .notAccepted: return .init("This text cannot be a key.", "这段文字不可能是密钥。")
         case .fileUnsafe: return .init("The key file can't be read safely, so nothing was changed. Fix or remove reader-keys-v1.json in ModelPlan's support folder, then try again.",
                                        "无法安全读取密钥文件，所以没有做任何更改。请修复或删除 ModelPlan 支持文件夹里的密钥文件后重试。")
+        case .notAllowed: return .init("Reading is off for this provider, so the saved key was not tested. Allow it under Permissions first.",
+                                       "这个服务商的读取未获允许，因此没有测试已保存的密钥。请先在“权限”里允许。")
+        case .keychainUnavailable: return .init("Keychain access needed. Nothing was changed; paste the key again.", "需要允许读取钥匙串。没有做任何更改，请重新粘贴密钥。")
         case .failed: return .init("The check could not be completed.", "无法完成检查。")
         }
     }
@@ -77,8 +86,10 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public let region: ReaderKeyRegion?
     /// Owner decision 2026-11-14: the entered key is in use and a different key was also detected.
     public let otherKeyFound: Bool
-    public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false) {
-        self.present = present; self.region = region; self.otherKeyFound = otherKeyFound
+    /// The app holds the key in its Keychain item; the engine has no copy to test.
+    public let inKeychain: Bool
+    public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false) {
+        self.present = present; self.region = region; self.otherKeyFound = otherKeyFound; self.inKeychain = inKeychain
     }
     /// The short line on the row when another key was also found (one row; the entered key wins).
     public static let otherKeyLine = SettingsText("Another key was also found; using the key you entered.",

@@ -36,3 +36,18 @@ Claude's login on the owner's Mac exists only in the Keychain. The CLI read it t
 - Rotating the certificate changes the identity, and users re-approve once. Gatekeeper still treats the build as unidentified until Developer ID notarization.
 - The test Mac proves the two-build behaviour first, with a synthetic Keychain item and two signed builds of one identity. That is the implementation-ready gate.
 - The real-Mac (L3) check then verifies that "Always Allow" survives two consecutive reviewed candidates. It stays pending until the second one.
+
+## Addendum: ModelPlan's own pasted keys (P2-54)
+
+The keys a user pastes for GLM and OpenCode Go were kept by the engine in a 0600 file. The app now keeps them in its own Keychain items.
+
+- **Item.** Generic password, service `ai.modelplan.reader-keys`, the provider id as the account (`<provider id>.replacement` for an item that replaced one under the plain name), the key as the value, no access group, `AfterFirstUnlockThisDeviceOnly`. Only the app touches it, with Security.framework. The region stays in the engine's file, which then holds no key.
+- **Stable identity only.** The item's access list is tied to the code signature. The app writes an item, and the engine drops its file copy, only when the running code has a valid signature with a team identifier. An ad-hoc or unsigned build has a new identity on every build and would lose the key after each update, so it keeps the 0600 file for old and new keys.
+- **Order.** Write the item, read it back, compare, and only then drop the file copy. An unreadable item is not an absent one: the migration stops and the file stays. Every failure is retried at the next launch. A key whose consent scope is denied or has no recorded decision yet also stays in the file: the live scope is checked before the file is opened for the handoff and again when its key is dropped. A newly pasted key may replace an unreadable item. Any replacement is written under the other name and read back before the old item is deleted; an item in use is never written over. A removal deletes the item first and the engine's record second.
+- **Live consent.** A read may wait in the app's queue. The delivery fence, the deadline and cancellation are checked there right before and after each item access, so a withdrawn consent stops a queued read. A queued move from the file is bound to its handoff's delivery in the same way, and undoing a refused move reads nothing.
+- **Reads.** The engine asks for the key once per read over the credential operation above. The scope is the provider's own `api_key` scope. It needs no separate Keychain choice, because the item is ModelPlan's own, and no read of it may show a prompt. A denied, missing or interaction-required item is reported as `keychain_not_found`; the next step is to paste the key again.
+- **Test button.** Testing a saved key is a use of it: the engine checks the live scope first, then reads its file or asks for the item with the credential operation. With a refused or revoked scope the key is neither read nor sent, and the answer is to allow reading first. A key typed into the field is not a saved key and is tested as typed.
+- **Standalone command line.** It cannot read the item. It says that the app keeps the key and names the environment variable to use instead. While the app holds a key, the variable is not used in its place.
+- **Linux and Windows** have no Keychain and keep the 0600 file.
+
+The pattern follows CodexBar's `KeychainStringStore` and migrator rule and OpenUsage's `AccountCredentialVault` (both MIT); no code was copied.

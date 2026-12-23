@@ -21,8 +21,23 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))
     }
 
+    /// P2-54: the pasted keys' vault is its own opt-in; it never opens the other tools' saved logins.
+    func testTheKeyVaultIsDeclaredOnItsOwnAndNamesOnlyItsOwnScopes() throws {
+        let vault = ProcessEngineClient.declaredCapabilities(withCredentials: false, withReaderKeys: true)
+        XCTAssertTrue(vault.contains("readerKeyVaultV1")); XCTAssertFalse(vault.contains("credentials"))
+        XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("readerKeyVaultV1"))
+        func own(_ provider: String, _ scope: String) throws -> Bool {
+            ProcessEngineClient.isOwnKey(try .init(operationId: "op", provider: provider, scope: scope, interactive: false))
+        }
+        XCTAssertTrue(try own("zai", "zai.account_usage.api_key"))
+        XCTAssertTrue(try own("opencodego", "opencodego.account_usage.api_key"))
+        XCTAssertFalse(try own("zai", "zai.account_usage.saved_login"))
+        XCTAssertFalse(try own("zai", "opencodego.account_usage.api_key"))
+        XCTAssertFalse(try own("claude", "claude.account_usage.saved_login"))
+    }
+
     func testDeclaredCapabilitiesHaveNoDuplicates() {
-        let list = ProcessEngineClient.declaredCapabilities(withCredentials: true)
+        let list = ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true)
         XCTAssertEqual(list.count, Set(list).count)
     }
 }

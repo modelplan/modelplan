@@ -87,6 +87,10 @@ func reasonForTool(tool string, outcome Outcome) Reason {
 	if tool == "opencodego" && outcome.Code == CodeNoPlan {
 		text = Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}
 	}
+	if outcome.Code == CodeKeychainNotFound && takesPastedKey(tool) {
+		// P2-54: the pasted key's own Keychain item was refused, waits for an answer or is gone.
+		text = Text{EN: "Keychain access needed", ZH: "需要允许读取钥匙串"}
+	}
 	return Reason{Code: outcome.Code, Text: text}
 }
 
@@ -138,6 +142,7 @@ var signalCodes = map[signalKey]Code{
 	{SignalError, "keychain_canceled"}:                  CodeKeychainCanceled,
 	{SignalError, "keychain_confirmation_needed"}:       CodeKeychainConfirmationNeeded,
 	{SignalError, "keychain_unavailable"}:               CodeKeychainUnavailable,
+	{SignalError, "keychain_not_found"}:                 CodeKeychainNotFound, // P2-54: a pasted key the Keychain did not give
 	{SignalError, "not_signed_in"}:                      CodeNotSignedIn,
 	{SignalError, "other"}:                              CodeOther,
 	{SignalError, "file_missing"}:                       CodeFileMissing,

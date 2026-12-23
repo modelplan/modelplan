@@ -10,6 +10,7 @@
 package quota
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
@@ -422,7 +423,10 @@ type Paths struct {
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
 	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
 	ZCodeLoginSkipped string
-	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// ManualKeychain (P2-54) asks the app for a pasted key it keeps in the Keychain, for one background
+	// read: the key with "ok", or a credential outcome word. nil outside the app's engine.
+	ManualKeychain func(ctx context.Context, provider string) (key, status string)
+	eraseGuard     consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.
