@@ -721,6 +721,27 @@ test("#2552: a rerun of the failed walkthrough job is judged with the jobs that 
   }
 });
 
+test("#2818: a walkthrough rerun after its jobs were read withholds the build", async () => {
+  const ra = run(A), first = { ...walkOf(A), run_attempt: 1 };
+  const check = async (later) => {
+    const runsById = { 77: first };
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(first) }, green: A, runsById });
+    const all = gh.all;
+    gh.all = async (path, ...rest) => {
+      const out = await all(path, ...rest);
+      if (path.startsWith("/actions/runs/77/jobs")) runsById[77] = { ...first, ...later };
+      return out;
+    };
+    return buildCheck({ gh, git: lineGit([A, G0]), sha: A, walkthroughRun: "77" });
+  };
+  assert.equal((await check({})).ok, true, "control: nothing moved");
+  for (const later of [{ run_attempt: 2, status: "queued", conclusion: null }, { run_attempt: 2 }]) {
+    const b = await check(later);
+    assert.equal(b.ok, false, JSON.stringify(later));
+    assert.match(b.problems.join(" "), /walkthrough run 77 changed after it was read/);
+  }
+});
+
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
   assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
