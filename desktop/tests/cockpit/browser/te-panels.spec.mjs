@@ -51,6 +51,7 @@ test('TE About shows the app version and sends a fixed link identifier', async (
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'link', key: 'privacy' });
 });
 
+// #2618: while the key sound switch is hidden, an enabled choice makes no click either (expected count was 1).
 test('D696: TE does not make key sounds until the app enables them on the live page', async ({ page }) => {
   const { appearance, commands, shell } = await import('../fixture.mjs');
   await page.setViewportSize({ width: 580, height: 528 });
@@ -75,7 +76,7 @@ test('D696: TE does not make key sounds until the app enables them on the live p
   expect(await page.evaluate(() => window.audioStarts)).toBe(0);
   expect(await receive('appearance', { ...appearance, teKeySounds: true })).toBe(true);
   await page.getByRole('button', { name: 'Quota', exact: true }).click();
-  expect(await page.evaluate(() => window.audioStarts)).toBe(1);
+  expect(await page.evaluate(() => window.audioStarts)).toBe(0);
 });
 
 test('D712: every English rocker label stays on a single line at 1×', async ({ page }) => {
