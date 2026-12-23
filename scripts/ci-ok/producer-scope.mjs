@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 export const touchesProducerScope = (paths) =>
   paths.some((path) => /^(?:\.github\/workflows|scripts\/(?:ci-ok|ci-pool|merge-gates))\//.test(path));
 
-function fullQueueCI() {
+export function fullQueueCI() {
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   // The event base can be an earlier queue entry. Use the first parent on main,
   // matching the trusted evaluator's cumulative queue diff.
