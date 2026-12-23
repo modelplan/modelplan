@@ -44,6 +44,26 @@ for (const [role, ids] of Object.entries(roles)) {
 return lamps;
 """
 
+/// Whether the page shows this state of the count-only fixtures. A figure on Quota or Glance can only come from the local
+/// counts, because those fixtures hold no other usage. It reads names and figures, not the wording or the layout under
+/// review. `names` is `countTools` in te-edge-fixture.mjs. te-hardware.spec.mjs runs this too.
+private let edgeCountsShown = """
+const all = selector => [...document.querySelectorAll(selector)];
+const text = selector => document.querySelector(selector)?.textContent ?? '';
+switch (state) {
+  case 'glance': return all('[data-role=glance-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'quota-single': return text('.te-screen-title').includes(names.first)
+    && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));
+  case 'usage': return text('[data-role=te-usage-rows]').includes(names.first);
+  case 'where': return text('.te-screen-title').includes(names.noticed)
+    && text('[data-role=te-where-sessions] .te-muted').includes(' · ');
+  case 'models': return all('[data-role=te-model-key]').some(key => key.title === names.model)
+    && all('[data-role=te-subscription]').every(key => key.disabled);
+  default: return false;
+}
+"""
+
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
@@ -51,6 +71,9 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
+
+    func testHostedDesignCapture2400QuotaGlance() async throws { try await edgeCaptures("quota-glance") }
+    func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
 
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
 
@@ -159,7 +182,8 @@ extension G1SettingsJourneys {
 
     private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let clock = ISO8601DateFormatter().string(from: Date())
-        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread"][area] ?? area
+        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
+                     "quota-glance": "local-counts"][area] ?? area
         var fixture = try edgeData(first, clock: clock)
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -225,6 +249,8 @@ extension G1SettingsJourneys {
             result["teFinish"] = try XCTUnwrap(renderedFinish)
             return result
         }
+        /// Waits for one state of the count-only fixtures (`edgeCountsShown`).
+        func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
         case "where":
@@ -418,6 +444,30 @@ extension G1SettingsJourneys {
                 try await press("key-all")
                 try await waitDOM("!document.querySelector('[data-role=consent-title]')")
             }
+        case "quota-glance":
+            // Quota and Glance side by side: both draw the same reply.
+            try await waitCounts("quota-all")
+            images.append(try await image("deck-counts-quota-all"))
+            try await press("key-sub-1")
+            try await waitCounts("quota-single")
+            images.append(try await image("deck-counts-quota-single"))
+            images.append(try await edgeGlance(capture, owner: owner, coordinator: coordinator,
+                                               scenario: "glance-counts-\(suffix)", locale: locale, dark: dark))
+        case "local-counts":
+            try await press("key-page-usage")
+            try await waitCounts("usage")
+            images.append(try await image("deck-counts-usage"))
+            // The third subscription's history is incomplete, so its notice stands beside the one about local counts.
+            try await press("key-sub-3")
+            try await press("key-page-where")
+            try await waitCounts("where")
+            images.append(try await image("deck-counts-where"))
+            try await press("key-all")
+            try await press("key-page-models")
+            fixture = try edgeData("local-counts-unsubscribed", clock: clock)
+            coordinator.refresh()
+            try await waitCounts("models")
+            images.append(try await image("deck-counts-models-unsubscribed"))
         default:
             app.usesPackagedTEDeck = true
             app.installStatusItem()
@@ -444,6 +494,39 @@ extension G1SettingsJourneys {
             images.append(try await edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
+    }
+
+    private func edgeWaitCounts(_ state: String, in web: WKWebView) async throws {
+        let names = try JSONSerialization.jsonObject(with: edgeOutput(["count-tools"]))
+        try await g1Wait("the \(state) page with local counts", seconds: 20) {
+            (try? await web.callAsyncJavaScript(edgeCountsShown, arguments: ["state": state, "names": names],
+                                                in: nil, contentWorld: .page)) as? Bool == true
+        }
+    }
+
+    /// The app's Glance panel, with the page the app builds for it, fed by the Deck's coordinator.
+    private func edgeGlance(_ capture: HostedDesignCapture, owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator,
+                            scenario: String, locale: String, dark: Bool) async throws -> [String: Any] {
+        owner.bindGlance(coordinator)
+        let content = TEGlancePageContent(owner: owner, coordinator: coordinator)
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { true }
+        environment.finish = { dark ? .black : .silver }
+        environment.visibleFrame = { _ in NSScreen.main?.visibleFrame }
+        let glance = TEGlanceWindow(environment: environment)
+        glance.content = content
+        content.enabled = true
+        defer { content.enabled = false; glance.handOffToDeck() }
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        let panel = try XCTUnwrap(glance.panel)
+        let web = try XCTUnwrap(coordinator.glancePage?.view as? WKWebView)
+        try await edgeWaitCounts("glance", in: web)
+        try await g1Wait("Glance to finish opening") { glance.phase == .open }
+        _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+        var result = try await capture.capture(panel, scenario: scenario, locale: locale, scale: 1)
+        let finish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
+        result["teFinish"] = try XCTUnwrap(finish)
+        return result
     }
 }
 

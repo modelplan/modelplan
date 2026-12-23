@@ -96,6 +96,24 @@ test("the 2404 scenarios run both opt-in captures from a trusted harness and req
     .map((name) => `${name}.png`));
 });
 
+test("the count-only scenarios cover TE Quota and Glance together, Usage, Where and Models, in both finishes and languages", () => {
+  const p = plan("Design-captures: 2400-te-quota-glance, 2400-te-local-counts", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const pages = [["deck-counts-quota-all", "deck-counts-quota-single", "glance-counts"],
+    ["deck-counts-usage", "deck-counts-where", "deck-counts-models-unsubscribed"]];
+  p.scenarios.forEach((s, i) => {
+    const harness = s.harnessFiles.map((file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+    // The test runs one area, and that area's images are the registered ones.
+    const area = new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("([\\w-]+)"\\)`).exec(harness)?.[1];
+    const body = harness.split(`case "${area}":`)[1].split(/\n        (?:case|default)/)[0];
+    const images = [...body.matchAll(/image\("([\w-]+)"\)|scenario: "([\w-]+)-\\\(suffix\)"/g)].map((m) => m[1] ?? m[2]);
+    assert.deepEqual(images, pages[i]);
+    assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+      ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
+  });
+});
+
 test("the widget scenarios name tests of their trusted harness, and every picture those tests write", () => {
   const p = plan("Design-captures: 2592-te-widget-timeout, 2776-te-widget-lamp, 2794-te-widget-float", registry);
   assert.equal(p.error, undefined);
