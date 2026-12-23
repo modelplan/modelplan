@@ -322,6 +322,19 @@ jobs:
       - name: "source-policy: adapter levels inventory (D540)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/adapter-levels.test.mjs
+      # #2933: the whole cockpit unit suite runs only in the WebKit job, which most files outside desktop/cockpit (native Swift
+      # text among them) do not start. The tests that read such files are listed with what they open in
+      # scripts/outside-cockpit-tests.mjs; they need a compile and no browser.
+      - name: "source-policy: cockpit tests that read outside desktop/cockpit (#2933)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: |
+          set -eu
+          npm ci --ignore-scripts --no-audit --no-fund --prefix desktop/cockpit
+          (cd desktop/cockpit && node node_modules/typescript/bin/tsc)
+          node scripts/outside-cockpit-tests.mjs
+      - name: "source-policy: the list of those tests is complete (#2933)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/outside-cockpit-tests.test.mjs
       - name: "source-policy: reader tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix reader && npm test --prefix reader

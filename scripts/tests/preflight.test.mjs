@@ -285,6 +285,24 @@ test("#2872: a script test with its own step runs once, and never through anothe
   }
 });
 
+test("#2933: a change outside desktop/cockpit runs the cockpit tests that read it, after a compile", () => {
+  const unit = (name) => `desktop/tests/cockpit/unit/${name}.test.mjs`;
+  const cockpitTests = Object.fromEntries(["d516-glossary", "maker-colour-source", "d514-run-out", "visual-diff", "calendar"].map((n) => [unit(n), []]));
+  const name = "cockpit tests that read outside desktop/cockpit";
+  const swift = selectChecks({ changed: ["desktop/native/Sources/A/b.swift"], cockpitTests, cockpitDepsInstalled: false });
+  assert.deepEqual(swift.find((x) => x.name === name).args, ["--test", unit("d516-glossary"), unit("maker-colour-source"), unit("d514-run-out")]);
+  assert.deepEqual(names(swift).filter((n) => n.startsWith("cockpit")), ["cockpit dependencies", "cockpit compile", name]);
+  // A test the cockpit selection already runs is not run twice.
+  const both = selectChecks({ changed: ["desktop/cockpit/src/x.ts"], cockpitTests });
+  assert.equal(both.find((x) => x.name === name), undefined);
+  assert.equal(both.filter((x) => x.args?.includes(unit("d514-run-out"))).length, 1);
+  assert.ok(!names(selectChecks({ changed: ["cli/cmd/modelplan/main.go"], cockpitTests })).includes("cockpit compile"));
+  // A changed or added cockpit test re-checks that the list is complete.
+  const list = "scripts/tests/outside-cockpit-tests.test.mjs";
+  const added = selectChecks({ changed: [unit("new-one")], cockpitTests, scriptTests: { [list]: "" } });
+  assert.deepEqual(added.find((x) => x.name === "outside-cockpit test list").args, ["--test", list]);
+});
+
 function tmpRepo() {
   const dir = mkdtempSync(join(tmpdir(), "preflight-snap-"));
   const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd: dir, encoding: "utf8" }).trim();
@@ -506,7 +524,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/outside-cockpit-tests.mjs", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node

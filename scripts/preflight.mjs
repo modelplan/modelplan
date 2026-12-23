@@ -13,12 +13,15 @@
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
 // Cheap repository checks CI runs, each selected by its inputs (#2872): the provider literal inventory (needs go), the native test
 // partition check (python3), the workflow policy tests (PyYAML) and the label rules. A missing tool is a recorded SKIP.
+// Cockpit unit tests that read outside desktop/cockpit (#2933) run when a file they open changed, whatever its directory
+// (scripts/outside-cockpit-tests.mjs); they need the cockpit dependencies and a compile first.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
+import { outsideTestsFor } from "./outside-cockpit-tests.mjs";
 import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
 
@@ -38,6 +41,7 @@ const PROVIDER_LITERAL_TEST = `${COCKPIT_UNIT}provider-literal-baseline.test.mjs
 const PARTITION_SCRIPT = "desktop/native/tools/ci/native_test_partition.py";
 const WORKFLOW_TEST = "scripts/tests/workflow-policy.test.mjs";
 const LABEL_TEST = "scripts/tests/lbl-coverage.test.mjs";
+const OUTSIDE_LIST_TEST = "scripts/tests/outside-cockpit-tests.test.mjs";
 const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selections leave these to their own steps
 // What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
 const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
@@ -143,19 +147,26 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   const changedSet = new Set(changed);
   const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
 
-  if (changed.some((f) => f.startsWith("desktop/cockpit/") || f.startsWith(COCKPIT_UNIT))) {
+  const cockpitChanged = changed.some((f) => f.startsWith("desktop/cockpit/") || f.startsWith(COCKPIT_UNIT));
+  const outside = outsideTestsFor(changed).filter((t) => t in cockpitTests);
+  let cockpitRelated = [];
+  if (cockpitChanged || outside.length) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
     // build cannot fail and a stale ignored build cannot pass.
     const cockpit = "desktop/cockpit";
     if (!cockpitDepsInstalled) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
-    checks.push({ name: "cockpit wire check", kind: "run", cmd: "node", args: ["generate-wire.mjs", "--check"], cwd: cockpit });
-    checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
+    if (cockpitChanged) {
+      checks.push({ name: "cockpit wire check", kind: "run", cmd: "node", args: ["generate-wire.mjs", "--check"], cwd: cockpit });
+      checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
+    }
     checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
+  }
+  if (cockpitChanged) {
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
     // A change under src/ or shared/ runs the whole suite (13 s on a hosted runner): guards such as bundle.test.mjs read every source file
     // and import none, so no import graph selects them.
     const wholeSuite = changed.some((f) => f.startsWith("desktop/cockpit/src/") || f.startsWith("desktop/cockpit/shared/"));
-    const related = Object.keys(cockpitTests)
+    cockpitRelated = Object.keys(cockpitTests)
       .filter((t) => t !== LANGUAGE_AUDIT)
       .filter((t) => {
         if (wholeSuite || changedSet.has(t)) return true;
@@ -163,8 +174,9 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
         return imports.some((p) => changedSet.has(p)) || changed.some((c) => c.startsWith("desktop/cockpit/") && stem(c) === stem(t));
       })
       .sort();
-    nodeTest(wholeSuite ? "cockpit unit tests (whole suite)" : "cockpit unit tests for changed files", related);
+    nodeTest(wholeSuite ? "cockpit unit tests (whole suite)" : "cockpit unit tests for changed files", cockpitRelated);
   }
+  nodeTest("cockpit tests that read outside desktop/cockpit", outside.filter((t) => !cockpitRelated.includes(t)));
   if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
   }
@@ -183,6 +195,9 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
       .sort();
     nodeTest("script tests for changed files", scriptRelated.filter((t) => !OWN_STEP_TESTS.includes(t)));
+  }
+  if (changed.some((f) => f.startsWith("desktop/tests/cockpit/")) && OUTSIDE_LIST_TEST in scriptTests && !scriptRelated.includes(OUTSIDE_LIST_TEST)) {
+    nodeTest("outside-cockpit test list", [OUTSIDE_LIST_TEST]);
   }
   let guiTests = [];
   if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
