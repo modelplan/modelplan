@@ -1156,14 +1156,14 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
     };
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-    const replay = async (wr = headRun, name = "workflow_run", inputs, evaluationFile, extraEnv) => {
+    const replay = async (wr = headRun, name = "workflow_run", inputs, evaluationFile, extraEnv, commentOn = 7) => {
       eventRun = wr;
       posts.clear();
       requests.length = 0;
       conditional.length = 0;
       const ev = join(dir, "event.json");
       writeFileSync(ev, JSON.stringify(name === "workflow_dispatch" ? { inputs }
-        : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: 7 } }));
+        : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: commentOn } }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
           cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
@@ -4120,13 +4120,20 @@ test("D547 (macrevb-1451-1): an unreadable or malformed advisory GUI map never b
   const ok = await GM.advisoryMaps(async () => [guiMap]);
   assert.equal(ok.error, null);
   assert.match(evalGate({ maps: ok.maps, runs: [...greenCi, guiRun("failure")] }).why, /PR GUI run failure/, "a readable map still reports a failed run");
-  await gateReplay(async ({ replay, posts, group, first, intercept }) => {
+  await gateReplay(async ({ replay, posts, group, first, intercept, setRefs }) => {
     intercept((path) => path === `/contents/${GM.MAP_PATH}`
       ? { content: Buffer.from("{not json").toString("base64") } : undefined);
     const queue = await replay(undefined, "workflow_dispatch", { group_sha: group });
     assert.notEqual(queue.code, 0, queue.out);
     assert.match(queue.out, /JSON/);
     assert.equal(posts.has(group), false, "group members read the map strictly");
+    // #2737: a comment also evaluates the groups with its PR. The PR gets its status, and the run fails for the group, so it is tried again.
+    const queued = await replay(undefined, "issue_comment");
+    assert.notEqual(queued.code, 0, queued.out);
+    assert.equal(posts.get(first), R.SUCCESS, "a strict group does not hold the PR status");
+    assert.equal(posts.has(group), false);
+    posts.clear();
+    setRefs([]);
     const result = await replay(undefined, "issue_comment");
     assert.equal(result.code, 0, result.out);
     assert.equal(posts.get(first), R.SUCCESS, "the PR-head path is advisory");
@@ -6698,8 +6705,8 @@ const drainReplay = (check) => gateReplay(async (fx) => {
     if (sha && fx.statuses.has(sha)) return { statuses: [fx.statuses.get(sha)] };
   });
   // One publisher run. By default a trusted comment on PR 7 wakes it.
-  const go = async (id, { wr = fx.headRun, name = "issue_comment", env } = {}) => {
-    const result = await fx.replay(wr, name, undefined, fx.evaluationFile, { GITHUB_RUN_ID: String(id), ...env });
+  const go = async (id, { wr = fx.headRun, name = "issue_comment", env, number } = {}) => {
+    const result = await fx.replay(wr, name, undefined, fx.evaluationFile, { GITHUB_RUN_ID: String(id), ...env }, number);
     return { ...result, served: () => JSON.parse(readFileSync(fx.evaluationFile, "utf8")).served };
   };
   await check({ ...fx, state, go });
@@ -6722,6 +6729,98 @@ test("#2737: the run name of every ordinary wake holds the subject that the drai
   assert.equal(wakeTitle(wakeRun({ path: PROBE })), `merge-gates PR head ${H} lifecycle`);
   for (const title of ["merge-gates batch", "merge-gates", "merge-gates PR #0", "merge-gates PR #7x", `merge-gates PR head ${H.slice(1)}`, `x merge-gates group ${H}`, "", null, undefined])
     assert.equal(W.subjectOf(title), null, String(title));
+});
+
+test("#2737: a hostile title cannot make a replaced wake mean another subject than the run itself serves", async () => {
+  const gui = `desktop PR GUI #8 @ ${OLD}`, desktop = ".github/workflows/desktop.yml";
+  const dispatch = (over) => wakeRun({ event: "workflow_dispatch", ...over });
+  const titles = [gui, `${gui} lifecycle`, `${gui}0`, ` ${gui}`, `desktop PR GUI #08 @ ${OLD}`, "desktop PR GUI #8", `desktop PR GUI #8 @ ${OLD.toUpperCase().replace(/^./, "A")}`,
+    "lifecycle", `x lifecycle`, `merge-gates PR #8`, `merge-gates group ${OLD} gh-readonly-queue/main/pr-8-x`, ""];
+  for (const display_title of titles) {
+    for (const path of [desktop, `${desktop}@refs/heads/main`])
+      assert.deepEqual(W.subjectOf(wakeTitle(dispatch({ path, display_title }))), display_title === gui ? { pr: 8 } : { head: H }, `${path} ${display_title}`);
+    for (const [event, path] of [["workflow_dispatch", R.DATA_SYNC.repoChecks], ["workflow_dispatch", `${desktop}.yml`], ["pull_request", desktop], ["pull_request_review", PROBE]])
+      assert.deepEqual(W.subjectOf(wakeTitle(dispatch({ event, path, display_title }))), { head: H }, `${event} ${path} ${display_title}`);
+  }
+  // Only a complete lifecycle name is left out of the record.
+  const listed = [wakeTitle(wakeRun({ path: PROBE })), wakeTitle(dispatch({ path: desktop, display_title: `${gui} lifecycle` })), "x lifecycle"];
+  const gh = { pages: async (path) => ({ complete: true, items: /status=cancelled/.test(path) ? listed.map((display_title, id) => ({ id, event: "workflow_run", display_title })) : [] }) };
+  assert.deepEqual((await W.waitingRuns(gh)).map(({ id }) => id), [1, 2]);
+  // The evaluator serves its own run by the same rule: a branch dispatch by its head, a PR GUI run by its PR.
+  await drainReplay(async ({ go, state, posts, statuses, headRun, setRefs, first, second, other, evaluationFile }) => {
+    setRefs([]);
+    for (const [path, title, sha] of [[R.DATA_SYNC.repoChecks, gui, first], [desktop, `${gui}0`, first], [desktop, gui, second]]) {
+      const wr = { ...headRun, event: "workflow_dispatch", path, display_title: title, pull_requests: [], head_repository: { full_name: R.REPO } };
+      state.wakes = [];
+      const own = await go(200, { name: "workflow_run", wr });
+      assert.equal(own.code, 0, own.out);
+      assert.deepEqual([...posts.keys()], [sha], `${path} ${title}`);
+      // The same run when a comment on PR 9 replaced it.
+      statuses.clear();
+      state.wakes = [{ id: 1, title: wakeTitle(dispatch(wr)) }];
+      const later = await go(201, { number: 9 });
+      assert.equal(later.code, 0, later.out);
+      assert.deepEqual([...posts.keys()], [sha, other], `${path} ${title}, replaced`);
+      rmSync(evaluationFile);
+      statuses.clear();
+    }
+  });
+});
+
+test("#2737: a verdict comment that blocks a queued PR withdraws the PR and its groups", async () => {
+  for (const replaced of [false, true]) await drainReplay(async ({ go, state, statuses, posts, setRefs, refs, first, second, group, descendant, headRun }) => {
+    setRefs(refs.slice(0, 2));
+    // PR 7, its group and the group stacked on it are green. The groups' CI does not change after that.
+    const at = new Date().toISOString();
+    for (const sha of [first, second, group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS, id: 1, created_at: at,
+      target_url: "https://github.com/modelplan/modelplan/actions/runs/77" });
+    state.override = (path, query) => path === "/actions/runs/77/jobs" ? { jobs: [{ name: "gates (event)", started_at: at }] }
+      : path === "/actions/runs" && query.get("event") === "merge_group" ? { workflow_runs: [] } : undefined;
+    state.comments[7] = block(first);
+    if (replaced) state.wakes = [{ id: 1, title: "merge-gates PR #7", event: "issue_comment" }];
+    const result = await go(99, replaced ? { name: "workflow_run", wr: { ...headRun, head_sha: second } } : {});
+    assert.equal(result.code, 0, result.out);
+    assert.doesNotMatch(result.out, /"headGroup":/, "nothing but the comment asks for the group");
+    assert.deepEqual([first, group, descendant].map((sha) => posts.get(sha)), [R.FAILURE, R.FAILURE, R.FAILURE], result.out);
+  });
+});
+
+test("#2737: a drain evaluates each group once, and again only after a cut serving or a withdrawal", async () => {
+  await drainReplay(async ({ go, state, statuses, posts, requests, headRun, setRefs, refs, first, second, group, descendant, evaluationFile }) => {
+    setRefs(refs.slice(0, 2));
+    const member = { name: "workflow_run", wr: headRun }, once = 2; // one evaluation and its settling read
+    const branch = (i) => refs[i].ref.slice("refs/heads/".length);
+    const fresh = () => { statuses.clear(); rmSync(evaluationFile, { force: true }); };
+    // Every evaluation of a group reads its own check runs once; the group stacked on it does not.
+    const counts = () => [group, descendant].map((sha) => requests.filter((path) => path === `/commits/${sha}/check-runs`).length);
+    // A stack in one evaluation shares its reads, and a green on shared reads is confirmed on its own (macrevb-1510-1).
+    const confirmed = once + 1;
+    for (const [wakes, stacked] of [[[], once], [[`merge-gates PR head ${second}`, "merge-gates PR #7"], once],
+      [[`merge-gates group ${descendant} ${branch(1)}`, `merge-gates group ${group} ${branch(0)}`], confirmed]]) {
+      fresh();
+      state.wakes = wakes.map((title, i) => ({ id: i + 1, title, at: 9 - i }));
+      const result = await go(99, member);
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual(counts(), [once, stacked], `${wakes}`);
+      assert.deepEqual([posts.get(group), posts.get(descendant)], [R.SUCCESS, R.SUCCESS]);
+    }
+    // Serving that its limit cut is no evaluation: the member's own refresh follows.
+    fresh();
+    state.wakes = [];
+    const cut = await go(100, { ...member, env: { GATE_SERVE_MS: "1" } });
+    assert.match(cut.out, /head group serving stopped/);
+    assert.equal(posts.get(group), R.SUCCESS, cut.out);
+    // PR 7 is blocked after its groups were evaluated and before the PR itself is.
+    fresh();
+    let blocked = false;
+    state.override = (path) => {
+      if (path === `/commits/${first}/status` && counts()[1] === once && !blocked) { blocked = true; state.comments[7] = block(first); }
+    };
+    const withdrawn = await go(101, member);
+    assert.ok(blocked);
+    assert.deepEqual([first, group, descendant].map((sha) => statuses.get(sha)?.state), [R.FAILURE, R.FAILURE, R.FAILURE], withdrawn.out);
+    assert.deepEqual(counts(), [2 * once, 2 * once]);
+  });
 });
 
 test("#2737: one run serves every replaced wake, oldest first and each subject once", async () => {

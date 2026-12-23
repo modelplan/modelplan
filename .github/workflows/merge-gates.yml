@@ -16,7 +16,9 @@ run-name: >-
   || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
   || github.event.issue.pull_request && format('merge-gates PR #{0}', github.event.issue.number)
   || github.event.workflow_run.event == 'merge_group' && format('merge-gates group {0} {1}', github.event.workflow_run.head_sha, github.event.workflow_run.head_branch)
-  || github.event.workflow_run.event == 'workflow_dispatch' && startsWith(github.event.workflow_run.display_title, 'desktop PR GUI #') && format('merge-gates {0}', github.event.workflow_run.display_title)
+  || github.event.workflow_run.event == 'workflow_dispatch'
+    && (github.event.workflow_run.path == '.github/workflows/desktop.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/desktop.yml@'))
+    && format('merge-gates desktop {0} {1}', github.event.workflow_run.head_sha, github.event.workflow_run.display_title)
   || github.event.workflow_run.head_sha && format('merge-gates PR head {0}{1}', github.event.workflow_run.head_sha,
     github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml') && ' lifecycle' || '')
   || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}

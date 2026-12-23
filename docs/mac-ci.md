@@ -880,7 +880,8 @@ Recover only the affected jobs after confirming ownership and delivery state.
 Ordinary wakes (admitted comments, reviews, completed PR, group and branch checks, PR GUI runs) share one concurrency key: one runs,
 one waits, and a newer one replaces the waiting one. The run name holds the subject (a PR, a head or a group), so GitHub's run list is
 the record of what waits: the running one lists the cancelled and failed runs of the last two hours and evaluates each subject once,
-the head of the merge queue first, then oldest first (`scripts/merge-gates/waiting.mjs`, `drain` in `evaluate.mjs`). The PR evaluation
+the head of the merge queue first, then oldest first (`scripts/merge-gates/waiting.mjs`, `drain` in `evaluate.mjs`). The merge groups
+that contain a subject's live head are evaluated with it, each at most once unless an approval is withdrawn. The PR evaluation
 cache remembers which runs were served. Without it they are evaluated again; if the list or a run name cannot be read, every open PR and
 live group is evaluated. A cancelled `merge-gates` run is therefore normal, and `merge-gates-wake` does not repeat it.
 

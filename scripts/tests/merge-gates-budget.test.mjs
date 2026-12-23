@@ -226,3 +226,16 @@ test("#2652: a sweep always covers the head group within its cap, and still reac
     }
   }
 });
+
+test("#2737: a serving counts as complete only without a refusal and within its time", () => {
+  const limits = { ...B.SERVE_LIMITS, ms: 100, requests: 1 };
+  let now = 0;
+  const budget = B.serveBudget(limits, () => now);
+  budget.before("GET", "/x");
+  assert.equal(budget.complete, true);
+  now = 100;
+  assert.equal(budget.complete, false, "git gave up without a refusal");
+  now = 0;
+  assert.throws(() => budget.before("GET", "/x"), /1 requests/);
+  assert.equal(budget.complete, false);
+});

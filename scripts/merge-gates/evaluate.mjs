@@ -21,7 +21,7 @@ import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmis
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
-import { DRAIN_MS, SERVE_TRIES, waitingRuns, waitingSubjects } from "./waiting.mjs";
+import { DRAIN_MS, SERVE_TRIES, headOrPr, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, SHARED_SCOPE_OUTPUTS, sharedQueueScope, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
@@ -181,7 +181,7 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
         !(result.state === PENDING && currentGate?.state === SUCCESS)) {
       invalidateEvidence?.();
       log({ sha, skipped: "gate status changed before publication" });
-      return { unchanged: true, state: currentGate?.state ?? PENDING };
+      return { unchanged: true, state: currentGate?.state ?? PENDING, moved: true };
     }
   }
   const text = description(result.why);
@@ -202,7 +202,7 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
   }
   // The run's own evaluation has read or written this status itself.
   if (!serving && unconfirmed === sha) unconfirmed = null;
-  return { unchanged: Boolean(unchanged), state: result.state };
+  return { unchanged: Boolean(unchanged), state: result.state, moved: wasSuccess && result.state !== SUCCESS };
 }
 
 const carryCache = new Map();
@@ -696,13 +696,14 @@ async function readQueueVisual(sha, queueRuns) {
 
 // macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing. group-pass.mjs settleStack
 // keeps that contract for a stack of commits: the first pass shares one read set, every settling round reads everything again.
-// The groups this run evaluated completely, so a drain serves each of them once.
-const refreshed = new Set();
+// The groups this run evaluated completely, with the state it published, so a drain serves each of them once. A serving that
+// its limits cut short does not count, and neither does a result whose evidence moved.
+const refreshed = new Map();
 async function evaluateStack(shas, onGroupStart) {
-  await settleStack(shas, (sha, reads) => groupResult(sha, reads), async (sha, r) => { Object.assign(r, await post(sha, r)); }, undefined,
+  const last = await settleStack(shas, (sha, reads) => groupResult(sha, reads), async (sha, r) => { Object.assign(r, await post(sha, r)); }, undefined,
     (pass, stats) => log({ groupReads: pass, loads: stats.loads, reused: stats.reused }),
     (sha) => log({ groupRecheck: sha, why: "green on a reused read: evaluated again on its own reads (macrevb-1510-1)" }), onGroupStart);
-  if (!serving) for (const sha of shas) refreshed.add(sha);
+  if (!serving || serving.complete) for (const sha of shas) if (sha !== unconfirmed && !last.get(sha)?.moved) refreshed.set(sha, last.get(sha)?.state);
 }
 const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 
@@ -720,7 +721,7 @@ async function refreshGroupAndLater(groupSha) {
     await evaluateGroupAndPost(groupSha);
     throw e;
   }
-  await evaluateStack([groupSha, ...later]);
+  await evaluateStack([groupSha, ...later].filter((sha) => !refreshed.has(sha)));
 }
 
 // The group at the head of the merge queue: the one built on main itself. Main's first parents are read locally, so a ref
@@ -856,6 +857,14 @@ async function groupsForPrHead(head) {
 async function refreshGroupsForPrHead(head) {
   await evaluateStack((await groupsForPrHead(head)).filter((sha) => !refreshed.has(sha)));
   requireGroupRecovery();
+}
+
+// The PR is not approved, but a group with it that this run evaluated before is: the approval was withdrawn in between.
+async function refreshGreenGroups(head) {
+  if (![...refreshed.values()].includes(SUCCESS)) return;
+  const green = (await groupsForPrHead(head)).filter((sha) => refreshed.get(sha) === SUCCESS);
+  for (const sha of green) refreshed.delete(sha);
+  if (green.length) await evaluateStack(green);
 }
 
 async function voidHeadAndGroups(pr, why, previousGate) {
@@ -1178,7 +1187,8 @@ async function drain(name, own) {
     if (i && Date.now() > until) { left += ids.length; continue; }
     await serve(ids, tries, async (note) => {
       if (group) return refreshed.has(group) ? undefined : evaluateGroupWake(group, { pr: queuePrOf(branch) });
-      if (subject.head) await refreshGroupsForPrHead(subject.head).catch(note);
+      // A verdict comment or a GUI run names the PR: the groups that contain its live head rest on the same evidence.
+      try { await refreshGroupsForPrHead(subject.head ?? (await gh.get(`/pulls/${subject.pr}`)).head.sha); } catch (e) { note(e); }
       await evaluatePrHeads(note, subject, name, null, seen);
     });
   }
@@ -1208,9 +1218,9 @@ async function fromEvent() {
   // The probe of a PR event can withdraw an approval, and the one of a new group can beat the ref listing: both keep their own path.
   const probed = path === PROBE_PATH && wr.event !== "pull_request_review";
   if (name === "issue_comment" || (wr && !probed)) {
-    const gui = wr?.event === "workflow_dispatch" && path === DESKTOP_WORKFLOW && PR_GUI_TITLE.exec(wr.display_title ?? "");
-    const subject = name === "issue_comment" ? { pr: ev.issue?.number } : gui ? { pr: Number(gui[1]) }
-      : !SHA.test(wr.head_sha ?? "") ? log({ skipped: "invalid wake head" }) : wr.event !== "merge_group" ? { head: wr.head_sha }
+    const gui = wr?.event === "workflow_dispatch" && path === DESKTOP_WORKFLOW;
+    const subject = name === "issue_comment" ? { pr: ev.issue?.number }
+      : !SHA.test(wr.head_sha ?? "") ? log({ skipped: "invalid wake head" }) : wr.event !== "merge_group" ? headOrPr(wr.head_sha, gui && wr.display_title)
       : inQueue ? { group: wr.head_sha, branch: wr.head_branch } : null;
     // What a rate limit hands on. The schedule also recovers budget-limited PR-head reads without widening them into batch retries.
     const queueHead = queueHeadOfRun(wr);
@@ -1339,6 +1349,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead }, name, probe
         invalidateEvidence = evidence.invalidate;
       }
       const result = await evaluatePrAndPost(pr.number, head, Boolean(probePulls));
+      if (result && result.state !== SUCCESS) await refreshGreenGroups(head);
       if (probePulls && ready(pr)) await refreshGroupsForPrHead(head);
       seen.add(key);
       if (!result || !file) continue;

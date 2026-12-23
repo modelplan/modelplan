@@ -268,7 +268,7 @@ test("#2638, #2737: replaced ordinary runs cannot start a wake retry", async () 
     ["workflow_run", { event: "merge_group", head_sha: SHA, head_branch: branch }, `merge-gates group ${SHA} ${branch}`],
     ["workflow_run", { event: "pull_request", path: ".github/workflows/ci.yml", head_sha: SHA }, `merge-gates PR head ${SHA}`],
     ["workflow_run", { event: "pull_request_review", path: probe, head_sha: SHA }, `merge-gates PR head ${SHA}`],
-    ["workflow_run", { event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_sha: SHA, display_title: `desktop PR GUI #7 @ ${SHA}` }, `merge-gates desktop PR GUI #7 @ ${SHA}`],
+    ["workflow_run", { event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_sha: SHA, display_title: `desktop PR GUI #7 @ ${SHA}` }, `merge-gates desktop ${SHA} desktop PR GUI #7 @ ${SHA}`],
   ]) {
     const issue = event === "issue_comment" ? { pull_request: {}, number: 7 } : {};
     const display_title = name({ event_name: event, event: { issue, workflow_run } }, {}, format, startsWith);

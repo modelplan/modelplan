@@ -138,6 +138,8 @@ export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
     close() { closed = true; },
     get used() { return used; },
     get refused() { return refused; },
+    // Nothing was cut short: git gives up without a refusal when the time is over.
+    get complete() { return !refused && left() > 0; },
   };
 }
 
