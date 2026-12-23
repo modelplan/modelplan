@@ -11,6 +11,8 @@ import {currentWindow,isAPIAccount} from './prototype-data-adapter.js';
 import {exact,record} from './schema.js';
 import {newsLive} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
+import {exactMoment} from './reset-lifecycle.js';
+import {planWidePeakRowID} from './provider-facts.js';
 
 export interface CalendarSub {readonly abbr:string;readonly colour:string;readonly name:{readonly en:string;readonly zh:string}}
 /** A published peak window; `to` is null when the publication shows no end inside its horizon. */
@@ -76,11 +78,12 @@ export function abbreviation(rowId:string,vendorKey:string|null,name:string):str
 const peakFeed=(data:WireCockpitData)=>Array.isArray(data.details?.peaks);
 const label=(v:string,fallback:string)=>v.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,64)||fallback.slice(0,64);
 const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
-/** When an announced reset takes effect: the middle of its window down to the half hour (never into the next local day), a
- *  date-only schedule at that local day's start, no schedule: unknown. */
+/** When an announced reset takes effect: an exact moment as announced; else the middle of its window down to the half hour
+ *  (never into the next local day), a date-only schedule at that local day's start, no schedule: unknown. */
 export function effectiveAt(schedule:{from:string;through:string;precision:string}|undefined):number|null {
  if(!schedule)return null;const from=ms(schedule.from),through=ms(schedule.through);if(from===null)return null;
  if(schedule.precision==='date'){const d=new Date(from);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();}
+ const exactAt=exactMoment(schedule);if(exactAt!==null)return exactAt;
  const mid=through===null?from:(from+through)/2;// Floor on the local day's own half-hour grid (a zone like Kathmandu, UTC+5:45, has no UTC-aligned half hours).
  const d=new Date(mid),day0=new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();return day0+Math.floor((mid-day0)/1_800_000)*1_800_000;
 }
@@ -156,9 +159,9 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  }
  const clip=<T,>(xs:T[],n:number)=>xs.slice(0,n);
  // Peak rules exist for a declared plan, and for a subscription the tool reads itself whose provider publishes plan-wide
- // windows (ZCode, row `zai`, D328): its window may simply fall outside the 24 h horizon. The producer sends no separate
- // fact for this, so the page names the one provider (D406).
- const hasRules=members.some(m=>m.row.id.startsWith('declared:')||m.row.id==='zai');
+ // windows (ZCode, D328): its window may simply fall outside the 24 h horizon. The producer sends no separate fact for
+ // this, so the page asks the provider descriptor for that one tool (D406).
+ const hasRules=members.some(m=>m.row.id.startsWith('declared:')||m.row.id===planWidePeakRowID);
  const peakRules:PeakRules=!peakFeed(data)?'unknown':hasRules?'yes':'no';
  const cap=<T,>(xs:T[],n:number)=>bounded?clip(xs,n):xs;
  return {version:1,peakRules,subs,peaks:cap(peaks.sort((a,b)=>a.from-b.from),LIMITS.peaks),resets:cap(resets.sort((a,b)=>a.at-b.at),LIMITS.resets),spans:cap(spans,LIMITS.spans)};

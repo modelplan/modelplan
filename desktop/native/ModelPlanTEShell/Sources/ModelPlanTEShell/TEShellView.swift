@@ -118,6 +118,11 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     drawIfOwed()
   }
 
+  public override func viewDidHide() {
+    super.viewDidHide()
+    drawIfOwed()
+  }
+
   public override func viewDidUnhide() {
     super.viewDidUnhide()
     drawIfOwed()
@@ -157,9 +162,10 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     return window.occlusionState.contains(.visible) ? .visible : .covered
   }
 
-  /// The window is on screen again: draw what it missed meanwhile, once.
+  /// The window's visibility may have changed. On screen again: draw what it missed meanwhile, once.
   func drawIfOwed() {
-    guard visibility == .visible, redraw.cameOnScreen() else { return }
+    guard visibility == .visible else { redraw.wentOutOfSight(); return }
+    guard redraw.cameOnScreen() else { return }
     needsDisplay = true
   }
 

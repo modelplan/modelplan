@@ -352,6 +352,8 @@ test('MP1705-2: Usage keeps the chart and model shares after the quota reader fa
 
 test('AUD-02: Today counts the dated buckets only on the day the engine counted', async ({ page }) => {
   const data = usageSample();
+  // At 15:30 the 13:00 bucket is past: the day's total holds it too, so the hours add up to what the chart is under.
+  data.history.cost.daily.push(bucket('2026-11-04', 'codex', 100_000_000));
   const receive = await openUsage(page, data, new Date('2026-11-04T15:30:00Z'));
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const chart = page.locator('[data-role=te-usage-chart]');
@@ -381,9 +383,10 @@ test.describe('Local time outside UTC', () => {
       for (const account of row.accounts)
         Object.assign(account, { freshUntil: null, windows: [], activity: [] });
     }
+    // The hours up to 22:55 and 23:00 both add up to the 4th's total: a partial sum is not drawn.
     data.history.cost.hourly = [
-      bucket('2026-11-05T06:00:00Z', 'codex', 1000),
-      bucket('2026-11-05T07:00:00Z', 'codex', 2000),
+      bucket('2026-11-05T06:00:00Z', 'codex', 3000),
+      bucket('2026-11-05T07:00:00Z', 'codex', 0),
       bucket('2026-11-05T08:00:00Z', 'codex', 7000),
     ];
     data.history.cost.daily = [
@@ -717,4 +720,33 @@ test('D691: the dot matrix keeps a full name that fits, and a long model key wra
   await expect(key('Claude Sonnet 5.5').locator('.te-model-bottom > span')).toHaveText('5.5');
   await key('Claude Sonnet 5.5').click();
   await expect(caption).toHaveText('Sonnet 5.5');
+});
+
+test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {
+  const data = usageSample();
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  for (const subscription of data.history.subscriptions) subscription.usage = { today: zero, recent7d: zero, recent30d: zero };
+  Object.assign(data.history.cost, { daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } });
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const chart = page.locator('[data-role=te-usage-chart]');
+  for (const name of ['Codex', 'Claude Code'])
+    await expect(rows.getByRole('row').filter({ hasText: name }).locator('[data-role=reading-number]')).toHaveText('0');
+  await expect(chart.locator('h2')).toContainText('0 tokens');
+  await expect(chart.locator('[data-role=te-usage-bar]')).toHaveCount(24);
+
+  const tokens = { total: 8000, input: 6000, output: 2000, cacheRead: 0, cacheWrite: 0, complete: true };
+  const other = { count: 0, share: 0, costUsd: null, costState: 'unpriced', tokens: { ...tokens, total: 0, input: 0, output: 0 } };
+  const window = { bindings: [{ source: 'codex', subscriptionRef: null, state: 'unbound', reason: 'two_accounts', sessions: 1,
+    tokens, costUsd: null, pricedTokens: 0 }], tokens, costUsd: null, costState: 'unpriced', sessionCount: 1, projectCount: 0,
+    projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
+  for (const subscription of data.history.subscriptions) delete subscription.usage;
+  data.history.usage = { measure: 'total-tokens', today: window, recent7d: window, recent30d: window };
+  expect(await receive('display', { data })).toBe(true);
+  await page.clock.setFixedTime(new Date('2026-11-05T12:30:00Z'));
+  expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:30:00Z')), reason: 'deadline' })).toBe(true);
+  await page.getByRole('button', { name: '7 days', exact: true }).click();
+  await expect(rows.getByRole('row').filter({ hasText: 'codex' }).locator('[data-role=reading-number]')).toHaveText('8K');
+  await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
 });
