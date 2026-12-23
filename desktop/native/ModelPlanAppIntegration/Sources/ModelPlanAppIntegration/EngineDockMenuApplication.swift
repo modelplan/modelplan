@@ -540,6 +540,9 @@ struct StatusNoticePresentation {
         composition.dock.cockpitEntryEnabled = self.cockpitEntryEnabled
         composition.dock.menuNoticeDidChange = { [weak self] notice, first in self?.applyMenuNotice(notice, first: first) }
         composition.dock.showSettings = settingsHost.action
+        composition.dock.suspensionReason = { [weak self] in
+            self?.lifecycleState.map { EngineRowsText.suspended($0.reason) }
+        }
         composition.dock.resetPosition = { [weak self] in self?.resetPositions() }
         composition.dock.showConsole = { [weak self] in
             let point = NSEvent.mouseLocation

@@ -79,9 +79,13 @@ func Path(cache string) string { return filepath.Join(cache, "observed", "cycles
 func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
 // Load returns quota history admitted for the current reader scopes.
-func Load(cache string) Ledger {
+func Load(cache string) Ledger { return LoadAdmitted(cache, consent.Capture()) }
+
+// LoadAdmitted is Load under the caller's admission, for a caller that checks that same admission
+// again right before it prints (consent.BuildStable).
+func LoadAdmitted(cache string, admission consent.Admission) Ledger {
 	l, _ := load(cache)
-	withdrawn := withdrawnHistory(Path(cache))
+	withdrawn := withdrawnHistoryUnder(Path(cache), admission)
 	l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
 		return withdrawn(feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
 	})
@@ -193,7 +197,10 @@ func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
 // withdrawnHistory reports whether a row of this ledger may hold readings of a scope that is not
 // allowed now. It applies from the committed decision on, before any owed erase has run.
 func withdrawnHistory(ledger string) func(quota.LedgerFeed, []string) bool {
-	admission := consent.Capture()
+	return withdrawnHistoryUnder(ledger, consent.Capture())
+}
+
+func withdrawnHistoryUnder(ledger string, admission consent.Admission) func(quota.LedgerFeed, []string) bool {
 	codex, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin)
 	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
 	side, _ := loadFeeds(ledger)

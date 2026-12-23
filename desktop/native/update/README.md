@@ -156,9 +156,13 @@ done by its deadline is `overdue`, and the run fails with the build, step, owner
 - A feed step is `superseded` when the live feed is exactly the one a newer signed build made. If the older build's
   archive was never uploaded either, it was passed over: its other steps are `superseded` too and are not reported. If its
   archive is live, a forgotten draft is still reported.
+- A beta and a stable release from one commit have the same build number. Either one's `appcast-beta.xml` then counts for
+  the other: the stable release keeps the live beta feed, or takes it from a beta that never went up, which is passed
+  over the same way.
 - After a `withdraw` (below) the live feed matches no signed build, so the check fails until the fixed, higher build is live.
-- When the artifact expires (90 days; 30 for runs before this check existed) the digests are gone, and the record is
-  replaced by a note that the build can no longer be checked.
+- When the artifact expires (90 days; 30 for runs before this check existed) or is deleted, the digests are gone, and
+  the record is replaced by a note that the build can no longer be checked. The successful `feed` job still says that
+  the run made a signed build, even when the artifact is no longer listed.
 - The check has a read-only token (`contents: read`, `actions: read`). It uploads and publishes nothing; steps 1 to 8 stay
   manual and authorized by the owner.
 
