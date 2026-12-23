@@ -3206,6 +3206,17 @@
       ]
     },
     {
+      "file": "WireReaderKeyHandoff.json",
+      "type": "WireReaderKeyHandoff",
+      "optional": [],
+      "required": [
+        "schemaVersion",
+        "provider",
+        "region",
+        "key"
+      ]
+    },
+    {
       "file": "WireReaderKeyParams.json",
       "type": "WireReaderKeyParams",
       "optional": [],
@@ -3224,6 +3235,7 @@
         "provider",
         "region",
         "present",
+        "inKeychain",
         "otherKeyFound",
         "outcome"
       ]

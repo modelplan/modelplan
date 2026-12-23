@@ -305,10 +305,11 @@ class Publication(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
         self.helper = CheckUpload(); self.helper.root = Path(self.directory.name); self.helper.host = {}
         self.host, self.runs, self.public, self.expired = self.helper.host, {}, set(), set()
+        self.unlisted = set()  # runs whose artifact is no longer in the listing
 
-    def sign(self, build, channel='beta'):
+    def sign(self, build, channel='beta', run=None):
         out, approved = self.helper.draft(build, channel)
-        self.runs[build] = {name: (out / name).read_bytes() for name in approved}
+        self.runs[run or build] = {name: (out / name).read_bytes() for name in approved}
         return out, approved
 
     def upload(self, build):
@@ -331,7 +332,11 @@ class Publication(unittest.TestCase):
             return json.dumps({'workflow_runs': [{'id': run} for run in sorted(self.runs, reverse=True)][100 * (page - 1):100 * page]})
         if '/artifacts?' in path:
             run = int(path.split('/')[2])
-            return json.dumps({'artifacts': [{'expired': run in self.expired, 'created_at': '2026-12-01T12:00:00Z'}] if self.runs[run] else []})
+            listed = self.runs[run] and run not in self.unlisted
+            return json.dumps({'artifacts': [{'expired': run in self.expired, 'created_at': '2026-12-01T12:00:00Z'}] if listed else []})
+        if path.endswith('/jobs?filter=all&per_page=100'):
+            fed = 'success' if self.runs[int(path.split('/')[2])] else 'skipped'
+            return json.dumps({'jobs': [{'name': 'sign', 'conclusion': 'success'}, {'name': 'feed', 'conclusion': fed}]})
         if path.startswith('releases/tags/'):
             if path.removeprefix('releases/tags/') in self.public:
                 return json.dumps({'draft': False})
@@ -400,6 +405,29 @@ class Publication(unittest.TestCase):
         self.host[f'{BASE}/ModelPlan-1.0.11-beta.1-11-arm64.zip'] = self.runs[11]['ModelPlan-1.0.11-beta.1-11-arm64.zip']
         self.assertRegex(' '.join(self.report()[1]), r'^1.0.11-beta.1 \(build 11\): GitHub publication')
 
+    def test_a_stable_release_with_a_betas_build_number_is_the_followed_procedure(self):
+        """#2817: one commit gives one build number; check-upload lets the stable release keep the live beta feed, or
+        take it when that beta never went up."""
+        for beta_published in (True, False):
+            with self.subTest(beta_published=beta_published):
+                self.setUp()
+                beta = self.sign(10)
+                if beta_published:
+                    self.helper.publish(*beta, first=('appcast-beta.xml',)); self.publish_github(10)
+                self.helper.root /= 'stable'; self.helper.root.mkdir()
+                stable = self.sign(10, 'stable', run=11)
+                if beta_published:  # A stable release that has not gone up is still reported.
+                    self.assertEqual([p.split(' is overdue')[0].split(': ')[1] for p in self.report()[1]],
+                                     ['Upload to the update host', 'Live archive digest', 'Live feed digest', 'GitHub publication'])
+                plan = self.helper.publish(*stable, first=('appcast.xml', 'appcast-beta.xml'))
+                self.publish_github(10, 'stable')
+                self.assertEqual(len(plan), 2 if beta_published else 3)
+                text, problems = self.report()
+                self.assertEqual(problems, [])
+                self.assertEqual(text.count('| done |'), 10 if beta_published else 6, text)
+                self.host[BETA_FEED] = self.host[BETA_FEED].replace(b'Fixes.', b'Other.')  # No signed build made this.
+                self.assertTrue(any('Live feed digest' in p for p in self.report()[1]))
+
     def test_a_feed_offering_an_unknown_newer_build_supersedes_nothing(self):
         self.healthy(10); self.helper.draft(99, 'beta')
         self.host[BETA_FEED] = (self.helper.root / 'draft-99/appcast-beta.xml').read_bytes()
@@ -428,6 +456,15 @@ class Publication(unittest.TestCase):
         text, problems = self.report()
         self.assertEqual(problems, [])
         self.assertIn('run 10: the signed artifact expired', text)
+
+    def test_a_signed_build_missing_from_the_artifact_listing_is_still_said(self):
+        """#2817: an expired or deleted artifact can leave the listing; the successful feed job proves the build."""
+        self.sign(10); self.runs[11] = {}  # Run 11 is an owner test: its feed job was skipped.
+        self.unlisted.add(10)
+        text, problems = self.report()
+        self.assertEqual(problems, [])
+        self.assertIn('run 10: the signed artifact expired or was deleted', text)
+        self.assertNotIn('run 11', text)
 
     def test_the_live_archive_digest_reads_the_whole_file_or_refuses(self):
         from http.client import IncompleteRead

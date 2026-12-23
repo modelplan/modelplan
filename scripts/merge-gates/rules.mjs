@@ -45,17 +45,17 @@ const IGNORED_WORKFLOWS = new Set([
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created
 // with it, so its completion means the head's run list is complete.
 export const ANCHOR_WORKFLOW = ".github/workflows/ci.yml";
-// Workflows that must pass on the merge-group commit itself (they have a merge_group trigger). desktop.yml
-// carries the Mac build and native-headless checks; its queue-scope job skips them for a group outside its paths.
+// Workflows that must pass on the merge-group commit itself. Only ci.yml has a merge_group trigger; it calls every other one
+// in the same run (#2312). desktop.yml carries the Mac build and native-headless checks; a group outside its paths skips them.
 // The Linux-only path-filtered workflows (D112, 11-09: #801 + #764 each passed alone and broke main's U11 cockpit
-// web together) run in the queue too; each has a queue-scope job with its pull_request path list, so it always
-// produces a run (skipped jobs count as green) and no group can finish before it has started.
+// web together) run in the queue too. ci.yml's shared-queue-scope job decides for each one with that workflow's own
+// pull_request path list and records the decision, so a skipped job counts as green only with a recorded "false".
 export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/ci.yml", ".github/workflows/desktop.yml",
   ".github/workflows/u11-cockpit.yml", ".github/workflows/official-visuals.yml", ".github/workflows/u11a-aggregate.yml",
   ".github/workflows/u14-harness.yml", ".github/workflows/transport-fuzz.yml",
   // D508 (owner 2026-11-30): every check that runs on a push to main also runs in the queue, so main cannot turn red from a
-  // check the queue never ran. The workflows below gained a merge_group trigger and a queue-scope job (always runs).
+  // check the queue never ran. The workflows below joined the queue for that.
   ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml", ".github/workflows/macos-distribution.yml",
   ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-native.yml",
   ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml", ".github/workflows/u4-swift-wire.yml",
@@ -1621,7 +1621,8 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
         completedOnly && (r.status !== "completed" || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
-    const ids = rerun ? new Set(r.jobs.map((job) => job.id)) : null;
+    // Families of one shared run share its suite: each brings only its own checks.
+    const ids = rerun || r.sharedRun ? new Set(r.jobs.map((job) => job.id)) : null;
     const previous = suites.get(r.check_suite_id);
     // Several reusable families can share one real workflow run and check suite.
     suites.set(r.check_suite_id, ids && previous ? new Set([...previous, ...ids]) : previous === null ? null : ids);
@@ -1934,7 +1935,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
   if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { hasMacCover: (jobs) => !trainMode && macCovered(jobs) });
+    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }

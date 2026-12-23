@@ -22,9 +22,9 @@ import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmis
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
+import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
-import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRuns, SHARED_SCOPE_OUTPUTS, sharedQueueScope, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
@@ -370,7 +370,7 @@ async function readGuiCover(groupSha, jobs) {
     // D576: the run first, so its jobs are read for the attempt it names (a completed attempt's list is read once per process).
     let run = await gh.get(`/actions/runs/${record.runId}`);
     let runJobs = await gh.runJobs(run);
-    const view = coveringFamily(run, runJobs, DESKTOP_WORKFLOW);
+    const view = queueFamilyRun(run, runJobs, DESKTOP_WORKFLOW);
     if (!view) return null;
     run = view;
     runJobs = view.jobs;
@@ -395,25 +395,14 @@ async function readMacCovers(sha, queueRuns) {
     r.macCover = await readMacCover(sha, r, workflow);
   }
 }
-// A covering run can be either the old family workflow or a reusable call in the
-// shared CI run. Verify the shared scope before using any of its family records.
-function coveringFamily(run, jobs, workflow) {
-  const layout = queueFamilyRuns([{ ...run, jobs }]);
-  if (layout.problem) return null;
-  const proof = sharedQueueScope(layout.runs, run.head_sha);
-  if (proof && proof.state !== SUCCESS) return null;
-  return layout.runs.find((r) => String(r.path).split("@")[0] === workflow) ?? null;
-}
-
 async function readMacCover(sha, run, workflow) {
   try {
-    const paths = [...new Set([workflow, ".github/workflows/ci.yml"])];
-    for (const path of paths) {
+    for (const path of queueRunSources(workflow)) {
       const runs = await gh.all(`/actions/workflows/${path.split("/").pop()}/runs?event=merge_group`, "workflow_runs", 100);
       for (const candidate of runs) {
         if (!queueRunScope(repo)(candidate) || candidate.id === run.id || candidate.head_sha === sha) continue;
         if (!(G.ensure(cwd, candidate.head_sha) && G.isAncestor(cwd, sha, candidate.head_sha))) continue;
-        const c = coveringFamily(candidate, await gh.runJobs(candidate), workflow);
+        const c = queueFamilyRun(candidate, await gh.runJobs(candidate), workflow);
         if (!macCoverCandidate(c, { workflow, repo, runId: run.id, groupSha: sha })) continue;
         if (macCoverRunState(c, c.jobs, workflow).state !== SUCCESS) continue;
         log({ group: sha, macCover: c.id, workflow });
@@ -675,7 +664,7 @@ async function readQueueCommit(sha, macExempt, requireProducerJobs) {
     rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
   const desktopJobs = desktop?.jobs ?? null;
-  await readHostedRetries(nativeSmokeOnly ? selected.filter((run) => run === desktop) : selected);
+  await readHostedRetries(nativeSmokeOnly ? selected.filter((run) => run === smokeRun(selected)) : selected);
   const layout = queueFamilyRuns(selected);
   if (nativeSmokeOnly) return { queueRuns: layout.problem ? selected : layout.runs, scopeRuns: selected, queueStatuses: combined.statuses };
   const familyRuns = !layout.problem && layout.runs.some((r) => r.sharedFamily) ? layout.runs : queueRuns;
@@ -712,6 +701,18 @@ async function readQueueVisual(sha, queueRuns) {
   }
   log({ queueCommit: sha, queueBase: qBase, visualRequired });
   return { visual, visualRequired };
+}
+
+// #2312: an earlier entry's cockpit jobs can be part of its ci.yml run (queue-mac.mjs memberVisualRuns).
+async function memberRuns(sha, runs) {
+  const latest = latestRuns(runs, (run) => run.head_sha === sha && queueRunScope(repo)(run));
+  try {
+    return await memberVisualRuns(runs, { latest, workflow: VISUAL_WORKFLOW, runJobs: (run) => gh.runJobs(run) });
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    // Without the job list the shared layout stays unseen, so its cockpit evidence is missing, never green.
+    return log({ group: sha, member: `ci jobs unreadable: ${String(e).slice(0, 120)}` }), runs;
+  }
 }
 
 // macrevb-1445-2: overlapping evaluations of one group commit (rules.mjs postSettled) re-read after writing. group-pass.mjs settleStack
@@ -1059,13 +1060,15 @@ async function groupResultOnce(groupSha, reads) {
   const diff = G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", c, groupSha], { allowFail: true });
   if (diff === null) return { state: PENDING, why: "queue diff unavailable for producer scope validation" };
   const requireProducerJobs = touchesProducerScope(diff.split("\0"));
+  // The native smoke follows this candidate's own diff, against the queue entry below it.
+  const ownDiff = requireProducerJobs ? G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", G.parents(cwd, groupSha)[0], groupSha], { allowFail: true }) : "";
   const { scopeRuns, ...own } = await readQueueCommit(groupSha, macExempt, requireProducerJobs);
-  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt }) : null;
+  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null }) : null;
   const visual = await readQueueVisual(groupSha, own.queueRuns);
   // Earlier entries report their own required CI and Mac results. Re-read only
   // their visual evidence: a comparison for this group cannot show their changes.
   const members = await Promise.all(steps.slice(0, -1).map((step) => reads.once(queueKey(step.sha), async () => {
-    const runs = await gh.all(`/actions/runs?head_sha=${step.sha}`, "workflow_runs", 500);
+    const runs = await memberRuns(step.sha, await gh.all(`/actions/runs?head_sha=${step.sha}`, "workflow_runs", 500));
     return { pr: step.pr, sha: step.sha, ...(await readQueueVisual(step.sha, runs)) };
   })));
   const mac = queueMac === TRAIN && macExempt ? queueNativeSmoke({ queueRuns: scopeRuns, queueStatuses: own.queueStatuses, groupSha, repo }) : null;

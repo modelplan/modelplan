@@ -46,7 +46,7 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
-export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow };
+export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean };
 
 const eventPriority = ({ kind }: QuotaEvent) => kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0;
 
@@ -81,8 +81,8 @@ const GLANCE_TAPE_RANGE = '7d';
 export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
   const end = now + tapeSpan('30d');
   const events: QuotaEvent[] = [];
-  const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow) => {
-    if (at > now && at <= end) events.push({ row, at, kind, window });
+  const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow, dateOnly?: boolean) => {
+    if (at > now && at <= end) events.push({ row, at, kind, window, dateOnly });
   };
   const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
   let allBlocked = scope.length > 0;
@@ -112,7 +112,7 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
     for (const event of resetEvents) {
       if (!appliesReset(event, row, now)) continue;
       const at = effectiveAt(event.schedule);
-      if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced');
+      if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced', undefined, event.schedule?.precision === 'date');
     }
   }
   return { ordered: events.sort((a, b) => a.at - b.at), allBlocked };
@@ -123,7 +123,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const scope = selected ? [selected] : rows;
   if (scope.length && scope.every(row => row.failed)) return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
   const { ordered, allBlocked } = quotaEvents(c, scope, now);
-  const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
+  const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast', event.dateOnly).text;
   if (allBlocked) {
     const restore = ordered.find(event => event.kind === 'restore');
     return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
