@@ -9,8 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -526,13 +528,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			refreshNativeLater(st)
 		}
 		d, _, _ := publication.Load(st)
-		state := advise.Load(st.Dir)
 		now := time.Now()
-		report := quota.ReadPermitted(quotaPaths(st), now)
-		observeQuotaHistory(st, report, now)
-		observeCodexSpeed(st, now)
-		observeAgents(st, now)
-		es := filterSource(advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now}), *source)
+		type advice struct {
+			state  *advise.State
+			events []advise.Event
+		}
+		claimed := map[string]bool{}
+		view := stableOutput(func(admission consent.Admission, final bool) advice {
+			state := advise.Load(st.Dir) // again on every run: a discarded one leaves no mark
+			report := quota.ReadPermitted(quota.ProductionPathsWithAdmission(st.Dir, version, admission), now)
+			if !final {
+				observeQuotaHistory(st, report, now)
+				observeCodexSpeed(st, now)
+				observeAgents(st, now)
+			}
+			es := filterSource(advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now}), *source)
+			if !c.json {
+				es = claimPaceWarningsOnce(st.Dir, es, now, claimed)
+			}
+			return advice{state, es}
+		})
+		state, es := view.state, view.events
 		if c.json {
 			saveAdviceState(state, st.Dir, now)
 			for i := range es {
@@ -540,7 +556,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			return printJSON(stdout, map[string]any{"schemaVersion": 1, "evaluatedAt": now.UTC(), "events": nonNil(es)})
 		}
-		es = claimPaceWarnings(st.Dir, es, now)
 		style.Advice(stdout, es)
 		for _, e := range es {
 			if advise.IsPaceWarning(e.Type) {
@@ -1053,114 +1068,126 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 			_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 		}
 	}
-	state := advise.Load(st.Dir)
-	paths := quotaPaths(st)
 	if !c.offline {
 		refreshNativeLater(st)
-	}
-	if harness == "claude-code" {
-		paths.CodexHome = "" // Codex advice belongs to Codex; skip scanning its logs on every prompt
-		if in.SessionID != "" {
-			paths.ClaudeSession = in.SessionID
-		}
-		if !c.offline {
+		if harness == "claude-code" {
 			refreshCodexBarLater(st, now)
-		}
-	} else {
-		if in.SessionID != "" {
-			paths.CodexThread = in.SessionID
-		}
-		if !c.offline {
+		} else {
 			refreshAccountLater(st) // the prompt uses the cached reading; the next one gets a fresher one
 		}
 	}
-	var es []advise.Event
-	report := quota.ReadPermitted(paths, now)
-	observeQuotaHistory(st, report, now)
-	if harness == "claude-code" {
-		if consent.Allowed("claude", consent.Local) {
-			_ = consent.LocalWrite("claude", func() error {
-				return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
-			})
-		}
-	} else {
-		observeCodexSpeed(st, now)
-		observeAgents(st, now)
+	type reply struct {
+		state *advise.State
+		line  []byte
 	}
-	for _, e := range advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now}) {
-		if e.Source == harness || (harness == "claude-code" && e.Source == "user") {
-			es = append(es, e)
-		}
-	}
-	// Configuration advice once per model and effort, in whichever thread; account news once.
-	for i := range es {
-		es[i].Key = advise.ConfigKey(es[i])
-	}
-	es = state.Unseen(es)
-	es = claimPaceWarnings(st.Dir, es, now)
-	var parts, shown []string
-	if system != "" {
-		shown = append(shown, system)
-	}
-	if notice != "" {
-		parts = append(parts, notice)
-	}
-	// A session on another vendor's model with no declared plan: tell the user once per model.
-	if harness == "claude-code" && d != nil {
-		for i := range report.Accounts {
-			a := &report.Accounts[i]
-			if a.Source != harness || a.Harness == nil || a.Harness.Attribution == "recent-thread" {
-				continue
+	claimed := map[string]bool{}
+	view := stableOutput(func(admission consent.Admission, final bool) reply {
+		state := advise.Load(st.Dir) // again on every run: a discarded one leaves no mark
+		paths := quota.ProductionPathsWithAdmission(st.Dir, version, admission)
+		if harness == "claude-code" {
+			paths.CodexHome = "" // Codex advice belongs to Codex; skip scanning its logs on every prompt
+			if in.SessionID != "" {
+				paths.ClaudeSession = in.SessionID
 			}
-			if m, plans := advise.Undeclared(a, report, d); m != nil && state.Once("declare|"+m.ID, now) {
-				self, _ := os.Executable()
-				shown = append(shown, declareNotice(m, plans, a.Harness.Endpoint, codexbarCommand(self), style.T == render.EN))
+		} else if in.SessionID != "" {
+			paths.CodexThread = in.SessionID
+		}
+		var es []advise.Event
+		report := quota.ReadPermitted(paths, now)
+		if !final {
+			observeQuotaHistory(st, report, now)
+		}
+		switch {
+		case final: // every reader is off: nothing to record
+		case harness == "claude-code":
+			if consent.Allowed("claude", consent.Local) {
+				_ = consent.LocalWrite("claude", func() error {
+					return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
+				})
+			}
+		default:
+			observeCodexSpeed(st, now)
+			observeAgents(st, now)
+		}
+		for _, e := range advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now}) {
+			if e.Source == harness || (harness == "claude-code" && e.Source == "user") {
+				es = append(es, e)
 			}
 		}
-	}
-	if len(es) > 0 {
-		shown = append(shown, style.AdviceNotice(es))
-		state.MarkSeen(es, now)
-	}
-	// The first prompt of a thread gets the task-start brief: the model judges the task, the
-	// publication supplies the options.
-	if in.SessionID != "" && os.Getenv("MODELPLAN_TASK_BRIEF") != "off" {
-		acct := threadAccount(report, harness, in.Model)
-		model := ""
-		if acct.Harness != nil {
-			model = acct.Harness.Model
+		// Configuration advice once per model and effort, in whichever thread; account news once.
+		for i := range es {
+			es[i].Key = advise.ConfigKey(es[i])
 		}
-		if brief := advise.TaskStart(acct, report, d, now); brief != nil {
-			switch state.BriefDue(in.SessionID, model, now) {
-			case advise.BriefFull:
-				parts = append(parts, render.TaskBrief(brief))
-			case advise.BriefSwitch:
-				if l := render.TaskBriefUpdate(brief); l != "" {
-					parts = append(parts, l)
+		es = state.Unseen(es)
+		es = claimPaceWarningsOnce(st.Dir, es, now, claimed)
+		var parts, shown []string
+		if system != "" {
+			shown = append(shown, system)
+		}
+		if notice != "" {
+			parts = append(parts, notice)
+		}
+		// A session on another vendor's model with no declared plan: tell the user once per model.
+		if harness == "claude-code" && d != nil {
+			for i := range report.Accounts {
+				a := &report.Accounts[i]
+				if a.Source != harness || a.Harness == nil || a.Harness.Attribution == "recent-thread" {
+					continue
+				}
+				if m, plans := advise.Undeclared(a, report, d); m != nil && state.Once("declare|"+m.ID, now) {
+					self, _ := os.Executable()
+					shown = append(shown, declareNotice(m, plans, a.Harness.Endpoint, codexbarCommand(self), style.T == render.EN))
 				}
 			}
 		}
-		endpoint := ""
-		if acct.Harness != nil {
-			endpoint = acct.Harness.Endpoint
+		if len(es) > 0 {
+			shown = append(shown, style.AdviceNotice(es))
+			state.MarkSeen(es, now)
 		}
-		facts := nameTopSession(st, harness, in.TranscriptPath, endpoint, state.QuotaNotices(in.SessionID, acct, now), now, deadline)
-		parts = append(parts, style.PromptNotices(facts)...)
+		// The first prompt of a thread gets the task-start brief: the model judges the task, the
+		// publication supplies the options.
+		if in.SessionID != "" && os.Getenv("MODELPLAN_TASK_BRIEF") != "off" {
+			acct := threadAccount(report, harness, in.Model)
+			model := ""
+			if acct.Harness != nil {
+				model = acct.Harness.Model
+			}
+			if brief := advise.TaskStart(acct, report, d, now); brief != nil {
+				switch state.BriefDue(in.SessionID, model, now) {
+				case advise.BriefFull:
+					parts = append(parts, render.TaskBrief(brief))
+				case advise.BriefSwitch:
+					if l := render.TaskBriefUpdate(brief); l != "" {
+						parts = append(parts, l)
+					}
+				}
+			}
+			endpoint := ""
+			if acct.Harness != nil {
+				endpoint = acct.Harness.Endpoint
+			}
+			facts := nameTopSession(st, harness, in.TranscriptPath, endpoint, state.QuotaNotices(in.SessionID, acct, now), now, deadline)
+			parts = append(parts, style.PromptNotices(facts)...)
+		}
+		// Personal default-effort suggestions stay in text history and the status
+		// line. Hooks must neither expose them to plugins nor consume their notice.
+		var line []byte
+		if len(parts) > 0 || len(shown) > 0 {
+			out := map[string]any{}
+			if len(shown) > 0 {
+				out["systemMessage"] = strings.Join(shown, "\n")
+			}
+			if len(parts) > 0 {
+				out["hookSpecificOutput"] = map[string]any{"hookEventName": "UserPromptSubmit", "additionalContext": strings.Join(parts, "\n\n")}
+			}
+			line, _ = json.Marshal(out)
+		}
+		return reply{state, line}
+	})
+	if view.line != nil {
+		fmt.Fprintln(stdout, string(view.line))
 	}
-	// Personal default-effort suggestions stay in text history and the status
-	// line. Hooks must neither expose them to plugins nor consume their notice.
-	if len(parts) > 0 || len(shown) > 0 {
-		out := map[string]any{}
-		if len(shown) > 0 {
-			out["systemMessage"] = strings.Join(shown, "\n")
-		}
-		if len(parts) > 0 {
-			out["hookSpecificOutput"] = map[string]any{"hookEventName": "UserPromptSubmit", "additionalContext": strings.Join(parts, "\n\n")}
-		}
-		b, _ := json.Marshal(out)
-		fmt.Fprintln(stdout, string(b))
-	}
-	saveAdviceStateUntil(state, st.Dir, now, deadline)
+	saveAdviceStateUntil(view.state, st.Dir, now, deadline)
 	return 0
 }
 
@@ -1246,25 +1273,28 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 	if session == "" || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
 		return 0
 	}
-	paths := quotaPaths(st)
-	if harness == "claude-code" {
-		paths.CodexHome, paths.ClaudeSession = "", session
-	} else {
-		paths.CodexThread = session
-	}
-	report := quota.ReadPermitted(paths, now)
-	if harness == "claude-code" {
-		model = "" // as on a prompt: the status line's reading for this session, not the start's default
-	}
-	acct := threadAccount(report, harness, model)
-	// A compacted or resumed thread gets back the run-out or used-up notice it was sent, while it
-	// still holds. A fresh session start says nothing.
-	var lines []string
-	if source == "compact" || source == "resume" {
-		for _, n := range advise.Load(st.Dir).QuotaResend(session, acct, now) {
-			lines = append(lines, style.QuotaNotice(n))
+	lines := stableOutput(func(admission consent.Admission, _ bool) []string {
+		paths := quota.ProductionPathsWithAdmission(st.Dir, version, admission)
+		if harness == "claude-code" {
+			paths.CodexHome, paths.ClaudeSession = "", session
+		} else {
+			paths.CodexThread = session
 		}
-	}
+		report := quota.ReadPermitted(paths, now)
+		if harness == "claude-code" {
+			model = "" // as on a prompt: the status line's reading for this session, not the start's default
+		}
+		acct := threadAccount(report, harness, model)
+		// A compacted or resumed thread gets back the run-out or used-up notice it was sent, while it
+		// still holds. A fresh session start says nothing.
+		var lines []string
+		if source == "compact" || source == "resume" {
+			for _, n := range advise.Load(st.Dir).QuotaResend(session, acct, now) {
+				lines = append(lines, style.QuotaNotice(n))
+			}
+		}
+		return lines
+	})
 	if len(lines) == 0 {
 		return 0
 	}
@@ -1284,24 +1314,40 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 	if session == "" || agentID != "" || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
 		return 0
 	}
-	paths := quotaPaths(st)
-	if harness == "claude-code" {
-		paths.CodexHome = "" // as on a prompt; Codex is read only when a warning is due
-		paths.ClaudeSession = session
-		model = "" // as on a prompt: the status line's reading for this session
-	} else {
-		// A Codex subagent is a thread of its own and its hook input names no agent: its log does.
-		// Only that log tells a subagent from the user's own thread, so with Codex local history
-		// refused (or readers off), up front or found mid-lookup, the hook says nothing at all
-		// (audit G1.4, macrevb-1408-3).
-		if quota.ClassifyCodexThread(paths.CodexHome, session) != quota.CodexThreadUser {
-			return 0
+	var told *quota.Account
+	var owed []advise.QuotaNotice
+	ns := stableOutput(func(admission consent.Admission, _ bool) []advise.QuotaNotice {
+		paths := quota.ProductionPathsWithAdmission(st.Dir, version, admission)
+		if harness == "claude-code" {
+			paths.CodexHome = "" // as on a prompt; Codex is read only when a warning is due
+			paths.ClaudeSession = session
+			model = "" // as on a prompt: the status line's reading for this session
+		} else {
+			// A Codex subagent is a thread of its own and its hook input names no agent: its log does.
+			// Only that log tells a subagent from the user's own thread, so with Codex local history
+			// refused (or readers off), up front or found mid-lookup, the hook says nothing at all
+			// (audit G1.4, macrevb-1408-3).
+			if quota.ClassifyCodexThread(paths.CodexHome, session) != quota.CodexThreadUser {
+				return nil
+			}
+			paths.CodexThread = session
 		}
-		paths.CodexThread = session
-	}
-	report := quota.ReadPermitted(paths, now)
-	acct := threadAccount(report, harness, model)
-	ns := advise.ClaimSpendNotices(st.Dir, session, acct, now, time.Until(deadline))
+		report := quota.ReadPermitted(paths, now)
+		acct := threadAccount(report, harness, model)
+		if told != nil {
+			// The discarded run already marked these as told. They still hold only when the account
+			// reads the same without what was withdrawn.
+			if !reflect.DeepEqual(acct, told) {
+				return nil
+			}
+			return owed
+		}
+		ns := advise.ClaimSpendNotices(st.Dir, session, acct, now, time.Until(deadline))
+		if len(ns) > 0 {
+			told, owed = acct, ns
+		}
+		return ns
+	})
 	if len(ns) == 0 {
 		return 0
 	}
@@ -1342,7 +1388,16 @@ func refreshCodexBarLater(st *store.Store, now time.Time) {
 // claimPaceWarnings keeps the user pace notices this caller newly claimed. The hook
 // and status line share a claim, so either can show the first notice for the cycle.
 func claimPaceWarnings(cache string, events []advise.Event, now time.Time) []advise.Event {
-	keep := paceClaims(cache, events, now)
+	return claimPaceWarningsOnce(cache, events, now, map[string]bool{})
+}
+
+// claimPaceWarningsOnce is claimPaceWarnings for an output that may be built twice (stableOutput):
+// held carries the claims of the discarded build, which are still owed to this output.
+func claimPaceWarningsOnce(cache string, events []advise.Event, now time.Time, held map[string]bool) []advise.Event {
+	for key := range paceClaims(cache, events, now) {
+		held[key] = true
+	}
+	keep := maps.Clone(held)
 	out := make([]advise.Event, 0, len(events))
 	for _, event := range events {
 		if advise.IsPaceWarning(event.Type) {

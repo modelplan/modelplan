@@ -51,6 +51,11 @@ of the feeds it writes; the GitHub releases keep every build.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
+### Release freeze
+
+To freeze `main`, activate the ruleset on `refs/heads/main` that has "Restrict updates" and no bypass, so that nothing
+merges. Disable the ruleset again after the freeze.
+
 ### Candidate evidence
 
 Keep a single candidate record keyed by the full `expected_sha` and the release run ID. Before accepting a candidate,
