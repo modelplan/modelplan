@@ -201,14 +201,17 @@ jobs:
           retention-days: 14
 
   # Separate hosted jobs and reusable workflows with Linux jobs the train still runs.
+  # ci.yml's merge-group calls (#2312) are skipped here, but GitHub checks the permissions of every nested call before a run
+  # starts: desktop.yml asks for the same checks and issues permissions below.
   hosted-ci:
     name: hosted-ci
     needs: plan
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
-      issues: read
+      issues: write
     uses: ./.github/workflows/ci.yml
 
   hosted-desktop:
