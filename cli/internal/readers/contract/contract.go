@@ -21,10 +21,14 @@ const MaxResponseBytes = 1 << 20
 
 // Route is one way a vendor reads an account's quota.
 type Route struct {
-	// ID is stable and unique across vendors: "<vendor>.<route>", lower case.
+	// ID is stable and unique: "<namespace>.<route>", lower case.
 	ID string
+	// Owner is the provider declaring the route, independent of its historical ID namespace.
+	Owner string
 	// Permission is the consent scope that admits the route; the host checks it, the vendor never does.
 	Permission string
+	// AdditionalPermissions are conjunctive requirements, never alternative grants.
+	AdditionalPermissions []string
 	// ConfigSource names where the route's key or login comes from ("" when it needs none, e.g. "env", "zcode").
 	ConfigSource string
 	// Priority orders a vendor's candidate routes, lowest first. Equal priorities within a vendor are rejected.
@@ -50,24 +54,68 @@ type Presence struct {
 
 // Window is one quota window as the vendor reads it. Nil pointers mean the response did not say.
 type Window struct {
-	Kind          string // five_hour | weekly | monthly | spend | unknown
-	UsedPercent   *float64
-	WindowMinutes int
-	ResetsAt      *time.Time
+	Disabled           bool
+	ModelIDs           []string
+	ScopeName          string
+	OtherModel         bool
+	ScopeKnown         bool
+	Kind               string // five_hour | weekly | monthly | spend | unknown
+	Limit              string
+	UsedPercent        *float64
+	WindowMinutes      int
+	ResetsAt           *time.Time
+	ResetMode          string
+	DurationUnreported bool
+	ObservedAt         time.Time
+	UsedUSD            *float64
+	LimitUSD           *float64
+	Requests           *RequestUsage
+	OverageAllowed     *bool
+}
+
+// RequestUsage preserves independently reported counts and overage.
+type RequestUsage struct {
+	Used, Limit, Remaining *int64
+	Unlimited              bool
+	Reason                 string
+	Over                   *float64
+}
+
+// Card is a reserve of extra resets.
+type Card struct {
+	Kind      string
+	Count     *int
+	ExpiresAt *time.Time
 }
 
 // Balance is a money or credit balance in the unit the response reports.
 type Balance struct {
-	Amount *float64
-	Unit   string
+	Amount                  *float64
+	Unit                    string
+	Currency, Scope         string
+	Unlimited, Exhausted    bool
+	ObservedAt              time.Time
+	Granted, ToppedUp, Peak *float64
+	PeakSince               *time.Time
+	Wallets                 []Wallet
+}
+
+// Wallet preserves each reported currency.
+type Wallet struct {
+	Currency          string
+	Balance           float64
+	Granted, ToppedUp *float64
 }
 
 // Reading is the outcome of parsing one bounded response.
 type Reading struct {
 	Windows []Window
 	// PoolKey names the quota pool the windows belong to; "" when the response names none.
-	PoolKey string
-	Balance *Balance
+	PoolKey        string
+	Balance        *Balance
+	Cards          []Card
+	Plan           string
+	ReportedModels []string
 	// Binding is evidence that ties the reading to an account (a non-reversible reference, never a credential).
 	Binding    string
 	ObservedAt time.Time
@@ -111,8 +159,8 @@ func ValidateProvider(p Provider) error {
 		case m == nil:
 			problems = append(problems, fmt.Sprintf("route id %q is not <vendor>.<route>", r.ID))
 			continue
-		case m[1] != vendor:
-			problems = append(problems, fmt.Sprintf("route %s is not under vendor %s", r.ID, vendor))
+		case r.Owner != vendor:
+			problems = append(problems, fmt.Sprintf("route %s is not owned by vendor %s", r.ID, vendor))
 		}
 		if ids[r.ID] {
 			problems = append(problems, fmt.Sprintf("route %s declared twice", r.ID))
@@ -120,6 +168,13 @@ func ValidateProvider(p Provider) error {
 		ids[r.ID] = true
 		if r.Permission == "" {
 			problems = append(problems, fmt.Sprintf("route %s declares no permission", r.ID))
+		}
+		seenPermissions := map[string]bool{r.Permission: true}
+		for _, permission := range r.AdditionalPermissions {
+			if permission == "" || seenPermissions[permission] {
+				problems = append(problems, fmt.Sprintf("route %s has an empty or repeated permission", r.ID))
+			}
+			seenPermissions[permission] = true
 		}
 		if r.BudgetGroup == "" {
 			problems = append(problems, fmt.Sprintf("route %s declares no budget group", r.ID))

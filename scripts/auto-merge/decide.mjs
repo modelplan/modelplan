@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: MIT
-// WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is armed for GitHub's native auto-merge as the
-// author account, so the merge queue takes it without the coordinator. Pure decisions only; arm.mjs does the reads and
-// the GraphQL mutations.
+// WP5 (process review 2026-12-03, final spec 2.2): an approved, green PR is submitted to GitHub's merge queue as the
+// author account, so the queue takes it without the coordinator. Pure decisions only; async.mjs does the reads, the
+// asynchronous merge requests and the withdrawal of earlier auto-merge requests.
 //
 // This file never re-decides eligibility (spec 8.5). "Approved and green" is what GitHub already reports at the PR head:
 // every context the main ruleset requires (today the modelplan-gates status, which carries the exact-head VERDICT rule)
 // passes at the current head, and the review decision is not REVIEW_REQUIRED or CHANGES_REQUESTED (native approvals,
 // once the ruleset asks for them). The queue then tests the combined commit; nothing here can make main red.
 //
-// Invariant: a PR is armed only while its CURRENT head is approved and green, it is a trusted same-repository PR into
-// main (the merge_group actor becomes the arming account, and trusted-mac.yml admits owner-Mac jobs for that actor
-// only), and it is not held. When the head moves (a push) or the PR is held, an arm is withdrawn.
+// Invariant: a PR is submitted only while its CURRENT head is approved and green, it is a trusted same-repository PR
+// into main (the merge_group actor becomes the submitting account, and trusted-mac.yml admits owner-Mac jobs for that
+// actor only), and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is
+// withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
+// #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
+export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
+// Native stacks have their own switch with the same grammar; off (or unset) leaves every stacked PR alone.
+export const STACK_SWITCH = "AUTO_MERGE_STACKS";
 export const HOLD_LABEL = "hold";
+export const OVERLAP_LABEL = "overlap";
+// Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
+// can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
+export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
 // Failed checks and manual removals hold a head until a new head or a dispatch with force.
 // Other removal reasons retain the existing retry limit and delay.
 export const RETRY_AFTER_MS = 20 * 60 * 1000;
@@ -41,7 +50,7 @@ export function requiredContexts(rules) {
 }
 
 // The same rules as {context, integrationId} (integrationId null = any source). A requirement bound to an integration
-// is met only by a check run of that app: a commit status or another app's run of the same name does not count.
+// is met only by a report of that app: its check run or, for the gate App, its commit status (statusMeets).
 export function requiredChecks(rules) {
   const out = new Map();
   for (const r of Array.isArray(rules) ? rules : []) {
@@ -55,8 +64,18 @@ export function requiredChecks(rules) {
   return [...out.values()].sort((a, b) => a.context.localeCompare(b.context) || String(a.integrationId).localeCompare(String(b.integrationId)));
 }
 
+// GitHub also lets an app meet its bound requirement with a commit status. The rollup names a status's creator, the app's
+// bot user, not the app, so only a known pair can be matched: the gate App, which publishes modelplan-gates as a status.
+export const GATE_APP = Object.freeze({ integrationId: 6060975, botId: 364911924 });
+// Whether a rollup node is a commit status that counts for the requirement. A bound requirement takes the gate App's own
+// status only; any other or unreadable creator, and any other app, does not count.
+export function statusMeets(node, { context, integrationId }) {
+  if (node?.__typename !== "StatusContext" || node.context !== context) return false;
+  return integrationId === null || (integrationId === GATE_APP.integrationId && node.creator?.databaseId === GATE_APP.botId);
+}
+
 const CHECK_OK = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
-// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state} and CheckRun {name,
+// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state, creator} and CheckRun {name,
 // status, conclusion, startedAt}). Every required context must be present and passing; the newest check run of a name
 // decides, like GitHub. Returns null when green, else the first reason.
 // required: names, or {context, integrationId} from requiredChecks.
@@ -65,7 +84,7 @@ export function requiredNotGreen(contexts, required) {
   for (const req of required) {
     const name = typeof req === "string" ? req : req.context;
     const appId = typeof req === "string" ? null : req.integrationId ?? null;
-    const statuses = appId === null ? (contexts ?? []).filter((c) => c?.__typename === "StatusContext" && c.context === name) : [];
+    const statuses = (contexts ?? []).filter((c) => statusMeets(c, { context: name, integrationId: appId }));
     const runs = (contexts ?? []).filter((c) => c?.__typename === "CheckRun" && c.name === name && (appId === null || Number(c.checkSuite?.app?.databaseId) === appId))
       .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
     if (!statuses.length && !runs.length) return `${name} has not reported at the head`;
@@ -107,18 +126,7 @@ export function releaseFrozen(raw) {
   return !['', 'off', 'false'].includes(String(raw ?? ''));
 }
 
-// A ready higher-priority PR still waits until it actually enters the queue, even if already armed.
-export function higherPriorityWaiting(prs, ctx) {
-  return prs.some(pr => {
-    if (priority(pr) > 1 || pr.isInMergeQueue) return false;
-    const candidate = decide({ ...pr, autoMergeRequest: null }, { ...ctx, sw: parseSwitch("on"), force: false });
-    if (candidate.action === "arm") return true;
-    // An unreadable rollup can hide ready higher-tier work.
-    return candidate.why === "incomplete status rollup evidence" || candidate.why === "incomplete queue removal evidence";
-  });
-}
-
-// pr: one GraphQL pullRequest node (see arm.mjs QUERY). Returns {action: "arm" | "disarm" | "none", why}.
+// pr: one GraphQL pullRequest node (see arm.mjs fields). Returns {action: "arm" | "disarm" | "none", why}.
 export function decide(pr, { sw, required, now = Date.now(), force = false, repo, releaseFreeze, higherWaiting }) {
   const none = (why) => ({ action: "none", why });
   if (!inScope(sw, pr.number)) return none(`outside ${SWITCH}=${sw.mode}`);

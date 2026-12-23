@@ -148,6 +148,9 @@
           ],
           "type": "string"
         },
+        "widgetRefill": {
+          "$ref": "#/$defs/WidgetRefill"
+        },
         "windows": {
           "items": {
             "$ref": "#/$defs/Window"
@@ -814,6 +817,15 @@
         },
         "publication": {
           "$ref": "#/$defs/CockpitPublication"
+        },
+        "publicationState": {
+          "enum": [
+            "absent",
+            "stale",
+            "rejected",
+            "current"
+          ],
+          "type": "string"
         },
         "publishedModels": {
           "items": {
@@ -2506,6 +2518,77 @@
       ],
       "type": "object"
     },
+    "CockpitUsageBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "approximate": {
+          "type": "boolean"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pricedTokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "enum": [
+            "signed_out_at_read",
+            "two_accounts",
+            "before_cutoff",
+            "imported_without_session"
+          ],
+          "type": "string"
+        },
+        "sessions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "bound",
+            "unbound",
+            "ambiguous"
+          ],
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "tokens": {
+          "$ref": "#/$defs/CockpitUsageTokens"
+        }
+      },
+      "required": [
+        "source",
+        "subscriptionRef",
+        "state",
+        "sessions",
+        "tokens",
+        "costUsd",
+        "pricedTokens"
+      ],
+      "type": "object"
+    },
     "CockpitUsageOther": {
       "additionalProperties": false,
       "properties": {
@@ -3003,6 +3086,12 @@
             }
           ]
         },
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageBinding"
+          },
+          "type": "array"
+        },
         "costState": {
           "enum": [
             "priced",
@@ -3094,6 +3183,13 @@
               "type": "null"
             }
           ]
+        },
+        "readerRoutes": {
+          "items": {
+            "$ref": "#/$defs/ReaderRouteFact"
+          },
+          "maxItems": 8,
+          "type": "array"
         },
         "scopes": {
           "items": {
@@ -3430,7 +3526,8 @@
             "not_found",
             "interaction_required",
             "timeout",
-            "error"
+            "error",
+            "login_expired"
           ],
           "type": "string"
         }
@@ -5311,6 +5408,44 @@
       ],
       "type": "object"
     },
+    "ReaderRouteFact": {
+      "additionalProperties": false,
+      "properties": {
+        "admitted": {
+          "type": "boolean"
+        },
+        "consent": {
+          "pattern": "^(unset|granted|denied|outdated)$",
+          "type": "string"
+        },
+        "presence": {
+          "pattern": "^(present|absent|unknown)$",
+          "type": "string"
+        },
+        "reason": {
+          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$",
+          "type": "string"
+        },
+        "route": {
+          "pattern": "^(pasted-key|saved-login|history|api-key|stored-key)$",
+          "type": "string"
+        },
+        "scope": {
+          "maxLength": 96,
+          "pattern": "^[a-z0-9_.]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "route",
+        "scope",
+        "consent",
+        "presence",
+        "admitted",
+        "reason"
+      ],
+      "type": "object"
+    },
     "Reason": {
       "additionalProperties": false,
       "properties": {
@@ -6672,6 +6807,15 @@
           "maxItems": 128,
           "type": "array"
         },
+        "publicationState": {
+          "enum": [
+            "absent",
+            "stale",
+            "rejected",
+            "current"
+          ],
+          "type": "string"
+        },
         "resetEvents": {
           "items": {
             "$ref": "#/$defs/ResetEvent"
@@ -7389,6 +7533,24 @@
       },
       "required": [
         "records"
+      ],
+      "type": "object"
+    },
+    "WidgetRefill": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "windowId": {
+          "maxLength": 160,
+          "type": "string"
+        }
+      },
+      "required": [
+        "windowId",
+        "at"
       ],
       "type": "object"
     },

@@ -110,6 +110,7 @@ for (const [id, source, model, modelName, variant] of [
 PROVIDER_SCENARIOS['provider-codex-comparison'] = { label: 'ten measured models', scene: 'default', provider: PROVIDERS.find(provider => provider.id === 'codex'), variant: 'comparison', mut: () => engineProviders()['codex-comparison'].display };
 
 const zcode = PROVIDERS.find(provider => provider.id === 'zai');
+PROVIDER_SCENARIOS['provider-zcode-mixed'] = { label: 'ZCode bound and unbound sessions', scene: 'default', provider: zcode, variant: 'mixed', mut: () => engineProviders()['zcode-mixed'].display };
 PROVIDER_SCENARIOS['provider-zcode-login-fresh'] = { label: 'ZCode saved login fresh quota', scene: 'default', provider: zcode, variant: 'quota-only', mut: () => engineProviders()['zcode-login-fresh'].display };
 PROVIDER_SCENARIOS['provider-zcode-login-retained'] = { label: 'ZCode saved login retained quota', scene: 'default', provider: zcode, variant: 'retained', mut: () => engineProviders()['zcode-login-retained'].display };
 

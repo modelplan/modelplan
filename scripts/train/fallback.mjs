@@ -3,11 +3,11 @@ import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
 import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
-import { affectedFamilies, selectedScope } from "./scope-policy.mjs";
 export { stem };
 
-import { capacityNotes, isCapacityMiss, unstarted } from "../merge-gates/hosted-retry.mjs";
-export { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
+import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
+export { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
+export { unstarted };
 
 // GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
 export const FALLBACK_LEGS = Object.freeze({
@@ -36,20 +36,37 @@ const hosted = [
     .map(({ job }) => ({ match: (j) => j.shared && j.name === job })),
 ];
 
+// The fallback task of a hosted train job, by its jobs-API name; undefined when that job has none.
+export const fallbackTask = (name) => hosted.find((leg) => leg.match({ name }))?.task;
+// The job that already ran a never-started hosted job's work in this train run: its owner task,
+// in the attempt of the miss or any later one. jobs: raw job records of every attempt read so far. null: nothing ran it.
+export function replacementFor(jobs, missed) {
+  if (!unstarted(missed)) return null;
+  const task = fallbackTask(missed.name);
+  return (task && jobs.find((x) => x.status === "completed" && x.conclusion !== "skipped" && x.runner_name && x.run_id === missed.run_id && x.head_sha === missed.head_sha
+    && x.name === fallbackName(task))) || null;
+}
 const matching = (jobs, leg) => jobs.filter(leg.match);
-export { capacityNotes, isCapacityMiss };
+export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
+export const isCapacityMiss = (job, notes) => confirmedMiss(job, notes, unstarted);
 
-export function fallbackPlan({ run, jobs, history, notes }) {
+const sharedMissWaits = (run, current, notes) => run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes));
+
+// One confirmed miss is enough (#2507; D857 waited for two). A leg gets one owner attempt per commit. The named steps of a
+// shared Mac wait for the last hosted attempt: some of them have no owner task, so the job must run hosted anyway.
+// twoMisses: MAC_POOL_INVENTORY is not on. Then the D857 rule from before #2507 applies unchanged.
+export function fallbackPlan({ run, jobs, history, notes, twoMisses = false }) {
   const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
   const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
   // The requeue planner stops once a fallback runs. Keep the third hosted
   // attempt available when a shared job with hosted-only steps missed.
-  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return [];
+  if (twoMisses && sharedMissWaits(run, current, notes)) return [];
   return hosted.filter((leg) => {
     if (!leg.task) return false;
     const mine = matching(current, leg);
     return mine.length === 1 && isCapacityMiss(mine[0], notes)
-      && matching(prior, leg).some((job) => job.id !== mine[0].id && isCapacityMiss(job, notes))
+      && (!twoMisses || matching(prior, leg).some((job) => job.id !== mine[0].id && isCapacityMiss(job, notes)))
+      && !(mine[0].shared && run.run_attempt < MAX_ATTEMPTS)
       && !prior.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped");
   }).map((leg) => leg.task);
 }
@@ -73,18 +90,18 @@ async function historyAt(gh, run) {
   return history;
 }
 
-export async function readCapacity(gh, run, jobs, { selecting = false } = {}) {
+export async function readCapacity(gh, run, jobs, { selecting = false, twoMisses = false } = {}) {
   const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
   const candidates = hosted.filter((leg) => matching(current, leg).some(unstarted));
   const notes = await capacityNotes(gh, current);
-  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return { notes, tasks: new Set() };
+  if (twoMisses && sharedMissWaits(run, current, notes)) return { notes, tasks: new Set() };
   const relevant = candidates.filter((leg) => leg.task && matching(current, leg).some((job) => notes.has(job.id))
     && (selecting || jobs.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped")));
   if (!relevant.length) return { notes, tasks: new Set() };
   const history = await historyAt(gh, run);
-  const priorNotes = await capacityNotes(gh, sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
-    && relevant.some((leg) => leg.match(job))));
-  return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]) })) };
+  const priorNotes = twoMisses ? await capacityNotes(gh, sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
+    && relevant.some((leg) => leg.match(job)))) : [];
+  return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]), twoMisses })) };
 }
 
 async function main() {
@@ -98,15 +115,22 @@ async function main() {
   if (!trainFor(run, env.GITHUB_SHA) || run.run_attempt !== attempt) throw new Error("train commit or attempt changed");
   const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
   if (!jobs.complete) throw new Error("incomplete current train jobs");
-  const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true });
-  const selection = selectedScope(jobs.items.find((job) => job.name === "plan"), run.head_sha);
-  const scope = selection?.scope ?? env.TRAIN_EXECUTION_SCOPE;
-  // A never-acquired shared runner projects onto every shared step, even intentionally skipped ones.
-  const families = selection?.families ?? affectedFamilies(env.TRAIN_EXECUTION_FAMILIES) ?? [];
-  const allowed = scope === "affected" ? families.map((key) => FALLBACK_LEGS[key]) : [];
-  const selected = !scope || scope === "full" ? [...tasks] : [...tasks].filter((task) => allowed.includes(task));
-  console.log(JSON.stringify({ run: id, attempt, fallback: selected }));
-  appendFileSync(env.GITHUB_OUTPUT, "legs=" + JSON.stringify(selected) + "\nattempt=" + attempt + "\n");
+  const switchOn = env.INVENTORY_SWITCH?.toLowerCase() === "on"; // vars.MAC_POOL_INVENTORY
+  const output = (name, value) => appendFileSync(env.GITHUB_OUTPUT, name + "=" + JSON.stringify(value) + "\nattempt=" + attempt + "\n");
+  const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true, twoMisses: !switchOn });
+  const wanted = [...tasks];
+  if (!switchOn) { // before #2507: two misses, no inventory
+    console.log(JSON.stringify({ run: id, attempt, fallback: wanted }));
+    return output("legs", wanted);
+  }
+  // #2430: an owner Mac takes a leg only while it is idle, one leg per idle Mac. Other misses stay with the hosted retry.
+  // Imported here: other readers of this module check out scripts/train and scripts/merge-gates only.
+  const { parseInventory, poolUnavailable } = await import("../ci-pool/select.mjs");
+  const label = "modelplan-mac-nongui", inventory = parseInventory(env.RUNNER_INVENTORY);
+  const unavailable = poolUnavailable({ label, inventory }), idle = unavailable ? 0 : inventory.pools[label].idle;
+  const selected = wanted.slice(0, idle), kept = wanted.slice(idle);
+  console.log(JSON.stringify({ run: id, attempt, fallback: selected, ...(kept.length ? { kept, why: unavailable ?? `${idle} idle non-GUI owner Mac(s)` } : {}) }));
+  output("legs", selected);
 }
 
 if (import.meta.url === "file://" + process.argv[1]) await main();

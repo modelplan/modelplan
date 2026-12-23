@@ -555,10 +555,14 @@ test("D890: a job a pull_request can start on a Mac is skipped, Linux, or on a c
     assert.equal(caller.uses, "./.github/workflows/nongui-pool.yml");
     const callee = parseWorkflowYaml(files.get(caller.uses.slice(2))).doc.jobs;
     assert.ok(Object.keys(callee).length > 0);
-    for (const job of Object.values(callee)) assert.match(job["runs-on"], LITERAL_LINUX, "the selector must always run on Linux");
+    for (const job of Object.values(callee)) {
+      if (!job.uses) { assert.match(job["runs-on"], LITERAL_LINUX, "the selector must always run on Linux"); continue; }
+      assert.equal(job.uses, "./.github/workflows/runner-inventory.yml", "the selector calls only the inventory read (#2430)");
+      for (const inner of Object.values(parseWorkflowYaml(files.get(job.uses.slice(2))).doc.jobs)) assert.match(inner["runs-on"], LITERAL_LINUX, "the inventory read must always run on Linux");
+    }
   }
   for (const e of Hs.PR_MAC_EXCEPTIONS) assert.ok(!Hs.HOSTED_MAC_LEGS.some((l) => l.workflow === e.workflow && l.key === e.key), e.key + " is a table leg");
-  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile"]);
+  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile", "design-captures"]);
   // transport and sequences skip pull requests; dispatch still runs the macOS copy.
   for (const key of ["transport", "sequences"]) {
     const l = Hs.TRAIN_OWN_LEGS.find((x) => x.key === key);

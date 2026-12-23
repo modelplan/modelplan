@@ -122,6 +122,7 @@ struct DeckTierTarget {
     private let feedback: TEFeedbackCenter
     var hapticsEnabled: () -> Bool = { false }
     private var forceTouchSequence = false
+    private var tapeContact = false
     private static let params: TEControlParameters = {
         typealias K = TEDesignParams.KnobAddendum.Values
         typealias L = TEDesignParams.Tok26.Slider
@@ -143,6 +144,7 @@ struct DeckTierTarget {
         value.knob.scrollIdleMs = K.wheelIdleMs
         value.knob.keyRepeatMinMs = K.keyRepeatMinMs
         value.knob.abHoldMs = K.abHoldMs
+        value.knob.hapticMergeMs = K.hapticMergeMs
         value.knob.settleMs = K.snapMs
         value.knob.settleSnapDegrees = K.snapDirectDeg
         value.knob.endStopMs = K.stopMs
@@ -157,17 +159,22 @@ struct DeckTierTarget {
         value.lever.seatPt = L.seatPx
         return value
     }()
-    private func makeKeys() -> TEPressMachine {
-        let machine = TEPressMachine(params: Self.params.press, clock: clock)
+    private func makeKeys(params: TEControlParameters.Press) -> TEPressMachine {
+        let machine = TEPressMachine(params: params, clock: clock)
         machine.onRelease = { [weak feedback] id in feedback?.pressReleased(id) }
         return machine
     }
-    lazy var keys = makeKeys()
+    lazy var keys = makeKeys(params: Self.params.press)
     lazy var knob = TEKnobMachine(real: .high, params: Self.params, clock: clock)
     lazy var lever = TELeverMachine(selected: 0, params: Self.params.lever, clock: clock)
     var parts: [String: DeckPartView] = [:]
     private var order: [String] = []
     private var focused: String?
+    // A frame can move the responder into the LCD while the native controls are locked.
+    private var beforeOverlay: String?
+    private var beforeSuspend: String?
+    // Frames still arrive during a close fade; subsequent repaints need not repeat their directive.
+    private var suspendedFocus: HardwareFocus?
     // AppKit can assign a first responder when a panel opens. Keep that focus for
     // routing and accessibility, but wait for navigation before drawing its ring.
     private enum FocusMode { case opening, keyboard, pointer }
@@ -205,6 +212,8 @@ struct DeckTierTarget {
         guard suspended != value else { return }
         suspended = value
         if value {
+            beforeSuspend = focused
+            tapeContact = false
             // Only termination messages may leave during teardown. Keep the picture for the fade.
             cancel(.lostCapture)
             timer?.invalidate()
@@ -214,15 +223,39 @@ struct DeckTierTarget {
                 view.enabled = false
                 view.setAccessibilityEnabled(false)
             }
-            keys = makeKeys()
+            #if DEBUG && !MODELPLAN_E2E_JOURNEY
+            tuningPanel?.close()
+            #endif
+            keys = makeKeys(params: keys.params)
             _ = knob.resetSubject(real: knob.real, enabled: false, offered: knob.offered)
             lever = TELeverMachine(selected: deck.lastFrame?.sliderPosition ?? lever.selected,
-                                   params: Self.params.lever, clock: clock)
+                                   params: lever.params, clock: clock)
             if let frame = deck.lastFrame { deck.paint(frame) }
         } else if let frame = deck.lastFrame {
-            update(frame, previous: nil)
+            update(frame, previous: nil, resuming: true)
+            beforeSuspend = nil
+            suspendedFocus = nil
         }
     }
+
+    #if DEBUG && !MODELPLAN_E2E_JOURNEY
+    private var tuningPanel: ModelPlanTEFeelTuningPanel?
+
+    var feelTuningDefaults: TEFeelTuningValues {
+        .init(controls: Self.params, feedback: TEFeedbackParameters())
+    }
+
+    func applyFeelTuning(_ values: TEFeelTuningValues, previewSound: Bool) {
+        keys.params = values.controls.press
+        knob.params = values.controls
+        lever.params = values.controls.lever
+        feedback.params.hapticCoalesceMs = values.feedback.hapticCoalesceMs
+        feedback.params.releaseConflictMs = values.feedback.releaseConflictMs
+        feedback.params.startBudgetMs = values.feedback.startBudgetMs
+        feedback.debugPreviewsSound = previewSound
+        refresh()
+    }
+    #endif
 
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -288,11 +321,15 @@ struct DeckTierTarget {
     }
 
     func clear() {
+        tapeContact = false
         cancel(.formChanged)
         timer?.invalidate()
         timer = nil
         if deck.window?.firstResponder is DeckPartView { deck.window?.makeFirstResponder(nil) }
         focused = nil
+        beforeOverlay = nil
+        beforeSuspend = nil
+        suspendedFocus = nil
         focusMode = .opening
         for view in parts.values {
             view.enabled = false
@@ -304,12 +341,19 @@ struct DeckTierTarget {
         deck.lcd.setAccessibilityLabel(nil)
     }
 
-    func update(_ frame: HardwareFrame, previous: HardwareFrame?) {
-        guard !suspended else { return }
+    func update(_ frame: HardwareFrame, previous: HardwareFrame?, resuming: Bool = false) {
+        guard !suspended else {
+            if let directive = frame.focus { suspendedFocus = directive }
+            return
+        }
         let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
         let disabled = Set(frame.disabled.map(\.partId))
         let tourLocked = Set(frame.tour?.lockedParts ?? [])
         let lock = inputLock
+        if lock != nil, previous?.inputLock == nil, previous?.tour == nil, beforeOverlay == nil {
+            beforeOverlay = resuming ? beforeSuspend : focused
+        }
+
         if lock != nil && (previous?.inputLock != frame.inputLock || previous?.tour?.lockReason != frame.tour?.lockReason) {
             cancel(.controlDisabled)
         }
@@ -319,9 +363,11 @@ struct DeckTierTarget {
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }
         let current = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) }
         let recommended = frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) }.flatMap { offered.contains($0) ? $0 : nil }
-        let real = current ?? recommended ?? (offered.contains(.high) ? .high : offered.first ?? .high)
+        let fallback = frame.fallbackTier.flatMap { TEEffortLevel(code: $0.rawValue) }.flatMap { offered.contains($0) ? $0 : nil }
+        let real = current ?? recommended ?? fallback ?? (offered.contains(.high) ? .high : offered.first ?? .high)
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
-        let sameSubject = sameView && previous?.currentTier == frame.currentTier && previous?.recommendedTier == frame.recommendedTier
+        let sameSubject = sameView && previous?.currentTier == frame.currentTier
+            && previous?.recommendedTier == frame.recommendedTier && previous?.fallbackTier == frame.fallbackTier
         let enabled = (lock == nil || lock?.allowedParts?.contains("knob") == true)
             && !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
         if sameView, let held, let previous {
@@ -380,13 +426,16 @@ struct DeckTierTarget {
         deck.lcd.setAccessibilityLabel(frame.a11ySummary)
         // A late LCD directive must never take focus from an attached sheet.
         guard !hasSheet else { refresh(); return }
-        switch frame.focus {
+        let overlayReturn = lock == nil ? beforeOverlay : nil
+        if lock == nil { beforeOverlay = nil }
+        switch resuming ? suspendedFocus : frame.focus {
         case .focusExit(let exit):
             focusMode = .keyboard
             advance(from: exit.partId, backwards: exit.direction == .prev)
         case .focusRequest(let request): choose(request.partId)
         case nil:
-            if lock != nil, focused != "lcd-main" { choose("lcd-main") }
+            if lock != nil, focused != "lcd-main" || resuming { choose("lcd-main") }
+            else if let target = overlayReturn ?? (resuming ? beforeSuspend : nil) { choose(target) }
             else if let view = deck.window?.firstResponder as? DeckPartView, !view.enabled {
                 advance(from: view.id, backwards: false)
             }
@@ -438,7 +487,7 @@ struct DeckTierTarget {
         guard let next = deadlines.min() else { return }
         let tick = 1.0 / Double(max(1, deck.window?.screen?.maximumFramesPerSecond ?? 60))
         let remaining = max(0, next - clock.nowMs) / 1000
-        let moving = lever.nextDeadlineMs != nil || remaining <= max(Self.params.knob.settleMs, Self.params.knob.endStopMs) / 1000
+        let moving = lever.nextDeadlineMs != nil || remaining <= max(knob.params.knob.settleMs, knob.params.knob.endStopMs) / 1000
         let delay = moving ? min(tick, remaining) : remaining
         let nextTick = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -517,7 +566,9 @@ struct DeckTierTarget {
         switch view.part.kind {
         case .knob:
             let frame = deck.lastFrame
-            let tier = (frame?.previewTier ?? frame?.currentTier ?? frame?.recommendedTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+            let fallback = frame?.fallbackTier?.rawValue == knob.real.code ? knob.real : nil
+            let tier = (frame?.previewTier ?? frame?.currentTier ?? frame?.recommendedTier)
+                .flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
             let animating = knob.nextDeadlineMs != nil
             turn(knob.pointerDown(at: point(p, in: view), button: .primary, pointerId: gen,
                                   displayedAngle: deck.metal.displayedKnobAngle,
@@ -648,10 +699,48 @@ struct DeckTierTarget {
         return true
     }
 
+    func routeScroll(_ event: NSEvent) {
+        guard !suspended, deck.lastFrame != nil, let page, page.pageZoom > 0 else { return }
+        let point = deck.lcd.convert(event.locationInWindow, from: nil)
+        let dx = event.scrollingDeltaX / page.pageZoom
+        let dy = event.scrollingDeltaY / page.pageZoom
+        let delta = abs(dx) > abs(dy) ? dx : dy
+        let onLCD = deck.lcd.bounds.contains(point)
+        let phase: HardwareTapeScrollPhase
+        if !event.momentumPhase.isEmpty {
+            guard onLCD else { return }
+            phase = .momentum
+        } else if !event.hasPreciseScrollingDeltas {
+            guard onLCD else { return }
+            phase = .wheel
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            guard tapeContact else { return }
+            tapeContact = false
+            phase = .ended
+        } else {
+            guard onLCD else { return }
+            phase = tapeContact ? .changed : .began
+            tapeContact = true
+        }
+        send(.tapeScroll(.init(phase: phase, x: Int(point.x / page.pageZoom), y: Int(point.y / page.pageZoom),
+                              delta: Int((delta * 1000).rounded()))))
+    }
+
     func route(_ event: NSEvent) -> Bool {
         // Consume key events during the fade so they cannot fall through to the LCD.
         if suspended || hasSheet { return true }
         guard let window = deck.window, deck.lastFrame != nil else { return false }
+        #if DEBUG && !MODELPLAN_E2E_JOURNEY
+        if event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == "t",
+           event.modifierFlags.intersection([.command, .option, .shift, .control]) == [.command, .option] {
+            if !event.isARepeat {
+                let panel = tuningPanel ?? ModelPlanTEFeelTuningPanel(input: self)
+                tuningPanel = panel
+                panel.show(for: window)
+            }
+            return true
+        }
+        #endif
         let responder = window.firstResponder as? NSView
         let inLCD = responder?.isDescendant(of: deck.lcd) == true
         let target = responder as? DeckPartView

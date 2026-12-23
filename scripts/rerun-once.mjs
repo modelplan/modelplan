@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Retry confirmed hosted Mac acquisition misses. GitHub owns ordinary CI verdicts.
 import { client } from "./merge-gates/github.mjs";
-import { latestRuns, RETRY_WORKFLOWS } from "./merge-gates/rules.mjs";
-import { canHaveCapacityMiss, readCapacityOnly, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
+import { selectRuns, RETRY_WORKFLOWS } from "./merge-gates/rules.mjs";
+import { canHaveCapacityMiss, classifyHostedCapacity, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
 import { readFileSync } from "node:fs";
 
 // Known infrastructure signatures. First match wins, so the order is the precedence.
@@ -56,11 +56,9 @@ async function mayRerun(gh, run) {
   const siblings = await gh.all(`${path}?${sameHeadQuery}`, "workflow_runs");
   const candidates = [run, ...siblings];
   const scope = (r) => r.head_sha === run.head_sha && inScope(r);
-  const [newest] = latestRuns(candidates, scope, { keepCancelled: true });
-  if (newest?.status === "completed" && newest.conclusion === "cancelled" && newest.hostedCapacityOnly === undefined) {
-    newest.hostedCapacityOnly = await readCapacityOnly(gh, await gh.runJobs(newest));
-  }
-  const [selected] = latestRuns(candidates, scope);
+  const [selected] = await selectRuns(candidates, scope, async (candidate) => {
+    await classifyHostedCapacity(gh, candidate, await gh.runJobs(candidate));
+  });
   return selected?.id === run.id;
 }
 
@@ -106,7 +104,7 @@ export async function main(env, io = {}) {
       || (trigger && trigger.run_attempt !== run.run_attempt)) return;
   // Positive acquisition evidence distinguishes an infrastructure miss from an
   // ordinary failed test or a cancelled superseded run.
-  run.hostedCapacityOnly = await readCapacityOnly(gh, await gh.runJobs(run));
+  await classifyHostedCapacity(gh, run, await gh.runJobs(run));
   if (run.hostedCapacityOnly) return retryHostedMac(gh, run, io);
 }
 if (import.meta.url === `file://${process.argv[1]}`) await main(process.env);
