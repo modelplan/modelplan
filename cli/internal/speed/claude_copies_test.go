@@ -202,3 +202,23 @@ func TestClaudeChangedTranscriptReplacesStoredCopy(t *testing.T) {
 		t.Fatalf("input=%d write=%d requests=%d after the reread", in, write, n)
 	}
 }
+
+// ccusage 0720eaef iterations.rs: an iteration split with a null or negative counter is no split at
+// all, so the sum is incomplete and reports no usage for the compaction signature.
+func TestClaudeUncountableIterationSplitIsMissing(t *testing.T) {
+	for _, bad := range []string{`null`, `-1`, `-0`} {
+		split := `{"type":"message","cache_creation":{"ephemeral_5m_input_tokens":90,"ephemeral_1h_input_tokens":` + bad + `}}`
+		t.Run("sum "+bad, func(t *testing.T) {
+			usage := `"input_tokens":1,"output_tokens":1,"cache_creation":{"ephemeral_5m_input_tokens":30},"iterations":[` + split + `]`
+			if _, _, write, _ := copyTotals(t, []string{"s.jsonl", copyLine("s", "a", "", usage)}); write != 30 {
+				t.Fatalf("write=%d, want the top-level split, 30", write)
+			}
+		})
+		t.Run("signature "+bad, func(t *testing.T) {
+			usage := `"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"iterations":[` + split + `]`
+			if _, _, _, n := copyTotals(t, []string{"s.jsonl", copyLine("s", "a", "", usage)}); n != 1 {
+				t.Fatalf("requests=%d, want 1", n)
+			}
+		})
+	}
+}

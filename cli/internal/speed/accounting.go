@@ -1400,6 +1400,21 @@ func claudeWriteSplit(raw json.RawMessage) (out claudeSplit) {
 	return out
 }
 
+// claudeIterationSplit is an iteration's split. A counter that is present but null or negative
+// leaves the iteration without a split (ccusage 0720eaef iterations.rs), it is not a zero.
+func claudeIterationSplit(raw json.RawMessage) claudeSplit {
+	var s map[string]json.RawMessage
+	if json.Unmarshal(raw, &s) != nil {
+		return claudeSplit{}
+	}
+	for _, key := range []string{"ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"} {
+		if n, present := s[key]; present && (string(n) == "null" || n[0] == '-') {
+			return claudeSplit{}
+		}
+	}
+	return claudeWriteSplit(raw)
+}
+
 // claudeCacheWrites is a response's cache-write count. A stated cache_creation_input_tokens is the
 // count (ccusage d1450843): compaction copies keep the original split beside a zero total, and an
 // advisor turn's top-level split covers only its first message. Without a total, the split is the
@@ -1430,7 +1445,7 @@ func claudeCacheWrites(raw json.RawMessage, total *int64) (writes int64, ok bool
 				continue
 			}
 			has = true
-			s := claudeWriteSplit(item.Split)
+			s := claudeIterationSplit(item.Split)
 			complete = complete && s.ok
 			sum.add(s.n, s.overflow)
 		}
@@ -1469,7 +1484,7 @@ func claudeIterationsReportUsage(raw json.RawMessage) bool {
 				return true
 			}
 		}
-		if claudeWriteSplit(item.Split).n > 0 {
+		if claudeIterationSplit(item.Split).n > 0 {
 			return true
 		}
 	}
