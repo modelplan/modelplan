@@ -438,7 +438,9 @@ test('D757: Glance announces a known five-hour reset without a run-out forecast'
   };
   data.details.resetEvents = [announcement];
   expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveAccessibleName(`Codex announced reset ${clock} (unconfirmed)`);
+  // Too long with its bracket: the name stays, and the full sentence moves to the title.
+  await expect(conclusion).toHaveAccessibleName(`Codex announced reset ${clock}`);
+  await expect(conclusion.locator('span[data-estimate]')).toHaveAttribute('title', `announced reset ${clock} (unconfirmed)`);
 
   data.details.resetEvents = [{ ...announcement, status: 'confirmed' }];
   expect(await receive('display', { data })).toBe(true);
@@ -757,11 +759,12 @@ for (const locale of ['en', 'zh-CN']) {
     account.valueState = 'retained';
     account.lastFailure = { code: 'network', at: '2026-11-04T11:59:00Z' };
     expect(await receive('display', { data })).toBe(true);
-    await expect(plan).toHaveText(locale === 'en' ? '25 min ago' : '25 分钟前');
+    const failed = locale === 'en' ? 'failed ' : '读不到 · ';
+    const at = value => page.evaluate(at => new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }), value);
+    await expect(plan).toHaveText(failed + await at(account.observedAt));
     account.observedAt = '2026-11-04T02:00:00Z';
     expect(await receive('display', { data })).toBe(true);
-    const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }), account.observedAt);
-    await expect(plan).toHaveText((locale === 'en' ? 'Last ' : '上次 ') + clock);
+    await expect(plan).toHaveText(failed + await at(account.observedAt));
     await open(page, 'day', locale, 'deck');
     await expect(page.locator('.te-quota-home-labels small').first()).toHaveText(locale === 'en' ? '5h' : '5时');
   });
@@ -807,3 +810,69 @@ for (const locale of ['en', 'zh-CN']) {
     expect(await fit()).toEqual({ lineWhole: true, nameWhole: true, nameShown: true });
   });
 }
+
+test.describe('Glance conclusion and row states on a fixed clock', () => {
+  test.use({ timezoneId: 'UTC' });
+
+  for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+    const zh = locale === 'zh-CN';
+
+    test(`Glance keeps the name on an announced or confirmed reset (${locale}, ${theme})`, async ({ page }, testInfo) => {
+      const { receive } = await open(page, theme, locale);
+      const line = page.locator('[data-role=glance-conclusion]');
+      const text = line.locator('span[data-estimate]');
+      const days = [['today', '2026-11-04T16:00:00Z', '16:00'], ['later', '2026-11-06T16:00:00Z', zh ? '周五 16:00' : 'Fri 16:00']];
+      for (const status of ['announced', 'confirmed']) for (const name of ['Codex', 'Claude Code', 'Gemini CLI']) for (const [day, at, time] of days) {
+        const data = readings();
+        const [row] = data.projection.rows;
+        data.projection.rows = [row];
+        row.name = { en: name, zh: name };
+        data.details.forecasts = [];
+        data.details.resetEvents = [{ version: 1, id: `${status}-${day}-${name.length}`, rowId: row.id, provider: 'openai', status,
+          publishedAt: '2026-11-04T11:00:00Z', expiresAt: '2026-11-09T11:00:00Z',
+          schedule: { from: at, through: at, precision: 'deadline' },
+          source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+        expect(await receive('display', { data })).toBe(true);
+        const bare = status === 'announced' ? (zh ? `官宣 ${time} 重置` : `announced reset ${time}`)
+          : (zh ? `${time} 额外重置` : `extra reset ${time}`);
+        const full = bare + (status === 'announced' ? (zh ? '（待确认）' : ' (unconfirmed)') : (zh ? '（已确认）' : ' (confirmed)'));
+        const scene = `${status} ${name} ${day}`;
+        await expect(line.locator('b'), scene).toHaveText(name);
+        await expect.poll(() => line.evaluate(node => {
+          const b = node.querySelector('b');
+          return { nameWhole: b.scrollWidth <= b.clientWidth, lineWhole: node.scrollWidth <= node.clientWidth };
+        }), { message: scene }).toEqual({ nameWhole: true, lineWhole: true });
+        expect([full, bare], scene).toContain(await text.textContent());
+        await expect(text, scene).toHaveAttribute('title', full);
+        if (name === 'Codex' && day === 'today') await page.screenshot({
+          path: testInfo.outputPath(`conclusion-${status}-reset-${theme === 'day' ? 'silver' : 'black'}-${zh ? 'zh' : 'en'}.png`) });
+      }
+    });
+
+    test(`Glance says a failed read apart from an old reading, with its day (${locale}, ${theme})`, async ({ page }) => {
+      const { receive } = await open(page, theme, locale);
+      // [reading taken, failed row, old row]
+      const ages = [
+        ['2026-11-04T11:35:00Z', zh ? '读不到 · 11:35' : 'failed 11:35', zh ? '25 分钟前' : '25 min ago'],
+        ['2026-11-04T02:00:00Z', zh ? '读不到 · 02:00' : 'failed 02:00', zh ? '上次 02:00' : 'Last 02:00'],
+        ['2026-11-03T10:00:00Z', zh ? '读不到 · 昨天' : 'failed yday', zh ? '上次 昨天' : 'Last yesterday'],
+        ['2026-11-01T12:00:00Z', zh ? '读不到 · 11/1' : 'failed 11/1', zh ? '上次 11/1' : 'Last 11/1'],
+      ];
+      for (const [observedAt, failed, old] of ages) {
+        const data = readings();
+        const [broken, quiet] = data.projection.rows;
+        data.projection.rows = [broken, quiet];
+        broken.state = 'failed';
+        Object.assign(broken.accounts[0], { observedAt, valueState: 'retained',
+          lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+        quiet.accounts[0].observedAt = observedAt;
+        expect(await receive('display', { data })).toBe(true);
+        for (const [row, words] of [[broken, failed], [quiet, old]]) {
+          const status = page.locator('.te-glance-row').filter({ hasText: row.name.en }).locator('strong small');
+          await expect(status, observedAt).toHaveText(words);
+          expect(await status.evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth), words).toBe(true);
+        }
+      }
+    });
+  }
+});

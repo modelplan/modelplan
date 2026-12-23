@@ -39,14 +39,14 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
       expect(await receive('display', { data })).toBe(true);
       const screen = page.locator('[data-role=te-screen]');
       await expect(screen).toContainText('67%');
-      await expect(screen).toContainText(form === 'glance' ? '38 min ago' : '11:52');
+      await expect(screen).toContainText('11:52');
       await expect(screen).not.toContainText(/12:29|available:|runs? out|at current pace/i);
       await expect(screen.locator('.te-warning')).toHaveCount(0);
 
       Object.assign(account, { observedAt: null, valueState: 'none', windows: [] });
       expect(await receive('display', { data })).toBe(true);
       await expect(screen).toContainText(/can't read/i);
-      await expect(screen).not.toContainText(/greyed numbers|67%|11:52|38 min ago|12:29|available:|runs? out|at current pace/i);
+      await expect(screen).not.toContainText(/greyed numbers|67%|11:52|12:29|available:|runs? out|at current pace/i);
     } finally {
       await page.close();
     }

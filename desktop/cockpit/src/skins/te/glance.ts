@@ -140,9 +140,11 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const windowEvent = kind === 'forecast' || kind === 'reset';
   const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
   // Spec section 5: the name stays and the verb and time stay whole. An overflowing line drops the window name first,
-  // then, as the Deck's shorter form does, the bracket after a forecast or a pay-as-you-go return.
+  // then, as the Deck's shorter form does, the bracket after the verb and time. The mark and the verb still say how sure
+  // an announced or confirmed reset is, and the title keeps the full sentence.
   const unnamed = windowEvent ? words[kind]('', time) + pageNote : '';
-  const bracketed = kind === 'forecast' ? words.forecast('', time) : kind === 'overage' ? words.overage(time) : '';
+  const bracketed = kind === 'forecast' ? words.forecast('', time) :
+    kind === 'overage' || kind === 'announced' || kind === 'confirmed' ? words[kind](time) : '';
   const bare = bracketed && bracketed.split(/ ?[（(]/)[0] + pageNote;
   const short = [['data-compact', unnamed], ['data-bare', bare]].map(([attr, text]) => text ? ` ${attr}="${html(text)}"` : '').join('');
   const name = selected ? '' : c.local(event.row.row.name);
