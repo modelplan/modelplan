@@ -325,7 +325,8 @@ import ModelPlanTEWindowLayout
         defer { preview.hide() }
         preview.show()
         preview.select("section-privacy")
-        try await waitUntil { self.size(preview.section) == "12 MB" }
+        try await waitUntil { self.size(preview.section)?.isEmpty == false }
+        XCTAssertEqual(size(preview.section), "12 MB")
         let clear = try XCTUnwrap(preview.section?.page.controls.compactMap { $0 as? NSButton }.first {
             ["清除应用缓存", "Clear the app cache"].contains($0.accessibilityLabel() ?? "")
         })
@@ -333,11 +334,13 @@ import ModelPlanTEWindowLayout
         XCTAssertEqual(size(preview.section), "12 MB", "the figure stays while nothing was cleared")
         confirms = true
         _ = clear.sendAction(clear.action, to: clear.target)
-        try await waitUntil { self.size(preview.section) == "0 KB" }
+        try await waitUntil { self.size(preview.section) != "12 MB" }
+        XCTAssertEqual(size(preview.section), "0 KB", "an empty cache is written with a digit and a unit")
         preview.hide()
         folder.bytes = 3_000_000
         preview.show()
-        try await waitUntil { self.size(preview.section) == "3 MB" }
+        try await waitUntil { self.size(preview.section) != "0 KB" }
+        XCTAssertEqual(size(preview.section), "3 MB")
     }
 
     /// The login states the design review asks to see, each on an editor of its own.

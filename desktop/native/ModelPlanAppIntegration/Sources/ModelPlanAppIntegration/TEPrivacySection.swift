@@ -52,6 +52,7 @@ import ModelPlanTEShell
     static func sizeLabel(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
         formatter.allowsNonnumericFormatting = false
         return formatter.string(fromByteCount: bytes)
     }
