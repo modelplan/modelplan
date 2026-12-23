@@ -27,7 +27,7 @@ async function firstRun(page, locale = 'zh-CN', consent = 'claude') {
   if (consent) await page.locator(`[data-first-row=${consent}] button.te-first-open`).click();
 }
 
-async function quota(page, form, detected = true, locale = 'zh-CN') {
+async function quota(page, form, detected = true, locale = 'zh-CN', managed = true) {
   await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
   await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
@@ -40,13 +40,15 @@ async function quota(page, form, detected = true, locale = 'zh-CN') {
   expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  expect(await receive('seen', { ids: [] })).toBe(true);
+  // The Mac app sends its own subscription list; without one, detected tools are listed as waiting rows.
+  if (managed) expect(await receive('seen', { ids: [] })).toBe(true);
   if (detected === 'history') {
     expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
     return;
   }
   expect(await receive('detected', { tools: detected ? tools.slice(0, 2).map(({ id, name }) =>
     ({ id, name, detected: true, quotaSources: ['runtime'] })) : [{ id: 'codex', name: 'Codex', detected: false }], idle: !detected })).toBe(true);
+  return receive;
 }
 
 test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title in both forms', async ({ page }) => {
@@ -164,6 +166,56 @@ test('P2-44 B first run 6 fits the English settings action in the button', async
   await expect(button).toBeVisible();
   expect(await button.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
+
+for (const [locale, waiting] of [['zh-CN', '找到登录 · 等你同意'], ['en', 'Sign-in found · waiting for consent']]) {
+  test(`P2-44 each Glance row waiting for consent is one line over the full row (${locale})`, async ({ page }) => {
+    const receive = await quota(page, 'glance', true, locale, false);
+    // A known reading place, an unknown one, and the longest tool name.
+    expect(await receive('detected', { tools: [
+      { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
+      { id: 'claude', name: 'Claude Code', detected: true },
+      { id: 'copilot', name: 'GitHub Copilot', detected: true, quotaLocations: ['saved-login'] },
+    ] })).toBe(true);
+    const rows = page.locator('.te-top .te-first-row');
+    await expect(rows).toHaveCount(3);
+    await page.evaluate(() => document.fonts.ready);
+    for (const row of await rows.all()) {
+      await expect(row.locator(':scope > span:last-child')).toHaveText(waiting);
+      const drawn = await row.evaluate(node => {
+        const name = node.querySelector('button'), status = node.querySelector(':scope > span:last-child');
+        const range = document.createRange();
+        range.selectNodeContents(status);
+        const lines = new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
+        const [row, title, text, box] = [node, name, range, status].map(part => part.getBoundingClientRect());
+        return { lines, sameLine: text.top < title.bottom && title.top < text.bottom,
+          clipped: status.scrollWidth - status.clientWidth, spare: Math.abs(row.right - box.right) };
+      });
+      expect(drawn).toEqual({ lines: 1, sameLine: true, clipped: 0, spare: 0 });
+    }
+  });
+}
+
+for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage', 'Where']]]) {
+  test(`P2-44 Usage and Where without subscriptions draw the Quota empty state and no column names (${locale})`, async ({ page }) => {
+    for (const detected of [true, false]) {
+      await quota(page, 'deck', detected, locale);
+      const top = page.locator('[data-role=te-screen] > .te-top');
+      const lower = page.locator('[data-role=te-screen] > .te-lower');
+      const block = top.locator('.te-empty-state');
+      await expect(block).toBeVisible();
+      const words = await block.innerText();
+      for (const [index, title] of pages.entries()) {
+        await page.keyboard.press(`Meta+${index + 2}`);
+        await expect(top.locator('.te-screen-title')).toHaveText(title);
+        await expect(block).toBeVisible();
+        expect(await block.innerText()).toBe(words);
+        // The title and the block are all the glass draws: no column names above, nothing stuck to the bottom.
+        expect(await top.evaluate(node => node.children.length)).toBe(2);
+        await expect(lower).toHaveText('');
+      }
+    }
+  });
+}
 
 test('P2-44 a history-pending tool on an empty list opens its Subscriptions row', async ({ page }) => {
   await page.addInitScript(() => {

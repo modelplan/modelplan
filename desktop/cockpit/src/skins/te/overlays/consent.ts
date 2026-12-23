@@ -104,7 +104,7 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
     const key = c.glance ? '' : ` data-lcd-key="${index}"`;
     return `<div class="te-first-row" role="row"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${nameHTML(tool.name)}</button>
-      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
+      <span>${teConsentWords[c.appearance.locale].signInFound}${c.glance ? '' : (tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread) + consentLocationsHTML(c, tool.id)}</span></div>`;
   }).join('');
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
 }

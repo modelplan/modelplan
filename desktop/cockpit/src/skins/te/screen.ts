@@ -70,11 +70,13 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
+  // P2-44: without subscriptions Usage and Where have no columns to name, so they draw the Quota page's empty state.
+  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   const emptyQuota = !c.rows.length && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
-  const heading = emptyQuota ? tePageNames[c.appearance.locale][0] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
+  const heading = emptyQuota ? tePageNames[c.appearance.locale][c.screenPage] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;

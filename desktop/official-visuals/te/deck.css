@@ -617,6 +617,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-consent-link small { display:block; color:var(--te-muted); font-weight:500 }
 .te-deck .te-first-row small { display:block; color:var(--te-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-first-row > span { min-width:0 }
+/* One line per waiting row: Glance has no key ticks, so the row starts at the title rule and keeps the width. */
+.te-deck[data-form=glance] .te-first-row { grid-template-columns:18px auto minmax(0,1fr); column-gap:3px; margin-left:-20px }
+.te-deck[data-form=glance] .te-first-row > span:last-child { white-space:nowrap; text-align:right }
 .te-deck .te-consent { display:grid; grid-template-columns:64px 1fr; gap:10px 6px; margin:12px 0 }
 .te-deck .te-consent dt { color:var(--te-muted) }
 .te-deck .te-consent dd { margin:0; overflow-wrap:anywhere }
