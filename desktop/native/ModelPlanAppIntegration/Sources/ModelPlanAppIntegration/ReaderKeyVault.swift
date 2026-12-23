@@ -157,7 +157,9 @@ protocol ReaderKeyItems: Sendable {
         ReaderKeyAgent(vault: self, isCurrent: isCurrent)
     }
     /// The engine's background read. It names a provider and that provider's own scope, nothing else. The read may
-    /// wait in the queue, so whether it is still wanted is asked there, right before and after each item access.
+    /// wait in the queue, so whether it is still wanted is asked there, right before and after each item access. Right
+    /// before it, the engine confirms the consent too, as for another tool's login (`NativeCredentialAgent`): a scope
+    /// withdrawn by the command line is refused although no notification has ended the delivery yet.
     fileprivate nonisolated func answer(_ operation: EngineCredentialOperation,
                                         isCurrent: @escaping @Sendable (EngineDeliveryContext) -> Bool) async -> WireCredentialResult {
         let request = operation.request
@@ -168,8 +170,20 @@ protocol ReaderKeyItems: Sendable {
                 if cancellation.isCanceled || !isCurrent(operation.delivery) { return .canceled }
                 return ContinuousClock.now >= operation.deadline ? .timeout : nil
             }
+            let authorize: @Sendable () -> WireCredentialOutcome? = {
+                if let outcome = stopped() { return outcome }
+                let probe = ReaderKeyConsentProbe()
+                let task = Task.detached { probe.finish(await operation.confirmConsent()) }
+                defer { task.cancel() }
+                // The queue's own thread waits here, never the main actor; cancellation and the deadline end the wait.
+                while true {
+                    let allowed = probe.wait(milliseconds: 20)
+                    if let outcome = stopped() { return outcome }
+                    if let allowed { return allowed ? nil : .denied }
+                }
+            }
             let item = await withTaskCancellationHandler {
-                await run { Self.current(request.provider, in: AuthorizedReaderKeyItems(items: $0, stopped: stopped)).item }
+                await run { Self.current(request.provider, in: AuthorizedReaderKeyItems(items: $0, stopped: stopped, authorize: authorize)).item }
             } onCancel: { cancellation.cancel() }
             switch item {
             case .key(let key):
@@ -195,13 +209,26 @@ private final class ReaderKeyCancellation: @unchecked Sendable {
     var isCanceled: Bool { lock.withLock { canceled } }
     func cancel() { lock.withLock { canceled = true } }
 }
+/// One answer of the engine about the consent, waited for on the vault's queue.
+private final class ReaderKeyConsentProbe: @unchecked Sendable {
+    private let ready = DispatchSemaphore(value: 0), lock = NSLock()
+    private var allowed = false
+    func finish(_ value: Bool) { lock.withLock { allowed = value }; ready.signal() }
+    /// nil: no answer yet.
+    func wait(milliseconds: Int) -> Bool? {
+        guard ready.wait(timeout: .now() + .milliseconds(milliseconds)) == .success else { return nil }
+        return lock.withLock { allowed }
+    }
+}
 /// Items for work that needs live consent: once it was stopped, nothing is read or written and nothing read is
-/// passed on. A delete stays possible, so that a new item can still be taken back.
+/// passed on. A delete stays possible, so that a new item can still be taken back. `authorize` is asked instead of
+/// `stopped` right before a read, by work that can ask the engine itself.
 private struct AuthorizedReaderKeyItems: ReaderKeyItems {
     let items: any ReaderKeyItems
     let stopped: @Sendable () -> WireCredentialOutcome?
+    var authorize: (@Sendable () -> WireCredentialOutcome?)?
     func read(_ provider: String) -> ReaderKeyItem {
-        if let outcome = stopped() { return .unreadable(outcome) }
+        if let outcome = (authorize ?? stopped)() { return .unreadable(outcome) }
         let item = items.read(provider)
         if let outcome = stopped() { return .unreadable(outcome) }
         return item

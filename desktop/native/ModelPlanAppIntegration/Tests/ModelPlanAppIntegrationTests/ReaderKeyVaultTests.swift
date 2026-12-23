@@ -113,7 +113,8 @@ private actor VaultEngine: EngineClient {
         guard let app, let scope else { return testOutcome }
         guard scope.isCurrent else { return .notAllowed }
         let read = await app.handle(.init(request: try .init(operationId: "test-1", provider: "zai", scope: "zai.account_usage.api_key", interactive: false),
-                                          delivery: context, deadline: .now.advanced(by: .seconds(5)), userAction: nil))
+                                          delivery: context, deadline: .now.advanced(by: .seconds(5)), userAction: nil,
+                                          confirmConsent: { scope.isCurrent }))
         guard scope.isCurrent else { return .notAllowed }
         guard read.outcome == .ok else { return .keychainUnavailable }
         journal.add("sent")
@@ -194,10 +195,11 @@ private actor VaultEngine: EngineClient {
         let vault = ReaderKeyVault(items: items, keepsKeys: keepsKeys)
         return .init(backend: .init(client: engine, store: store, vault: vault, allow: { _ in journal.add("allow"); return grant() }), engine: engine, items: items, vault: vault, journal: journal)
     }
-    private func operation(_ provider: String = "zai", scope: String = "zai.account_usage.api_key", interactive: Bool = false, seconds: Double = 5) throws -> EngineCredentialOperation {
+    private func operation(_ provider: String = "zai", scope: String = "zai.account_usage.api_key", interactive: Bool = false, seconds: Double = 5,
+                           confirm: @escaping @Sendable () async -> Bool = { true }) throws -> EngineCredentialOperation {
         .init(request: try .init(operationId: "op-1", provider: provider, scope: scope, interactive: interactive),
               delivery: .init(sessionID: "synthetic-vault", floor: .init(storeEpoch: "synthetic-vault", generation: 1), revision: 1),
-              deadline: .now.advanced(by: .seconds(seconds)), userAction: nil)
+              deadline: .now.advanced(by: .seconds(seconds)), userAction: nil, confirmConsent: confirm)
     }
 
     private func agent(_ s: Setup, _ live: LiveConsent = LiveConsent()) -> any CredentialAgent {
@@ -832,6 +834,44 @@ private actor VaultEngine: EngineClient {
         XCTAssertEqual(result.outcome, .canceled)
         XCTAssertNil(result.accessToken)
         XCTAssertFalse(s.items.readAccounts.contains("zai"), "the protected item was read")
+    }
+    /// The command line withdraws the scope while the read waits in the queue, and no notification has arrived: the
+    /// delivery still counts as current. Only the engine's own answer, asked on the queue, stops the read.
+    func testAQueuedReadAsksTheEngineAgainWhenNoNotificationArrived() async throws {
+        for withdrawn in [true, false] {
+            let s = setup(item: keyA), stored = LiveConsent(), reader = agent(s), vault = s.vault
+            let gate = s.items.holdNextRead()
+            async let other = vault.read("opencodego") // occupies the queue
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().async { gate.entered.wait(); done.resume() }
+            }
+            let request = try operation(confirm: { stored.isCurrent })
+            let waiting = Task { await reader.handle(request) }
+            try await Task.sleep(for: .milliseconds(100)) // the request is admitted and queued behind it
+            if withdrawn { stored.revoke() }
+            gate.release.signal()
+            _ = await other
+            let result = await waiting.value
+            XCTAssertEqual(result.outcome, withdrawn ? .denied : .ok)
+            XCTAssertEqual(result.accessToken, withdrawn ? nil : keyA)
+            XCTAssertEqual(s.items.readAccounts.contains("zai"), !withdrawn, "the protected item was read")
+        }
+    }
+    /// An engine that does not answer holds the queue no longer than the read's own deadline or its cancellation.
+    func testAnUnansweredConsentCheckEndsWithTheDeadlineOrACancellationAndReadsNothing() async throws {
+        let s = setup(item: keyA), reader = agent(s)
+        let never: @Sendable () async -> Bool = { try? await Task.sleep(for: .seconds(30)); return true }
+        let late = await reader.handle(try operation(seconds: 0.2, confirm: never))
+        XCTAssertEqual(late.outcome, .timeout)
+        let request = try operation(seconds: 20, confirm: never)
+        let started = ContinuousClock.now
+        let canceled = Task { await reader.handle(request) }
+        try await Task.sleep(for: .milliseconds(100))
+        canceled.cancel()
+        let result = await canceled.value
+        XCTAssertEqual(result.outcome, .canceled)
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(5))
+        XCTAssertEqual(s.items.readAccounts, [])
     }
     func testConsentWithdrawnDuringTheReadDropsTheKey() async throws {
         let s = setup(item: keyA), live = LiveConsent()
