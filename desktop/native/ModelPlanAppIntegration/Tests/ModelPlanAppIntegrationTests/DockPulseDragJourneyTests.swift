@@ -792,6 +792,7 @@ import ModelPlanShell
                         ?? CGPoint(x: start.minX + local.x, y: start.maxY - local.y)
                     topology.pointer = down
                     let revision = try XCTUnwrap(editor.snapshot?.revision)
+                    let carried: CGRect
                     if let panel {
                         XCTAssertTrue(panel.isVisible, label)
                         // A new press must arrive after the normal reveal guard.
@@ -799,6 +800,7 @@ import ModelPlanShell
                         try send(.leftMouseDown, at: down, to: panel)
                         topology.pointer = point
                         try send(.leftMouseDragged, at: point, to: panel)
+                        carried = try XCTUnwrap(host.edgePresentation?.paintedFrame, label)
                         XCTAssertTrue(panel.isVisible, label)
                         XCTAssertEqual(editor.snapshot?.revision, revision, label)
                         try send(.leftMouseUp, at: point, to: panel)
@@ -810,6 +812,7 @@ import ModelPlanShell
                         }
                         topology.pointer = point
                         drag.updateBackgroundMove(global: point)
+                        carried = try XCTUnwrap(host.edgePresentation?.paintedFrame, label)
                         XCTAssertEqual(editor.snapshot?.revision, revision, label)
                         drag.endBackgroundMove(global: point)
                     }
@@ -833,10 +836,24 @@ import ModelPlanShell
                         XCTAssertEqual(panel.frame.minY, painted.minY, accuracy: 1, label)
                         XCTAssertEqual(panel.frame.maxY, painted.maxY, accuracy: 1, label)
                     }
+                    // #2617: the middle target is away from every edge. Mode 1 carries the widget detached, so it
+                    // rests where it was carried; mode 2 is always attached and takes the nearest edge.
+                    let floats = mode == 1 && upperEnd == nil
+                    XCTAssertEqual(observed.floating != nil, floats, label)
+                    XCTAssertEqual(saved.preferences.dockFloating != nil, floats, label)
                     switch edge {
                     case .left: XCTAssertEqual(painted.minX, available.minX, accuracy: 0.001, label)
                     case .right: XCTAssertEqual(painted.maxX, available.maxX, accuracy: 0.001, label)
-                    case .bottom: XCTAssertEqual(painted.minY, available.minY, accuracy: 0.001, label)
+                    case .bottom:
+                        if floats {
+                            XCTAssertGreaterThan(painted.minY, available.minY + 96, label)
+                            XCTAssertEqual(painted.minX, carried.minX, accuracy: 0.5, label)
+                            XCTAssertEqual(painted.minY, carried.minY, accuracy: 0.5, label)
+                            XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloating, label).x,
+                                           Double(carried.minX - available.minX), accuracy: 0.5, label)
+                        } else {
+                            XCTAssertEqual(painted.minY, available.minY, accuracy: 0.001, label)
+                        }
                     case .top:
                         XCTAssertEqual(painted.maxY, available.maxY, accuracy: 0.001, label)
                         XCTAssertEqual(observed.sliverFrame.maxY, available.maxY, accuracy: 0.001, label)
