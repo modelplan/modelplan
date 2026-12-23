@@ -53,15 +53,17 @@ public enum FirstRunCopy {
                                                   "这次没读到（等了 15 秒）。完成后会在后台再试。")
     public static let notRead = SettingsText("Not read", "不读取")
     public static func notFound(names: [String]) -> SettingsText {
-        let shown = names.prefix(3).joined(separator: ", "), rest = names.count - 3
-        return .init("Not on this Mac: " + shown + (rest > 0 ? " and \(rest) more" : "") + " ›",
-                     "本机没找到：" + names.prefix(3).joined(separator: "、") + (rest > 0 ? " 等 \(names.count) 个" : "") + " ›")
+        let examples = names.prefix(3)
+        let hasMore = names.count > examples.count
+        return .init("Not on this Mac: " + examples.joined(separator: ", ") + (hasMore ? ", and more (\(names.count) tools)" : "") + " ›",
+                     "本机没找到：" + examples.joined(separator: "、") + (hasMore ? " 等 \(names.count) 个" : "") + " ›")
     }
     public static let notFoundOpen = SettingsText("Not on this Mac (read automatically once installed):", "本机没找到这些（装好后会自动读取）：")
     public static let emptyTitle = SettingsText("No supported tools found on this Mac yet", "这台 Mac 上还没找到支持的工具")
-    public static let emptyBody = SettingsText(
-        "ModelPlan supports 13 tools, including Claude Code, Codex and ZCode / GLM. Once one is installed and signed in, it\u{2019}s read automatically; no need to come back here.",
-        "ModelPlan 支持 Claude Code、Codex、ZCode / GLM 等 13 个工具。装好并登录后会自动读取，不用回到这里。")
+    public static func emptyBody(supportedCount: Int) -> SettingsText {
+        .init("ModelPlan supports \(supportedCount) tools, including Claude Code, Codex and ZCode / GLM. Once one is installed and signed in, it\u{2019}s read automatically; no need to come back here.",
+              "ModelPlan 支持 Claude Code、Codex、ZCode / GLM 等 \(supportedCount) 个工具。装好并登录后会自动读取，不用回到这里。")
+    }
     public static let lookAgain = SettingsText("Look again", "重新查找")
     // Why Done is disabled (owner 11-12, answer 3).
     public static let needEngine = SettingsText("Your choices can be saved once the reader is ready.", "读取引擎就绪后才能保存选择。")

@@ -64,7 +64,9 @@ upstream source or data is vendored.
 - Model names (D541): the reader matches literal model IDs, display names and Antigravity harness
   aliases from the same verified, local publication cache used by the cockpit. The compiled table
   retains reviewed historical spellings and the offline fallback, including the Hydrogen base and
-  two tiered IDs. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
+  two tiered IDs, and the logged Claude effort IDs `claude-sonnet-5-5-medium`, `claude-sonnet-5-5-high`
+  and `claude-opus-5-5-high`, which count as their base model unless the publication names the exact
+  ID. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
   name or `Antigravity`. Cached labels undergo the same allow-list validation on read.
 
 ## Privacy

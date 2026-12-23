@@ -150,30 +150,79 @@ func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
 func waitForActivity(t *testing.T, binary, tool, phase string) *queryBinary {
 	t.Helper()
 	c := startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
-	deadline := time.Now().Add(25 * time.Second)
-	var last json.RawMessage
-	for time.Now().Before(deadline) {
-		response := c.call("rows/subscribe", map[string]any{})
-		last = response["result"]
-		var snapshot wire.Envelope[wire.RowsSnapshot]
-		if err := json.Unmarshal(last, &snapshot); err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range snapshot.Data.Projection.Rows {
-			for _, account := range row.Accounts {
-				if row.ID == tool && len(account.Activity) > 0 {
-					activity := account.Activity[0]
-					if !activity.BindingVerified || string(activity.Phase) != phase || account.SubscriptionRef == nil || activity.SubscriptionRef != *account.SubscriptionRef {
-						t.Fatalf("activity = %+v", activity)
+	err := awaitReply(25*time.Second, func() map[string]json.RawMessage { return c.call("rows/subscribe", map[string]any{}) },
+		func(snapshot wire.Envelope[wire.RowsSnapshot]) bool {
+			for _, row := range snapshot.Data.Projection.Rows {
+				for _, account := range row.Accounts {
+					if row.ID == tool && len(account.Activity) > 0 {
+						activity := account.Activity[0]
+						if !activity.BindingVerified || string(activity.Phase) != phase || account.SubscriptionRef == nil || activity.SubscriptionRef != *account.SubscriptionRef {
+							t.Fatalf("activity = %+v", activity)
+						}
+						return true
 					}
-					return c
 				}
 			}
+			return false
+		})
+	if err != nil {
+		t.Fatalf("no activity reached the %s row: %v", tool, err)
+	}
+	return c
+}
+
+// awaitReply polls call until ready accepts a reply's result or limit passes. The app-server
+// answers a request it cannot serve at that moment with a complete JSON-RPC error (busy when the
+// consent lock stays held past a second, consent_changed), which has no result to decode. So an
+// unreadable reply means "not yet", and one still unreadable at the deadline is reported.
+func awaitReply[T any](limit time.Duration, call func() map[string]json.RawMessage, ready func(wire.Envelope[T]) bool) error {
+	deadline := time.Now().Add(limit)
+	for {
+		reply := call()
+		var envelope wire.Envelope[T]
+		err := json.Unmarshal(reply["result"], &envelope)
+		if err == nil && ready(envelope) {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			if err != nil {
+				return fmt.Errorf("decode result: %w (result: %s, RPC error: %s)", err, reply["result"], reply["error"])
+			}
+			return fmt.Errorf("not seen within %s, last result: %s", limit, reply["result"])
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("no activity reached the %s row: %s", tool, last)
-	return nil
+}
+
+// The app-server's busy reply is complete and has no result, so polling goes on. A reply that
+// stays unreadable, or an awaited value that never shows, still fails at the deadline.
+func TestAwaitReplyKeepsPollingPastAnErrorReply(t *testing.T) {
+	busy := map[string]json.RawMessage{"error": json.RawMessage(`{"code":-32013,"message":"busy"}`)}
+	result := func(raw string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"result": json.RawMessage(raw)}
+	}
+	replies := []map[string]json.RawMessage{busy, result(`{"data":1}`), result(`{"data":2}`)}
+	calls := 0
+	if err := awaitReply(time.Minute, func() map[string]json.RawMessage { calls++; return replies[calls-1] },
+		func(e wire.Envelope[int]) bool { return e.Data == 2 }); err != nil || calls != 3 {
+		t.Fatalf("busy, not yet, shown: calls = %d, err = %v", calls, err)
+	}
+	for name, c := range map[string]struct {
+		reply map[string]json.RawMessage
+		want  []string
+	}{
+		"still busy":       {busy, []string{"unexpected end of JSON input", `"message":"busy"`}},
+		"malformed result": {result(`{"data":"two"}`), []string{"cannot unmarshal string", `{"data":"two"}`}},
+		"never shown":      {result(`{"data":1}`), []string{"not seen", `{"data":1}`}},
+	} {
+		err := awaitReply(0, func() map[string]json.RawMessage { return c.reply },
+			func(e wire.Envelope[int]) bool { return e.Data == 2 })
+		for _, want := range c.want {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: err = %v, want %q", name, err, want)
+			}
+		}
+	}
 }
 
 func buildObserverBinary(t *testing.T) string {
@@ -226,44 +275,32 @@ func TestAppServerCodexActivityReachesTheAccountRow(t *testing.T) {
 	client := waitForActivity(t, binary, "codex", "tool")
 	checkTurn := func(phase, want string) {
 		t.Helper()
-		deadline := time.Now().Add(8 * time.Second)
-		var reply map[string]json.RawMessage
-		var parseErr error
-		for time.Now().Before(deadline) {
-			reply = client.call("cockpit/query", map[string]any{})
-			var envelope wire.Envelope[wire.CockpitData]
-			// A complete JSON-RPC error reply (for example busy) has no result to decode.
-			parseErr = json.Unmarshal(reply["result"], &envelope)
-			if parseErr != nil {
-				t.Logf("waiting for cockpit result: %v (RPC error: %s)", parseErr, reply["error"])
-				time.Sleep(200 * time.Millisecond)
-				continue
-			}
-			data := envelope.Data
-			for _, row := range data.Projection.Rows {
-				if row.ID != "codex" {
-					continue
-				}
-				for _, account := range row.Accounts {
-					for _, a := range account.Activity {
-						if string(a.Phase) != phase || data.Details == nil {
-							continue
-						}
-						for _, session := range data.Details.Sessions {
-							if session.SessionRef == a.SessionRef && session.SubscriptionRef != nil &&
-								*session.SubscriptionRef == a.SubscriptionRef && session.State == want {
-								return
+		err := awaitReply(8*time.Second, func() map[string]json.RawMessage { return client.call("cockpit/query", map[string]any{}) },
+			func(envelope wire.Envelope[wire.CockpitData]) bool {
+				data := envelope.Data
+				for _, row := range data.Projection.Rows {
+					if row.ID != "codex" {
+						continue
+					}
+					for _, account := range row.Accounts {
+						for _, a := range account.Activity {
+							if string(a.Phase) != phase || data.Details == nil {
+								continue
+							}
+							for _, session := range data.Details.Sessions {
+								if session.SessionRef == a.SessionRef && session.SubscriptionRef != nil &&
+									*session.SubscriptionRef == a.SubscriptionRef && session.State == want {
+									return true
+								}
 							}
 						}
 					}
 				}
-			}
-			time.Sleep(200 * time.Millisecond)
+				return false
+			})
+		if err != nil {
+			t.Fatalf("Codex cockpit did not display the account activity as %s: %v", want, err)
 		}
-		if parseErr != nil {
-			t.Fatalf("Codex cockpit did not display the account activity as %s: decode result: %v (result: %s, RPC error: %s)", want, parseErr, reply["result"], reply["error"])
-		}
-		t.Fatalf("Codex cockpit did not display the account activity as %s", want)
 	}
 	checkTurn("tool", "running")
 	ended := time.Now().UTC().Format(time.RFC3339Nano)

@@ -522,6 +522,35 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
   await expect(cells.nth(3)).not.toContainText('0 token');
 });
 
+for (const [locale, label, title] of [
+  ['en', 'Unassigned history', 'History can’t be linked to an account'],
+  ['zh-CN', '历史未归属', '历史无法归到账号'],
+]) {
+  test(`#2609: unassigned history is not called unused on this Mac (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [, claude] = data.history.subscriptions;
+    claude.usage.recent7d = { state: 'measured', tokens: 0, unit: 'total' };
+    const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+    const other = { tokens: tokens(0), costUsd: null, costState: 'unpriced', count: 0, share: 0 };
+    const empty = { tokens: tokens(0), costUsd: null, costState: 'unpriced', projectCount: 0, sessionCount: 0,
+      projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
+    const recent7d = { ...empty, bindings: [{ source: 'claude-code', state: 'unbound', subscriptionRef: null, sessions: 2,
+      reason: 'before_cutoff', pricedTokens: 0, tokens: tokens(12_000), costUsd: null }] };
+    data.history.usage = { measure: 'total-tokens', today: empty, recent7d, recent30d: empty };
+    expect(await receive('display', { data })).toBe(true);
+
+    const check = async line => {
+      await expect(line).toHaveText(label);
+      await expect(line).toHaveAttribute('title', title);
+      expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+    };
+    await check(page.locator('[data-role=quota-home-usage]').nth(1).locator('small'));
+    expect(await receive('shell', { ...shell, scope: claude.subscriptionRef, scopeRevision: 1 })).toBe(true);
+    await check(page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small'));
+  });
+}
+
 test('Signed Deck redesign: use a tighter specialty in its own quota column and keep every window in detail', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
@@ -1564,6 +1593,25 @@ test('TE an exhausted window opens its gap without switching the subscription', 
   await expect(gap).toHaveCount(0);
 });
 
+// #2624: Esc first leaves an inner level; with none left it asks the app to close the Deck.
+test('Esc leaves the inner level first, then closes the Deck, and a held Esc stops at the level', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await page.locator('[data-role=te-deck]').evaluate(deck => Promise.all(deck.getAnimations().map(animation => animation.finished)));
+  const closes = () => page.evaluate(() => window.sent.filter(message => message.action === 'close').length);
+  const list = page.locator('[data-role=te-reminder-list]');
+  await page.keyboard.press('l');
+  await expect(list).toBeVisible();
+  await page.keyboard.down('Escape');
+  await expect(list).toHaveCount(0);
+  await page.keyboard.down('Escape'); // The same key, still held: an auto-repeat.
+  await page.keyboard.up('Escape');
+  await page.waitForTimeout(400); // Longer than the page's own closing motion.
+  expect(await closes()).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect.poll(closes).toBe(1);
+});
+
 test('SOL-1715-3: an app-owned scope change closes a different subscription gap', async ({ page }) => {
   const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
   const data = readings();
@@ -1998,25 +2046,35 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
   data.subscriptions = [];
   data.details.recentSessions = [];
 
-  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
-  const heading = page.getByRole('heading', { name: texts.en, exact: true });
-  expect(await receive('display', { data })).toBe(true);
-  await expect(heading).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'No subscriptions yet', exact: true })).toHaveCount(0);
-
   const empty = structuredClone(data);
   empty.projection.rowsSummary = { ...empty.projection.rowsSummary, state: 'empty',
     reason: { code: 'no_dock_rows', text: { en: 'No Dock reading', zh: '尚无 Dock 读数' } } };
-  expect(await receive('display', { data: empty })).toBe(true);
-  const noSubscriptions = page.getByRole('heading', { name: 'No subscriptions yet', exact: true });
-  await expect(noSubscriptions).toBeVisible();
-  expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
-  await expect(heading).toBeVisible();
-  expect(await receive('shell', shell)).toBe(true);
-  await expect(noSubscriptions).toBeVisible();
-  expect(await receive('display', { data: readings() })).toBe(true);
-  await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
-  await expect(heading).toHaveCount(0);
+  for (const form of ['deck', 'glance']) {
+    for (const [locale, disabled, noSubscriptions] of [
+      ['en', texts.en, 'No subscriptions yet'],
+      ['zh-CN', texts.zh, '还没有订阅'],
+    ]) {
+      await test.step(`${form} · ${locale}`, async () => {
+        const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } }, form);
+        const heading = page.getByRole('heading', { name: disabled, exact: true });
+        const emptyHeading = page.getByRole('heading', { name: noSubscriptions, exact: true });
+        expect(await receive('display', { data })).toBe(true);
+        await expect(heading).toBeVisible();
+        await expect(emptyHeading).toHaveCount(0);
+
+        expect(await receive('display', { data: empty })).toBe(true);
+        await expect(emptyHeading).toBeVisible();
+        expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
+        await expect(heading).toBeVisible();
+        expect(await receive('shell', shell)).toBe(true);
+        await expect(emptyHeading).toBeVisible();
+        expect(await receive('display', { data: readings() })).toBe(true);
+        if (form === 'deck') await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
+        await expect(heading).toHaveCount(0);
+        await expect(emptyHeading).toHaveCount(0);
+      });
+    }
+  }
 });
 
 function runOutReadings() {
