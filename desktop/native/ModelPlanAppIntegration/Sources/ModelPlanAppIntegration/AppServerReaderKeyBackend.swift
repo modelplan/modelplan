@@ -21,6 +21,8 @@ import ModelPlanWire
     private var signedAppKeys: Set<ReaderKeyProvider> = []
     /// Filled only while `takeFileKey` waits for its own answer.
     private var handoffs: [String: (WireReaderKeyHandoff, EngineDeliveryContext)]?
+    /// Filled only while `earlierKeyAccess` waits for its own answer.
+    private var consents: [String: (WireConsentFacts, EngineDeliveryContext)]?
 
     /// `allow` grants one consent scope through the existing grant path.
     /// `vault`: nil when this engine session did not agree to keep pasted keys in the Keychain.
@@ -91,15 +93,26 @@ import ModelPlanWire
         guard !key.isEmpty, key.utf8.count <= 4096, key.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else {
             return .init(outcome: .notAccepted, status: await current(provider))
         }
-        guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true) else {
+        let mayReadEarlier = await earlierKeyAccess(provider)
+        guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true, mayReadEarlier: mayReadEarlier) else {
             return .init(outcome: .keychainUnavailable, status: await current(provider))
         }
         // No answer is not a refusal: the engine may have recorded the key, so the checked item stays.
         guard let result = await call(.kept, provider, key: "", region: region) else {
             return .init(outcome: .failed, status: await current(provider))
         }
-        if outcome(result.outcome) != .saved { await vault.restore(kept.before, for: wire(provider).rawValue) }
+        if outcome(result.outcome) != .saved { await vault.restore(kept, for: wire(provider).rawValue) }
         return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
+    }
+    /// Whether a save may read the key it replaces: only while the engine's live consent allows the key's own scope.
+    /// The answer holds as long as its delivery is current, which a consent change ends; no answer means no.
+    private func earlierKeyAccess(_ provider: ReaderKeyProvider) async -> @Sendable () -> Bool {
+        consents = [:]
+        defer { consents = nil }
+        guard let completion = try? await client.consent(timeout: nil), let (facts, delivery) = consents?[key(completion.requestID)],
+              facts.scopes.contains(where: { $0.scope == scope(provider) && $0.state == .allowed }) else { return { false } }
+        let client = self.client
+        return { client.isCurrent(delivery) }
     }
     /// Finishes a save that ended before the engine recorded it: recorded for the chosen region, allowed, then tested
     /// as a saved key. The app reads no key here. The engine takes it only while its own scope is allowed, and checks
@@ -193,7 +206,10 @@ import ModelPlanWire
         return (reply.key, delivery)
     }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool {
-        await allow(provider == .zai ? "zai.account_usage.api_key" : "opencodego.account_usage.api_key")
+        await allow(scope(provider))
+    }
+    private func scope(_ provider: ReaderKeyProvider) -> String {
+        provider == .zai ? "zai.account_usage.api_key" : "opencodego.account_usage.api_key"
     }
 
     func acceptedEvent(_ event: EngineClientEvent) {
@@ -201,9 +217,10 @@ import ModelPlanWire
         switch response {
         case .readerKey(let reply) where client.isCurrent(reply.delivery): replies[key(id)] = (reply.envelope.data, reply.delivery)
         case .readerKeyHandoff(let reply) where client.isCurrent(reply.delivery): handoffs?[key(id)] = (reply.envelope.data, reply.delivery)
+        case .consent(let reply) where client.isCurrent(reply.delivery): consents?[key(id)] = (reply.envelope.data, reply.delivery)
         default: break
         }
     }
-    func clearPrivateViews(_ invalidation: EngineInvalidation) { replies.removeAll(); handoffs?.removeAll() }
+    func clearPrivateViews(_ invalidation: EngineInvalidation) { replies.removeAll(); handoffs?.removeAll(); consents?.removeAll() }
     func apply(_ snapshot: EngineStoreSnapshot) {}
 }

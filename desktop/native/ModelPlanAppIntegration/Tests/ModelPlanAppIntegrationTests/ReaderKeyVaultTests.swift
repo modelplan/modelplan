@@ -161,7 +161,19 @@ private actor VaultEngine: EngineClient {
     func stop() async {}
     func retry() async throws -> EngineDeliveryContext { context }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    /// The live consent of zai's own scope, as `consent/get` answers it. nil: no answer.
+    private var consentState: WireConsentState? = .allowed
+    func setConsent(_ state: WireConsentState?) { consentState = state }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion {
+        guard let consentState else { throw EngineClientError.interrupted(.connectionLost) }
+        calls += 1
+        let id = WireRequestID.string("vault-\(calls)")
+        let facts = try WireConsentFacts(consentTextVersion: 17, scopes: [
+            try .init(scope: "zai.account_usage.api_key", tool: "zai", route: .apiKeyApi, detected: true, retired: false,
+                      state: consentState, defaultCheck: false, cleanupPending: false)])
+        await store.consume(.response(requestID: id, .consent(.init(envelope: try envelope(facts), delivery: context))))
+        return .init(requestID: id)
+    }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -351,7 +363,7 @@ private actor VaultEngine: EngineClient {
         // The vault itself refuses, whatever its caller does.
         let forgotten = await s.vault.forget("zai"), direct = await s.vault.read("zai")
         let kept = await s.vault.keep(keyB, for: "zai", replacesUnreadable: true), holds = await s.vault.holdsItem("zai")
-        await s.vault.restore(.absent, for: "zai")
+        await s.vault.restore(.init(before: .absent, written: "zai"), for: "zai")
         XCTAssertFalse(forgotten); XCTAssertEqual(direct, .unreadable(.interactionRequired)); XCTAssertNil(kept); XCTAssertFalse(holds)
         XCTAssertEqual(s.journal.take(), [])
         XCTAssertEqual(s.items.key("zai"), keyA)
@@ -606,6 +618,63 @@ private actor VaultEngine: EngineClient {
             XCTAssertEqual(reply.status.present, recorded)
             XCTAssertEqual(reply.status.foundInKeychain, !recorded, "without a record it is offered")
         }
+    }
+    /// Reading is off, undecided or unknown: a paste is stored and replaces the earlier key, whose content is never read.
+    func testAPasteReadsNoEarlierKeyWhileItsScopeIsNotAllowed() async {
+        for state: WireConsentState? in [.denied, .unset, nil] as [WireConsentState?] {
+            for old in ["zai", spare] {
+                let s = setup(inKeychain: true)
+                _ = s.items.write(keyB, for: old); _ = s.journal.take()
+                await s.engine.setConsent(state)
+                let reply = await s.backend.set(.zai, key: keyA, region: .global)
+                XCTAssertEqual(reply.outcome, .saved)
+                XCTAssertFalse(s.items.readAccounts.contains(old), "the earlier key was read")
+                XCTAssertNil(s.items.key(old))
+                XCTAssertEqual(s.items.key(old == spare ? "zai" : spare), keyA)
+            }
+        }
+    }
+    /// The same when the engine refuses the record: the new key stays, as after any earlier key that cannot be read.
+    func testARefusedPasteReadsNoEarlierKeyWhileItsScopeIsDenied() async {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.setConsent(.denied)
+        await s.engine.refuse(.refused)
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .failed)
+        XCTAssertFalse(s.items.readAccounts.contains("zai"))
+        XCTAssertEqual(s.items.key(spare), keyA)
+    }
+    /// Consent is withdrawn while the save waits in the item queue, after it was found allowed.
+    func testConsentWithdrawnWhileAPasteIsQueuedReadsNoEarlierKey() async throws {
+        let s = setup(item: keyB, inKeychain: true), vault = s.vault, backend = s.backend
+        let gate = s.items.holdNextRead()
+        async let other = vault.read("opencodego") // occupies the queue
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async { gate.entered.wait(); done.resume() }
+        }
+        let save = Task { await backend.set(.zai, key: keyA, region: .global) }
+        try await Task.sleep(for: .milliseconds(100)) // consent was asked and the save is queued
+        s.engine.live.revoke()
+        gate.release.signal()
+        _ = await other
+        _ = await save.value
+        XCTAssertFalse(s.items.readAccounts.contains("zai"), "the earlier key was read")
+        XCTAssertEqual(s.items.key(spare), keyA)
+    }
+    func testConsentWithdrawnDuringTheReadOfAnEarlierKeyDropsIt() async {
+        let s = setup(item: keyB, inKeychain: true), live = s.engine.live
+        s.items.duringRead { live.revoke() }
+        let kept = await s.vault.keep(keyA, for: "zai", replacesUnreadable: true, mayReadEarlier: { live.isCurrent })
+        XCTAssertEqual(kept?.before, .unreadable(.denied))
+    }
+    /// With the scope allowed a refused record still puts the earlier key back, and doing so reads only what it wrote.
+    func testAnAllowedRefusalPutsTheEarlierKeyBackWithoutReadingAnother() async {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.refuse(.refused)
+        _ = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(s.journal.take(), ["read", "read spare", "write spare", "read spare", "delete", "readerkey/kept",
+                                          "exists", "write", "read", "delete spare"])
+        XCTAssertEqual(s.items.key("zai"), keyB); XCTAssertNil(s.items.key(spare))
     }
     func testANewPasteReplacesAnItemThisBuildCannotRead() async {
         let s = setup(item: keyB)

@@ -86,11 +86,13 @@ protocol ReaderKeyItems: Sendable {
 
     /// Writes the item, reads it back and compares. nil: the key is not kept and the item is as it was.
     /// `replacesUnreadable` is for a newly pasted key only. `stopped` is asked in the queue around each read and
-    /// before each write; a paste is the user's own act and needs none.
+    /// before each write; a paste is the user's own act and needs none. That act covers the new key alone: an item that
+    /// was there before is read only while `mayReadEarlier`, asked there too. Otherwise it counts as unreadable.
     nonisolated func keep(_ key: String, for provider: String, replacesUnreadable: Bool,
+                          mayReadEarlier: @escaping @Sendable () -> Bool = { true },
                           stopped: @escaping @Sendable () -> WireCredentialOutcome? = { nil }) async -> Kept? {
         await run { stored in
-            let items = AuthorizedReaderKeyItems(items: stored, stopped: stopped)
+            let items = OwnReaderKeyItems(items: AuthorizedReaderKeyItems(items: stored, stopped: stopped), mayReadEarlier: mayReadEarlier)
             let (account, before) = Self.current(provider, in: items)
             if before == .key(key) { return Kept(before: before, written: nil) }
             switch before {
@@ -124,12 +126,13 @@ protocol ReaderKeyItems: Sendable {
         _ = items.delete(free)
         return false
     }
-    nonisolated func restore(_ before: ReaderKeyItem, for provider: String) async {
+    /// Undoes a save the engine refused. No item is read but the one written here.
+    nonisolated func restore(_ kept: Kept, for provider: String) async {
+        guard let written = kept.written else { return }
         await run { items in
-            let (account, now) = Self.current(provider, in: items)
-            switch before {
-            case .key(let key): if now != before { _ = Self.replace(account, with: key, for: provider, in: items) }
-            case .absent: _ = items.delete(account)
+            switch kept.before {
+            case .key(let key): _ = Self.replace(written, with: key, for: provider, in: OwnReaderKeyItems(items: items, mayReadEarlier: { false }))
+            case .absent: _ = items.delete(written)
             case .unreadable: break
             }
         }
@@ -206,6 +209,25 @@ private struct AuthorizedReaderKeyItems: ReaderKeyItems {
     func write(_ key: String, for provider: String) -> OSStatus { stopped() == nil ? items.write(key, for: provider) : errSecUserCanceled }
     func delete(_ provider: String) -> OSStatus { items.delete(provider) }
     func exists(_ provider: String) -> Bool { stopped() == nil && items.exists(provider) }
+}
+/// Items for one save. What the save wrote itself can always be read back; any other item only while
+/// `mayReadEarlier`, asked right before and after the read. Without it the item's presence is all that is looked at.
+/// One save uses it in the vault's queue, so `own` needs no lock.
+private final class OwnReaderKeyItems: ReaderKeyItems, @unchecked Sendable {
+    private let items: any ReaderKeyItems
+    private let mayReadEarlier: @Sendable () -> Bool
+    private var own: Set<String> = []
+    init(items: any ReaderKeyItems, mayReadEarlier: @escaping @Sendable () -> Bool) { self.items = items; self.mayReadEarlier = mayReadEarlier }
+    func read(_ provider: String) -> ReaderKeyItem {
+        if own.contains(provider) { return items.read(provider) }
+        guard mayReadEarlier() else { return items.exists(provider) ? .unreadable(.denied) : .absent }
+        let item = items.read(provider)
+        if case .key = item, !mayReadEarlier() { return .unreadable(.denied) }
+        return item
+    }
+    func write(_ key: String, for provider: String) -> OSStatus { own.insert(provider); return items.write(key, for: provider) }
+    func delete(_ provider: String) -> OSStatus { items.delete(provider) }
+    func exists(_ provider: String) -> Bool { items.exists(provider) }
 }
 /// What a build without a stable signature gets in place of the items: every access is refused before the Keychain.
 private struct NoReaderKeyItems: ReaderKeyItems {
