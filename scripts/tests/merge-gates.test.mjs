@@ -7163,6 +7163,91 @@ test("#2652: a status write that is never answered neither holds the run nor lea
   });
 });
 
+// The evaluator's clock jumps past every serving limit as soon as it has read this answer: the deadline falls right after the
+// evaluator has learned something, however fast the machine is.
+const deadlineAfter = (path, text) => ({ NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(`
+  const now = Date.now, real = globalThis.fetch;
+  let ahead = 0;
+  Date.now = () => now() + ahead;
+  globalThis.fetch = async (url, options) => {
+    const answer = await real(url, options);
+    if (new URL(url).pathname.endsWith(${JSON.stringify(path)}) && (await answer.clone().text()).includes(${JSON.stringify(text)})) ahead = 80_000;
+    return answer;
+  };`)}` });
+
+test("#2723: a withdrawal found right at the serving deadline still reaches the gate", async (t) => {
+  // A run for one head serves the group last, so nothing after the serving can correct the gate. Each case makes the group
+  // ineligible at one read; the deadline passes with its answer.
+  const cases = {
+    "hold seen by the settling evaluation": { writes: [R.SUCCESS, R.PENDING], expire: () => ["/pulls/9", '"hold"'],
+      when: ({ path, other, writes }) => writes.length && path === `/commits/${other}/pulls` },
+    "hold seen by the last check before a new green": { older: true, writes: [R.PENDING], expire: () => ["/pulls/9", '"hold"'],
+      when: ({ path, reads }) => path === "/pulls/9" && reads === 3 },
+    "failed CI, which must not remove the group from the queue": { fails: true, writes: [R.SUCCESS, R.PENDING],
+      expire: ({ unrelated }) => [`/commits/${unrelated}/check-runs`, '"late"'],
+      when: ({ path, other, writes }) => writes.length && path === `/commits/${other}/pulls` },
+  };
+  for (const [why, { older, fails, writes: expected, expire, when }] of Object.entries(cases)) await t.test(why, async () => {
+    await headGroupReplay(async (fx) => {
+      const { go, headRun, first, unrelated, other, pulls, refs, setRefs, state, statuses, posts, setHoldWrite } = fx;
+      setRefs([refs[2]]);
+      state.evidenceAt = 1;
+      const writes = [];
+      setHoldWrite((sha, status) => { if (sha === unrelated) writes.push(status.state); });
+      if (older) statuses.set(unrelated, { context: R.CONTEXT, state: R.SUCCESS, id: 1, description: "older green" });
+      const labels = pulls[2].labels;
+      let reads = 0, found = false;
+      state.override = (path, query) => {
+        if (path === "/pulls/9") reads++;
+        if (!found && when({ path, other, reads, writes })) {
+          found = true;
+          if (!fails) pulls[2].labels = [...(labels ?? []), { name: "hold" }];
+        }
+        if (!found || !fails) return;
+        if (path === `/commits/${unrelated}/check-runs`) return { check_runs: [{ name: "late" }] };
+        if (path === "/actions/runs" && query.get("head_sha") === unrelated && !query.get("event")) {
+          return { workflow_runs: R.QUEUE_WORKFLOWS.map((workflow, i) => qrun(workflow, "failure", 300 + i, "completed",
+            { head_sha: unrelated, head_branch: refs[2].ref.slice("refs/heads/".length) })) };
+        }
+      };
+      const target = uniqueKeyRuns({ headRun, first })["lifecycle probe"];
+      const result = await go(1010, 2, [...target, undefined, deadlineAfter(...expire(fx))]);
+      assert.ok(found, result.out);
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), R.SUCCESS, "the run's own head");
+      assert.deepEqual(writes, expected, result.out);
+      assert.equal(statuses.get(unrelated).state, R.PENDING);
+      // The late result is not final: the next run evaluates the group again without newer CI.
+      state.override = null;
+      pulls[2].labels = labels;
+      const next = await go(1011, 3, target);
+      assert.equal(next.code, 0, next.out);
+      assert.equal(posts.get(unrelated), R.SUCCESS, next.out);
+    });
+  });
+});
+
+test("#2723: a failed read ends the serving without waiting for the reads beside it", async () => {
+  await headGroupReplay(async ({ go, headRun, first, unrelated, refs, setRefs, state, posts }) => {
+    setRefs([refs[2]]);
+    state.evidenceAt = 1;
+    let outstanding = false;
+    state.override = (path, query) => {
+      if (path === `/commits/${unrelated}/check-runs`) return null;
+      if (path === "/actions/runs" && query.get("head_sha") === unrelated && !query.get("event")) {
+        outstanding = true;
+        return new Promise(() => {}); // never answered
+      }
+    };
+    const result = await go(1010, 2, uniqueKeyRuns({ headRun, first })["lifecycle probe"]);
+    assert.ok(outstanding);
+    assert.equal(result.code, 0, `the run ends by itself: ${result.out}`);
+    assert.match(result.out, /head group serving stopped/);
+    assert.equal(posts.get(first), R.SUCCESS);
+    assert.equal(posts.has(unrelated), false);
+  });
+});
+
 test("#2652: a scheduled sweep evaluates every group once, the head group first", async () => {
   await headGroupReplay(async ({ go, headRun, group, descendant, refs, setRefs, state, posts }) => {
     setRefs([refs[1], refs[0]]);

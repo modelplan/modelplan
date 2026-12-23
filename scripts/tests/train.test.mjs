@@ -8,11 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
-  latestPerSha, publish, buildCheck, parseExternal } from "../train/train.mjs";
+  allLegs, latestPerSha, publish, buildCheck, parseExternal, WALKTHROUGH_JOBS } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
-import { requeuePlan, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
+import { requeuePlan, reserveCandidate, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
+import { onlyPublisherJobFailed, PUBLISHER_JOB, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
+import { classifyOutcome } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
@@ -473,7 +475,7 @@ test("a raced reservation cannot poison a valid train at its actual head or earn
   const raced = run(B, { event: "workflow_dispatch", display_title: "main train " + A, conclusion: "failure" });
   assert.equal(latestPerSha([valid, raced]).get(B).id, valid.id);
   assert.equal(trainVerdict({ run: raced, jobs: jobs(raced), sha: B }).state, "void");
-  const gh = fakeGitHub({ trainRuns: [valid, raced], jobsByRun: { [valid.id]: jobs(valid), [raced.id]: [] }, green: B, runsById: { 77: walkOf(B) } });
+  const gh = fakeGitHub({ trainRuns: [valid, raced], jobsByRun: { [valid.id]: jobs(valid), [raced.id]: [], ...walksOf(walkOf(B)) }, green: B, runsById: { 77: walkOf(B) } });
   assert.equal((await buildCheck({ gh, git: lineGit([B, G0]), sha: B, walkthroughRun: "77" })).ok, true);
 });
 
@@ -633,10 +635,14 @@ test("canary: a later failed attempt on a commit that passed supersedes its succ
   assert.deepEqual(checkWrites(gh2), [[A, "failure"]]);
 });
 
-const walkOf = (s) => ({ id: 77, path: ".github/workflows/test-build-walkthrough.yml", head_branch: "main", event: "workflow_dispatch", display_title: "Test build walkthrough " + s, status: "completed", conclusion: "success" });
+const walkOf = (s) => ({ id: 77, path: ".github/workflows/test-build-walkthrough.yml", head_branch: "main", event: "workflow_dispatch", head_sha: s, display_title: "Test build walkthrough " + s, status: "completed", conclusion: "success" });
+// The walkthrough's job records. Only the two Mac jobs decide; a dogfood leg may fail.
+const walkJobs = (walk, over = {}) => ["resolve", "walkthrough (dogfood-zh)", ...WALKTHROUGH_JOBS].map((name) => ({ id: nextId++, name, run_id: walk.id, head_sha: walk.head_sha, status: "completed",
+  conclusion: name.includes("dogfood") ? "failure" : "success", ...(name === "resolve" ? { runner_name: "GitHub Actions 2", labels: ["ubuntu-latest"] } : HOSTED15), ...(over[name] ?? {}) })).filter((j) => !j.absent);
+const walksOf = (...walks) => Object.fromEntries(walks.map((w) => [w.id, walkJobs(w)]));
 test("canary: a build needs a passing train at exactly its commit, green at or past it and the D553 walkthrough", async () => {
   const ra = run(A);
-  const base = { trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: A, runsById: { 77: walkOf(A), 78: walkOf(B) } };
+  const base = { trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(walkOf(A), { ...walkOf(B), id: 78 }) }, green: A, runsById: { 77: walkOf(A), 78: { ...walkOf(B), id: 78 } } };
   const git = lineGit([B, A, G0]);
   const check = (over, s, w) => buildCheck({ gh: fakeGitHub({ ...base, ...over }), git, sha: s, walkthroughRun: w });
   assert.equal((await check({}, A, "77")).ok, true);
@@ -652,7 +658,7 @@ test("canary: a build needs a passing train at exactly its commit, green at or p
 test("TG-05: a scheduled walkthrough of B cannot release A; A's own scheduled or manual green can", async () => {
   const ra = run(A);
   const sched = (s, over = {}) => ({ ...walkOf(s), event: "schedule", head_sha: s, ...over });
-  const base = { trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: A, runsById: { 77: walkOf(A), 78: sched(B), 79: sched(A), 80: sched(A, { head_sha: B }), 81: sched(A, { head_branch: "feature/x" }), 82: sched(A, { conclusion: "failure" }), 83: { ...sched(A), event: "pull_request" } } };
+  const base = { trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(walkOf(A), { ...sched(A), id: 79 }) }, green: A, runsById: { 77: walkOf(A), 78: sched(B), 79: { ...sched(A), id: 79 }, 80: sched(A, { head_sha: B }), 81: sched(A, { head_branch: "feature/x" }), 82: sched(A, { conclusion: "failure" }), 83: { ...sched(A), event: "pull_request" } } };
   const check = (w) => buildCheck({ gh: fakeGitHub(base), git: lineGit([B, A, G0]), sha: A, walkthroughRun: w });
   assert.equal((await check("79")).ok, true, "A's own scheduled green");
   assert.equal((await check("77")).ok, true, "A's manual dispatch green");
@@ -661,6 +667,33 @@ test("TG-05: a scheduled walkthrough of B cannot release A; A's own scheduled or
   assert.equal((await check("81")).ok, false, "not on main");
   assert.equal((await check("82")).ok, false, "red");
   assert.equal((await check("83")).ok, false, "other events");
+});
+
+test("#2552: a green walkthrough run counts only when its synthetic walk and geometry job ran and passed", async () => {
+  const ra = run(A), scheduled = { ...walkOf(A), id: 79, event: "schedule" }, dispatched = { ...walkOf(A), head_sha: B };
+  const check = async (walk, jobsOfWalk, over = {}) => {
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), [walk.id]: jobsOfWalk }, green: A, runsById: { [walk.id]: walk } });
+    Object.assign(gh, over.gh?.(gh) ?? {});
+    return buildCheck({ gh, git: lineGit([B, A, G0]), sha: A, walkthroughRun: String(walk.id) });
+  };
+  for (const walk of [scheduled, dispatched]) assert.deepEqual((await check(walk, walkJobs(walk))).problems, [], walk.event);
+  // The record of a scheduled run that left the Macs to a waiting train: green, but only resolve ran.
+  const skipped = [{ ...walkJobs(scheduled)[0] }, { ...walkJobs(scheduled)[1], name: "walkthrough (${{ matrix.leg }})", conclusion: "skipped", runner_name: "" }, { ...walkJobs(scheduled)[3], conclusion: "skipped", runner_name: "" }];
+  const refused = await check(scheduled, skipped);
+  assert.equal(refused.ok, false);
+  assert.match(refused.problems.join(" "), /did not walk the app: walkthrough \(synthetic\) has no job, notch-geometry skipped/);
+  for (const name of WALKTHROUGH_JOBS) for (const over of [{ absent: true }, { conclusion: "skipped" }, { conclusion: "failure" }, { conclusion: "cancelled" }, { status: "in_progress", conclusion: null }, { runner_name: "" }, { head_sha: C }, { run_id: 5 }]) {
+    assert.equal((await check(scheduled, walkJobs(scheduled, { [name]: over }))).ok, false, name + " " + JSON.stringify(over));
+  }
+  assert.equal((await check(scheduled, [...walkJobs(scheduled), walkJobs(scheduled)[2]])).ok, false, "ambiguous");
+  assert.equal((await check(scheduled, [])).ok, false, "no jobs");
+  const unreadable = await check(scheduled, walkJobs(scheduled), { gh: ({ all }) => ({ all: async (path, ...rest) => { if (path.startsWith("/actions/runs/79/")) throw new Error("HTTP 502"); return all(path, ...rest); } }) });
+  assert.match(unreadable.problems.join(" "), /jobs are unreadable/);
+  // The two names are the workflow's own.
+  const { jobs: walkthrough } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8")).doc;
+  assert.equal(walkthrough.walkthrough.name, "walkthrough (${{ matrix.leg }})");
+  assert.ok(walkthrough.walkthrough.strategy.matrix.include.some((m) => m.leg === "synthetic"));
+  assert.ok(walkthrough["notch-geometry"] && !walkthrough["notch-geometry"].name);
 });
 
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
@@ -695,7 +728,7 @@ test("canary: a newer run or a rerun at the commit appearing at any read before 
   // build-check: the move lands during its last other read (the walkthrough run).
   for (const [name, move] of Object.entries(moves)) {
     const hooks = {};
-    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: A, runsById: { 77: walkOf(A) }, hooks });
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(walkOf(A)) }, green: A, runsById: { 77: walkOf(A) }, hooks });
     hooks.run = (id) => { if (id === "77") { move(gh); hooks.run = null; } };
     const b = await buildCheck({ gh, git: lineGit([A, G0]), sha: A, walkthroughRun: "77" });
     assert.equal(b.ok, false, name);
@@ -866,7 +899,7 @@ test("D648: train-ok.yml requeues before red, behind its own switch, with the wo
   const job = text.split("\n  requeue:\n")[1].split(/\n  [a-z-]+:\n/)[0];
   assert.match(job, /vars\.TRAIN_REQUEUE != 'off'/);
   assert.match(job, /github\.event_name == 'workflow_dispatch' && \(inputs\.candidate_sha == '' \|\| github\.actor_id == '11829005'\)/);
-  assert.match(text, /\n  publish:\n    needs: requeue\n    if: .*needs\.requeue\.outputs\.pending != 'true'/);
+  assert.match(text, /\n  publish:\n    needs: \[wait, requeue\]\n    if: .*needs\.requeue\.outputs\.pending != 'true'/);
   assert.match(job, /\n    permissions:\n      contents: read\n      actions: write\n      checks: read\n/);
   assert.doesNotMatch(job, /secrets\.|environment:/);
   assert.match(text, /\n  red:\n    needs: \[publish, requeue\]\n/, "red's own rerun reads the run after requeue acted");
@@ -1260,7 +1293,7 @@ test("candidate reservation reruns a verified scoped success for full proof at i
   }), /incomplete candidate train job listing/);
   const git = lineGit([B, A]);
   const check = (train, evidence) => buildCheck({
-    gh: fakeGitHub({ trainRuns: [train], jobsByRun: { [train.id]: evidence }, green: B, runsById: { 77: walkOf(A) } }),
+    gh: fakeGitHub({ trainRuns: [train], jobsByRun: { [train.id]: evidence, ...walksOf(walkOf(A)) }, green: B, runsById: { 77: walkOf(A) } }),
     git, sha: A, walkthroughRun: "77",
   });
   assert.equal((await check(candidate, scopedJobs)).ok, false);
@@ -1271,7 +1304,7 @@ test("#2454: publication runs after a failed retry, but waits for an accepted re
   const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8"));
   // Evaluate the dependency portion for each possible retry result independently of the main/event guards.
   const condition = doc.jobs.publish.if.match(/!cancelled\(\) && (.*?) && github\.repository/)[1];
-  const allows = (result, pending) => Function("needs", "return " + condition)({ requeue: { result, outputs: { pending } } });
+  const allows = (result, pending) => Function("needs", "return " + condition)({ wait: { result: "skipped" }, requeue: { result, outputs: { pending } } });
   for (const result of ["failure", "cancelled", "skipped", "success"]) assert.equal(allows(result, ""), true, result);
   assert.equal(allows("success", "true"), false);
   assert.match(doc.jobs.red.if, /needs\.publish\.result == 'success'/);
@@ -1283,7 +1316,7 @@ test("issue 2207: candidate dispatch bypasses credential-bearing jobs", () => {
   const { publish, requeue, red, revert } = doc.jobs;
   assert.match(publish.if, /github\.event_name == 'workflow_dispatch' && inputs\.candidate_sha == ''/);
   assert.match(requeue.if, /github\.event_name == 'workflow_dispatch' && \(inputs\.candidate_sha == '' \|\| github\.actor_id == '11829005'\)/);
-  assert.equal(publish.needs, 'requeue');
+  assert.deepEqual(publish.needs, ['wait', 'requeue']);
   assert.match(publish.if, /needs\.requeue\.outputs\.pending != 'true'/);
   assert.equal(requeue.steps.find((step) => step.id === 'retry').env.TRAIN_CANDIDATE_SHA, '${{ inputs.candidate_sha }}');
   assert.equal(requeue.steps.find((step) => step.id === 'retry').run, 'node scripts/train/requeue.mjs');
@@ -1305,4 +1338,72 @@ test("issue 2207: evidence pipelines preserve failed composite test exits", () =
       assert.match(step.run, /^set -(?:o|euo) pipefail\b/m, `${name} must propagate the test command's failure`);
     }
   }
+});
+
+// --- #2756: train.yml's last job starts the publisher and is no leg ------------------------------------------------------
+const startJob = (r, conclusion) => ({ ...HOSTED, labels: ["ubuntu-latest"], name: PUBLISHER_JOB, id: nextId++, run_id: r.id, head_sha: r.head_sha, run_attempt: r.run_attempt, status: "completed", conclusion, steps: [{ name: "Start train-ok for this attempt", conclusion }] });
+const STARTS = ["success", "failure", "cancelled", "skipped"];
+
+test("#2756: the last job changes no train verdict, also when it fails", () => {
+  const product = { conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] };
+  for (const [state, conclusion, over] of [["pass", "success", {}], ["fail", "failure", { native: product }], ["fail", "cancelled", { native: { conclusion: "cancelled" } }], ["fail", "failure", { "u11-native:native": { absent: true } }]]) {
+    const r = run(A, { conclusion }), records = jobs(r, over);
+    const before = trainVerdict({ run: r, jobs: records, sha: A });
+    assert.equal(before.state, state);
+    for (const start of STARTS) assert.deepEqual(trainVerdict({ run: r, jobs: [...records, startJob(r, start)], sha: A }), before, state + " " + start);
+  }
+  // GitHub concludes a train whose only failed job is the last one a failure.
+  const r = run(A, { conclusion: "failure" }), records = jobs(r), all = [...records, startJob(r, "failure")];
+  const v = trainVerdict({ run: r, jobs: all, sha: A });
+  assert.deepEqual([v.state, v.failed, v.reasons], ["pass", [], []]);
+  assert.equal(trainVerdict({ run: r, jobs: records, sha: A }).state, "fail", "a failure without a recorded failed job is still incomplete evidence");
+  assert.equal(classifyOutcome({ run: { ...r, created_at: "2026-12-23T00:00:00Z" }, verdict: v, jobs: all, notes: new Map() }).outcome, "success");
+  const second = { ...r, run_attempt: 2 };
+  assert.equal(trainVerdict({ run: second, jobs: [startJob(second, "success")], carried: all, sha: A }).state, "pass", "a rerun of the last job alone");
+  assert.equal(onlyPublisherJobFailed([...jobs(r, { native: product }), startJob(r, "failure")]), false);
+});
+
+test("#2756: the last job changes no requeue, retry, reservation or fallback, also when it fails", async () => {
+  const { fallbackPlan } = await import("../train/fallback.mjs");
+  const f = requeueFixture();
+  const miss = f.js.filter((j) => j.conclusion === "cancelled").map((j) => ({ ...j, run_id: f.r.id }));
+  const retry = async (extra) => {
+    const posts = [];
+    const pending = (await retryTrainAcquisition({ gh: { all: async () => [f.r], runJobs: async () => [...miss, ...extra], post: async (path) => { posts.push(path); },
+      get: async (path) => (path === "/git/ref/heads/main" ? { object: { sha: A } } : [{ message: NA }]) } })).pending;
+    return [pending, posts];
+  };
+  const noted = new Set(miss.map((j) => j.id));
+  const plan = (extra) => fallbackPlan({ run: f.r, jobs: [...miss, ...extra], history: extra, notes: noted });
+  assert.equal(requeuePlan({ runs: f.runs, jobs: f.js, notes: f.notes }).run, f.r.id);
+  assert.deepEqual(await retry([]), [true, ["/actions/runs/" + f.r.id + "/rerun-failed-jobs"]]);
+  assert.ok(plan([]).length > 0);
+  for (const start of STARTS) {
+    const extra = [startJob(f.r, start)];
+    assert.deepEqual(requeuePlan({ runs: f.runs, jobs: [...f.js, ...extra], notes: f.notes }), requeuePlan({ runs: f.runs, jobs: f.js, notes: f.notes }), start);
+    assert.deepEqual(await retry(extra), await retry([]), start);
+    assert.deepEqual(plan(extra), plan([]), start);
+  }
+  // A green train whose last job failed is neither retried nor reserved again.
+  const r = run(A, { conclusion: "failure" }), all = [...jobs(r), startJob(r, "failure")].map((j) => ({ ...j, run_id: r.id }));
+  assert.equal(requeuePlan({ runs: [r], jobs: all }).run, null);
+  const gh = { pages: async (path) => ({ complete: true, items: path.includes("/jobs") ? all : [r] }), get: async () => [], post: async (path) => assert.fail(path) };
+  assert.equal((await reserveCandidate({ gh, sha: A })).why, "candidate already has full proof");
+});
+
+test("#2756: the last job is behind every other job, no job or leg depends on it, and only it may write Actions", () => {
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
+  const needs = (id) => [doc.jobs[id].needs ?? []].flat();
+  const others = Object.keys(doc.jobs).filter((id) => id !== PUBLISHER_JOB);
+  const needed = new Set(others.flatMap(needs));
+  assert.equal(needed.has(PUBLISHER_JOB), false);
+  assert.deepEqual([...needs(PUBLISHER_JOB)].sort(), others.filter((id) => !needed.has(id)).sort(), "every terminal job, so a new one must be added here");
+  assert.ok(!allLegs(POLICY, true).some((leg) => leg.match({ name: PUBLISHER_JOB })));
+  assert.deepEqual(doc.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(doc.jobs).filter((id) => doc.jobs[id].permissions === "write-all" || doc.jobs[id].permissions?.actions === "write"), [PUBLISHER_JOB]);
+  const job = doc.jobs[PUBLISHER_JOB];
+  assert.deepEqual(job.permissions, { actions: "write" });
+  assert.equal(job.steps.length, 1);
+  assert.equal(job.steps[0].uses, undefined, "no checkout and no action");
+  assert.doesNotMatch(job.steps[0].run, /node |scripts\/|git /);
 });
