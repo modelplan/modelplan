@@ -228,3 +228,120 @@ func TestSeparateNodeSetting(t *testing.T) {
 		t.Error("the Node setting was not removed alone")
 	}
 }
+
+// The exact places, in order, for each way a profile can be selected. A place added, lost or
+// moved to another folder fails here.
+func TestExactPlacesOfEachProfile(t *testing.T) {
+	h := home(t)
+	old := goos
+	defer func() { goos = old }()
+	root, chosen, moved, xdg := t.TempDir(), filepath.Join(h, "chosen"), filepath.Join(h, "moved-cache"), filepath.Join(h, "xdg")
+	standard := filepath.Join(h, dataDir(t, h))
+	library := filepath.Join(h, "Library")
+	settings, plugins := filepath.Join(h, ".config", "modelplan"), []string{
+		"claude_plugin_state " + filepath.Join(h, ".cache", "modelplan-claude-code"),
+		"codex_plugin_state " + filepath.Join(h, ".cache", "modelplan-codex")}
+	mac := []string{
+		"app_settings " + filepath.Join(library, "Application Support", "ModelPlan"),
+		"app_logs " + filepath.Join(library, "Logs", "ModelPlan"),
+		"app_cache " + filepath.Join(library, "Caches", "ai.modelplan.app"),
+		"app_preferences " + filepath.Join(library, "Preferences", "ai.modelplan.app.plist"),
+		"app_cache " + filepath.Join(library, "Caches", "org.modelplan.community.swift.scaffold"),
+		"app_preferences " + filepath.Join(library, "Preferences", "org.modelplan.community.swift.scaffold.plist")}
+	inRoot := []string{
+		"settings " + filepath.Join(root, "engine", "config"),
+		"local_data " + filepath.Join(root, "engine", "cache"),
+		"app_settings " + filepath.Join(root, "app", "Application Support", "ModelPlan"),
+		"app_logs " + filepath.Join(root, "app", "Logs", "ModelPlan"),
+		"app_cache " + filepath.Join(root, "app", "Caches")}
+	put(t, standard, "state.json")
+
+	for _, tc := range []struct {
+		name, goos string
+		env        map[string]string
+		want       []string
+		other      string
+		shared     bool
+	}{
+		{"default", "linux", nil, slices.Concat([]string{"settings " + settings, "local_data " + standard}, plugins), "", false},
+		{"default with the Mac app", "darwin", nil, slices.Concat([]string{"settings " + settings, "local_data " + standard}, plugins, mac), "", false},
+		{"chosen data folder", "linux", map[string]string{"MODELPLAN_CACHE": chosen}, slices.Concat([]string{"settings " + settings, "local_data " + chosen}, plugins), standard, true},
+		{"default folder named explicitly", "linux", map[string]string{"MODELPLAN_CACHE": standard}, slices.Concat([]string{"settings " + settings, "local_data " + standard}, plugins), "", false},
+		{"separate config home", "linux", map[string]string{"XDG_CONFIG_HOME": xdg}, slices.Concat([]string{"settings " + settings, "local_data " + standard, "node_setting " + filepath.Join(xdg, "modelplan", "runtime.json")}, plugins), "", false},
+		{"profile root", "darwin", map[string]string{"MODELPLAN_PROFILE_ROOT": root, "MODELPLAN_CACHE": chosen, "XDG_CONFIG_HOME": xdg}, inRoot, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			goos = tc.goos
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			items, other, err := places(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := []string{}
+			for _, i := range items {
+				got = append(got, string(i.Kind)+" "+i.Path)
+				if i.shared != (tc.shared && i.Kind == LocalData) {
+					t.Errorf("%s: shared = %v", i.Path, i.shared)
+				}
+			}
+			if !slices.Equal(got, tc.want) || other != tc.other {
+				t.Errorf("places:\n%s\nwant:\n%s\nother data folder %q, want %q", strings.Join(got, "\n"), strings.Join(tc.want, "\n"), other, tc.other)
+			}
+		})
+	}
+
+	// Where the system lets the user cache folder move, the default data folder moves with it.
+	t.Setenv("XDG_CACHE_HOME", moved)
+	if dataDir(t, h) != "moved-cache/modelplan" {
+		return
+	}
+	put(t, moved, "modelplan", "state.json")
+	goos = "linux"
+	apply(t)
+	if exists(filepath.Join(moved, "modelplan")) || !exists(filepath.Join(standard, "state.json")) {
+		t.Error("the reset did not follow the user cache folder")
+	}
+}
+
+// Switching the profile between two resets: each removes its own profile only, and a data folder
+// that is a link is refused in one profile without affecting the other.
+func TestResetAfterAChangedProfile(t *testing.T) {
+	h := home(t)
+	outside := put(t, h, "outside", "state.json")
+	link(t, filepath.Dir(outside), filepath.Join(h, dataDir(t, h)))
+	settings := put(t, h, ".config", "modelplan", "consent.json")
+	if _, err := New(); !errors.Is(err, ErrLink) {
+		t.Fatalf("linked default data folder: %v", err)
+	}
+
+	root := t.TempDir()
+	put(t, root, "engine", "config", "consent.json")
+	put(t, root, "engine", "cache", "state.json")
+	t.Setenv("MODELPLAN_PROFILE_ROOT", root)
+	apply(t)
+	if exists(filepath.Join(root, "engine", "config")) || exists(filepath.Join(root, "engine", "cache")) || !exists(settings) {
+		t.Fatal("the reset did not stay in the selected profile")
+	}
+	link(t, filepath.Dir(outside), filepath.Join(root, "engine", "cache"))
+	if _, err := New(); err == nil {
+		t.Error("a linked store in the profile root was accepted")
+	}
+	if err := os.Unsetenv("MODELPLAN_PROFILE_ROOT"); err != nil { // t.Setenv restores it
+		t.Fatal(err)
+	}
+
+	// The linked default folder is not in use here: it is named as kept and not entered.
+	chosen := filepath.Join(h, "chosen")
+	put(t, chosen, "state.json")
+	t.Setenv("MODELPLAN_CACHE", chosen)
+	plan, err := New()
+	if err != nil || plan.OtherCache != filepath.Join(h, dataDir(t, h)) {
+		t.Fatalf("%+v %v", plan, err)
+	}
+	apply(t)
+	if exists(chosen) || exists(settings) || !exists(outside) || !exists(plan.OtherCache) {
+		t.Error("the reset removed something else than it named")
+	}
+}

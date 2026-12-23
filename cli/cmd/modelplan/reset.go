@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path"
 	"runtime"
 	"strings"
 	"time"
@@ -206,12 +207,12 @@ func macAppRunning() (bool, error) {
 	return listsMacApp(out.String()), nil
 }
 
-// listsMacApp: a line is an executable's full path, which may contain spaces.
+// listsMacApp: a line is an executable's full path, which may contain spaces. Only the program's
+// name is compared: the app is ModelPlan wherever it is installed, and the CLI is modelplan.
 func listsMacApp(processes string) bool {
 	for _, line := range strings.Split(processes, "\n") {
-		line = strings.TrimSpace(line)
-		// ModelPlanCommunity is the executable from before the rename; both write the same settings.
-		if strings.HasSuffix(line, ".app/Contents/MacOS/ModelPlan") || strings.HasSuffix(line, ".app/Contents/MacOS/ModelPlanCommunity") {
+		switch path.Base(strings.TrimSpace(line)) {
+		case "ModelPlan", "ModelPlanCommunity": // the second is the name from before the rename; both write the same settings
 			return true
 		}
 	}

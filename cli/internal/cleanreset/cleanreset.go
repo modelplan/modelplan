@@ -106,10 +106,10 @@ func places(home string) (items []Item, otherCache string, err error) {
 	}
 	data := Item{Kind: LocalData, Path: cache}
 	if os.Getenv("MODELPLAN_CACHE") != "" {
-		base, baseErr := os.UserCacheDir()
-		if standard := filepath.Join(base, "modelplan"); baseErr != nil || standard != cache {
+		standard, standardErr := profile.DefaultCacheDir()
+		if standardErr != nil || standard != cache {
 			data.shared = true
-			if baseErr == nil {
+			if standardErr == nil {
 				if _, err := os.Lstat(standard); err == nil {
 					otherCache = standard
 				}

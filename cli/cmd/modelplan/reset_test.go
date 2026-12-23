@@ -162,6 +162,8 @@ func TestResetFindsTheOpenMacApp(t *testing.T) {
 		"/Users/a b/Apps/ModelPlan 2.app/Contents/MacOS/ModelPlan":               true,
 		"/Applications/Old.app/Contents/MacOS/ModelPlanCommunity\n":              true,
 		"/usr/local/bin/modelplan\n/Applications/Other.app/Contents/MacOS/Other": false,
+		"/Users/a/build/ModelPlan\n":                                             true,
+		"/Users/a/.cache/modelplan-cli/0.5.92/modelplan\n/Users/a/ModelPlan/bin/tool\n/Applications/ModelPlan Notes.app/Contents/MacOS/ModelPlan Notes\n": false,
 		"": false,
 	} {
 		if got := listsMacApp(list); got != want {
