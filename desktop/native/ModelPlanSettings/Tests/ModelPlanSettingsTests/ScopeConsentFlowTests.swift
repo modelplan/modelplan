@@ -336,6 +336,24 @@ import ModelPlanWire
         XCTAssertFalse(withCopy.canCopyDiagnostics)
         XCTAssertNil(optionalControl(copyView, "scope.copyDiagnostics"))
     }
+    func testD831RemovingOneToolSendsItsScopesInOneGrant() async throws {
+        let engine = ScopeConsentTestClient()
+        let commands = EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic-epoch", expectGeneration: 7,
+                consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
+        })
+        let controller = ScopeConsentController(commands: commands)
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(grantedGemini: true))
+        XCTAssertNil(controller.requestForget(scopes: [ScopeConsentFixtures.gemini, ScopeConsentFixtures.cursor]))
+        let scopes = [ScopeConsentFixtures.gemini, ScopeConsentFixtures.local].sorted()
+        let removal = try XCTUnwrap(controller.requestForget(scopes: scopes))
+        await controller.confirm(removal.id)
+        let grants = await engine.recordedGrants()
+        XCTAssertEqual(grants.count, 1)
+        XCTAssertEqual(grants.first?.forget, scopes)
+        XCTAssertEqual(grants.first?.allow, [])
+    }
+
     func testAcceptedCleanupReceiptIsStatusOnlyAndHistoricalReceiptCannotRestoreIt() async throws {
         let engine = ScopeConsentTestClient()
         let commands = EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in

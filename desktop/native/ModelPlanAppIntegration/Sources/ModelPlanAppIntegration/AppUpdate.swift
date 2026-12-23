@@ -16,12 +16,18 @@ import Sparkle
 @MainActor public protocol AppUpdateServing: AnyObject {
     /// Called on the main actor whenever the observed state changes; the offer is set only for `.available`.
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)? { get set }
+    /// The updater owns this timestamp. Never substitute the time the UI received its callback.
+    var lastUpdateCheckDate: Date? { get }
     /// Starts the scheduler with the saved choices. Called once, after Settings has a snapshot.
     func start(automaticChecks: Bool, channel: UpdateChannel)
     /// The saved choices changed (Settings commit). Cheap and idempotent.
     func apply(automaticChecks: Bool, channel: UpdateChannel)
     /// Settings > About > "Check for updates": a user-initiated check that shows Sparkle's own window.
     func checkNow()
+}
+
+public extension AppUpdateServing {
+    var lastUpdateCheckDate: Date? { nil }
 }
 
 /// What the bundle must carry before any updater starts. Read from Info.plist, never from user input.
@@ -98,6 +104,18 @@ struct AppUpdateReminder {
     private(set) var offer: AppUpdateOffer?
     private var offerID: UUID?
 
+    /// True while the offer comes from the last launch and the updater has not answered in this one.
+    private var restored = false
+
+    /// D831: a pending offer appears again after a restart, before the next scheduled check.
+    mutating func restore(_ offer: AppUpdateOffer) {
+        guard self.offer == nil else { return }
+        offerID = UUID(); self.offer = offer; restored = true
+    }
+
+    /// The offer belonged to another feed.
+    mutating func forget() { offerID = nil; offer = nil; restored = false }
+
     var alert: TEUpdateAlert? {
         guard automaticChecks, let offer, let offerID else { return nil }
         return .init(id: offerID, read: offer.buildVersion == acknowledgedBuild)
@@ -110,9 +128,11 @@ struct AppUpdateReminder {
             guard let offer, !offer.buildVersion.isEmpty, !offer.displayVersion.isEmpty else { return }
             if self.offer?.buildVersion != offer.buildVersion { offerID = UUID() }
             self.offer = offer
+            restored = false
         case .checking, .failed: break
+        case .notChecked where restored: break // the updater starting up is not an answer
         case .current, .notChecked, .unavailable:
-            offerID = nil; self.offer = nil
+            forget()
         }
     }
 
@@ -135,6 +155,35 @@ struct AppUpdateReadMemory {
     }
     func save(_ build: String) {
         guard let data = try? JSONSerialization.data(withJSONObject: ["build": build], options: [.sortedKeys]) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
+/// The pending offer in one small file beside the settings: public version numbers only. It is read back only by the
+/// installed build that saw it, on the feed that made it.
+struct AppUpdateOfferMemory {
+    private struct Stored: Codable {
+        let installed: String
+        let channel: UpdateChannel
+        let build: String
+        let version: String
+    }
+    let url: URL
+    let installed: String
+
+    func load(channel: UpdateChannel) -> AppUpdateOffer? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 1024,
+              let data = try? Data(contentsOf: url),
+              let value = try? JSONDecoder().decode(Stored.self, from: data),
+              value.installed == installed, value.channel == channel, !value.build.isEmpty, value.build.utf8.count <= 32,
+              SettingsAbout(appVersion: value.version).version == value.version, value.version != "unknown" else { return nil }
+        return AppUpdateOffer(buildVersion: value.build, displayVersion: value.version)
+    }
+    func save(_ offer: AppUpdateOffer?, channel: UpdateChannel) {
+        guard let offer else { try? FileManager.default.removeItem(at: url); return }
+        let value = Stored(installed: installed, channel: channel, build: offer.buildVersion, version: offer.displayVersion)
+        guard let data = try? JSONEncoder().encode(value) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }
@@ -217,6 +266,7 @@ public enum AppUpdateServiceFactory {
 /// absent and forced off here), sends no system profile, and asks only for the feed URL in Info.plist.
 @MainActor final class SparkleAppUpdateService: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
+    var lastUpdateCheckDate: Date? { controller.updater.lastUpdateCheckDate }
     private let relay = SparkleUpdaterRelay()
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
                                                                userDriverDelegate: relay)
