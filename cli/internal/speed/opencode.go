@@ -101,6 +101,10 @@ func readOpenCodeRecovery(db *sql.DB, after, upTo int64, floor time.Time, before
 
 // queryOpenCode reads the counted-kind rows of session_message that where selects; where takes its arguments from args.
 func queryOpenCode(db *sql.DB, where string, args ...any) ([]dbRow, error) {
+	return queryOpenCodeRows(db, true, where, args...)
+}
+
+func queryOpenCodeRows(db *sql.DB, projects bool, where string, args ...any) ([]dbRow, error) {
 	dir, join, pid, pname, seq := "''", "", "''", "''", "NULL"
 	forks := map[string]int64{}
 	if hasColumns(db, "session_message", "seq") {
@@ -110,6 +114,9 @@ func queryOpenCode(db *sql.DB, where string, args ...any) ([]dbRow, error) {
 		}
 	}
 	for _, t := range []string{"session_v2", "session"} {
+		if !projects {
+			break
+		}
 		if hasColumns(db, t, "id", "directory") {
 			join, dir = " LEFT JOIN "+t+" s ON s.id = m.session_id", "COALESCE(s.directory, '')"
 			if hasColumns(db, t, "project_id") {

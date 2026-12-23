@@ -41,7 +41,8 @@ const (
 	MaxFailureBackoff = 30 * time.Minute
 	MaxRetryAfter     = time.Hour
 	maxCheckJitter    = time.Minute
-	maxObjectBytes    = 250000
+	maxObjectBytes    = 250000    // pointer, manifest and any other object kind
+	maxClientBytes    = 1_000_000 // the client component, raw and as the decoded size of its storage envelope
 )
 
 // forceIntervalDefault is what New sets; the package tests turn it off.
@@ -601,12 +602,12 @@ func (c *Client) sync(ctx context.Context, st *store.State, displayed bool, keep
 
 	name := digest.ComponentClient
 	comp, ok := m.Components[name]
-	if !ok || (comp.SchemaVersion != 1 && comp.SchemaVersion != 2) || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxObjectBytes {
+	if !ok || (comp.SchemaVersion != 1 && comp.SchemaVersion != 2) || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxClientBytes {
 		return Result{}, errors.New("manifest: no supported client component")
 	}
 	ob, err := c.Store.Object(comp.Hash)
 	if err != nil || sum(ob) != comp.Hash {
-		ob, _, _, err = c.get(ctx, "/publications/objects/"+comp.Hash+".json", "")
+		ob, _, _, err = c.getLimit(ctx, "/publications/objects/"+comp.Hash+".json", "", maxClientBytes)
 		if err != nil {
 			return Result{}, err
 		}
@@ -791,7 +792,7 @@ func verify(m manifest, ob []byte) error {
 		return errors.New("manifest: identity mismatch")
 	}
 	r := m.Components["client"]
-	if len(ob) > maxObjectBytes || int64(len(ob)) != r.Bytes || sum(ob) != r.Hash {
+	if len(ob) > maxClientBytes || int64(len(ob)) != r.Bytes || sum(ob) != r.Hash {
 		return errors.New("client: hash or size mismatch")
 	}
 	var c struct {

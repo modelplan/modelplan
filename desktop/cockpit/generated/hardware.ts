@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a5ffe609f6e0be039a834bd3877b4c765600e20dc96ca4ff1d194785253613f3
+// Schema SHA-256: 1e2772364f052012724b219a2ce4d7099e38d0e2431b6c131544075ae7bdf955
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -60,6 +60,16 @@ export interface HardwareKnobScroll {
   readonly tier: HardwareTier;
 }
 
+export type HardwareTapeScrollPhase = "began" | "changed" | "ended" | "momentum" | "wheel";
+
+export interface HardwareTapeScroll {
+  readonly kind: "tapeScroll";
+  readonly phase: HardwareTapeScrollPhase;
+  readonly x: number;
+  readonly y: number;
+  readonly delta: number;
+}
+
 export interface HardwareKnobHold {
   readonly kind: "knobHold";
   readonly partId: string;
@@ -102,7 +112,7 @@ export interface HardwareLockedKeyHint {
   readonly partId: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareTapeScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -171,7 +181,9 @@ export interface HardwareFrame {
   readonly currentTier?: HardwareTier;
   readonly previewTier?: HardwareTier;
   readonly recommendedTier?: HardwareTier;
+  readonly fallbackTier?: HardwareTier;
   readonly sliderPosition?: number;
+  readonly sliderPreview?: number;
   readonly a11ySummary: string;
   readonly focus?: HardwareFocus;
   readonly inputLock?: HardwareInputLock;
@@ -407,6 +419,45 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareTapeScrollPhase": {
+    "type": "string",
+    "enum": [
+      "began",
+      "changed",
+      "ended",
+      "momentum",
+      "wheel"
+    ]
+  },
+  "HardwareTapeScroll": {
+    "type": "object",
+    "required": [
+      "kind",
+      "phase",
+      "x",
+      "y",
+      "delta"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "tapeScroll"
+      },
+      "phase": {
+        "$ref": "#/$defs/HardwareTapeScrollPhase"
+      },
+      "x": {
+        "type": "integer"
+      },
+      "y": {
+        "type": "integer"
+      },
+      "delta": {
+        "type": "integer",
+        "description": "Horizontal scroll in thousandths of an LCD point; positive moves towards the future."
+      }
+    }
+  },
   "HardwareKnobHold": {
     "type": "object",
     "required": [
@@ -575,6 +626,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       {
         "$ref": "#/$defs/HardwareKnobScroll"
+      },
+      {
+        "$ref": "#/$defs/HardwareTapeScroll"
       },
       {
         "$ref": "#/$defs/HardwareKnobHold"
@@ -876,11 +930,21 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "$ref": "#/$defs/HardwareTier",
         "description": "Where the star stands on the knob's scale."
       },
+      "fallbackTier": {
+        "$ref": "#/$defs/HardwareTier",
+        "description": "Published resting detent when there is no current or recommended tier."
+      },
       "sliderPosition": {
         "type": "integer",
         "minimum": 0,
         "maximum": 2,
         "description": "Zero-based range detent: today, seven days, thirty days."
+      },
+      "sliderPreview": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3000,
+        "description": "Preview mark along the lever, in thousandths of one detent width from the start of the track. Omitted at Now."
       },
       "a11ySummary": {
         "type": "string"

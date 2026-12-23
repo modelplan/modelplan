@@ -58,6 +58,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	now := cockpitHistoryNow()
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
+	var importedProjects []speed.ImportProject
 	coverage, costFrom := map[string]string{}, map[string]string{}
 	var impLedger speed.ImportLedger
 	if s.cache != "" && len(allowed) != 0 {
@@ -74,6 +75,13 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 				}
 			}
 			impLedger.Rows = impRows
+			var impProjects []speed.ImportProject
+			for _, p := range impLedger.Projects {
+				if allowed[p.Source] {
+					impProjects = append(impProjects, p)
+				}
+			}
+			impLedger.Projects = impProjects
 		}
 		if ok && ledger.Since.IsZero() && len(impLedger.Rows) != 0 {
 			// Live recording has not written yet: the imported days alone start the record.
@@ -90,6 +98,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			v := speed.PerfView{Ledger: ledger, Long: long, LongOK: longOK, OK: ok, Recording: !speed.Off(), Now: now}.Admitted(current)
 			live = &v
 			imported = v.ImportedRows(impLedger, current)
+			importedProjects = v.ImportedProjects(impLedger, current)
 			merged := v.WithImported(imported)
 			perf = &merged
 		}
@@ -108,7 +117,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 					coverage[source] = from
 				}
 			}
-			out.Projects = cockpitProjects(perf.Projects(), projectLabels(), view.PublicModels)
+			out.Projects = cockpitProjects(perf.Projects().WithImportedProjects(s.cache, now, importedProjects, imported), projectLabels(), view.PublicModels)
 			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
 			if out.Cost != nil {
