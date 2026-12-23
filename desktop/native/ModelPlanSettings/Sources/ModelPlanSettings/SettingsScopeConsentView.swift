@@ -329,6 +329,7 @@ import ModelPlanWire
         header.setViews([heading], in: .leading); header.setViews([hint], in: .trailing)
         addArrangedSubview(header); header.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         let tools = controller.firstRunListTools
+        let missing = controller.firstRunNotFound
         let engine = controller.firstRunEngine
         // Owner 11-12: the real count while the reader works, never a made-up bar.
         if engine == .ready, !tools.isEmpty {
@@ -353,12 +354,11 @@ import ModelPlanWire
         } else if tools.isEmpty {
             label(FirstRunCopy.emptyTitle)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.none")
-            label(FirstRunCopy.emptyBody, secondary: true)
+            label(FirstRunCopy.emptyBody(supportedCount: missing.count), secondary: true)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.none.detail")
             line([synchronousButton(FirstRunCopy.lookAgain, id: "scope.firstRun.lookAgain") { [weak self] in self?.controller.lookAgainForTools() }])
         }
         for tool in tools { firstRunCard(tool) }
-        let missing = controller.firstRunNotFound
         if !missing.isEmpty, !tools.isEmpty || controller.firstRunPresenceDone {
             let names = missing.map { Self.toolName($0).value(language) }
             let summary = synchronousButton(FirstRunCopy.notFound(names: names), id: "scope.firstRun.notFound") { [weak self] in
@@ -676,10 +676,11 @@ import ModelPlanWire
     }
     /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).
     public static func toolName(_ tool: String) -> SettingsText {
-        let names = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "gemini": "Gemini CLI",
-                     "grok": "Grok Build", "kimi": "Kimi Code", "zai": "ZCode / GLM", "qwen": "Qwen", "opencodego": "OpenCode Go",
-                     "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax"]
-        return names[tool].map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
+        for provider in GeneratedProviders.catalogue.providers where provider.firstRunTitle {
+            if provider.id == tool { return SettingsText(provider.en, provider.zh) }
+            if let name = provider.displayAliases?[tool] { return SettingsText(name, name) }
+        }
+        return .init("Other tool", "其他工具")
     }
     /// G3-105: presence is what the engine detects, so say what was found. OpenCode installed is not an
     /// OpenCode Go subscription; D230: the engine reports the OpenCode Go account path as detected only when
@@ -694,18 +695,23 @@ import ModelPlanWire
     static func hasOpenCodeGoSubscription(_ tool: FirstRunTool) -> Bool { ToolKeyLines.hasOpenCodeGoSubscription(tool) }
     /// G3-105 / #954 / D90: see `ToolKeyLines.keyMissingLine` (nonisolated, so the row model can use it too).
     static func keyMissingLine(_ tool: FirstRunTool, keyEntry: Bool = false) -> SettingsText? { ToolKeyLines.keyMissingLine(tool, keyEntry: keyEntry) }
+    private static func firstRunDisclosure(_ id: String, authFile: String = "", host: String = "") -> SettingsText {
+        let copy = GeneratedProviders.catalogue.providers.first { $0.id == id }!.firstRunDisclosure!
+        func resolve(_ value: String) -> String {
+            value.replacingOccurrences(of: "{authFile}", with: authFile).replacingOccurrences(of: "{host}", with: host)
+        }
+        return .init(resolve(copy.en), resolve(copy.zh))
+    }
     /// G3-155 (D369): ZCode's QR-code / OAuth sign-in, a read of the saved login; off until ticked. The promise is the D369
     /// one: read-only, on this Mac, nothing uploaded (the account request goes to Z.ai's own usage endpoint with that login).
     /// b8-owner-37: the tick also allows the sign-in's Keychain read (D380), so the line says macOS may ask once.
-    static let zcodeOptInTitle = SettingsText("QR-code sign-in found \u{00B7} tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded). macOS may ask once for Keychain access; choose \u{201C}Always Allow\u{201D}.",
-                                              "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）。macOS 可能询问一次钥匙串权限，请选“始终允许”。")
+    static let zcodeOptInTitle = firstRunDisclosure("zai")
     /// D529: OpenCode's stored OpenCode Go key, read only with this consent, in memory for the quota request, never kept.
     /// macrevb-1388-8: the copy names where the key goes (OpenCode's own usage endpoint, opencode.ai) instead of promising
     /// that nothing leaves the Mac.
     static let openCodeStoreTitle = SettingsText("OpenCode Go · Read the key OpenCode saved (sent only to opencode.ai to look up quota; never stored)",
                                                  "OpenCode Go · 读取 OpenCode 已保存的密钥（只发送给 opencode.ai 查询额度，不保存）")
-    static let openCodeStoreOptInTitle = SettingsText("OpenCode Go key found in OpenCode · tick to read it and send it only to opencode.ai to look up quota (never stored)",
-                                                      "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它，只发送给 opencode.ai 查询额度（不保存）")
+    static let openCodeStoreOptInTitle = firstRunDisclosure("opencodego")
     static let openCodeStoreOfferLine = SettingsText("OpenCode has an OpenCode Go key saved. ModelPlan reads it only if you allow it, sends it only to opencode.ai to look up quota, and never stores it.",
                                                      "OpenCode 里保存了 OpenCode Go 密钥。只有你允许后 ModelPlan 才会读取，只发送给 opencode.ai 查询额度，不会保存。")
     static let openCodeStoreOfferButton = SettingsText("Read the key OpenCode saved…", "读取 OpenCode 已保存的密钥…")
@@ -716,8 +722,7 @@ import ModelPlanWire
     /// D564: the one-time Settings notice and the first-run line for the default-on Codex saved sign-in.
     static let codexSavedLoginNotice = SettingsText("ModelPlan now reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only) and sends it only to \(CodexSavedLogin.host) to look up usage. You can turn it off here at any time.",
                                                     "ModelPlan 现在会读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读），仅发往 \(CodexSavedLogin.host) 查询用量。可随时在此关闭。")
-    static let codexSavedLoginFirstRunLine = SettingsText("Also reads Codex's saved sign-in (\(CodexSavedLogin.authFile), read-only, sent only to \(CodexSavedLogin.host)); you can turn it off in Settings.",
-                                                          "同时读取 Codex 已保存的登录（\(CodexSavedLogin.authFile)，只读，仅发往 \(CodexSavedLogin.host)）；可在设置中关闭。")
+    static let codexSavedLoginFirstRunLine = firstRunDisclosure("codex", authFile: CodexSavedLogin.authFile, host: CodexSavedLogin.host)
     static let historyOfferLine = SettingsText("Local history is not being read, so this tool's usage tab and 7/30-day views stay empty.",
                                                "本机历史记录尚未读取，所以这个工具的用量页和 7/30 天视图是空的。")
     static let historyOfferButton = SettingsText("Also read its local history…", "同时读取它的本机历史记录…")
@@ -729,29 +734,9 @@ import ModelPlanWire
     /// Keychain part follows the paths' access class (D61), not the vendor.
     static func readLine(_ tool: FirstRunTool) -> SettingsText {
         let base: SettingsText
-        switch tool.tool {
-        case "claude":
-            base = .init("Reads the Claude Code sign-in saved in its credentials file or the Keychain, and its local history.",
-                         "读取 Claude Code 保存在凭据文件或钥匙串里的登录，以及本机历史记录。")
-        case "codex":
-            base = .init("Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
-                         "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。")
-        case "cursor":
-            base = .init("Reads the sign-in Cursor saved in its local database, and its local history.",
-                         "读取 Cursor 本地数据库里保存的登录，以及本机历史记录。")
-        case "grok":
-            base = .init("Reads the sign-in Grok saved in ~/.grok, and its local history.",
-                         "读取 Grok 保存在本机的登录，以及本机历史记录。")
-        case "kiro":
-            base = .init("Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
-                         "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。")
-        case "opencodego":
-            base = .init("Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
-                         "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。")
-        case "zai":
-            base = .init("Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
-                         "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。")
-        default:
+        if let disclosure = GeneratedProviders.catalogue.providers.first(where: { $0.id == tool.tool })?.readDisclosure {
+            base = .init(disclosure.en, disclosure.zh)
+        } else {
             var english: [String] = [], chinese: [String] = []
             let routes = Set(tool.routes.map(\.rawValue))
             if routes.contains("saved_login_api") { english.append("the sign-in it saved on this Mac"); chinese.append("它在本机保存的登录") }

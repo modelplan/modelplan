@@ -17,12 +17,15 @@ jobs:
   wake:
     if: >-
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
-      && (github.event.workflow_run.conclusion == 'failure' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch'
+      && (github.event.workflow_run.conclusion == 'failure' || (github.event.workflow_run.conclusion == 'cancelled'
+      && github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.run_attempt < 3
+      && startsWith(github.event.workflow_run.display_title, 'merge-gates PR head ') && endsWith(github.event.workflow_run.display_title, ' lifecycle'))
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch'
       && startsWith(github.event.workflow_run.display_title, 'merge-gates recovery ') && endsWith(github.event.workflow_run.display_title, ' with PR batch')))
     # Skipped jobs do not compete for a slot. An unrelated failure cannot
-    # replace an interrupted sweep's continuation.
+    # replace an interrupted sweep's continuation. PR-head retries retain their own slots.
     concurrency:
-      group: ${{ github.event.workflow_run.conclusion == 'success' && format('merge-gates-wake-handoff-{0}', github.event.workflow_run.id) || startsWith(github.event.workflow_run.display_title, 'merge-gates recovery ') && 'merge-gates-wake-recovery' || 'merge-gates-wake' }}
+      group: ${{ startsWith(github.event.workflow_run.display_title, 'merge-gates PR head ') && format('merge-gates-wake-pr-{0}', github.event.workflow_run.id) || github.event.workflow_run.conclusion == 'success' && format('merge-gates-wake-handoff-{0}', github.event.workflow_run.id) || startsWith(github.event.workflow_run.display_title, 'merge-gates recovery ') && 'merge-gates-wake-recovery' || 'merge-gates-wake' }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -35,7 +38,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # The App action has its own mint retries. If they were exhausted, retry
+      # the original failed jobs so even a closed PR's probe retains its subject.
+      - name: Retry unavailable gate App
+        id: app_retry
+        if: (github.event.workflow_run.path == '.github/workflows/merge-gates.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates.yml@')) && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate)
+          if jq -es 'any(.[].jobs[] | select(.conclusion == "failure") | .steps[]; .name == "Report token source (unavailable)" and .conclusion == "success")' <<< "$jobs" >/dev/null; then
+            gh run rerun "$RUN_ID" --failed
+            echo "retried=true" >> "$GITHUB_OUTPUT"
+          fi
       - run: node scripts/merge-gates-wake.mjs
+        if: steps.app_retry.outputs.retried != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}

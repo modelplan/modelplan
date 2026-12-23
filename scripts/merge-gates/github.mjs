@@ -31,7 +31,15 @@ const ENDPOINT_FAMILIES = [
   ["git-evidence", /^\/(?:git|commits|compare)(?:\/|$)/],
 ];
 
-export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry }) {
+// A wait before a retry; an aborted signal ends it.
+const pause = (ms, signal) => new Promise((ok, no) => {
+  const timer = setTimeout(ok, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(timer); no(signal.reason); }, { once: true });
+});
+
+// guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; after() hears that
+// it ended; mayWait() may refuse a retry wait, which the same signal ends; track() gets each request with its retries.
+export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry, guard }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
   const stats = { requests: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
@@ -46,12 +54,14 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
     for (let attempt = 0, waited = false; ; attempt++) {
       const requestHeaders = etag ? { ...headers, "if-none-match": etag } : headers;
       const requestBody = body ? JSON.stringify(body) : undefined;
+      const signal = guard?.before(method, path);
+      const mayWait = (ms) => guard?.mayWait(method, path, ms) ?? true;
       stats.requests++;
       if (family) requestCounts.set(family, (requestCounts.get(family) ?? 0) + 1);
-      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody });
-      if (retry && r.status >= 500 && attempt < 2) {
+      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody, signal });
+      if (retry && r.status >= 500 && attempt < 2 && mayWait(2000 * (attempt + 1))) {
         onRetry?.(r.status);
-        await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1)));
+        await pause(2000 * (attempt + 1), signal);
         continue;
       }
       if (r.status === 304 && etag) return { unchanged: true };
@@ -59,10 +69,10 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
         const text = (await r.text()).slice(0, 200);
         if (isRateLimit(r.status, r.headers, text)) {
           const secs = resetSeconds(r.headers);
-          if (retry && !waited && shouldWait(secs)) {
+          if (retry && !waited && shouldWait(secs) && mayWait((secs + 1) * 1000)) {
             waited = true;
             onRetry?.(r.status);
-            await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000));
+            await pause((secs + 1) * 1000, signal);
             continue;
           }
           const resetAt = secs == null ? null : new Date(Date.now() + secs * 1000).toISOString();
@@ -80,8 +90,15 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   }
   async function req(method, path, body, retry = true) {
     let response;
-    try { response = await request(method, path, body, retry); }
-    finally { observe?.({ method, path, body, response }); }
+    try {
+      const work = request(method, path, body, retry);
+      guard?.track?.(work);
+      response = await work;
+    }
+    finally {
+      guard?.after(method, path);
+      observe?.({ method, path, body, response });
+    }
     return response;
   }
   const revalidate = (path, etag) => request("GET", path, undefined, false, etag);
@@ -100,12 +117,20 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   async function pages(path, key, max) {
     const out = [];
     let next = path + (path.includes("?") ? "&" : "?") + "per_page=100";
-    while (next && out.length < max) {
-      const { json, link } = await req("GET", next);
-      const items = key ? json?.[key] : json;
-      if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
-      out.push(...items);
-      next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
+    let readPage = false;
+    try {
+      while (next && out.length < max) {
+        const { json, link } = await req("GET", next);
+        const items = key ? json?.[key] : json;
+        if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
+        out.push(...items);
+        readPage = true;
+        next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
+      }
+    } catch (e) {
+      // Preserve the original error (including rate-limit metadata) and signal a partial read.
+      if (readPage && e instanceof Error) e.partialRead = true;
+      throw e;
     }
     return { items: out, complete: next === null };
   }

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -34,8 +35,8 @@ const (
 	timeout     = 10 * time.Second
 	maxBytes    = 1 << 20
 	maxEvents   = 100
-	// maxRetryAfter bounds a Retry-After (in seconds) only against overflow: a week.
-	maxRetryAfter = 7 * 24 * 3600
+	// maxRetryAfterSeconds is the largest whole-second delay representable by time.Duration.
+	maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
 )
 
 // Stale reports whether the publication state calls for the fallback: the newest successful
@@ -304,8 +305,8 @@ func (f *Fallback) get(ctx context.Context, feed Feed, etag string) result {
 		return result{block: true, err: errors.New("aihot blocked this address for an hour")}
 	default:
 		var wait time.Duration
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			wait = time.Duration(min(s, maxRetryAfter)) * time.Second
+		if s, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 64); err == nil && s > 0 {
+			wait = time.Duration(min(s, maxRetryAfterSeconds)) * time.Second
 		}
 		return result{retryAfter: wait, err: errors.New("aihot status " + strconv.Itoa(resp.StatusCode))}
 	}

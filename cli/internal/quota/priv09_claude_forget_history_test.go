@@ -178,9 +178,11 @@ func TestPRIV09ForgetClaudeLocalHistoryBusyLedgerIsRetried(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(observed, "cycles.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(observed, "cycles.lock"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	unlock, ok := consent.TryCacheLock(filepath.Join(observed, "cycles.lock"))
+	if !ok {
+		t.Fatal("could not hold the cycle ledger lock")
 	}
+	defer unlock()
 	if err := quota.EraseScope(quota.Paths{Cache: cache}, consent.ScopeClaudeLocalHistory, true); err == nil {
 		t.Fatal("Forget reported success while the cycle ledger was held")
 	}

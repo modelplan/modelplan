@@ -9,7 +9,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
@@ -45,7 +45,9 @@ export function refresh(c: TE, deliveredAt: number) {
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay) : [];
+  const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
+  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
+  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
@@ -60,7 +62,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
-    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models,
+    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
     modelKey: key, preview: showingPreview ? c.preview : null, tapeOffset: c.tapeOffset, showUsed: c.showUsed, firstRun, focusedTool: !!focusedTool,
   };
   const open = !firstRun && !focusedTool;
@@ -73,9 +75,10 @@ export function refresh(c: TE, deliveredAt: number) {
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
+  const showingEffortPreview = c.preview && key && !c.holdingDial;
   let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
     c.more ? moreModelsHTML(c) :
-    pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
+    pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
     const hint = `class="te-lock-hint" role="status">${html(c.lockHint)}`;
     const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
@@ -99,9 +102,11 @@ export function refresh(c: TE, deliveredAt: number) {
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
     `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
+  // A page that offers history permission leaves its upper half empty: the quota may well have been read.
+  const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   // The same row may stay visible while the scope, range, surface activity or playback changes.
@@ -116,6 +121,9 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const repaintTop = c.top.dataset.html !== topHTML;
+  const focusedChartModel = repaintTop && document.activeElement instanceof SVGElement &&
+    c.top.contains(document.activeElement) && document.activeElement.dataset.role === 'te-model-point' ?
+    document.activeElement.dataset.modelId : undefined;
   if (repaintTop) {
     const windowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     const scrollScope = windowScroll?.dataset.scope;
@@ -180,6 +188,7 @@ export function refresh(c: TE, deliveredAt: number) {
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
+  if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
 }
 
 export function fitQuotaConclusion(c: TE) {
@@ -188,14 +197,32 @@ export function fitQuotaConclusion(c: TE) {
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
   heading.style.marginInlineEnd = `${(navigation?.offsetWidth ?? 0) + 8}px`;
+  // Spec section 5: an overflowing line drops the window name first, then shortens the subscription name with "…";
+  // the verb and the time stay whole.
   const detail = heading.querySelector<HTMLElement>('[data-compact]');
+  const name = heading.querySelector<HTMLElement>('.te-tape-event-name');
+  if (name) name.style.maxWidth = 'none';
+  // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
+  const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
+  if (more) more.style.display = 'none';
   if (detail) {
     detail.textContent = detail.title;
-    const name = heading.querySelector('button');
     if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
       detail.textContent = detail.dataset.compact!;
     }
   }
+  const excess = heading.scrollWidth - heading.clientWidth;
+  // One point more than measured: both widths are whole numbers, the text is not.
+  if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
+  if (!more) return;
+  more.style.display = '';
+  if (!more.querySelector('.te-tape-note')) return;
+  // A block line is cut at its end: without room left after the whole fact, that cut would reach the verb or the time.
+  const fact = document.createRange();
+  fact.setStart(heading, 0);
+  fact.setEndBefore(more);
+  const line = heading.getBoundingClientRect();
+  if (line.right - fact.getBoundingClientRect().right < line.width * .15) more.style.display = 'none';
 }
 
 function animateReadings(c: TE) {

@@ -159,7 +159,7 @@ func TestAccountingReferenceLocalLogs(t *testing.T) {
 			}
 		}
 		if len(records) > 0 {
-			l.Files[fileKey(path)] = usageFile{Source: source, Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started}
+			l.Files[fileKey(path)] = usageFile{Source: source, Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Ownership: ownershipRead}
 		}
 		return nil
 	})
@@ -422,7 +422,7 @@ func TestAccountingClaudeAdvisorCacheWrites(t *testing.T) {
 		{`{"cache_creation":{"ephemeral_5m_input_tokens":3},"iterations":[{"type":"message"}]}`, 3},
 		{`{"cache_creation":{"ephemeral_5m_input_tokens":3},"iterations":false}`, 3},
 	} {
-		if got := claudeCacheWrites([]byte(test.usage), 99); got != test.want {
+		if got, ok := claudeCacheWrites([]byte(test.usage), nil); !ok || got != test.want {
 			t.Fatalf("cache writes=%d want %d: %s", got, test.want, test.usage)
 		}
 	}

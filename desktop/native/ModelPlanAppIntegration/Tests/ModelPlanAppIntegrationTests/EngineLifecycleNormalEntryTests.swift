@@ -7,7 +7,16 @@ import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanWire
 import ModelPlanCockpitWeb
+import ModelPlanShell
 @testable import ModelPlanAppIntegration
+
+/// Simulates the accepted consent event the real client emits at bootstrap.
+func publishLifecycleConsent(_ store: EngineStore, for delivery: EngineDeliveryContext) async throws {
+    let facts = try WireConsentFacts(consentTextVersion: 1, scopes: [])
+    let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                                    consentGeneration: delivery.floor.generation, data: facts)
+    await store.consume(.consentChanged(.init(envelope: envelope, delivery: delivery)))
+}
 
 private actor LifecycleEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
@@ -16,22 +25,22 @@ private actor LifecycleEngine: EngineClient {
     private var current: EngineDeliveryContext?
     private var first: EngineDeliveryContext?
     private var starts = 0, stops = 0
-    private var consentError: EngineClientError = .unsupportedCapability
-    private var consentCalls = 0
-    private var consentTimeout = false
-    private var consentRetry: CheckedContinuation<Void, Never>?
-    private var consentRetryReleased = false
-    func consentCount() -> Int { consentCalls }
-    func failConsent() { consentError = .protocolViolation }
-    func timeOutFirstConsent() { consentTimeout = true }
-    func releaseConsentRetry() {
-        consentRetryReleased = true
-        consentRetry?.resume(); consentRetry = nil
+    private var consentError: EngineClientError?
+    private var deferRows = false
+    private var startupRPCs = 0
+    private var retiredSessions: [String] = []
+    func failNextConsent(_ error: EngineClientError) { consentError = error }
+    func deferInitialRows() { deferRows = true }
+    func startupRequestCount() -> Int { startupRPCs }
+    func retired() -> [String] { retiredSessions }
+    func releaseConsent() async throws {
+        if let current { try await publishLifecycleConsent(store, for: current) }
     }
     private var holdStop = false
     private var stopGate: CheckedContinuation<Void, Never>?
     func holdNextStop() { holdStop = true }
-    func releaseStop() { stopGate?.resume(); stopGate = nil }
+    func releaseStop() { holdStop = false; stopGate?.resume(); stopGate = nil }
+    func isStopHeld() -> Bool { stopGate != nil }
     init(store: EngineStore, rows: WireRowsSnapshot? = nil) { self.store = store; self.rows = rows }
     func counts() -> (Int, Int) { (starts, stops) }
     /// G3-116: after the process client's crash limit, start() refuses until an explicit retry().
@@ -50,6 +59,7 @@ private actor LifecycleEngine: EngineClient {
         let value = EngineDeliveryContext(sessionID: "synthetic-\(starts)", floor: .init(storeEpoch: "synthetic-\(starts)", generation: 1), revision: UInt64(starts + 200))
         current = value
         await store.consume(.connection(.ready(value))); await store.consume(.context(value))
+        try await publishLifecycleConsent(store, for: value)
         try await publish(value)
     }
     func start() async throws -> EngineDeliveryContext {
@@ -58,13 +68,20 @@ private actor LifecycleEngine: EngineClient {
         starts += 1
         let value = EngineDeliveryContext(sessionID: "synthetic-\(starts)", floor: .init(storeEpoch: "synthetic-\(starts)", generation: 1), revision: UInt64(starts))
         current = value; if first == nil { first = value }
-        await store.consume(.connection(.ready(value))); await store.consume(.context(value)); return value
+        await store.consume(.connection(.ready(value))); await store.consume(.context(value))
+        if starts == 1, !deferRows { try await publish(value) }
+        if let consentError { await store.consume(.featureFailure(.consent, consentError)) }
+        else { try await publishLifecycleConsent(store, for: value) }
+        return value
     }
     func stop() async {
         stops += 1
+        let retiring = current
+        if let retiring { retiredSessions.append(retiring.sessionID) }
         if holdStop { holdStop = false; await withCheckedContinuation { stopGate = $0 } }
-        await store.consume(.clearPrivateViews(.init(revision: UInt64(starts + 1), reason: .stopped, previous: current, nextFloor: nil)))
+        await store.consume(.clearPrivateViews(.init(revision: UInt64(starts + 1), reason: .stopped, previous: retiring, nextFloor: nil)))
         current = nil
+        await store.consume(.connection(.stopped(.requested)))
     }
     func retry() async throws -> EngineDeliveryContext { retries += 1; needsRetry = false; return try await start() }
     func publish(_ value: EngineDeliveryContext) async throws {
@@ -73,35 +90,14 @@ private actor LifecycleEngine: EngineClient {
     }
     func publishOld() async throws { if let first { try await publish(first) } }
     func publishFresh() async throws { if let current { try await publish(current) } }
-    /// macrev2-999-1: holds the next rows subscription until released, as a slow first subscription does.
-    private var holdSubscribe = false, subscribeHeld = false
-    private var subscribeGate: CheckedContinuation<Void, Never>?
-    func holdNextSubscribe() { holdSubscribe = true }
-    func isSubscribeHeld() -> Bool { subscribeHeld }
-    func releaseSubscribe() { subscribeGate?.resume(); subscribeGate = nil }
-    private var busySubscribe = false
-    func makeNextSubscribeBusy() { busySubscribe = true }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion {
-        if holdSubscribe {
-            holdSubscribe = false; subscribeHeld = true
-            await withCheckedContinuation { subscribeGate = $0 }
-            subscribeHeld = false
-        }
-        if busySubscribe, let current {
-            busySubscribe = false
-            throw EngineClientError.rpc(code: WireErrorCode.busy, context: try .init(sessionId: current.sessionID))
-        }
-        if starts == 1, let current { try await publish(current) }
-        return .init(requestID: .string("synthetic-subscribe-\(starts)"))
+        startupRPCs += 1
+        return .init(requestID: .string("synthetic-subscribe"))
     }
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion {
-        consentCalls += 1
-        if consentTimeout {
-            if consentCalls == 1 { throw EngineClientError.deadlineExceeded(.cancelled) }
-            if !consentRetryReleased { await withCheckedContinuation { consentRetry = $0 } }
-            return .init(requestID: .string("synthetic-consent"))
-        }
-        throw consentError
+        startupRPCs += 1
+        if let consentError { throw consentError }
+        return .init(requestID: .string("synthetic-consent"))
     }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -159,24 +155,6 @@ private actor LifecycleEngine: EngineClient {
         await app.stopLifecycle()
     }
 
-    func testConsentFailureWithdrawsNormalEntryUntilRetry() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-consent-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
-        let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
-        var client: LifecycleEngine?
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = LifecycleEngine(store: store, rows: fixture); client = value; return value }, activateSettings: {})
-        await app.prepare(); let engine = try XCTUnwrap(client); await engine.failConsent()
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        for _ in 0..<1000 { if await engine.consentCount() > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
-        let count = await engine.consentCount(); XCTAssertEqual(count, 1)
-        try await Task.sleep(for: .milliseconds(30))
-        XCTAssertTrue(app.lifecyclePaused, "A real consent failure must withdraw the normal presentation")
-        // MENU-50: the paused state is the menu's one problem line, under the range selector.
-        XCTAssertEqual(app.liveStatusMenu?.items.first { !$0.isHidden && !$0.isSeparatorItem && $0.view == nil }?.title, "Waiting for current readings. Refresh to retry.")
-        await app.stopLifecycle()
-    }
-
     /// Native-shell spec item 2 (tail): the cockpit page is usually prewarmed before the lifecycle exists. It still
     /// subscribes to the app's one source then (before, it got nil and kept its own observers for its whole life), and
     /// from the start of the lifecycle on it gets one `.wake` per system wake (didWake and screensDidWake together).
@@ -221,49 +199,150 @@ private actor LifecycleEngine: EngineClient {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         return try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
     }
-    func testBusySubscriptionWaitsForRecoveredRowsOnTheSameSession() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-busy-rows-" + UUID().uuidString)
+    func testDoubleSuspendResumeRetiresOnlyOldChild() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await engine.releaseStop(); await app.stopLifecycle() }
+        let workspace = NotificationCenter()
+        app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        await until({ !app.lifecyclePaused }, "initial delivery is visible")
+        await engine.holdNextStop()
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertTrue(app.lifecyclePaused, "withdrawal is synchronous")
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !(await engine.isStopHeld()), ContinuousClock.now < deadline { await Task.yield() }
+        let stopIsHeld = await engine.isStopHeld()
+        XCTAssertTrue(stopIsHeld)
+
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        let waiting = await engine.counts()
+        XCTAssertEqual(waiting.0, 1, "no replacement can start during retirement")
+        await engine.releaseStop()
+        await until({ app.lifecycleState?.delivery?.sessionID == "synthetic-2" }, "the app starts one replacement")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the replacement publishes")
+        let (starts, stops) = await engine.counts()
+        let retired = await engine.retired()
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(stops, 1, "both suspend edges share the old child's retirement")
+        XCTAssertEqual(retired, ["synthetic-1"])
+    }
+
+    func testAcceptedFactsRecoverWithoutRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
         addTeardownBlock { @MainActor in await app.stopLifecycle() }
-        await engine.makeNextSubscribeBusy()
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        for _ in 0..<200 { if await engine.consentCount() > 0 { break }; try await Task.sleep(for: .milliseconds(5)) }
-        let consentCalls = await engine.consentCount()
-        XCTAssertEqual(consentCalls, 1, "the busy rows reply still allows consent reconciliation")
-        XCTAssertTrue(app.lifecyclePaused, "the gate still waits for accepted rows")
+        await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        await until({ app.lifecycleState?.consentReadiness == .unavailable(.consent) }, "bootstrap reports a consent failure")
+        XCTAssertNotNil(app.composition.store.snapshot.rows)
+        XCTAssertTrue(app.lifecyclePaused, "accepted rows alone do not open private presentation")
+        XCTAssertTrue(app.settingsAvailable)
 
+        try await engine.releaseConsent()
+        await until({ !app.lifecyclePaused }, "accepted consent on the original delivery opens presentation")
+        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
+        let (starts, stops) = await engine.counts()
+        let startupRequests = await engine.startupRequestCount()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0)
+        XCTAssertEqual(startupRequests, 0, "the lifecycle never dispatches its own startup reads")
+    }
+
+    func testAcceptedConsentStillWaitsForRows() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        await engine.deferInitialRows()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        await until({ app.composition.store.snapshot.acceptedConsent != nil }, "consent arrives first")
+        XCTAssertTrue(app.lifecyclePaused)
         try await engine.publishFresh()
         await until({ !app.lifecyclePaused }, "accepted rows restore readiness on the original session")
-        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
         let (starts, stops) = await engine.counts()
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(stops, 0)
     }
 
-    func testStartupConsentTimeoutRecoversOnTheSameSession() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-consent-timeout-" + UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        addTeardownBlock { @MainActor in
-            await engine.releaseConsentRetry()
-            await app.stopLifecycle()
+    func testFirstRowsPushPreservesNormalEntryPresentation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("first-rows-push-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update {
+            $0.showDock = true; $0.autoHide = false; $0.dockEdge = .right
+            $0.onboarding = .finished()
         }
-        await engine.makeNextSubscribeBusy()
-        await engine.timeOutFirstConsent()
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        for _ in 0..<400 { if await engine.consentCount() >= 2 { break }; try await Task.sleep(for: .milliseconds(5)) }
-        let calls = await engine.consentCount()
-        XCTAssertEqual(calls, 2, "startup retries consent on the connected child")
+        try Data().write(to: root.appendingPathComponent("same-content-rows-push"))
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../clients/swift/tests/fixtures/lifecycle-bootstrap.py").standardizedFileURL
+        let configuration = EngineClientConfiguration(executableURL: script, applicationVersion: "synthetic",
+            allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
+        let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900),
+                                      visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
+        let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: .zero) },
+            activateSettings: {})
+        addTeardownBlock { @MainActor in
+            await app.stopLifecycle()
+            app.composition.dock.close()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, preparing: true)
+        await app.startEngineAlongsidePreparation()
+        await app.prepare(); await app.beginSetupAtLaunch(); app.startLifecycle()
 
-        try await engine.publishFresh()
-        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
-        XCTAssertTrue(app.lifecyclePaused, "current rows alone must not release the pause before consent completes")
-        await engine.releaseConsentRetry()
-        await until({ !app.lifecyclePaused }, "accepted consent and rows restore readiness on the original session")
-        let (starts, stops) = await engine.counts()
-        XCTAssertEqual(starts, 1)
-        XCTAssertEqual(stops, 0)
+        let store = app.composition.store
+        let expected = Set((1...4).map { String(format: "%016x", $0) })
+        let readyDeadline = ContinuousClock.now + .seconds(10)
+        while app.lifecyclePaused, ContinuousClock.now < readyDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let initial = try XCTUnwrap(app.lifecycleState)
+        let reply = try XCTUnwrap(store.snapshot.rows)
+        let delivery = try XCTUnwrap(initial.delivery)
+        let tiles = app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id)
+        let subscriptions = app.settingsHost.application.editor.context.subscriptions.map(\.id)
+        XCTAssertEqual(initial.presentation, .ready, "The initial reply must make presentation ready before the push")
+        XCTAssertEqual(initial.consentReadiness, .accepted(delivery))
+        XCTAssertEqual(initial.acceptedRows?.sequence, reply.sequence)
+        XCTAssertEqual(store.snapshot.invalidRowCount, 0)
+        XCTAssertEqual(reply.projection.rows.first { $0.id == "claude" }?.state, .needsKeychain)
+        guard Set(tiles) == expected, expected.isSubset(of: Set(subscriptions)) else {
+            XCTFail("The initial reply must populate the widget and Settings before the push")
+            return
+        }
+
+        try Data().write(to: root.appendingPathComponent("release-same-content-push"))
+        // The fixture emits the push before the diagnostics reply. The real client delivers both in order.
+        _ = try await app.composition.client.diagnostics(timeout: nil)
+
+        let pushed = try XCTUnwrap(store.snapshot.rows)
+        XCTAssertEqual(pushed.sequence, reply.sequence + 1, "The store must accept the push, not ignore a duplicate sequence")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(pushed.projection), try encoder.encode(reply.projection))
+        XCTAssertEqual(store.snapshot.invalidRowCount, 0)
+        XCTAssertEqual(store.snapshot.acceptedRows?.delivery, delivery)
+        XCTAssertEqual(store.snapshot.acceptedConsent?.delivery, delivery)
+        let afterPush = try XCTUnwrap(app.lifecycleState)
+        XCTAssertEqual(afterPush.presentation, initial.presentation)
+        XCTAssertEqual(afterPush.consentReadiness, initial.consentReadiness)
+        XCTAssertEqual(afterPush.delivery, delivery)
+        XCTAssertEqual(afterPush.connection, initial.connection)
+        XCTAssertEqual(afterPush.pauseReasons, initial.pauseReasons)
+        XCTAssertEqual(afterPush.intentRevision, initial.intentRevision)
+        XCTAssertEqual(afterPush.acceptedRows?.sequence, pushed.sequence)
+        XCTAssertEqual(app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id), tiles)
+        XCTAssertEqual(app.settingsHost.application.editor.context.subscriptions.map(\.id), subscriptions)
     }
 
     func testStartupRowsTimeoutThenBusyRecoversAtNormalEntry() async throws {
@@ -324,25 +403,6 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
         await app.stopLifecycle()
     }
-    /// macrev2-999-1: session A's start is still awaiting its subscription when A fails and the supervisor's replacement
-    /// B becomes ready. The ready event arrives while the start is in flight, so it is not adopted then; once A's attempt
-    /// finishes, the lifecycle reconciles with the supervisor's current session and B's readings are published.
-    func testASessionThatBecomesReadyDuringTheStartIsReconciledWhenTheStartFinishes() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-ready-during-start-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        await engine.holdNextSubscribe()
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        for _ in 0..<20_000 { if await engine.isSubscribeHeld() { break }; await Task.yield() }
-        let held = await engine.isSubscribeHeld(); XCTAssertTrue(held, "A's subscription is held")
-        try await engine.supervisorRestart() // A fails; B becomes ready and publishes its rows while A's start is in flight
-        for _ in 0..<200 { await Task.yield() }
-        XCTAssertTrue(app.lifecyclePaused, "B is not adopted while A's start is still in flight")
-        await engine.releaseSubscribe()
-        await until({ !app.lifecyclePaused }, "once A's attempt finishes, B's readings are published")
-        XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-2")
-        await app.stopLifecycle()
-    }
     /// Recovery step 6: a crash while awake (crash limit, cooldown, half-open attempt) ends in the supervisor's new
     /// session; the lifecycle publishes its rows and the engine is no longer reported stopped, with no Refresh.
     func testACrashWhileAwakeEndsInTheSupervisorsNewSession() async throws {
@@ -372,7 +432,6 @@ private actor LifecycleEngine: EngineClient {
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         XCTAssertTrue(app.lifecyclePaused)
         try await engine.supervisorRestart()
-        for _ in 0..<500 { await Task.yield() }
         XCTAssertTrue(app.lifecyclePaused, "a supervised session is never shown while a pause reason holds")
         workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
         for _ in 0..<20_000 { if await engine.counts().0 >= 3 { break }; await Task.yield() }
@@ -1124,7 +1183,7 @@ private actor LifecycleEngine: EngineClient {
         }
 
         for (language, reveal, cockpit, settings, close) in [
-            (SettingsLanguage.english, "Show Quota Bar", "Open full panel", "Settings", "Close"),
+            (SettingsLanguage.english, "Show Quota Bar", "Open Deck", "Settings", "Close"),
             (.chinese, "显示额度条", "打开完整面板", "设置", "关闭"),
         ] {
             _ = try await editor.commit(SettingsB21Edit.language(language))

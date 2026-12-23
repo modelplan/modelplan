@@ -8,12 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -154,9 +157,12 @@ func TestReview1905StartupBudgetWithOwedScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(observed, "pace.lock")
-	if err := os.WriteFile(marker, nil, 0600); err != nil {
-		t.Fatal(err)
+	unlock, ok := consent.TryCacheLock(marker)
+	if !ok {
+		t.Fatal("could not hold the cache lock")
 	}
+	release := sync.OnceFunc(unlock)
+	defer release()
 	state, err := consent.EnsureStore(consent.Path())
 	if err != nil {
 		t.Fatal(err)
@@ -209,9 +215,7 @@ func TestReview1905StartupBudgetWithOwedScopes(t *testing.T) {
 	if got := owedScopes(t); len(got) != len(scopes) {
 		t.Fatalf("blocked erasures must stay owed, got %v", got)
 	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	deadline := time.Now().Add(10 * time.Second)
 	for ; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if len(owedScopes(t)) == 0 && !backend.cleanupBusy.Load() {
@@ -278,4 +282,173 @@ func TestLegacyCleanupRemainsVisibleWithDisabledConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRow(rows.CodeNotAdmitted)
+}
+
+func TestDisconnectCleanupRestartsRegrantedHistoryWork(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	consent.SetReadOnlyProcess(false)
+	file := consent.Path()
+	if err := consent.Change(file, func(s *consent.State) error {
+		if err := consent.Set(s, "claude", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.QueueDisconnectCleanup("claude")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := consent.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := consent.Grant{RequestID: "regrant", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeClaudeLocalHistory}}
+	if receipt, err := consent.ApplyGrant(file, grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:claude", Backend: "native"}, nil
+	}}); err != nil || !receipt.Committed {
+		t.Fatalf("grant did not commit: %+v, %v", receipt, err)
+	}
+	calls := 0
+	config := reviewConfig(home, false, func(string, bool) error { return errors.New("cleanup busy") })
+	config.Granted = func() { calls++ }
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend.cleanupBusy.Store(true) // Another process handles cleanup.
+	steps := backend.IdleSteps()
+	steps.Watch(time.Now())
+	if calls != 0 {
+		t.Fatal("history work started while cleanup was pending")
+	}
+	if err := consent.RetryCleanup(file, func(_ string, _ bool, guard consent.EraseGuard) error { return guard.Check() }); err != nil {
+		t.Fatal(err)
+	}
+	steps.Watch(time.Now())
+	steps.Watch(time.Now())
+	if calls != 1 {
+		t.Fatalf("history work was not resumed exactly once: %d", calls)
+	}
+}
+
+func TestScopedAndDisconnectCleanupRestartRegrantedHistoryWork(t *testing.T) {
+	const scope = consent.ScopeClaudeLocalHistory
+	const finishInChild = "MODELPLAN_TEST_HISTORY_CLEANUP_FINISH"
+	complete := func(t *testing.T, id string) {
+		t.Helper()
+		if err := consent.RetryCleanup(consent.Path(), func(owed string, _ bool, guard consent.EraseGuard) error {
+			if owed != id {
+				return consent.ErrBusy
+			}
+			return guard.Check()
+		}); err != nil || consent.Capture().CleanupPending(id) {
+			t.Fatalf("cleanup of %s did not complete: %v", id, err)
+		}
+	}
+	if id := os.Getenv(finishInChild); id != "" {
+		complete(t, id)
+		return
+	}
+	for _, tc := range []struct {
+		name, first, last string
+		external, revoked bool
+	}{
+		{name: "disconnect first", first: "claude", last: scope},
+		{name: "scope first", first: scope, last: "claude"},
+		{name: "external scope completion", first: "claude", last: scope, external: true},
+		{name: "revoked while waiting", first: "claude", last: scope, revoked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("MODELPLAN_READERS", "automatic")
+			consent.SetReadOnlyProcess(false)
+			file := consent.Path()
+			if _, err := consent.EnsureStore(file); err != nil {
+				t.Fatal(err)
+			}
+			apply := func(grant consent.Grant, cleanup func(string, bool) error) consent.GrantReceipt {
+				t.Helper()
+				state, _ := consent.Current()
+				grant.ExpectStoreEpoch, grant.ExpectGeneration = state.StoreEpoch, state.Generation
+				grant.ConsentTextVersion = consent.TextVersion
+				receipt, err := consent.ApplyGrant(file, grant, consent.GrantHooks{
+					Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+						return consent.Record{ReaderID: "native:claude", Backend: "native"}, nil
+					}, Cleanup: cleanup,
+				})
+				if err != nil || !receipt.Committed {
+					t.Fatalf("grant did not commit: %+v, %v", receipt, err)
+				}
+				return receipt
+			}
+			if receipt := apply(consent.Grant{RequestID: "forget", Forget: []string{scope}}, nil); receipt.Code != "cleanup_pending" {
+				t.Fatalf("Forget did not leave cleanup pending: %+v", receipt)
+			}
+			if err := consent.Change(file, func(s *consent.State) error {
+				if err := consent.Set(s, "claude", false, "", "", time.Now()); err != nil {
+					return err
+				}
+				s.QueueDisconnectCleanup("claude")
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			apply(consent.Grant{RequestID: "regrant", Allow: []string{scope, consent.ScopeClaudeAccountUsageSavedLogin}}, nil)
+			wakes, reads := 0, 0
+			config := reviewConfig(home, false, func(string, bool) error { return consent.ErrBusy })
+			readAllowed := func() bool {
+				_, access := localusage.ProductionHistoryAccess(home, "claude", false)
+				return access.Allowed
+			}
+			config.Granted = func() {
+				wakes++
+				if readAllowed() {
+					reads++
+				}
+			}
+			backend, err := NewSharedBackend(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			backend.cleanupStop.Store(true) // The test controls when each obligation completes.
+			steps := backend.IdleSteps()
+			now := time.Now()
+			steps.Watch(now)
+			if tc.revoked {
+				apply(consent.Grant{RequestID: "revoke-again", Deny: []string{scope}}, func(string, bool) error { return nil })
+			}
+			complete(t, tc.first)
+			steps.Watch(now.Add(time.Second))
+			if wakes != 0 || reads != 0 || readAllowed() {
+				t.Errorf("history admitted or woken with an obligation still pending: wakes=%d reads=%d", wakes, reads)
+			}
+			if tc.external {
+				exe, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, exe, "-test.run=^TestScopedAndDisconnectCleanupRestartRegrantedHistoryWork$")
+				cmd.Env = append(os.Environ(), finishInChild+"="+tc.last)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("external cleanup: %v\n%s", err, out)
+				}
+			} else {
+				complete(t, tc.last)
+			}
+			before := wakes
+			steps.Watch(now.Add(4 * time.Second))
+			steps.Watch(now.Add(5 * time.Second))
+			want := 1
+			if tc.revoked {
+				want = 0
+			}
+			if wakes-before != want || reads != want || readAllowed() != !tc.revoked {
+				t.Errorf("last cleanup: new wakes=%d reads=%d allowed=%v, want %d", wakes-before, reads, readAllowed(), want)
+			}
+		})
+	}
 }

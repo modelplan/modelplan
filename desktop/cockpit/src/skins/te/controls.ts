@@ -159,14 +159,15 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
-  // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop.
-  c.root.querySelector<HTMLElement>('.te-range')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.tapeHome ?? c.range)));
+  // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop. D875: it follows the scale the strip shows,
+  // also while an edge push has widened it; back to now restores the user's own range.
+  c.root.querySelector<HTMLElement>('.te-range')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
     writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
-    button.setAttribute('aria-pressed', String(value === (c.tapeHome ?? c.range)));
+    button.setAttribute('aria-pressed', String(value === c.range));
   });
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];
@@ -227,9 +228,16 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
       button.title = waiting ? words.locked : words.noMoreModels;
     } else {
-      if (index !== 3 && entry) button.setAttribute('aria-label', entry.model.name +
-        (entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : ''));
-      else button.removeAttribute('aria-label');
+      if (index !== 3 && entry) {
+        // The name replaces the printed content for a screen reader, so it also says the effort and the ★ the key prints.
+        const { detail, recommended } = c.legends.get(button)!;
+        const words = teModelWords[c.appearance.locale];
+        button.setAttribute('aria-label', [
+          entry.model.name + (entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : ''),
+          words.knobHint.tiers[detents.findIndex(([mark]) => mark === detail)],
+          recommended ? words.recommendedDisplay : '',
+        ].filter(Boolean).join(' · '));
+      } else button.removeAttribute('aria-label');
       button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
     }
   });
@@ -244,7 +252,8 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const recommendedBase = !!key?.base && !key.current && key.base === key.model.recommended;
   const caption = showingPreview ? words.previewDisplay : key ?
     (key.unlisted ? key.model.name : shortModelName(key.model.name, c.models.map(entry => entry.model.name))) : words.emptyModelDisplay;
-  const baseCaption = showingPreview && key?.base ? `${recommendedBase ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
+  const baseCaption = showingPreview && key?.base && (recommendedBase || key.current) ?
+    `${recommendedBase ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
   const marker = key?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name}${marker} ${
     recommended && !showingPreview ? words.recommended : ''}${effort ? effortMark(effort) : ''}`.trimEnd() : words.emptyModelDisplay;

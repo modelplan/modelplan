@@ -15,6 +15,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -58,6 +59,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	now := cockpitHistoryNow()
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
+	var importedProjects []speed.ImportProject
 	coverage, costFrom := map[string]string{}, map[string]string{}
 	var impLedger speed.ImportLedger
 	if s.cache != "" && len(allowed) != 0 {
@@ -74,6 +76,13 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 				}
 			}
 			impLedger.Rows = impRows
+			var impProjects []speed.ImportProject
+			for _, p := range impLedger.Projects {
+				if allowed[p.Source] {
+					impProjects = append(impProjects, p)
+				}
+			}
+			impLedger.Projects = impProjects
 		}
 		if ok && ledger.Since.IsZero() && len(impLedger.Rows) != 0 {
 			// Live recording has not written yet: the imported days alone start the record.
@@ -90,6 +99,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			v := speed.PerfView{Ledger: ledger, Long: long, LongOK: longOK, OK: ok, Recording: !speed.Off(), Now: now}.Admitted(current)
 			live = &v
 			imported = v.ImportedRows(impLedger, current)
+			importedProjects = v.ImportedProjects(impLedger, current)
 			merged := v.WithImported(imported)
 			perf = &merged
 		}
@@ -97,7 +107,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	section := snapshot.BuildPerfHistory(perf, view.QuotaReport.Accounts, allowed, now)
 	out := wire.CockpitHistory{Version: 1, Sources: []string{}, Coverage: section.Coverage, RecordingSince: section.RecordingSince,
 		Subscriptions: []wire.CockpitSubscriptionHistory{}, Models: emptyCockpitEntityRanking(), Tools: emptyCockpitEntityRanking(), Daily: []wire.CockpitSourceBucket{}, Hourly: []wire.CockpitSourceBucket{}, Projects: emptyCockpitProjects(), Cycles: []wire.CockpitCycleGroup{}}
-	out.ProviderHistory = cockpitProviderHistory(s.cache, groups, admission.Scopes, current, now)
+	out.ProviderHistory = cockpitProviderHistory(s.cache, view.Projection.Rows, admission.Scopes, current, now)
 	if section.Coverage == "local-history" {
 		out.Sources = append(out.Sources, "local-history")
 		if perf != nil {
@@ -108,7 +118,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 					coverage[source] = from
 				}
 			}
-			out.Projects = cockpitProjects(perf.Projects(), projectLabels(), view.PublicModels)
+			out.Projects = cockpitProjects(perf.Projects().WithImportedProjects(s.cache, now, importedProjects, imported), projectLabels(), view.PublicModels)
 			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
 			if out.Cost != nil {
@@ -143,18 +153,17 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	return out, ctx.Err()
 }
 
-// Use the history reader's own consent admission and cached availability, even when
-// the subscription has no recorded usage. Never open the conversation store here.
-func cockpitProviderHistory(cache string, groups map[string][]wire.CockpitAccount, scopes []string, admission consent.Admission, now time.Time) []wire.CockpitProviderHistory {
+// Use the history reader's own consent admission and cached availability for every admitted
+// tool row, whether or not an account on it has a bound subscription or recorded usage. The
+// status is the tool's, never one account's. Never open the conversation store here.
+func cockpitProviderHistory(cache string, toolRows []rows.Row, scopes []string, admission consent.Admission, now time.Time) []wire.CockpitProviderHistory {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil
 	}
 	providers := map[string]bool{}
-	for _, accounts := range groups {
-		for _, account := range accounts {
-			providers[toolid.Canonical(account.Tool)] = true
-		}
+	for _, row := range toolRows {
+		providers[toolid.Canonical(row.ID)] = true
 	}
 	var out []wire.CockpitProviderHistory
 	for _, tool := range localusage.HistoryProviders() {

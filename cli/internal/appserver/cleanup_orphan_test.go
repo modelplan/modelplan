@@ -18,8 +18,7 @@ import (
 )
 
 func TestStartupRetriesCleanupAfterLockOwnerExits(t *testing.T) {
-	// Run the lock holder in its own process so exit drops its kernel lock
-	// while leaving its exclusive-create marker on disk.
+	// Run the lock holder in its own process so its death drops the kernel lock.
 	if marker := os.Getenv("MODELPLAN_TEST_CLEANUP_LOCK"); marker != "" {
 		unlock, ok := consent.TryCacheLock(marker)
 		if !ok {
@@ -68,15 +67,6 @@ func TestStartupRetriesCleanupAfterLockOwnerExits(t *testing.T) {
 	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "locked\n" {
 		t.Fatalf("child did not acquire lock: %q, %v", line, err)
 	}
-	info, err := os.Stat(marker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(marker, old, old); err != nil {
-		t.Fatal(err)
-	}
-
 	erase := func(scope string, forget bool, guard consent.EraseGuard) error {
 		return quota.EraseScopeGuarded(quota.Paths{Cache: cache}, scope, forget, guard)
 	}
@@ -94,9 +84,6 @@ func TestStartupRetriesCleanupAfterLockOwnerExits(t *testing.T) {
 	if err != nil || len(receipt.CleanupPending) != 1 {
 		t.Fatalf("live holder must leave the erase owed: %+v, %v", receipt, err)
 	}
-	if current, err := os.Stat(marker); err != nil || !os.SameFile(current, info) {
-		t.Fatalf("live holder lost its marker: %v", err)
-	}
 	if data, err := os.ReadFile(capture); err != nil || string(data) != original {
 		t.Fatalf("a blocked erase changed the capture: %q, %v", data, err)
 	}
@@ -106,9 +93,6 @@ func TestStartupRetriesCleanupAfterLockOwnerExits(t *testing.T) {
 	}
 	if err := holder.Wait(); err == nil {
 		t.Fatal("holder exited without being killed")
-	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("holder did not leave its marker behind: %v", err)
 	}
 
 	attempt := make(chan error, 1)

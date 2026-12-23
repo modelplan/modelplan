@@ -166,6 +166,8 @@ func queryOpenCodeRows(db *sql.DB, projects bool, where string, args ...any) ([]
 			// Keep the recorded total for ranking and unpriced-token coverage.
 			total := max(reportedTotal, b.Total)
 			r.TotalTokens = &total
+		} else {
+			r.badTokens = tokenacct.OpenCodeTokensUnreadable(tokens)
 		}
 		if cut, ok := forks[r.session]; ok && at.Valid && at.Int64 <= cut {
 			r.start = 0 // copied parent history: the row position moves on, nothing counts

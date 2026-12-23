@@ -10,11 +10,24 @@ import (
 	"slices"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
+
+// readerFacts: what each reader records besides per-model token use, by the source name it stores or counts under.
+// A ledger source must be listed, so a new reader states its own facts instead of taking another's.
+var readerFacts = map[string][]string{
+	toolid.ClaudeCodeSource: {"sessions", "projects", "titles", "generationSpeed", "endToEndTiming"},
+	toolid.Codex:            {"sessions", "projects", "titles", "generationSpeed", "endToEndTiming"},
+	// OpenCode's database records no request timing (speed/sqlite.go, dbRequest).
+	toolid.OpenCodeSource: {"sessions", "projects", "titles"},
+	toolid.ZCodeSource:    {"sessions", "projects", "titles", "generationSpeed", "endToEndTiming"},
+	// Per-conversation token sums only (localusage.AntigravitySession): no project, title or timing.
+	"antigravity": {"sessions"},
+}
 
 // ProviderOutputs joins static declarations only. No runtime reads or admission decisions.
 func ProviderOutputs(root string) (map[string][]byte, error) {
@@ -58,6 +71,38 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 			}
 		}
 	}
+	// Mirror only the bootstrap detector's filesystem presence hints. The live
+	// detector and consent policy retain authority over all other signals.
+	for order, entry := range detect.Fallback().Detectors {
+		p := index[entry.ProviderID]
+		if p == nil || p.FirstRunPresence != nil {
+			return nil, fmt.Errorf("invalid provisional detector %s", entry.ProviderID)
+		}
+		presence := &providerdesc.Presence{Order: order, Commands: []string{}, Paths: []string{}}
+		for _, raw := range entry.Signals {
+			var signal detect.Signal
+			if err := json.Unmarshal(raw, &signal); err != nil {
+				return nil, err
+			}
+			switch signal.Type {
+			case "command":
+				presence.Commands = append(presence.Commands, signal.Name)
+			case "path":
+				presence.Paths = append(presence.Paths, signal.Value)
+			}
+		}
+		p.FirstRunPresence = presence
+	}
+	for _, p := range catalogue.Providers {
+		for alias, name := range p.DisplayAliases {
+			if !slices.Contains(p.Aliases, alias) || name == "" {
+				return nil, fmt.Errorf("invalid display alias %s/%s", p.ID, alias)
+			}
+		}
+		if p.ReadDisclosure != nil && (p.ReadDisclosure.EN == "" || p.ReadDisclosure.ZH == "") || p.FirstRunDisclosure != nil && (p.FirstRunDisclosure.EN == "" || p.FirstRunDisclosure.ZH == "") {
+			return nil, fmt.Errorf("incomplete disclosure %s", p.ID)
+		}
+	}
 	set := func(p *providerdesc.ProviderDescriptor, key string, support providerdesc.Support, limitation string) {
 		p.Capabilities[key] = providerdesc.Capability{Support: support, Limitation: limitation}
 	}
@@ -67,7 +112,11 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 			return nil, fmt.Errorf("unknown ledger owner %s", source)
 		}
 		p.HistorySources = append(p.HistorySources, source)
-		for _, key := range []string{"sessions", "projects", "titles", "generationSpeed", "endToEndTiming", "modelUsage"} {
+		facts, ok := readerFacts[source]
+		if !ok {
+			return nil, fmt.Errorf("missing reader facts for %s", source)
+		}
+		for _, key := range append([]string{"modelUsage"}, facts...) {
 			set(p, key, providerdesc.Partial, "recorded_fields_only")
 		}
 	}
@@ -77,7 +126,9 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 			return nil, fmt.Errorf("unknown count source %s", source)
 		}
 		p.CountSources = append(p.CountSources, source)
-		set(p, "modelUsage", providerdesc.Partial, "recorded_fields_only")
+		for _, key := range append([]string{"modelUsage"}, readerFacts[source]...) {
+			set(p, key, providerdesc.Partial, "recorded_fields_only")
+		}
 	}
 	scopes := map[string]providerdesc.Scope{}
 	for _, d := range consent.Definitions() {
@@ -164,7 +215,20 @@ public struct StaticProviderCapability: Codable, Sendable {
     public let limitation: String?
 }
 
+public struct StaticProviderPresence: Codable, Sendable {
+    public let order: Int
+    public let commands, paths: [String]
+}
+
+public struct StaticProviderText: Codable, Sendable {
+    public let en, zh: String
+}
+
 public struct StaticProviderDescriptor: Codable, Sendable {
+    public let sessionDisplay, firstRunTitle: Bool
+    public let displayAliases: [String: String]?
+    public let firstRunPresence: StaticProviderPresence?
+    public let readDisclosure, firstRunDisclosure: StaticProviderText?
     public let id, en, zh, brandKey, logoKey: String
     public let defaultMakers, aliases, historySources, countSources, consentScopes, routeIds, regions: [String]
     public let capabilities: [String: StaticProviderCapability]

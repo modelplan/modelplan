@@ -17,12 +17,12 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
-func writeImportedLedger(t *testing.T, cache string, rows []speed.PerfRow) {
+func writeImportedLedger(t *testing.T, cache string, rows []speed.PerfRow, projects ...speed.ImportProject) {
 	t.Helper()
 	if err := os.MkdirAll(speed.ImportPath(cache)[:len(speed.ImportPath(cache))-len("/imported.json")], 0o700); err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(speed.ImportLedger{SchemaVersion: 1, Rows: rows})
+	b, err := json.Marshal(speed.ImportLedger{SchemaVersion: 1, Rows: rows, Projects: projects})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,13 @@ func TestCockpitHistoryMergesImportedRowsWithoutDoubleCounting(t *testing.T) {
 		importedRow(e, "2026-10-21", "codex", "gpt-5.3", 300),
 		importedRow(e, "2026-11-04", "codex", "gpt-5.3", 9999), // a day live covers: never counted
 		importedRow(e, "2026-10-22", "zcode", "glm", 5000),     // not admitted
-	})
+	},
+		speed.ImportProject{Day: "2026-10-20", Source: "codex", Name: "widgets", ObservedOutputTokens: 700, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-10-21", Source: "codex", Name: "docs", ObservedOutputTokens: 300, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-11-04", Source: "codex", Name: "live-day", ObservedOutputTokens: 9999, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-10-22", Source: "zcode", Name: "unadmitted", ObservedOutputTokens: 5000, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-10-21", Source: "codex", Name: "stale", ObservedOutputTokens: 900, GrantEpoch: &speed.GrantEpoch{StoreEpoch: "old"}},
+	)
 	stamp := appserver.Stamp{Epoch: state.StoreEpoch, Generation: state.Generation}
 	adm := queries.CockpitAdmission{Stamp: stamp, Scopes: []string{consent.ScopeCodexLocalHistory}}
 	data, err := (sharedCockpit{cache: cache}).cockpitHistory(context.Background(), view, adm, groups)
@@ -116,6 +122,10 @@ func TestCockpitHistoryMergesImportedRowsWithoutDoubleCounting(t *testing.T) {
 
 	if data.Tools.Recent30d.TotalObservedOutputTokens != 3000 || data.Models.Recent30d.TotalObservedOutputTokens != 3000 {
 		t.Fatalf("rankings %+v %+v", data.Tools.Recent30d, data.Models.Recent30d)
+	}
+	projects := data.Projects.Recent30d
+	if len(projects) != 2 || projects[0].Label == nil || *projects[0].Label != "widgets" || projects[0].ObservedOutputTokens != 700 || projects[0].Share != 0.7 || projects[1].Label == nil || *projects[1].Label != "docs" || projects[1].Share != 0.3 {
+		t.Fatalf("imported project ranking: %+v", projects)
 	}
 	// Reading twice gives the same answer: nothing is written back or accumulated.
 	again, _ := (sharedCockpit{cache: cache}).cockpitHistory(context.Background(), view, adm, groups)

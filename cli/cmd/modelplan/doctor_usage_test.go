@@ -3,6 +3,8 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -127,4 +129,68 @@ func TestDoctorUsageOfflineAndPrivate(t *testing.T) {
 	if !reflect.DeepEqual(before, tree(t, home)) {
 		t.Fatal("doctor usage changed local history or cache")
 	}
+}
+
+// #2269: a model recorded under a published Antigravity alias counts as that published model.
+func TestDoctorUsageAntigravityPublishedAlias(t *testing.T) {
+	isolateHome(t)
+	home, _ := os.UserHomeDir()
+	t.Setenv("MODELPLAN_CACHE", filepath.Join(home, "cache"))
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	saveVerifiedPublication(t, st, now, map[string]any{"id": "gemini-synthetic-published", "name": "Gemini Synthetic Published", "developerId": "google",
+		"recommended": "medium", "harnessIds": map[string]any{"antigravity": []string{"gemini-synthetic-route"}},
+		"efforts": []any{map[string]any{"effort": "medium", "label": "Medium", "ability": 1, "cost": 2, "time": nil}}})
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("MODELPLAN_READERS", "")
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "fixture.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	field := func(out []byte, n, value uint64) []byte {
+		return binary.AppendUvarint(binary.AppendUvarint(out, n<<3), value)
+	}
+	blob := func(out []byte, n uint64, data []byte) []byte {
+		return append(binary.AppendUvarint(binary.AppendUvarint(out, n<<3|2), uint64(len(data))), data...)
+	}
+	chat := blob(nil, 4, field(field(nil, 2, 90), 3, 30))
+	chat = blob(chat, 9, blob(nil, 4, field(nil, 1, uint64(now.Add(-time.Hour).Unix()))))
+	chat = blob(chat, 19, []byte("gemini-synthetic-route"))
+	if _, err := db.Exec(`INSERT INTO gen_metadata VALUES (1,?)`, blob(nil, 1, chat)); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if code := run([]string{"doctor", "usage", "--json"}, nil, &out, &stderr); code != 0 {
+		t.Fatal(code, out.String(), stderr.String())
+	}
+	var rows []doctorUsageRow
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Provider == "antigravity" {
+			if row.Sessions != 1 || row.Models != 1 || row.Unpublished != 0 || row.Result != "PASS" {
+				t.Fatalf("antigravity row: %+v", row)
+			}
+			return
+		}
+	}
+	t.Fatal("no antigravity row")
 }

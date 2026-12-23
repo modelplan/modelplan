@@ -8,8 +8,8 @@ const PREVIOUS_REMOVALS = `query($owner: String!, $name: String!, $number: Int!,
   } }
 }`;
 
-// GitHub's timeline is the durable removal record. A manual hold must survive
-// newer queue events pushing it out of the initial page.
+// GitHub's timeline is the durable removal record. A hold for a manual removal or
+// failed checks must survive newer queue events pushing it out of the initial page.
 export async function removalHistory(gh, pr, repo) {
   let page = pr.timelineItems;
   const nodes = [...(page?.nodes ?? [])];
@@ -24,7 +24,7 @@ export async function removalHistory(gh, pr, repo) {
     page = current?.timelineItems;
     if (current?.headRefOid !== pr.headRefOid || !Array.isArray(page?.nodes) ||
         typeof page.pageInfo?.hasPreviousPage !== "boolean") throw new Error("incomplete queue removal history");
-    nodes.push(...page.nodes.filter(event => event.reason === "manual"));
+    nodes.push(...page.nodes.filter(event => event.reason === "manual" || event.reason === "failed_checks"));
   }
   return nodes;
 }
