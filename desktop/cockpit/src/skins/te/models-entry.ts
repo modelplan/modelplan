@@ -25,6 +25,8 @@ export type ModelFacts = {
   unfolded?: boolean;
   /** No key is lit: the chart alone marks the model, whose point can still be pressed. */
   chartOnly?: boolean;
+  /** #2887: the levels the knob can choose for the lit model, which the chart's levels preview when pressed. */
+  pressable?: readonly string[];
 };
 
 /**

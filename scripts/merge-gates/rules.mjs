@@ -1934,7 +1934,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
   if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { hasMacCover: (jobs) => !trainMode && macCovered(jobs) });
+    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }

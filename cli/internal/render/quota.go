@@ -57,6 +57,57 @@ func (s Style) weeklyNotice(n advise.QuotaNotice) string {
 	return fmt.Sprintf("%s；%s后重置。", head, s.noticeDur(n.ResetsIn))
 }
 
+// PromptNotices are the lines a prompt's notices become. A notice whose window this session used
+// the most of keeps its full line and says so on a second one; all notices about windows another
+// session used the most of share one line. With the use per session unknown the notice is
+// QuotaNotice as it is. No session is named by title, path or id, only by its first recorded turn.
+func (s Style) PromptNotices(ns []advise.QuotaNotice) []string {
+	var lines, other []string
+	for _, n := range ns {
+		line := s.QuotaNotice(n)
+		switch n.Most {
+		case advise.MostThis:
+			lines = append(lines, line+"\n"+s.mostThis())
+		case advise.MostOther:
+			other = append(other, line+s.mostOther(n.MostFirstAt))
+		default:
+			lines = append(lines, line)
+		}
+	}
+	if len(other) > 0 {
+		sep := ""
+		if s.T == EN {
+			sep = " "
+		}
+		lines = append(lines, strings.Join(other, sep))
+	}
+	return lines
+}
+
+func (s Style) mostThis() string {
+	if s.T == EN {
+		return "Of the sessions recorded on this computer, this one used the most tokens since the window began (subagents not counted)."
+	}
+	return "在本机记录的会话中，本会话自该窗口开始以来用的 token 最多（不含子代理）。"
+}
+
+func (s Style) mostOther(first time.Time) string {
+	at := ""
+	if !first.IsZero() {
+		at = first.Local().Format("2006-01-02 15:04")
+	}
+	if s.T == EN {
+		if at != "" {
+			at = ", first recorded " + at + ","
+		}
+		return " Another session on this computer" + at + " used the most tokens since the window began (subagents not counted)."
+	}
+	if at != "" {
+		at = "（首次记录于 " + at + "）"
+	}
+	return "自该窗口开始以来，本机用 token 最多的是另一个会话" + at + "，不含子代理。"
+}
+
 func (s Style) weeklyPaceLabel(recent bool) string {
 	if s.T == EN {
 		if recent {

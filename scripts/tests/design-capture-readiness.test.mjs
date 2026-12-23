@@ -375,12 +375,14 @@ test("a head that moved, closed or became a draft while the PR was checked is no
   }
 });
 
-// The real client's POST against a gateway that fails after GitHub did, or did not, accept the dispatch.
+// The real client's POST against a gateway that fails after GitHub did, or did not, accept it. sent: the PR of each
+// dispatch, or the path of any other POST.
 function gatewayFailure(t, w, { accepted }) {
   const sent = [];
   t.mock.method(globalThis, "fetch", async (url, { body }) => {
-    sent.push(JSON.parse(body).inputs.pr);
-    if (accepted) await w.gh.post(new URL(url).pathname.replace(`/repos/${REPO}`, ""), JSON.parse(body));
+    const path = new URL(url).pathname.replace(`/repos/${REPO}`, "");
+    sent.push(JSON.parse(body).inputs?.pr ?? path);
+    if (accepted) await w.gh.post(path, JSON.parse(body));
     return new Response("bad gateway", { status: 502 });
   });
   const gh = { ...w.gh, post: client({ token: "t", repo: REPO }).post };
@@ -403,6 +405,19 @@ test("an uncertain dispatch with no run at its head stops the sweep: nothing els
   assert.deepEqual(gateway.sent, ["7"]);
   assert.deepEqual(result.dispatched, []);
   assert.equal(result.failed, 1);
+});
+
+test("a gateway failure on the suspension issue does not send it again, and at most one open issue results", async (t) => {
+  const failed = (id, pr, head) => run({ id, pr, sha: head, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" });
+  const w = world({ prs: [visual({ number: 9, sha: C })], runs: [failed(1, 7, A), failed(2, 8, B)] });
+  const gateway = gatewayFailure(t, w, { accepted: true });
+  await assert.rejects(gateway.tick(), /POST \/issues: HTTP 502/);
+  assert.deepEqual(gateway.sent, ["/issues"]);
+  // The next sweep finds the accepted issue and opens no other.
+  assert.equal((await gateway.tick()).suspended, true);
+  assert.deepEqual(gateway.sent, ["/issues"]);
+  assert.equal(w.issues.filter((i) => i.state === "open").length, 1);
+  assert.deepEqual(w.dispatched, []);
 });
 
 test("an event narrows the sweep to its PR or head, and a dry run writes nothing", async () => {

@@ -124,7 +124,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // #2098: on entry the page compares models, so no line is drawn and the lit one is a point like the others, only larger.
   // The knob unfolds its levels.
   const entry = !wireframe && !(facts?.unfolded ?? preview !== null);
-  const flatPoints = [...comparison.rings, ...comparison.used.filter(({ key }) => entry || key !== chosen)]
+  // Unfolded, the lit model's line draws its levels, so no ring or name of a level stays under it (#2887: one mark each).
+  const flatPoints = [...comparison.rings.filter(({ key }) => entry || comparison.mode !== 'levels' || key !== chosen),
+    ...comparison.used.filter(({ key }) => entry || key !== chosen)]
     .sort((a, b) => Number(entry && a.lit) - Number(entry && b.lit));
   const lit = entry ? flatPoints.find(point => point.lit) : undefined;
   // The lit model's levels stay inside the axes while folded, so no point moves when the knob unfolds them.
@@ -384,6 +386,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     }
   }
   placeTiers(orderedTiers.filter(point => point.effort !== chosen?.current && point.effort !== chosen?.model.recommended));
+  // #2887: a level the knob can choose is a button of the same action.
+  const levelPress = (effort: string, detail: string) => !wireframe && facts?.pressable?.includes(effort) ?
+    `data-level="${effort}" data-act="effort:${effort}" role="button" aria-label="${html(detail)}"` : '';
   const leaderHTML = (layout: Annotation) => layout.leader ? path(layout.leader, 'class="te-label-leader" aria-hidden="true"') : '';
   const anchorHTML = ({ anchor }: Annotation) => 'text-anchor="' + anchor + '"';
   const series = seriesData.map(({ key, shown, tip }) => {
@@ -403,7 +408,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const unused = point.effort === unusedEffort(key);
       if (wireframe && !focus && !unused) return '';
       const ring = wireframe ? previewed || unused : current || previewed || unused;
-      return `<g><title>${html(detail)}</title>
+      return `<g ${focus ? levelPress(point.effort, detail) : ''}><title>${html(detail)}</title>
         <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : wireframe ? 2.2 : 2.7}"
           class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
@@ -483,7 +488,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const detail = (levels ? key.model.name + ' · ' + tierCaption(marker) : full) + ' · ' + (used ? words.used : words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
     // Only another model's point can be chosen; the lit one and the levels of one model are read, not pressed.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
-    const interaction = keyed(key) || levels ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :
+    const press = levels && key === chosen ? levelPress(point.effort, detail) : '';
+    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || levels ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :
       `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
     return `<g class="${isLit ? 'lit' : 'secondary'}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? '4.5' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
   }).join('');
@@ -497,7 +503,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
 
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
-    role="${wireframe || !firstTarget && !entry ? 'img' : 'group'}" aria-label="${html(words.chartName(
+    role="${wireframe || !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(words.chartName(
       wireframe ? words.wireframe : !entry ? words.ladder : levels ? words.levelComparison : words.modelComparison,
       chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') +
       (wireframe ? '' : ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count, comparison.rings.length)))}">${grid}${axes}${cross}${frontier}${markers}${series}</svg>` };

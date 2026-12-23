@@ -90,13 +90,15 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   if (!c.active) return false;
   const owner = inputOwner(c);
   if (owner === 'tour') {
-    const target = button ?? (action ? c.root.querySelector('[data-act="' + CSS.escape(action) + '"]') : null);
+    // A knob detent and a level on the chart share an action: without a pressed control, the button is the one meant.
+    const named = action ? '[data-act="' + CSS.escape(action) + '"]' : '';
+    const target = button ?? (action ? c.root.querySelector('button' + named) ?? c.root.querySelector(named) : null);
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
     (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
       !c.glance && action !== undefined &&
-        (/^(?:[0-3]|all|next|page[0-3]|model3)$/.test(action) || action.startsWith('consent-review:')));
+        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) || action.startsWith('consent-review:')));
 }
 
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
@@ -232,7 +234,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action.startsWith('chart-model:')) {
     const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
@@ -508,7 +510,8 @@ export function wireInput(c: TE) {
   signal.addEventListener('abort', c.clearModelComparison, { once: true });
   const updateComparison = () => {
     const point = focused?.isConnected ? focused : settledHover?.isConnected ? settledHover : null;
-    const key = point && allowsAction(c, point.dataset.act) ?
+    // Under Alerts a click selects the point; hover and focus start no comparison behind the list.
+    const key = point && !c.alerts && allowsAction(c, point.dataset.act) ?
       c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
     if (key && key.model.id !== c.modelID) {
       restore?.cancel();
@@ -541,6 +544,32 @@ export function wireInput(c: TE) {
     }
     updateComparison();
   };
+  // #2887: a level of the lit model is pressed like a detent of the knob. Its press area reaches past the drawing, and
+  // between neighbours the nearest point or text wins. A press on a drawn mark is that mark's own.
+  const levelNear = (event: MouseEvent) => {
+    const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
+    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target) || event.target.closest('[data-act]')) return;
+    let nearest: SVGElement | undefined, best = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    for (const mark of svg.querySelectorAll<SVGElement>('[data-level], [data-role=te-model-point]')) {
+      for (const part of mark.querySelectorAll('circle, text')) {
+        const { left, right, top, bottom } = part.getBoundingClientRect();
+        // A point is measured from its centre, so that the larger lit point has no larger claim; a text from its box.
+        const away = part.tagName === 'circle' ? Math.hypot(event.clientX - (left + right) / 2, event.clientY - (top + bottom) / 2) :
+          Math.hypot(Math.max(left - event.clientX, 0, event.clientX - right), Math.max(top - event.clientY, 0, event.clientY - bottom));
+        if (away <= best) { nearest = mark; best = away; }
+      }
+    }
+    const action = nearest?.dataset.level ? nearest.dataset.act : undefined;
+    return action && allowsAction(c, action) ? action : undefined;
+  };
+  c.top.addEventListener('click', event => {
+    const action = event.isTrusted ? levelNear(event) : undefined;
+    if (action) c.act(action);
+  }, { signal });
+  c.top.addEventListener('pointermove', event => {
+    const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
+    svg?.toggleAttribute('data-near-level', !!levelNear(event));
+  }, { signal });
   c.top.addEventListener('pointerover', event => {
     const point = chartPoint(event.target);
     if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;

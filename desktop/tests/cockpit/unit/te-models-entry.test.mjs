@@ -8,6 +8,7 @@ linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { modelUsage, comparisonOf, entryLower } = await import(src + 'skins/te/models-entry.js');
 const { setHiddenMembers } = await import(src + 'members.js');
+const { allowsAction } = await import(src + 'skins/te/input.js');
 
 const now = Date.parse('2026-11-04T12:30:00Z');
 const [first, second] = ['00000000000000b0', '00000000000000b1'];
@@ -93,4 +94,17 @@ test('a lit model with no published score leaves the lower area to the page', ()
   const models = keys();
   models[0].model.efforts[0].ability = null;
   assert.equal(entryLower(models, models[0], false, {}, 'en', ''), undefined);
+});
+
+test('#2887: a knob action asked without a pressed control means the button, not the level on the chart', () => {
+  globalThis.CSS ??= { escape: value => value };
+  const level = { name: 'the level on the chart' }, detent = { name: 'the detent key' };
+  // A tour lets the knob's keys through and nothing on the screen.
+  const during = querySelector => ({ active: true, alerts: false, glance: false, tour: { allows: target => target === detent },
+    root: { hasAttribute: name => name === 'data-tour-step', querySelector } });
+  const both = selector => selector.startsWith('button') ? detent : level;
+  assert.equal(allowsAction(during(both), 'effort:low'), true);
+  // What has no button, as a model's point, is still found.
+  const onlyMark = selector => selector.startsWith('button') ? null : detent;
+  assert.equal(allowsAction(during(onlyMark), 'chart-model:1'), true);
 });

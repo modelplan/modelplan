@@ -2407,6 +2407,31 @@ async function advanceComparisonDelay(page, duration, elapsed = duration) {
   }, { duration, elapsed });
 }
 
+test('model comparison: a point under Alerts starts no comparison on hover and is selected by a click', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  await page.locator('[data-act=page3]').press('Enter');
+  await pauseComparisonDelays(page);
+  const alerts = page.locator('[data-role=te-reminder-list]');
+  const point = page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle');
+  // The entry view names no model under the chart: the lit key says which one is chosen.
+  const name = page.locator('[data-role=te-model-key][aria-pressed=true]');
+  await page.keyboard.press('l');
+  await expect(alerts).toHaveCount(1);
+  await point.hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await page.keyboard.press('Escape');
+  await expect(alerts).toHaveCount(0);
+  await expect(page.locator('[data-role=te-model-comparison]')).toHaveCount(0);
+  await expect(name).toContainText('Model 1');
+
+  await page.keyboard.press('l');
+  await expect(alerts).toHaveCount(1);
+  await point.click({ force: true });
+  await expect(alerts).toHaveCount(0);
+  await expect(page.locator('[data-role=te-model-comparison]')).toHaveCount(0);
+  await expect(name).toContainText('Model 2');
+});
+
 test('model comparison: hover dwell and focus retain all bars and fade after leaving', async ({ page }) => {
   const receive = await openOwnerModels(page, comparisonFixture(5));
   await page.locator('[data-act=page3]').press('Enter');
@@ -2966,3 +2991,200 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
     });
   }
 }
+
+// #2887: the levels of the lit model on the chart are pressed like the knob's detents.
+const levelState = page => page.locator('[data-role=te-deck]').evaluate(deck => ({
+  lower: deck.querySelector('.te-lower').innerText,
+  display: deck.querySelector('[data-role=te-dot]').getAttribute('aria-label'),
+  needle: deck.querySelector('.te-dial-face').style.getPropertyValue('--te-detent'),
+  lamps: [...deck.querySelectorAll('.te-dial-lamp')].map(lamp => lamp.className),
+  keys: [...deck.querySelectorAll('[data-role=te-detent-key]')].map(key => key.getAttribute('aria-pressed') + '/' + key.dataset.preview),
+}));
+// The marks a press can mean, in page coordinates, and how far a place is from each.
+const marksAround = (page, x, y) => page.evaluate(([x, y]) => [...document.querySelectorAll('svg.te-effort-map :is([data-level],[data-role=te-model-point])')]
+  .map(mark => ({ level: mark.dataset.level ?? null, away: Math.min(...[...mark.querySelectorAll('circle, text')].map(part => {
+    const box = part.getBoundingClientRect();
+    return part.tagName === 'circle' ? Math.hypot(x - box.x - box.width / 2, y - box.y - box.height / 2) :
+      Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom));
+  })) })).sort((a, b) => a.away - b.away), [x, y]);
+/** A place on bare chart, 9 px from the point of `mark`, where nothing else is as near. */
+async function besidePoint(page, mark) {
+  const box = await mark.locator('circle').boundingBox();
+  for (const [dx, dy] of [[0, 9], [0, -9], [9, 0], [-9, 0], [6.5, 6.5], [-6.5, -6.5], [6.5, -6.5], [-6.5, 6.5]]) {
+    const x = box.x + box.width / 2 + dx, y = box.y + box.height / 2 + dy;
+    const bare = await page.evaluate(([x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+      return !!hit?.closest('svg.te-effort-map') && !hit.closest('[data-act]');
+    }, [x, y]);
+    const [first, second] = await marksAround(page, x, y);
+    if (bare && first.away >= 8 && (!second || second.away > first.away + 1)) return { x, y };
+  }
+  throw new Error('no bare place beside the point');
+}
+async function openLevels(page, data = entryCases().find(entry => entry.name === 'subscription-one').data()) {
+  const receive = await openOwnerModels(page, data);
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(page.locator('[data-role=te-effort-map]')).toBeVisible();
+  await still(page);
+  return receive;
+}
+// The body zooms in when it opens; a place read before the end of that is off.
+const still = page => page.locator('[data-role=te-deck]').evaluate(deck => document.fonts.ready.then(() => Promise.all(
+  deck.getAnimations({ subtree: true }).filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime))
+    .map(animation => animation.finished.catch(() => undefined)))));
+const chartLevel = (page, level) => page.locator(`[data-role=te-effort-map] [data-level=${level}]`);
+const detentKey = (page, level) => page.locator(`[data-role=te-detent-key][data-act="effort:${level}"]`);
+/** The centre of a level's point, or of its text, as a press there. */
+async function press(page, level, part = 'circle') {
+  // Measured in the page: WebKit's locator box of an SVG text is the drawing's corner.
+  const at = await chartLevel(page, level).locator(part).first().evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  await page.mouse.click(at.x, at.y);
+}
+const endPreview = async page => { await page.locator('[data-role=te-dial]').press('Enter'); };
+
+for (const view of ['one model\'s levels', 'the unfolded model']) {
+  test(`#2887: a press on a level of ${view}, on its point or its text, previews it as the knob does`, async ({ page }) => {
+    if (view === 'the unfolded model') {
+      await openOwnerModels(page, entryCases()[0].data());
+      await page.locator('[data-act=page3]').press('Enter');
+      await still(page);
+      // At rest the comparison draws no level: nothing is there to press.
+      await expect(page.locator('[data-role=te-effort-map] [data-level]')).toHaveCount(0);
+    } else await openLevels(page);
+    const rest = await levelState(page);
+    let texts = 0;
+    for (const level of ['low', 'high']) {
+      await detentKey(page, level).click();
+      const byKnob = await levelState(page);
+      expect(byKnob).not.toEqual(rest);
+      await endPreview(page);
+      expect(await levelState(page)).toEqual(rest);
+      // The unfolded model draws its levels only while one is previewed: start from the other one.
+      const from = async () => { if (view === 'the unfolded model') await detentKey(page, level === 'low' ? 'high' : 'low').click(); };
+      for (const part of ['circle', 'text']) {
+        await from();
+        await expect(chartLevel(page, level)).toHaveCount(1);
+        if (part === 'text' && !await chartLevel(page, level).locator('text').count()) { await endPreview(page); continue; }
+        texts += part === 'text';
+        expect(await chartLevel(page, level).locator(part).first().evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return node.closest('[data-level]').contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        }), `${level} ${part} is what is under the press`).toBe(true);
+        await press(page, level, part);
+        expect(await levelState(page), `${level} ${part}`).toEqual(byKnob);
+        // A press on the current level ends the preview.
+        await press(page, 'medium');
+        expect(await levelState(page)).toEqual(rest);
+      }
+    }
+    expect(texts).toBeGreaterThan(0);
+  });
+}
+
+test('#2887: the press area reaches past a level\'s point, the nearest mark wins, and the pointer says so', async ({ page }) => {
+  await openLevels(page);
+  const chart = page.locator('[data-role=te-effort-map]');
+  const rest = await levelState(page);
+  await detentKey(page, 'low').click();
+  const low = await levelState(page);
+  await endPreview(page);
+  const beside = await besidePoint(page, chartLevel(page, 'low'));
+  await page.mouse.move(beside.x, beside.y);
+  await expect(chart).toHaveCSS('cursor', 'pointer');
+  await page.mouse.click(beside.x, beside.y);
+  expect(await levelState(page)).toEqual(low);
+  await expect(chartLevel(page, 'low').locator('circle')).toHaveCSS('cursor', 'pointer');
+  await endPreview(page);
+  // Far from every level: no pointer, and a press does nothing.
+  const box = await chart.boundingBox();
+  const corner = { x: box.x + box.width - 3, y: box.y + box.height - 3 };
+  expect((await marksAround(page, corner.x, corner.y))[0].away).toBeGreaterThan(20);
+  await page.mouse.move(corner.x, corner.y);
+  await expect(chart).not.toHaveCSS('cursor', 'pointer');
+  await page.mouse.click(corner.x, corner.y);
+  expect(await levelState(page)).toEqual(rest);
+});
+
+test('#2887: a press beside another model\'s point is not taken by a level', async ({ page }) => {
+  await openOwnerModels(page, entryCases()[0].data());
+  await page.locator('[data-act=page3]').press('Enter');
+  await still(page);
+  await detentKey(page, 'low').click();
+  const previewing = await levelState(page);
+  const others = page.locator('[data-role=te-effort-map] [data-role=te-model-point]');
+  let beside;
+  for (let index = 0; index < await others.count() && !beside; index++) beside = await besidePoint(page, others.nth(index)).catch(() => undefined);
+  expect((await marksAround(page, beside.x, beside.y))[0].level).toBeNull();
+  await page.mouse.move(beside.x, beside.y);
+  await expect(page.locator('[data-role=te-effort-map]')).not.toHaveCSS('cursor', 'pointer');
+  await page.mouse.click(beside.x, beside.y);
+  expect(await levelState(page)).toEqual(previewing);
+});
+
+test('#2887: a level the knob cannot choose is not pressed, and without a knob none is', async ({ page }) => {
+  // The engine offers no comparison with High: the knob has no detent for it, though the chart draws it.
+  const data = entryCases().find(entry => entry.name === 'subscription-one').data();
+  const comparisons = data.details.effortComparisons;
+  for (const ladder of [...comparisons.ladders, ...comparisons.fallbackLadders]) {
+    ladder.efforts = ladder.efforts.filter(effort => effort !== 'high');
+    ladder.targets = ladder.targets.filter(target => target.effort !== 'high');
+  }
+  await openLevels(page, data);
+  await expect(detentKey(page, 'high')).toBeDisabled();
+  await expect(page.locator('[data-role=te-effort-map] [data-level]')).toHaveCount(2);
+  await expect(page.locator('[data-role=te-effort-map] circle')).toHaveCount(3);
+  const rest = await levelState(page);
+  const points = page.locator('[data-role=te-effort-map] g:not([data-level]) > g > circle');
+  await expect(points).toHaveCount(1);
+  await expect(points).not.toHaveCSS('cursor', 'pointer');
+  await points.click({ force: true });
+  expect(await levelState(page)).toEqual(rest);
+  // Quota only: no key is lit and the knob does not turn.
+  const quotaOnly = entryCases().find(entry => entry.name === 'quota-only');
+  await openOwnerModels(page, quotaOnly.data());
+  await page.locator('[data-act=page3]').press('Enter');
+  await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
+  await expect(page.locator('[data-role=te-effort-map] [data-level]')).toHaveCount(0);
+});
+
+test('#2887: in the native shell a press on a chart level moves the knob to it', async ({ page }) => {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/');
+  await page.evaluate(async id => {
+    const [{ CockpitBridge }, { deckModel }, { createTESkin }] = await Promise.all(
+      ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
+    window.frames = [];
+    const root = document.getElementById('cockpit');
+    const skin = createTESkin('deck', { frame: frame => window.frames.push(structuredClone(frame)) });
+    let bridge;
+    const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
+    bridge = new CockpitBridge(id, location.origin, () => {}, { ...mounted.view, render: (data, at) => skin.render(deckModel(data, at)) }, () => crypto.randomUUID());
+    bridge.documentHidden(false); bridge.ready();
+    window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true }) || bridge.lastReject;
+    window.hardware = skin.hardware;
+  }, pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true }, shell: { ...shell, range: '30d' } })).toBe(true);
+  await page.evaluate(() => window.hardware.view('deck-1', 3));
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('display', { data: entryCases().find(entry => entry.name === 'subscription-one').data() })).toBe(true);
+  // The keys are native: the page is chosen as the shell does, and the chart stays in the web view.
+  for (const [pointerGen, partId] of [[1, 'key-page-models'], [2, 'key-sub-1']]) {
+    await page.evaluate(message => window.hardware.receive(message),
+      { context: 'deck-1', viewRevision: 3, event: { kind: 'commit', partId, pointerGen } });
+  }
+  await still(page);
+  await expect(chartLevel(page, 'low')).toHaveCount(1);
+  const tier = () => page.evaluate(() => window.frames.at(-1).previewTier ?? null);
+  expect(await tier()).toBeNull();
+  await press(page, 'low');
+  await expect.poll(tier).toBe('L');
+  await press(page, 'medium');
+  await expect.poll(tier).toBeNull();
+});

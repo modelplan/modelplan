@@ -36,7 +36,7 @@ export function createModelsPage(): ModelsPage {
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
       const strongest = !v.modelKey && !wireframe ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
       const key = v.modelKey ?? keys.find(entry => entry.model.id === strongest);
-      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, v.models.length || key ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels, { ...facts, chartOnly: !v.modelKey });
+      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, v.models.length || key ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
       const comparison = key && other && !unscored ? compareModels(c, key, other) : undefined;

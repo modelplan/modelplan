@@ -417,7 +417,7 @@ extension G1SettingsJourneys {
             let key = "document.querySelector('[data-role=te-alert]')"
             try await waitDOM("\(key)?.dataset.unread === '1' && \(key)?.getAttribute('aria-pressed') === 'false'")
             images.append(try await image(first))
-            images.append(try edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
+            images.append(try await edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
             try await press("key-alert")
             try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
             try await press("key-alert")
@@ -432,7 +432,7 @@ extension G1SettingsJourneys {
             app.renderMenu()
             XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
             images.append(try await image("alerts-acknowledged"))
-            images.append(try edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
+            images.append(try await edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
     }
@@ -495,11 +495,16 @@ extension G1SettingsJourneys {
     }
 
     /// The menu-bar item's own image at 1x, tinted as the menu bar tints a template. A hosted runner does not place the
-    /// status item's window on screen (it stays below the display), so there is no window to capture.
+    /// status item's window on screen (it stays below the display), so there is no window to capture. That window still has
+    /// its size: the image is drawn at that measured size, and the metadata reports it.
     private func edgeMenuBar(_ capture: HostedDesignCapture, _ app: EngineDockMenuApplication, scenario: String,
-                             locale: String, dark: Bool) throws -> [String: Any] {
-        let image = try XCTUnwrap(app.statusButtonForTesting?.image)
-        let size = CGSize(width: ceil(image.size.width) + 16, height: ceil(NSStatusBar.system.thickness))
+                             locale: String, dark: Bool) async throws -> [String: Any] {
+        let button = try XCTUnwrap(app.statusButtonForTesting)
+        let image = try XCTUnwrap(button.image)
+        try await g1Wait("the \(scenario) status item window to hold its image") {
+            (button.window?.frame.width ?? 0) >= image.size.width
+        }
+        let size = try XCTUnwrap(button.window).frame.size
         let mark = NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect)
             (dark ? NSColor.white : NSColor.black).set()
@@ -513,7 +518,8 @@ extension G1SettingsJourneys {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
         CGRect(origin: .zero, size: size).fill()
-        mark.draw(in: CGRect(x: 8, y: (size.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+        mark.draw(in: CGRect(x: (size.width - image.size.width) / 2, y: (size.height - image.size.height) / 2,
+                             width: image.size.width, height: image.size.height))
         NSGraphicsContext.restoreGraphicsState()
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         let name = "\(scenario).png"
@@ -522,7 +528,8 @@ extension G1SettingsJourneys {
         let pixels = ["width": Int(size.width), "height": Int(size.height)]
         return [
             "scenarioID": scenario, "headSHA": capture.headSHA, "runAttempt": capture.attempt, "locale": locale,
-            "displayScale": 1.0, "windowSizePoints": pixels, "imageSizePixels": pixels,
+            "displayScale": 1.0, "windowSizePoints": ["width": Double(size.width), "height": Double(size.height)],
+            "imageSizePixels": pixels,
             "sha256": [name: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
         ]
     }

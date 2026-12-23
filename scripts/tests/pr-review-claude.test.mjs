@@ -544,8 +544,9 @@ test("post: one inert comment per head and the App's job file; a failure leaves 
     if (result) writeFileSync(file, JSON.stringify(result)); else rmSync(file, { force: true });
     rmSync(job, { force: true }); writeFileSync(sum, ""); writeFileSync(out, "");
     const r = await run([join(root, "scripts/pr-review/claude-post.mjs"), ...args], { RUNNER_TEMP: dir, PR: "7", HEAD_SHA: H, TIER: "1", BASE: OLD, RUN_URL: "https://github.com/x", LOCAL_REVIEW_SCOPE: "off", GITHUB_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: url, GITHUB_STEP_SUMMARY: sum, GITHUB_OUTPUT: out, ...env });
-    const code = /^pr-review-claude: ([A-Z_]+)\n$/.exec(r.log)?.[1];
-    assert.ok(code, `only a fixed code in the log: ${r.log}`);
+    const code = /^pr-review-claude: ([A-Z_]+)(?: \(HTTP \d{3}\))?\n$/.exec(r.log)?.[1];
+    assert.ok(code, `only a fixed code and an HTTP status in the log: ${r.log}`);
+    assert.equal(/\(HTTP/.test(r.log), r.code === 1, "a failed request shows its status");
     assert.equal(r.code, code === "POST_FAILED" && state.fail ? 1 : 0);
     assert.equal(readFileSync(sum, "utf8"), `Claude review: ${code}\n`);
     assert.equal(readFileSync(out, "utf8"), code === "POSTED" ? "app_review=true\n" : "");
@@ -620,7 +621,9 @@ test("workflow: separate jobs; the model job has no checkout, GitHub credential 
     ["a model call without a new attempt count", " && needs.claude-prepare.outputs.attempt == github.run_attempt", ""],
     ["no bundle check", " | sha256sum | grep -qx \"$BUNDLE  -\"", " > /dev/null"],
     ["a wider upload", "path: ${{ runner.temp }}/claude/answer/result.json", "path: ${{ runner.temp }}/claude"],
-    ["more write access for the post job", "      issues: write", "      issues: write\n      contents: write"],
+    ["more write access for the post job", "      contents: read\n      pull-requests: write", "      contents: write\n      pull-requests: write"],
+    // A comment on a pull request needs pull-requests: write; with issues: write alone GitHub refuses it.
+    ["a post job that cannot comment on a pull request", "      contents: read\n      pull-requests: write", "      contents: read\n      pull-requests: read\n      issues: write"],
     ["a job that decides the run", "    timeout-minutes: 30\n    continue-on-error: true\n", "    timeout-minutes: 30\n"],
     ["a write permission in the deciding job", "    environment: pr-review\n    timeout-minutes: 45", "    permissions:\n      issues: write\n    environment: pr-review\n    timeout-minutes: 45"],
     ["an upload in the deciding job", "      - name: Clean up the review directory", "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n      - name: Clean up the review directory"],
