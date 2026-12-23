@@ -7227,6 +7227,29 @@ test("#2723: a withdrawal found right at the serving deadline still reaches the 
   });
 });
 
+test("#2723, #2737: a drain evaluates a group again without limits after serving it ended in a late withdrawal", async () => {
+  await drainReplay(async ({ go, state, statuses, setRefs, refs, unrelated, other, headRun, setHoldWrite }) => {
+    setRefs([refs[2]]);
+    const writes = [];
+    setHoldWrite((sha, status) => { if (sha === unrelated) writes.push([status.state, /^evaluation limit reached/.test(status.description)]); });
+    let failed = false;
+    state.override = (path, query) => {
+      if (writes.length && path === `/commits/${other}/pulls`) failed = true;
+      if (!failed) return;
+      if (path === `/commits/${unrelated}/check-runs`) return { check_runs: [{ name: "late" }] };
+      if (path === "/actions/runs" && query.get("head_sha") === unrelated && !query.get("event")) {
+        return { workflow_runs: R.QUEUE_WORKFLOWS.map((workflow, i) => qrun(workflow, "failure", 300 + i, "completed",
+          { head_sha: unrelated, head_branch: refs[2].ref.slice("refs/heads/".length) })) };
+      }
+    };
+    const result = await go(99, { name: "workflow_run", wr: { ...headRun, head_sha: other }, env: deadlineAfter(`/commits/${unrelated}/check-runs`, '"late"') });
+    assert.ok(failed, result.out);
+    // Serving: green, then the late withdrawal. The wake of the member then publishes the real verdict in the same run.
+    assert.deepEqual(writes, [[R.SUCCESS, false], [R.PENDING, true], [R.FAILURE, false]], result.out);
+    assert.equal(statuses.get(unrelated).state, R.FAILURE);
+  });
+});
+
 test("#2723: a failed read ends the serving without waiting for the reads beside it", async () => {
   await headGroupReplay(async ({ go, headRun, first, unrelated, refs, setRefs, state, posts }) => {
     setRefs([refs[2]]);

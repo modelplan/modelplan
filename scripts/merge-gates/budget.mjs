@@ -145,7 +145,8 @@ export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
     publish(state = "success") {
       const late = refused || left() <= 50;
       if (late && state === "success") refuse("not published");
-      if (!late) publishing = true;
+      if (late) refused = true; // What rests on a late result is not complete, although a moment may be left.
+      else publishing = true;
       return late;
     },
     // Cancels the outstanding reads and waits until they, and the code that awaited them, have ended.

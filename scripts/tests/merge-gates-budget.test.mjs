@@ -288,3 +288,15 @@ test("#2737: a serving counts as complete only without a refusal and within its 
   assert.throws(() => budget.before("GET", "/x"), /1 requests/);
   assert.equal(budget.complete, false);
 });
+
+test("#2723, #2737: a serving that published a late withdrawal is never complete, also in the last moment before the deadline", () => {
+  const limits = { ...B.SERVE_LIMITS, ms: 100 };
+  let now = 0;
+  const budget = B.serveBudget(limits, () => now);
+  assert.equal(budget.publish("pending"), false);
+  assert.equal(budget.complete, true, "a withdrawal in time is a complete result");
+  budget.evaluate();
+  now = 60; // Too late for a success, but the limit itself is not reached.
+  assert.equal(budget.publish("failure"), true);
+  assert.equal(budget.complete, false);
+});
