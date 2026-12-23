@@ -242,6 +242,8 @@ struct DockHelpInteraction: Equatable {
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
+    /// #2850: the engine's return times of the used-up tiles, by subscription. Empty without an engine.
+    var teReturnTimes: @MainActor () -> [String: TEWidgetReturnTime] = { [:] }
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -726,6 +728,7 @@ struct DockHelpInteraction: Equatable {
         let display: DockDisplayArea?
         let backingScale: Int
         let preferences: Data?
+        let returnTimes: [String: TEWidgetReturnTime]
     }
     private static let passKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// The last completed resting pass; nil once its face is retired or it fell back.
@@ -1252,6 +1255,8 @@ struct DockHelpInteraction: Equatable {
     let card = DockCardView(frame: .zero)
     private let cardChrome = NSView(frame: .zero), cardArrow = HostCardArrowView(frame: .zero)
     private var cardDrawerClose: Task<Void, Never>?
+    /// The one side window the cards are shown in; nil until the first card.
+    var cardPanelForChecks: NSPanel? { cardPanel }
     /// The card's pointer arrow polygon in screen coordinates while a native card panel is shown.
     /// The card plate's screen frame while a native card panel is shown.
     var cardPlateForChecks: CGRect? {
@@ -1725,7 +1730,8 @@ struct DockHelpInteraction: Equatable {
         if carriedTo == nil {
             passKey = PassKey(rows: rows, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
-                              preferences: try? Self.passKeyEncoder.encode(passPreferences))
+                              preferences: try? Self.passKeyEncoder.encode(passPreferences),
+                              returnTimes: teReturnTimes())
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1799,7 +1805,9 @@ struct DockHelpInteraction: Equatable {
                                    deckOpen: teWindowOpen, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
-                                   retainedFailureReadAt: retainedFailureReadAt)
+                                   retainedFailureReadAt: retainedFailureReadAt,
+                                   // The engine counts from now, so a previewed time writes no return time.
+                                   returnTimes: tape == nil ? teReturnTimes() : [:])
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium

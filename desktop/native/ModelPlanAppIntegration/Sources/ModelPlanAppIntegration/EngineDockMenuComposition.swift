@@ -210,6 +210,7 @@ public struct EngineMenuRefreshResult {
         get { clock.now }
         set { clock.now = newValue }
     }
+    private var returnTimeFeed: TEWidgetReturnTimeFeed?
     private var resetNotifier:EngineResetNotifier?
     private var forecastNotifier:EngineForecastNotifier?
     private var resetScratch:URL?
@@ -287,6 +288,13 @@ public struct EngineMenuRefreshResult {
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
+        let returnTimeFeed = TEWidgetReturnTimeFeed(store: store, client: client) { [weak self] in
+            // Only an admitted face is redrawn: between a withdrawal and the next install, the install reads the values.
+            guard let self, self.admittedCache.isAdmissible(at: self.deadlineWall()) else { return }
+            self.dock.refreshDockContent()
+        }
+        self.returnTimeFeed = returnTimeFeed
+        dock.teReturnTimes = { [weak returnTimeFeed] in returnTimeFeed?.returnTimes ?? [:] }
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
         dock.emptyStationReason = { [weak self] in
             guard let self else { return nil }
@@ -582,5 +590,5 @@ public struct EngineMenuRefreshResult {
     }
     func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
     func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
-    public func stop() async { finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    public func stop() async { returnTimeFeed?.stop(); returnTimeFeed = nil; finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

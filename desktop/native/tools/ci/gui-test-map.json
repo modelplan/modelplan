@@ -39,6 +39,7 @@
           "ProductionDockFactoryTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
