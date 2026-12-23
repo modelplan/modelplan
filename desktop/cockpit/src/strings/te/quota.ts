@@ -236,6 +236,8 @@ export const teTapeLegend = {
     'empty-rail': 'Unavailable now',
     forecast: 'Runs out at current pace (estimate)',
     peak: 'Official peak, counts faster',
+    peakTentative: 'Peak (tentative), counts faster',
+    peakMissing: 'Peak rules unavailable',
   },
   'zh-CN': {
     available: '额度内可用',
@@ -243,5 +245,7 @@ export const teTapeLegend = {
     'empty-rail': '现在用不了',
     forecast: '按当前速度会用完（估算）',
     peak: '官方高峰，扣得快',
+    peakTentative: '高峰（暂定），扣得快',
+    peakMissing: '暂无高峰规则',
   },
 } as const;

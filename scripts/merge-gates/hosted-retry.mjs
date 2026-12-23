@@ -6,8 +6,17 @@ export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smo
 export const HOSTED_WAIT = "waiting for a hosted Mac";
 export const HOSTED_ATTEMPTS = 6;
 export const HOSTED_BUDGET_MS = 4 * 60 * 60 * 1000;
+// #2756: train.yml's last job. It only starts train-ok.yml, so it is no evidence: whatever became of it, no verdict, retry
+// or fallback reads it. When it failed, the sweep starts the publisher (scripts/train/start-publisher.mjs).
+export const PUBLISHER_JOB = "start-train-ok";
+export const withoutPublisherJob = (jobs) => (jobs ?? []).filter((job) => job.name !== PUBLISHER_JOB);
 const OK = new Set(["success", "skipped", "neutral"]);
 const retryJobs = (jobs) => jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
+// Its failure alone still makes GitHub conclude the train a failure.
+export const onlyPublisherJobFailed = (jobs) => {
+  const bad = retryJobs(jobs ?? []);
+  return bad.length > 0 && bad.every((job) => job.name === PUBLISHER_JOB);
+};
 
 const unassigned = (job) => job?.status === "completed"
   && !job.runner_id && !job.runner_name && Array.isArray(job.steps) && job.steps.length === 0 && onHostedMac(job);
@@ -98,7 +107,7 @@ export async function cancelledWithoutJobs(gh, run) {
   return !page.total_count;
 }
 
-export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
+export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = true, say = () => {} }) {
   const done = { pending: false };
   // Train code is absent from the evaluator and GUI deferral sparse checkouts.
   const { matchesRequestedSha } = await import("../train/train.mjs");
@@ -115,7 +124,7 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
 
   const attempts = [];
   for (let n = 1; n <= run.run_attempt; n++) {
-    attempts.push(await gh.runJobs({ ...run, run_attempt: n }, 1000, { historical: true }));
+    attempts.push(withoutPublisherJob(await gh.runJobs({ ...run, run_attempt: n }, 1000, { historical: true })));
   }
   // Partial reruns leave the untouched jobs in earlier attempts. Group by the
   // full job name (including reusable workflow and matrix names), across IDs.
@@ -131,7 +140,11 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   const misses = latest.filter((j) => isCapacityMiss(j, notes, trainUnstarted));
   // The evaluator and GUI deferral use sparse checkouts without train code.
   const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
+  const { replacementFor } = await import("../train/fallback.mjs");
   const eligible = misses.filter((j) => {
+    // A replacement already ran this leg, in any attempt of this run: its result stands and the leg never runs again.
+    // With MAC_POOL_INVENTORY off only the miss budget counts.
+    if (switchOn && replacementFor(attempts.flat(), j)) return false;
     const limit = SHARED_MAC_GROUP_NAMES.includes(j.name) ? MAX_ATTEMPTS : 2;
     const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
     return confirmed.length < limit;

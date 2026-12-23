@@ -164,3 +164,115 @@ test("2338: only event evaluations younger than five minutes can coalesce", () =
   assert.equal(B.withinEventWindow("workflow_run", undefined, now), false);
   assert.equal(B.withinEventWindow("workflow_run", now + 1, now), false);
 });
+
+test("#2652: serving the head group is bounded, and only a publication that began in time may go past the read limits", () => {
+  const { SERVE_LIMITS, serveBudget } = B;
+  assert.deepEqual(SERVE_LIMITS, { requests: 150, ms: 60_000, publishRequests: 30, publishMs: 15_000, writeMs: 3_000, writesMs: 10_000 });
+  assert.ok(B.OWN_WORK_RESERVE > 502, "the largest measured batch");
+  assert.equal(B.SERVE_MIN_REMAINING, B.EVENT_RESERVE + B.OWN_WORK_RESERVE + 180);
+  let now = 0;
+  const budget = () => { now = 0; return serveBudget(SERVE_LIMITS, () => now); };
+  const reads = (b, n) => { for (let i = 0; i < n; i++) b.before("GET", "/x"); };
+  const count = budget();
+  reads(count, 149);
+  count.publish();
+  reads(count, 31);
+  assert.throws(() => reads(count, 1), /limit reached/);
+  const write = (b, ms) => {
+    const signal = b.before("POST", "/statuses/a");
+    assert.ok(signal instanceof AbortSignal, "every status write has a time limit");
+    now += ms;
+    b.after("POST", "/statuses/a");
+  };
+  for (const ms of [3_000, 3_000, 3_000, 1_000]) write(count, ms);
+  assert.throws(() => write(count, 0), /10000 ms of status writes/);
+  count.evaluate();
+  assert.throws(() => reads(count, 1), /150 requests/);
+  const refused = budget();
+  reads(refused, 150);
+  assert.throws(() => reads(refused, 1), /150 requests/);
+  assert.throws(() => refused.publish(), /not published/);
+  const time = budget();
+  assert.equal(time.mayWait("GET", "/x", 59_000), true);
+  now = 59_000;
+  time.publish();
+  now = 74_000;
+  reads(time, 1);
+  now = 75_000;
+  assert.throws(() => reads(time, 1), /60000 ms/);
+  now = 80_000;
+  assert.ok(time.before("POST", "/statuses/a"), "a green can be withdrawn after the limits");
+  const wait = budget();
+  assert.equal(wait.mayWait("GET", "/x", 60_000), false);
+  assert.throws(() => wait.publish(), /not published/, "the failed answer is not evidence");
+  const closed = budget();
+  closed.close();
+  assert.throws(() => reads(closed, 1), /closed/);
+});
+
+test("#2723: after the deadline a withdrawal may still be published, a success not", () => {
+  let now = 0;
+  const budget = () => { now = 0; return B.serveBudget(B.SERVE_LIMITS, () => now); };
+  const inTime = budget();
+  assert.equal(inTime.publish("failure"), false);
+  const late = budget();
+  now = 60_000;
+  assert.throws(() => late.publish("success"), /not published/);
+  assert.equal(late.publish("failure"), true);
+  assert.equal(late.publish("pending"), true);
+  assert.throws(() => late.before("GET", "/x"), /60000 ms/, "a late withdrawal buys no more reads");
+  // Its own short limit: the allowance of the status writes.
+  for (const ms of [3_000, 3_000, 3_000, 1_000]) {
+    assert.ok(late.before("POST", "/statuses/a") instanceof AbortSignal);
+    now += ms;
+    late.after("POST", "/statuses/a");
+  }
+  assert.throws(() => late.before("POST", "/statuses/a"), /10000 ms of status writes/);
+  const refused = budget();
+  refused.mayWait("GET", "/x", 60_000);
+  assert.throws(() => refused.publish("success"), /not published/);
+  assert.equal(refused.publish("pending"), true);
+  // A green whose last checks used up the publication's own time is not written either.
+  const slow = budget();
+  slow.publish("success");
+  now = 75_000;
+  assert.throws(() => slow.publish("success"), /not published/);
+});
+
+test("#2723: closing cancels outstanding reads and retry waits, and waits for the code behind them", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => String(url).endsWith("/retried") ? Promise.resolve(new Response("", { status: 502 }))
+    : new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
+  try {
+    const budget = B.serveBudget({ ...B.SERVE_LIMITS, ms: 30_000 });
+    const gh = client({ token: "t", repo: "o/r", api: "http://x", guard: budget });
+    const ended = [];
+    for (const path of ["/pulls/1", "/retried"]) {
+      gh.get(path).catch(async () => { await null; ended.push([path, budget.gitTimeout()]); return gh.get("/pulls/2"); })
+        .catch((e) => ended.push([path, /closed/.test(e.message)]));
+    }
+    await new Promise((ok) => setTimeout(ok, 50)); // the 502 is answered and its 2 s wait has begun
+    const started = Date.now();
+    await budget.close();
+    assert.ok(Date.now() - started < 1_000, "nothing is waited out");
+    assert.deepEqual(ended.sort(), [["/pulls/1", 1], ["/pulls/1", true], ["/retried", 1], ["/retried", true]]);
+  } finally { globalThis.fetch = real; }
+});
+
+test("#2652: a sweep always covers the head group within its cap, and still reaches every other group", () => {
+  for (const size of [1, 2, 3, 4, 7, 10]) {
+    const shas = Array.from({ length: size }, (_, i) => String(i).repeat(40));
+    const refs = shas.map((sha) => ({ object: { sha } }));
+    for (const head of shas) {
+      const seen = new Set();
+      for (let tick = 0; tick < size; tick++) {
+        const targets = B.sweepTargets(refs, 3, tick, head);
+        assert.equal(targets[0], head);
+        assert.equal(targets.length, Math.min(3, size));
+        assert.equal(new Set(targets).size, targets.length);
+        for (const sha of targets) seen.add(sha);
+      }
+      assert.equal(seen.size, size);
+    }
+  }
+});

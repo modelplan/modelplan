@@ -39,6 +39,7 @@ type PerfLedger struct {
 	UsageRows []PerfRow `json:"-"` // response accounting, loaded independently of timing samples
 	// UsageSessions: the same responses by the log they came from (PerfSession.Key), each counted once.
 	UsageSessions map[string][]SessionResponse `json:"-"`
+	usageScans    *usageScans                  // what the response accounting has read (accounting.go)
 	SchemaVersion int                          `json:"schemaVersion"`
 	Since         time.Time                    `json:"since"` // UTC, when the file was created
 	Hourly        []Hourly                     `json:"hourly,omitempty"`

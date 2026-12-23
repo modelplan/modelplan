@@ -245,7 +245,8 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const recommendedBase = !!key?.base && !key.current && key.base === key.model.recommended;
   const caption = showingPreview ? words.previewDisplay : key ?
     (key.unlisted ? key.model.name : shortModelName(key.model.name, c.models.map(entry => entry.model.name))) : words.emptyModelDisplay;
-  const baseCaption = showingPreview && key?.base ? `${recommendedBase ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
+  const baseCaption = showingPreview && key?.base && (recommendedBase || key.current) ?
+    `${recommendedBase ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
   const marker = key?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name}${marker} ${
     recommended && !showingPreview ? words.recommended : ''}${effort ? effortMark(effort) : ''}`.trimEnd() : words.emptyModelDisplay;

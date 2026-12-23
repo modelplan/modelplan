@@ -352,13 +352,33 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Render TE pages at the exact PR head
+        id: te
         if: github.event_name == 'pull_request'
         env:
           HEAD_SHA: ${{ steps.base.outputs.head }}
           COCKPIT_TE_VISUAL_OUT: ${{ github.workspace }}/.tmp/visual/te
+          TE_CAPTURES_SINCE: 6e8ff1f77d07f901da6067265e9b0e4da48d3998
         run: |
           set -eu
           git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
+          # #2503: a head is from before #2442 only when that PR's merge, which brought the captures to main, is not its
+          # ancestor. This checkout is shallow, so a scratch repository takes the full history of both (commits only). Only a
+          # clear "not an ancestor" skips; if it cannot be determined, the head renders below like a new one.
+          history="$RUNNER_TEMP/te-history.git"
+          ancestor=unknown
+          if git init -q --bare "$history" && git -C "$history" remote add origin "$(git remote get-url origin)" &&
+             git -C "$history" fetch -q --no-tags --filter=tree:0 origin "$HEAD_SHA" "$TE_CAPTURES_SINCE"; then
+            rc=0; git -C "$history" merge-base --is-ancestor "$TE_CAPTURES_SINCE" "$HEAD_SHA" || rc=$?
+            case "$rc" in 0) ancestor=yes ;; 1) ancestor=no ;; esac
+          fi
+          [ "$ancestor" != unknown ] || echo "::warning::cannot tell whether PR head $HEAD_SHA is from before #2442; rendering it"
+          if [ "$ancestor" = no ]; then
+            reason="TE captures skipped: PR head $HEAD_SHA is from before #2442 and has no capture tests. Merge main into the branch to get them."
+            echo "::notice title=TE captures skipped::$reason"
+            echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+            echo "captures=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git worktree add -q --detach .tmp/visual-te-head "$HEAD_SHA"
           test "$(git -C .tmp/visual-te-head rev-parse HEAD)" = "$HEAD_SHA"
           ln -s "$GITHUB_WORKSPACE/desktop/cockpit/node_modules" .tmp/visual-te-head/desktop/cockpit/node_modules
@@ -367,7 +387,7 @@ jobs:
           npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour te-models.spec.mjs --grep 'TE display visual evidence'
           printf '%s\n' "$HEAD_SHA" > "$COCKPIT_TE_VISUAL_OUT/head-sha.txt"
       - name: Preserve the TE captures
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.te.outputs.captures != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: cockpit-te-visual-${{ steps.base.outputs.head }}
