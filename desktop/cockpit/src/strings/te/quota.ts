@@ -87,6 +87,9 @@ export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long
   return zh ? [time + '后', time] : ['in ' + time, time];
 }
 
+/** A duration of days and hours without its hours, for a column too narrow for both: "20d 20h" reads "20d". */
+export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1');
+
 /** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
   if (locale === 'zh-CN') return window.role === 'weekly' && window.label.zh === '每周' ? '周' : window.label.zh;

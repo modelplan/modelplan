@@ -4,7 +4,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord } from '../../strings/te/quota.js';
+import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, observe, percent, readAt, rowBrand } from './page.js';
@@ -61,7 +61,7 @@ function denseCell(c: TE, row: QuotaRow, window: QuotaWindow | undefined, column
   const back = depleted ? '' : forms[0] ? `<small data-role="glance-back" data-forms="${html(JSON.stringify(forms))}">${html(forms[0])}</small>` : '';
   const used = Number.isFinite(window.reset) && until > 0 ? teGlanceUsed(c, prefix, until) : [prefix, known?.[0] ?? c.text('used')].filter(Boolean).join(' · ');
   // Too long for the column, a month used up keeps its days and drops the hours.
-  const usedForms = JSON.stringify([used, used.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1')]);
+  const usedForms = JSON.stringify([used, teWithoutHours(used)]);
   const number = depleted ? `<b class="te-glance-used" data-role="glance-back" data-forms="${html(usedForms)}" title="${html(c.text('used'))}">${html(used)}</b>` :
     `<b><span data-role="reading-number">${Math.round(amount)}<sup>%</sup></span></b>`;
   return `<span class="te-value te-glance-dense${main && !stale ? '' : ' te-secondary'}" data-role="quota-value" data-column="${column}" data-reading="${html(row.id + ':' + window.wire.id)}"
