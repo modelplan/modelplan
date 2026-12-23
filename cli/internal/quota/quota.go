@@ -422,7 +422,10 @@ type Paths struct {
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
 	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
 	ZCodeLoginSkipped string
-	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// UnlockedAt: when the user last unlocked this Mac, as the app reported it to this process; zero
+	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
+	UnlockedAt time.Time
+	eraseGuard consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.

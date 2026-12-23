@@ -34,14 +34,8 @@ export const ALLOWED_ROUTES = new Set();
 // only modelplan/modelplan/.github/workflows/pr-review.yml@refs/heads/main, and the runner's job-started hook.
 export const PR_REVIEW_PATH = ".github/workflows/pr-review.yml";
 export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-review]";
-// The merge gate (owner 2026-12-02). Only merge-gates.yml may name the gates runner, with exactly this line: the owner's
-// Linux ARM64 runner by default, GitHub-hosted when vars.MERGE_GATES_RUNNER is "hosted" or the run is not on main's
-// definition; a workflow_dispatch with runner_probe=true (D547) takes the owner runner whatever the variable says. issue_comment and workflow_run use the default branch's definition; workflow_dispatch uses its selected ref.
-// The evaluator checks out the default branch. The enforced boundary is the runner group, which admits only
-// modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main.
+// The merge gate runs on GitHub-hosted runners only (D934). No workflow, merge-gates.yml included, may name the retired gates runner.
 export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
-export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
-export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
 
 // The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
@@ -57,8 +51,7 @@ export function mergeGatesProblems(text) {
     // Non-authoritative local checks retain the existing text guards; repo-checks requires PyYAML.
     const keys = onKeys(text);
     if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
-    if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
-    if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
+    if (text.split("\n").some((l) => /^\s*runs-on:/.test(l) && l.trim() !== "runs-on: ubuntu-latest")) problems.push("merge-gates.yml runs only on ubuntu-latest");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
     if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
@@ -75,7 +68,7 @@ export function mergeGatesProblems(text) {
   if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
   const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
   const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
-  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");
+  if (routes.length !== 1 || routes[0]["runs-on"] !== "ubuntu-latest") problems.push("merge-gates.yml has exactly one publisher job on ubuntu-latest and no other runs-on");
   for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
     if (typeof step?.uses === "string" && /^actions\/checkout@/i.test(step.uses) && step.with?.["persist-credentials"] !== false)
       problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");
@@ -547,8 +540,101 @@ function stepBlocks(jobLines) {
   return steps;
 }
 
-export function prReviewSolProblems(text) {
+// Claude (#2802): three jobs of pr-review-sol.yml with their own rules, below. Every other rule of the file
+// is applied to the text without them, unchanged, so the deciding lane may still name no other secret, write or upload.
+export const CLAUDE_JOBS = Object.freeze(["claude-prepare", "claude-review", "claude-post"]);
+const CLAUDE_USES = Object.freeze({
+  "claude-prepare": ["actions/checkout", "actions/setup-node", "actions/upload-artifact"],
+  "claude-review": ["actions/download-artifact", "actions/upload-artifact"],
+  "claude-post": ["actions/checkout", "actions/setup-node", "actions/download-artifact", "actions/create-github-app-token"],
+});
+const CLAUDE_CALL_RUN = 'run: node "$RUNNER_TEMP/claude/bundle/claude-call.mjs"';
+const CLAUDE_POST_RUN = "run: node scripts/pr-review/claude-post.mjs";
+const CLAUDE_RUNS = Object.freeze({
+  "claude-prepare": ["run: node scripts/pr-review/sol-prepare.mjs"],
+  "claude-review": ["run: |", CLAUDE_CALL_RUN],
+  "claude-post": [CLAUDE_POST_RUN, APP_REVIEW_RUN, `${CLAUDE_POST_RUN} failed`],
+});
+const CLAUDE_PERMISSIONS = Object.freeze({
+  "claude-prepare": "contents: read|pull-requests: read|issues: read|actions: read|checks: read|statuses: read",
+  "claude-review": "",
+  "claude-post": "contents: read|pull-requests: read|issues: write",
+});
+const CLAUDE_INSTALL = ["set -euo pipefail", 'cd "$RUNNER_TEMP/claude/bundle"', 'cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"', "node claude-call.mjs install"].join("\n");
+const CLAUDE_CONCURRENCY = `concurrency:
+  group: >-
+    pr-review-sol-\${{ vars.AUTO_REVIEW_PROVIDER == 'claude'
+    && (inputs.claude_head && format('claude-{0}-{1}', inputs.pr, inputs.claude_head)
+    || github.event.workflow_run.name == 'ci' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0].number
+    && format('claude-{0}-{1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.head_sha))
+    || github.run_id }}
+  queue: max
+  cancel-in-progress: false
+`;
+export function claudeJobProblems(text) {
   const problems = [];
+  if (topLevelBlock(text, "concurrency")?.trimEnd() !== CLAUDE_CONCURRENCY.trimEnd()) problems.push("pr-review-sol.yml runs one Claude attempt per head at a time, from prepare to post, and cancels none");
+  const all = jobBlocks(text);
+  for (const m of text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)) if (!/@[0-9a-f]{40}$/.test(m[1])) problems.push("pr-review-sol.yml pins every action by commit SHA");
+  for (const name of CLAUDE_JOBS) {
+    const found = all.filter((j) => j.name === name);
+    if (found.length !== 1) { problems.push(`pr-review-sol.yml has exactly one ${name} job`); continue; }
+    const lines = found[0].lines, body = lines.join("\n"), trimmed = lines.map((l) => l.trim().replace(/^-\s+/, ""));
+    const bad = (why) => problems.push(`the ${name} job ${why}`);
+    const at = lines.findIndex((l) => /^ {4}permissions:/.test(l));
+    const perms = [];
+    for (let i = at + 1; at >= 0 && /^ {6}\S/.test(lines[i] ?? ""); i++) perms.push(lines[i].trim());
+    if (at < 0 || perms.join("|") !== CLAUDE_PERMISSIONS[name] || lines[at] !== (perms.length ? "    permissions:" : "    permissions: {}")) bad("has other token permissions than its fixed ones");
+    if (!lines.includes("    runs-on: ubuntu-24.04")) bad("runs only on ubuntu-24.04");
+    if (!lines.includes("    continue-on-error: true")) bad("must not decide the run's result");
+    if (trimmed.filter((l) => /^uses:/.test(l)).some((l) => !CLAUDE_USES[name].includes(/^uses: ([^@]+)@/.exec(l)?.[1]))) bad("uses another action");
+    if (trimmed.filter((l) => /^run:/.test(l)).join("\n") !== CLAUDE_RUNS[name].join("\n")) bad("runs another command");
+    if (/ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG|set -x|\bsecrets\s*\[|\bsteps\s*\[|tojson\(|secrets:\s*inherit/i.test(body)) bad("traces, or reads secrets indirectly");
+    const uploads = stepBlocks(lines).filter((s) => s.some((l) => l.includes("actions/upload-artifact@"))).map((s) => s.map((l) => l.trim()).filter((l) => /^(name|path|retention-days):/.test(l)).join("|"));
+    const want = { "claude-prepare": "name: claude-packet|path: ${{ runner.temp }}/pr-review-sol/claude|retention-days: 1", "claude-review": "name: claude-answer|path: ${{ runner.temp }}/claude/answer/result.json|retention-days: 1" }[name];
+    if (uploads.join("\n") !== (want ?? "")) bad("uploads anything but its one artifact");
+    const conjuncts = topConjuncts(jobIfText(lines)) ?? [];
+    if (name === "claude-prepare" && !(requiresMainGate(jobIfText(lines)) && conjuncts.includes("vars.AUTO_REVIEW_PROVIDER == 'claude'"))) bad("runs only on main while the provider is claude");
+    if (name === "claude-review" && !["needs.claude-prepare.outputs.review == 'true'", "needs.claude-prepare.outputs.attempt == github.run_attempt"].every((c) => conjuncts.includes(c))) bad("runs only for a packet prepared in the same run attempt");
+    if (/cancel-in-progress: (?!false$)/m.test(body)) bad("never cancels a running review");
+    if (name === "claude-prepare") {
+      if (/\bsecrets\b/i.test(body) || /^ {4}environment:/m.test(body)) bad("names a secret or an environment");
+      continue;
+    }
+    if (name === "claude-post") {
+      if (!requiresMainGate(jobIfText(lines)) || !conjuncts.includes("(needs.claude-prepare.outputs.review == 'true' || needs.claude-prepare.outputs.code != '')")) bad("runs only on main, for a prepared packet or a failure code");
+      if (!lines.includes("    needs: [claude-prepare, claude-review]") || !lines.includes("    environment: pr-review")) bad("follows both other jobs in the pr-review environment");
+      problems.push(...claudeAppProblems(body, stepBlocks(lines)).map((why) => `the claude-post job ${why}`));
+      continue;
+    }
+    if (!lines.includes("    needs: claude-prepare") || !lines.includes("    environment: pr-review")) bad("follows claude-prepare in the pr-review environment");
+    if (/github\s*\.\s*token|GITHUB_TOKEN|GH_TOKEN|github-token|\$\{\{\s*github\b/i.test(body)) bad("gets no GitHub credential");
+    const steps = stepBlocks(lines);
+    const holders = steps.filter((s) => s.some((l) => /\bsecrets\b/i.test(l)));
+    if ((body.match(/\bsecrets\b/gi) ?? []).length !== 1 || holders.length !== 1 || !holders[0].some((l) => l.trim() === "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}") || !holders[0].some((l) => l.trim() === CLAUDE_CALL_RUN)) bad("names CLAUDE_CODE_OAUTH_TOKEN once, in the call step");
+    const install = steps.find((s) => s.some((l) => l.trim() === "run: |"));
+    if ((install ?? []).slice(install?.findIndex((l) => l.trim() === "run: |") + 1).map((l) => l.trim()).filter(Boolean).join("\n") !== CLAUDE_INSTALL) bad("checks the bundle digest before it runs the bundle");
+  }
+  return [...new Set(problems)];
+}
+
+// The App key and token in claude-post: the same pinned mint step as the deciding lane, the key only there, the token read once by
+// the step after it, and both only after the post step selected the App.
+function claudeAppProblems(body, steps) {
+  const trim = (s) => (s ?? []).map((l) => l.trim().replace(/^-\s+/, "")).filter(Boolean);
+  const at = steps.findIndex((s) => s.some((l) => l.includes("create-github-app-token")));
+  const mint = trim(steps[at]), use = trim(steps[at + 1]), problems = [];
+  if ((body.match(/create-github-app-token@/g) ?? []).length !== 1 || (body.match(/\bsecrets\b/gi) ?? []).length !== 1 || (body.match(/\bvars\.REVIEWER_APP_ID\b/g) ?? []).length !== 1 ||
+    !mint.includes(APP_TOKEN_USES) || !mint.includes("id: reviewer-app") || !mint.includes(APP_REVIEW_IF) || mint.slice(mint.indexOf("with:") + 1).join("\n") !== APP_TOKEN_WITH.join("\n")) problems.push("names one secret, the App key, in the pinned mint step with its fixed inputs");
+  if ((body.match(/steps\.reviewer-app\b/g) ?? []).length !== 1 || !use.includes("GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}") || !use.includes(APP_REVIEW_RUN) || !use.includes(APP_REVIEW_IF)) problems.push("reads the App token once, in the step that submits the review");
+  const post = trim(steps[at - 1]);
+  if (!post.includes("id: post") || !post.includes(CLAUDE_POST_RUN)) problems.push("mints the App token right after the post step");
+  return problems;
+}
+
+export function prReviewSolProblems(whole) {
+  const problems = claudeJobProblems(whole);
+  const text = CLAUDE_JOBS.reduce(withoutJob, whole);
   const keys = onKeys(text);
   if (!/^ {4}workflows: \[ci, mac-compile, review-label\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("pr-review-sol.yml's workflow_run follows only ci, mac-compile and review-label");
   if (keys.join(",") !== PR_REVIEW_SOL_TRIGGERS.join(",")) problems.push("pr-review-sol.yml may start only from workflow_run and workflow_dispatch");
@@ -946,10 +1032,9 @@ export function runsOnProblems(doc, path) {
     if (!job || typeof job !== "object" || !("runs-on" in job)) continue;
     const labels = strings(job["runs-on"]);
     for (const label of labels) {
-      if (path !== MERGE_GATES_PATH && /^modelplan-gates$/i.test(label.trim())) problems.push(`job ${name}: gates runner label outside merge-gates.yml`);
+      if (/^modelplan-gates$/i.test(label.trim())) problems.push(`job ${name}: retired gates runner label`);
       if (!label.includes("${{")) continue;
       if (path === RUNNER_SMOKE_PATH && label === "${{ inputs.label }}") continue;   // the smoke route itself
-      if (path === MERGE_GATES_PATH && label === MERGE_GATES_EXPR) continue;          // the gates route itself
       const m = /^\$\{\{\s*matrix\.([A-Za-z_][\w-]*)\s*\}\}$/.exec(label);
       const matrix = job.strategy && typeof job.strategy === "object" ? job.strategy.matrix : undefined;
       let values = null;
@@ -961,7 +1046,7 @@ export function runsOnProblems(doc, path) {
         const included = Array.isArray(matrix.include) ? matrix.include.filter((e) => e && typeof e === "object" && key in e).map((e) => e[key]) : [];
         values = [...listed, ...included];
         const flat = values.flatMap(strings);
-        if (path !== MERGE_GATES_PATH && flat.some((v) => /^modelplan-gates$/i.test(v.trim()))) problems.push(`job ${name}: gates runner label outside merge-gates.yml`);
+        if (flat.some((v) => /^modelplan-gates$/i.test(v.trim()))) problems.push(`job ${name}: retired gates runner label`);
         if (!values.length || flat.length !== values.length || flat.some((v) => !SAFE_LABEL.test(v)) || typeof matrix.include === "string" || typeof matrix.exclude === "string") values = null;
       }
       if (!values) problems.push(`job ${name}: runner label expression ${label} cannot be resolved statically (only a literal strategy.matrix key is allowed)`);
@@ -1248,7 +1333,7 @@ function lineProblems(raw, problems, path = "") {
   // Runner labels match case-insensitively on GitHub, so every label guard does too.
   if (path !== RUNNER_SMOKE_PATH && /\bsmoke-arm64-\d+\b/i.test(line)) problems.add("smoke runner label outside runner-smoke.yml");
   if (path !== MAC_COMPILE_PATH && /modelplan-compile\b/i.test(line)) problems.add("compile runner label outside mac-compile.yml");
-  if (path !== MERGE_GATES_PATH && !/^#/.test(line) && /^(?:runs-on:|-)\s*.*\bmodelplan-gates\b/i.test(line)) problems.add("gates runner label outside merge-gates.yml");
+  if (!/^#/.test(line) && /^(?:runs-on:|-)\s*.*\bmodelplan-gates\b/i.test(line)) problems.add("retired gates runner label");
   if (/^runs-on:.*\b(format|join)\(/.test(line)) problems.add("dynamically constructed runner label");
   if ((line.includes("self-hosted") || line.includes("pull_request_target")) && !ALLOWED_ROUTES.has(line))
     problems.add("non-canonical self-hosted route or pull_request_target");
@@ -1296,7 +1381,6 @@ export function workflowProblems(text, path = "") {
     if (path === TRUSTED_MAC_PATH && [TRUSTED_MAC_ROUTE, NATIVE_HEADLESS_ROUTE, TRAIN_FALLBACK_ROUTE,
       "if: ${{ " + TRAIN_FALLBACK_IF + " }}", "if: ${{ " + TRAIN_U11_IF + " }}"].includes(raw.trim())) return;
     if (path === PR_REVIEW_PATH && raw.trim() === PR_REVIEW_ROUTE) return;
-    if (path === MERGE_GATES_PATH && raw.trim() === MERGE_GATES_ROUTE) return;
     if (path === MAC_COMPILE_PATH && [MAC_COMPILE_ROUTE, MAC_COMPILE_SEED_ROUTE].includes(raw.trim())) return;
     if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
@@ -1317,7 +1401,6 @@ export function workflowProblems(text, path = "") {
   // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
   if (path !== ".github/workflows/trusted-mac.yml") for (const route of runsOnBlocks(text)) {
     if (path === RUNNER_SMOKE_PATH && route === RUNNER_SMOKE_ROUTE) continue;
-    if (path === MERGE_GATES_PATH && route === MERGE_GATES_ROUTE) continue;
     if (/\$\{\{[^}]*\b(?:inputs|github\.event\.inputs|vars|secrets|env|needs|steps)\b/.test(route)) problems.add("runner label chosen from an input or variable outside runner-smoke.yml");
   }
   // Structural check (macrevc-1107-1): the runner label of every job must resolve statically, whatever the YAML spelling.

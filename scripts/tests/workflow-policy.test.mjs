@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
@@ -218,6 +218,8 @@ test("#2204: repo checks queues follow-up PR events without cancelling the pendi
   const text = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
   assert.match(text, /^  queue: max$/m);
   assert.deepEqual(macConcurrencyProblems(text, path), []);
+  // #2740: a later run reads the finished run of an earlier one, so every PR event stays subscribed and queued.
+  assert.match(text, /^    types: \[opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled\]$/m);
   for (const changed of [
     text.replace("  queue: max\n", ""),
     text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
@@ -1307,6 +1309,14 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
     assert.match(concurrency.group, /github\.event\.pull_request\.number/, file);
     if (file === "repo-checks.yml") {
       assert.equal(concurrency.queue, "max");
+      // #2740: the evidence lookup is read-only and answers pull_request alone; without its answer every step runs.
+      assert.deepEqual(doc.permissions, { contents: "read", "pull-requests": "read", issues: "read", actions: "read" });
+      const { checks } = doc.jobs, proof = checks.steps.filter((step) => step.id === "proof");
+      assert.deepEqual([checks.permissions, checks.if, proof.length], [undefined, undefined, 1]);
+      assert.equal(proof[0].if, "${{ github.event_name == 'pull_request' }}");
+      assert.deepEqual(proof[0].env, { GITHUB_TOKEN: "${{ github.token }}" });
+      assert.equal(checks.steps[1], proof[0], "it runs before repository code");
+      for (const step of checks.steps) assert.ok(!/proof/.test(step.if ?? "") || step.if.includes("steps.proof.outputs.reuse != 'true'") || step.name === "Full checks reused", step.name);
       continue;
     }
     assert.ok(concurrency["cancel-in-progress"] === true ||
@@ -1528,21 +1538,20 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.equal(evalTerm("schedule", "skipped", ""), true);
 });
 
-test("workflow policy: merge-gates.yml is the only route to the gates runner, on main's definition", () => {
+test("workflow policy: merge-gates.yml runs on GitHub-hosted runners only (#2737)", () => {
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   assert.deepEqual(mergeGatesProblems(text), []);
-  assert.ok(workflowProblems(text, ".github/workflows/other.yml").length > 0, "another file cannot use the route");
-  // Default is the owner runner; the switch and a non-main ref both fall back to hosted.
-  assert.ok(MERGE_GATES_ROUTE.includes("vars.MERGE_GATES_RUNNER != 'hosted'") && MERGE_GATES_ROUTE.includes("github.ref == 'refs/heads/main'"));
-  assert.ok(MERGE_GATES_ROUTE.includes('"modelplan-gates"') && MERGE_GATES_ROUTE.endsWith("|| 'ubuntu-latest' }}"));
+  assert.doesNotMatch(text, /self-hosted|MERGE_GATES_RUNNER|runner_probe/);
+  const RETIRED = `runs-on: \${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}`;
   const variants = [
     text.replace("on:\n  issue_comment:", "on:\n  pull_request:\n  issue_comment:"),
     text.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n"),
-    text.replace("github.ref == 'refs/heads/main' && ", ""),
-    text.replace("vars.MERGE_GATES_RUNNER != 'hosted'", "true"),
+    text.replace("runs-on: ubuntu-latest", RETIRED),
+    text.replace("runs-on: ubuntu-latest", "runs-on: [self-hosted, Linux, ARM64, modelplan-gates]"),
+    text.replace("runs-on: ubuntu-latest", "runs-on: modelplan-gates"),
     text.replace("persist-credentials: false", "persist-credentials: true"),
-    text + "  second:\n    " + MERGE_GATES_ROUTE + "\n",
+    text + "  second:\n    " + RETIRED + "\n",
     text.replace("GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: ${{ secrets.X }}"),
     text.replace("    environment: merge-gates\n", ""),
     text.replace("secrets.GATES_APP_PRIVATE_KEY", "secrets.OTHER_KEY"),
@@ -1570,6 +1579,8 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   const cases = [
+    [text.replace("\njobs:\n", "\njobs:\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"), "publisher job"],
+    [text.replace("    runs-on: ubuntu-latest\n", "    runs-on: macos-15\n"), "publisher job"],
     [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],
@@ -2224,7 +2235,7 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
   assert.ok(selector.needs.includes("plan"));
-  const hostedResults = selector.needs.filter((job) => job !== "plan")
+  const hostedResults = selector.needs.filter((job) => !["plan", "fallback-inventory"].includes(job))
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
     "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");

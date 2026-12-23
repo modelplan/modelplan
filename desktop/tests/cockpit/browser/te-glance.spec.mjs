@@ -294,10 +294,10 @@ test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsew
   await expect(expand).toHaveText('Expand');
   // Prototype key: the mark first (a window with a small filled window inside), then the word, no trailing arrow.
   expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
-  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
+  await expect(expand).toHaveAccessibleName('Expand to the Deck (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
-  await expect(expand).toHaveText('To Deck');
-  await expect(expand).toHaveAccessibleName('To Deck — bring the Full Panel forward (⌘↩)');
+  await expect(expand).toHaveText('Deck');
+  await expect(expand).toHaveAccessibleName('Deck — bring the Deck forward (⌘↩)');
   expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
@@ -627,7 +627,7 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const first = data.projection.rows[0];
   await page.getByRole('row').filter({ hasText: first.name.en }).getByRole('button', { name: first.name.en, exact: true }).click();
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
-  const handoff = page.getByRole('button', { name: /Allow in the Full Panel/ });
+  const handoff = page.getByRole('button', { name: /Allow in the Deck/ });
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();
@@ -665,6 +665,22 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
     await expect(scale).toHaveText(days);
   }
   await expect(tape).toHaveAttribute('data-read-only', '');
+});
+
+test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its own 5 pt height', async ({ page }) => {
+  const data = readings();
+  data.details.peaks = [{ rowId: data.projection.rows[0].id, status: 'tentative', startsAt: '2026-11-05T12:00:00Z', endsAt: '2026-11-05T18:00:00Z' }];
+  const drawn = async form => {
+    const { receive } = await open(page, 'day', 'en', form);
+    expect(await receive('display', { data })).toBe(true);
+    return page.locator('[data-role=quota-tape] .te-tape-peak').first().evaluate(node => {
+      const style = getComputedStyle(node);
+      return { pattern: style.backgroundImage, opacity: style.opacity, height: style.height, strip: !!node.closest('[data-strip]') };
+    });
+  };
+  const strip = await drawn('deck'), glance = await drawn('glance');
+  expect(strip.strip).toBe(true);
+  expect(glance).toEqual({ pattern: strip.pattern, opacity: '1', height: '5px', strip: false });
 });
 
 test('D831: the Glance keeps an acknowledged update as a read row with the lamp off', async ({ page }) => {

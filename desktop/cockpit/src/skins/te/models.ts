@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { displayEffort, shortModelName } from '../../../shared/runtime/model-display.js';
+import { comparableAcrossModels, displayEffort, shortModelName } from '../../../shared/runtime/model-display.js';
 import { fitName } from './label.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
@@ -82,10 +82,11 @@ export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll 
   });
   const allUsed = eligible.filter(({ key }) => !key.unused);
   const used = showAll ? allUsed : allUsed.slice(0, 8);
-  const dominates = (a: Point, b: Point) => a.cost <= b.cost && a.ability >= b.ability - .815;
+  const dominates = (a: Point, b: Point) => comparableAcrossModels(a) && comparableAcrossModels(b) &&
+    a.cost <= b.cost && a.ability >= b.ability - .815;
   const allUnused = eligible.filter(({ key }) => key.unused);
   const candidates = showAll ? [] : allUnused.filter(({ point }) => !allUsed.some(other => dominates(other.point, point)));
-  const frontier = candidates.filter(({ point }) => !candidates.some(other =>
+  const frontier = candidates.filter(({ point }) => comparableAcrossModels(point) && !candidates.some(other =>
     other.point !== point && dominates(other.point, point) && (other.point.cost < point.cost || other.point.ability > point.ability)));
   const rings = showAll ? allUnused : [...frontier, ...candidates.filter(candidate => !frontier.includes(candidate))]
     .slice(0, Math.max(0, 8 - allUsed.length));
@@ -178,11 +179,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   let frontier = '';
   let frontierPositions: Position[] = [];
   // Ruling 1216 A7: with one model on the chart its best-value boundary is the model's own line, so none is drawn or named.
-  const plotted = comparison.used.filter(({ key }) => key !== chosen).length + Number(!!focused?.points.length);
-  if (!wireframe && plotted > 1) {
+  // A model with only provisional points is not one of them.
+  const others = comparison.used.filter(({ key }) => key !== chosen).map(({ point }) => point).filter(comparableAcrossModels);
+  const own = (focused?.points ?? []).filter(comparableAcrossModels);
+  if (!wireframe && others.length + Number(own.length > 0) > 1) {
     let best = -Infinity;
-    const boundary = [...comparison.used.filter(({ key }) => key !== chosen).map(({ point }) => point), ...focused?.points ?? []]
-      .filter(point => !point.provisional)
+    const boundary = [...others, ...own]
       .sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
       if (point.ability <= best) return false;
       best = point.ability;

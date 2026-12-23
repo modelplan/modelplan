@@ -70,7 +70,7 @@ test('both Metal scenes carry the aluminium hull and name the study it came from
   const out = build(table());
   for (const theme of ['silver', 'black']) {
     const scene = JSON.parse(out[theme + 'Scene']), finish = hull.finishes[theme];
-    assert.deepEqual(scene.hull, { source: hull.source, pageSHA256: hull.pageSHA256, finishesSHA256: hull.finishesSHA256, deckSHA256: hull.deckSHA256 });
+    assert.deepEqual(scene.hull, { source: hull.source, pageSHA256: hull.pageSHA256, finishesSHA256: hull.finishesSHA256, deckSHA256: hull.deckSHA256, referenceSHA256: hull.referenceSHA256[theme] });
     // The Deck pixels and the shadows that follow the height of the part come from this prototype (not in the repository).
     assert.equal(scene.hull.deckSHA256, '47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5');
     assert.equal(scene.uniforms.uMetal.length, 4);
@@ -91,7 +91,7 @@ test('D910: the lit cut of the outer hull is narrower and softer than the shadow
   assert.deepEqual(cut, ['litFrom', 'litTo', 'litWidth', 'litGainDark', 'fadeAbove', 'fadeStrength', 'fadeRun'].map(name => 'hull.cut.' + name));
   const out = build(table());
   for (const theme of ['silver', 'black']) {
-    const scene = JSON.parse(out[theme + 'Scene']), metal = scene.uniforms.uMetal;
+    const scene = JSON.parse(out[theme + 'Scene']), metal = scene.compact.uMetal; // the hull of Glance and the edge widget
     assert.equal(scene.params['hull.cut.litWidth'], 1.15);
     assert.ok(scene.params['hull.cut.litWidth'] < metal[2], theme + ' lit cut is narrower than the shadowed cut');
     assert.equal(scene.params['hull.cut.litGainDark'], 0.68);
@@ -105,6 +105,53 @@ test('D910: the lit cut of the outer hull is narrower and softer than the shadow
   for (const name of cut) assert.match(shader, new RegExp('P\\[' + names.indexOf(name) + '\\]'), name + ' is read by the shader');
 });
 
+const shaderText = () => readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
+/** Body of one shader function. */
+const shaderFunction = (shader, name) => {
+  const start = shader.search(new RegExp('^static float\\d? ' + name + '\\(', 'm'));
+  assert.ok(start >= 0, 'no shader function ' + name);
+  return shader.slice(start, shader.indexOf('\n}\n', start));
+};
+
+test('#2597: both finishes draw the outer edge of the Deck with one construction; only its tones differ', () => {
+  const hull = JSON.parse(readFileSync(resolve(VISUALS, 'deck-scene.source.json'), 'utf8')).hull;
+  const out = build(table()), [silver, black] = ['silver', 'black'].map(theme => JSON.parse(out[theme + 'Scene']).params);
+  const edge = Object.keys(silver).filter(name => name.startsWith('deck.edge.'));
+  const differ = edge.filter(name => silver[name] !== black[name]);
+  assert.deepEqual(differ.sort(), ['deck.edge.cutLit', 'deck.edge.falloff']);
+  for (const width of ['line', 'cut', 'turn', 'softRun']) {
+    assert.ok(hull.params['deck.edge.' + width] > 0, width);
+    for (const theme of ['silver', 'black']) assert.ok(!(('deck.edge.' + width) in hull.finishes[theme].params), theme + ' ' + width);
+  }
+  const shader = shaderText();
+  for (const name of ['deckPlate', 'deckEdge', 'deckScreen', 'deckShoulder', 'deckPlateShade', 'deckRing', 'deckCap']) {
+    assert.doesNotMatch(shaderFunction(shader, name), /uNight/, name + ' has no branch per finish');
+  }
+});
+
+test('#2597: Glance and the edge widget keep the finish they had before the Deck changed', () => {
+  const out = build(table());
+  const before = {
+    silver: { uFinish820: [0.147, 0.16, 0.16], uMetal: [0.4, 27, 1.45, 0.87], uPlateGrain: [0.013137254901960785],
+      uPlateTop: [0.788235294117647, 0.788235294117647, 0.788235294117647], uRecPlate: [0.7647058823529411, 0.7647058823529411, 0.7647058823529411] },
+    black: { uFinish820: [0.16, 0.08, 0.21], uMetal: [0.41, 39, 1.45, 0.87], uPlateGrain: [0.009215686274509804],
+      uPlateTop: [0.1607843137254902, 0.1607843137254902, 0.16470588235294117], uRecPlate: [0.1450980392156863, 0.1450980392156863, 0.14901960784313725] },
+  };
+  for (const theme of ['silver', 'black']) {
+    const scene = JSON.parse(out[theme + 'Scene']);
+    assert.deepEqual(scene.compact, before[theme]);
+    for (const name of Object.keys(scene.compact)) assert.notDeepEqual(scene.uniforms[name], scene.compact[name], theme + ' ' + name + ' needs no entry');
+    const params = { 'hull.edge.reach': 2.4, 'hull.edge.lit': 0.115, 'hull.edge.shade': 0.052, 'hull.grain.coarse': 0.38, 'mill.ridgeLift': 0.036,
+      'hull.cut.litWidth': 1.15, 'hull.cut.litGainDark': 0.68, 'hull.cut.fadeAbove': 0.92, 'hull.cut.fadeStrength': 0.76, 'shadow.key.capHeight': 4 };
+    for (const [name, value] of Object.entries(params)) assert.equal(scene.params[name], value, theme + ' ' + name);
+  }
+  // The small surfaces take the earlier functions, the Deck takes its own.
+  const scene = shaderText().split('static float4 recorderScene(')[1];
+  assert.match(scene, /if \(uCompactPlate <= 0\.\) \{\s+plate = deckPlate\(C, p, world\);\s+hull = deckEdge\([^\n]+\n\s+\} else \{\s+hull = anodised\(C, p, world\);/);
+  assert.match(scene, /uCompactPlate > 0\. \? lcd89\([^:]+: deckScreen\(/);
+  assert.match(scene, /uCompactPlate > 0\. \? keyPlateShade\(C, world\) : deckPlateShade\(C, world\)/);
+});
+
 test('shadows follow the height of the part: the shader casts from heights and no longer reads the old shadow parameters', () => {
   const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
   const listed = shader.split('parameterNames: [String] = [')[1].split('\n  ]')[0];
@@ -114,7 +161,7 @@ test('shadows follow the height of the part: the shader casts from heights and n
   assert.doesNotMatch(source, /CAST89/);
   const parameter = name => {
     const index = names.indexOf('shadow.' + name);
-    assert.ok(index > 222, name + ' must be appended after the existing layout');
+    assert.ok(index >= 0, name + ' is in the table');
     return 'P[' + index + ']';
   };
   for (const part of ['glass.height', 'slider.thumbHeight', 'slider.lipHeight']) {
@@ -123,9 +170,9 @@ test('shadows follow the height of the part: the shader casts from heights and n
   for (const part of ['key.thumbHeight', 'key.ringHeight', 'key.lowHeight']) {
     assert.ok(source.includes('return ' + parameter(part) + ';'), part);
   }
-  assert.ok(source.includes('cast5(C, ' + parameter('knob.capHeight') + ' - ' + parameter('knob.pressTravel') + ' * press)'));
-  // The old parameters keep index and scene value, and nothing reads them: the buffer layout does not move.
-  const retired = [23, 82, 83, 84, 85, 86, 87, 88, 132, 133, 134, 135, 136, 137, 138, 139, 171, 172, 173, 174, 175, 176, 177];
+  assert.ok(source.includes('23., ' + parameter('knob.capHeight') + ' - ' + parameter('knob.pressTravel') + ' * press)'));
+  // The old parameters keep their scene value, and nothing reads them.
+  const retired = [23, 62, 63, 64, 65, 66, 67, 68, 100, 101, 102, 103, 104, 105, 106, 107, 133, 134, 135, 136, 137, 138, 139];
   assert.deepEqual(retired.map(i => names[i]).filter((_, k) => [0, 1, 7, 8, 15, 16, 22].includes(k)),
     ['pocket.cast', 'cast.disabledWeight', 'cast.fade1', 'slot.contact', 'slot.soft1', 'knob.castLength', 'knob.seat']);
   for (const index of retired) assert.doesNotMatch(source, new RegExp('P\\[' + index + '\\]'), names[index] + ' is read again');

@@ -1,5 +1,5 @@
 {
-  "_doc": "D587 WP2 (merge-pipeline-v3.md): what a main train must prove before train-ok and the green ref move to its commit. Read from main by scripts/train/train.mjs (train-ok.yml runs main's copy). Every leg is matched by its exact jobs-API job name or exact step name on a shared hosted Mac in the train run's current attempt, at the train commit, with a success conclusion; runner owner-gui / owner-nongui must be an owner Mac (self-hosted label, a non-hosted runner group, that label set); pooled-headless = owner-nongui or GitHub-hosted macos-latest; any = wherever trusted-mac.yml routes it. hostedMain: the GitHub-hosted macOS legs of scripts/merge-gates/hosted.mjs, required in the train at its commit. D857 permits an allowlisted owner-nongui result in the same attempt after two verified hosted acquisition misses. Adding a leg here makes every train without it fail closed.",
+  "_doc": "D587 WP2 (merge-pipeline-v3.md): what a main train must prove before train-ok and the green ref move to its commit. Read from main by scripts/train/train.mjs (train-ok.yml runs main's copy). Every leg is matched by its exact jobs-API job name or exact step name on a shared hosted Mac in the train run's current attempt, at the train commit, with a success conclusion; runner owner-gui / owner-nongui must be an owner Mac (self-hosted label, a non-hosted runner group, that label set); pooled-headless = owner-nongui or GitHub-hosted macos-latest; hostedFallback (#2507) = the job that replaces an owner-gui leg while the GUI pool is unavailable: it runs on GitHub-hosted macos-15, never earns train-ok success or green, and leaves the listed owner evidence outstanding; any = wherever trusted-mac.yml routes it. hostedMain: the GitHub-hosted macOS legs of scripts/merge-gates/hosted.mjs, required in the train at its commit. D857 permits an allowlisted owner-nongui result in the same attempt after a verified hosted acquisition miss. Adding a leg here makes every train without it fail closed.",
   "version": 1,
   "workflow": ".github/workflows/train.yml",
   "context": "train-ok",
@@ -10,7 +10,15 @@
       "key": "native",
       "job": "train-native / native (macos-latest)",
       "runner": "owner-gui",
-      "covers": "native lane XCTests, Settings, the full app-integration GUI share (ownerGui classes included), Dock visual probes, window/input, AppKit and primitive checks"
+      "covers": "native lane XCTests, Settings, the full app-integration GUI share (ownerGui classes included), Dock visual probes, window/input, AppKit and primitive checks",
+      "hostedFallback": {
+        "job": "train-native / native-hosted-gui (macos-15)",
+        "deferred": [
+          "D41KeychainJourneyTests",
+          "DockAccessibilityFrameTests",
+          "every other app-integration GUI class: the hosted GUI integration step is disabled (0 of 386 runs passed) and exits successfully without running a test, so its green step is not coverage"
+        ]
+      }
     },
     {
       "key": "native-headless",
@@ -22,7 +30,13 @@
       "key": "perf",
       "job": "train-perf / perf (macos-latest)",
       "runner": "owner-gui",
-      "covers": "WP-17 cockpit measurement (cold start, open/close, idle CPU)"
+      "covers": "WP-17 cockpit measurement (cold start, open/close, idle CPU)",
+      "hostedFallback": {
+        "job": "train-perf-hosted",
+        "deferred": [
+          "the authoritative WP-17 performance budgets: not measured on owner hardware (the hosted run is report-only)"
+        ]
+      }
     },
     {
       "key": "transport",

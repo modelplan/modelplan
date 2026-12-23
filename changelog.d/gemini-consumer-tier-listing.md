@@ -1,0 +1,1 @@
+Gemini quota: a Code Assist Standard, paid or Workspace account is no longer reported as ended by Google's consumer shutdown just because Google lists the free tier as ineligible for it. An account the shutdown does apply to is now told to use Antigravity also when the refusal arrives at the quota request or at the sign-in renewal.
