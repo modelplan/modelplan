@@ -877,11 +877,17 @@ func (s *RefreshScheduler) needsCredential(paths quota.Paths, scope string) bool
 	if grant.Profiles[0].Root != filepath.Join(home, ".claude") {
 		return false
 	}
+	// #2891: the grant was captured with the plan. A permission withdrawn since then stops here,
+	// before the file is touched at all (its presence is a fact about the login too).
+	live := func() bool { return grant.StillValid == nil || grant.StillValid() }
+	if !live() {
+		return false
+	}
 	_, err := os.Stat(filepath.Join(grant.Profiles[0].Root, ".credentials.json"))
 	if err == nil {
 		// #2706: an expired file login needs the app's Keychain operation too. Without an app to
 		// ask, the ordinary read runs and gives the refresh hint.
-		return s.config.CredentialRequest != nil && quota.ClaudeFileLoginExpired(grant.Profiles[0].Root, s.now())
+		return s.config.CredentialRequest != nil && quota.ClaudeFileLoginExpired(grant.Profiles[0].Root, s.now(), live)
 	}
 	return os.IsNotExist(err)
 }

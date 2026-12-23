@@ -34,6 +34,8 @@ struct ClientWrite {
     let data: Data
     let key: String?
     let credentialOperation: String?
+    /// Set only for a frame that carries a login.
+    var handover: CredentialHandover? = nil
 }
 struct ClientDelivery {
     let id = UUID()
@@ -222,7 +224,7 @@ public actor ProcessEngineClient: EngineClient {
             var reaped = true
             if let process {
                 if !wasWriting, let data = try? encodedRequest("shutdown", id: .string("shutdown-" + UUID().uuidString), params: .object([:])) {
-                    try? await process.send(data, timeout: 2)
+                    _ = try? await process.send(data, timeout: 2)
                 }
                 reaped = await process.finish()
             }
@@ -433,9 +435,19 @@ public actor ProcessEngineClient: EngineClient {
     func pumpWriter() {
         guard !writerRunning, let process = child else { return }
         writerRunning = true
+        let authority = deliveryAuthority
         Task { [weak self] in
             while let message = await self?.nextWrite(process.id) {
-                do { try await process.send(message.data); await self?.writeCompleted(message, child: process.id) }
+                // A login waits for its own turn, then for the engine's answer, and only then is written (#2891).
+                if let handover = message.handover, !handover.confirmed {
+                    await self?.confirmHandover(message, child: process.id); continue
+                }
+                let delivery = message.handover?.operation.delivery
+                do {
+                    let wrote = try await process.send(message.data, admit: { delivery.map(authority.isCurrent) ?? true })
+                    if wrote { await self?.writeCompleted(message, child: process.id) }
+                    else { await self?.handoverWithdrawn(message, child: process.id) }
+                }
                 catch { await self?.ended(process.id, protocolFault: false); return }
             }
         }

@@ -198,7 +198,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && key && !c.holdingDial) return compare(c, key);
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
-  if (selected?.failed) return unread(c, selected);
+  if (selected?.failed) return unread(c, selected, now);
   const summary = c.model?.data.projection.rowsSummary;
   const readersOff = summary?.state === 'readers_off' ? summary.text : c.readersOffText;
   if (!c.rows.length && readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
@@ -226,7 +226,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
-  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week).text;
+  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly).text;
   const eventText = event && (() => {
     const time = when(event.kind === 'forecast');
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
@@ -243,7 +243,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
     basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
-  const stamp = previewAt ? tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime())) : '';
+  // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
+  const stamp = !previewAt ? '' : current?.dateOnly ? tapeEventTime(locale, current.at, now, false, true).text :
+    tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime()));
   const preview = teCommonWords[locale].previewBadge.trimEnd();
   const fullEvent = eventText ? [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
   const heading = previewAt ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
@@ -310,7 +312,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = !c.glance && c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
-    const status = observe(c, row, now) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
+    const status = observe(c, row, now, c.glance || !selected) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${nameHTML(name, 'span', 'te-reading-name')}
         ${nameHTML(status, 'small')}</span></strong>`;
