@@ -170,6 +170,9 @@ func Generate(root string) ([]byte, error) {
 	grant["properties"].(object)["keychain"] = object{"type": "object", "additionalProperties": object{"type": "string", "enum": []string{"allow", "deny"}}}
 	b.defs["RequestID"] = object{"anyOf": []any{object{"type": "string"}, object{"type": "integer"}}}
 	b.defs["CancelParams"].(object)["properties"].(object)["id"] = object{"$ref": "#/$defs/RequestID"}
+	for _, name := range []string{"CockpitQueryParams", "CockpitEffortComparisons"} {
+		b.defs[name].(object)["properties"].(object)["hiddenSubscriptions"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{16}$", "maxLength": 16}
+	}
 	b.defs["UnreadAcknowledgeParams"].(object)["properties"].(object)["ids"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{32}$", "maxLength": 32}
 	errorProps := b.defs["Error"].(object)["properties"].(object)
 	errorProps["jsonrpc"] = object{"const": wire.JSONRPC}

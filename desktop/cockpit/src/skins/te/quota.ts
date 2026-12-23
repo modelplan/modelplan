@@ -3,7 +3,7 @@ import { displayEffort, observedModelName } from '../../../shared/runtime/model-
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { teMonth } from '../../strings/te/quota.js';
-import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -266,9 +266,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const publicationMatches = comparisons?.publicationId === data.details?.publication?.publicationId;
-  // All's Go ranking and current evidence include hidden members. Rank from visible observations instead
+  // Go ranks All without the hidden subscriptions it names. Until it names exactly the ones hidden here (an older engine,
+  // a reply from before the change, a hidden member without a reference), rank from visible observations instead
   // and use the public recommendation, which is independent of the hidden evidence.
-  const visibleAll = all && hasHiddenMembers(data);
+  const visibleAll = all && !hidesExactly(data, comparisons?.hiddenSubscriptions ?? []);
   const fallbackKey = (model: ModelKey['model'], fromUsage = false): ModelKey => {
     const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
     const fallback = unusedEffort({ model, current: null, base: null });
