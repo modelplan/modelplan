@@ -101,7 +101,7 @@ extension FrozenRocketCockpitTests {
         XCTAssertEqual(node?.accessibilityValue() as? String, "Memory " + reading.readout, "the spoken readout keeps its label")
         let card = try XCTUnwrap(dock.cardContent(for: id))
         XCTAssertEqual(card.rows.filter { $0.kind == .quota }.map(\.label), ["CPU", "Memory", "Disk"])
-        XCTAssertEqual(card.cockpitLabel, "View in full panel")
+        XCTAssertEqual(card.cockpitLabel, "View in Deck")
         XCTAssertEqual(card.cockpitTarget, "Resources")
         // With the cockpit entry unavailable (release builds) the plugin card shows no footer row either.
         dock.cockpitEntryEnabled = false

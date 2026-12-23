@@ -1036,7 +1036,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             let alert = NSAlert()
             alert.icon = NSApplication.shared.applicationIconImage
             if !notice.history {
-                alert.messageText = english ? "The Full Panel can’t open right now" : "完整面板暂时打不开"
+                alert.messageText = english ? "The Deck can’t open right now" : "完整面板暂时打不开"
                 alert.informativeText = notice.fullPanelMessage(english: english)
                 alert.addButton(withTitle: english ? "OK" : "好")
                 if let feedback = owner.feedback {

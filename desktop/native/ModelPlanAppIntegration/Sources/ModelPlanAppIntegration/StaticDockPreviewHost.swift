@@ -2597,7 +2597,7 @@ struct DockHelpInteraction: Equatable {
             items.append(.init(title: EngineRowsText.paused.value(preferences.language)))
             items.append(.init(title: nil))
         } else if cockpitEntryEnabled {
-            items.append(.init(title: english ? "Open Full Panel" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
+            items.append(.init(title: english ? "Open Deck" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
             items.append(.init(title: nil))
         }
         let autoCollapse = preferences.autoHide
