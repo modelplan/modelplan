@@ -221,7 +221,7 @@ import XCTest
     func testD695EndToEndMarkClickTwiceOpensAndClosesTheRealPanel() throws {
         let glance = glance()
         let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
-        entry.performers.showGlance = { origin, offers, display in glance.show(origin: origin, offersDeck: offers, display: display) }
+        entry.performers.showGlance = { offers, display in glance.show(origin: .mark, offersDeck: offers, display: display) }
         entry.performers.closeGlance = { glance.close() }
         glance.environment.route = { _ = entry.handle($0) }
         entry.handle(.markClick)
@@ -233,7 +233,7 @@ import XCTest
         waitFor(.open, glance)
         glance.press(mouse(.leftMouseDown, CGPoint(x: 10, y: 10), window: 0))
         XCTAssertEqual(glance.phase, .closing)
-        XCTAssertFalse(entry.glance.isOpen)
+        XCTAssertFalse(entry.glanceOpen)
         waitFor(.hidden, glance)
     }
 

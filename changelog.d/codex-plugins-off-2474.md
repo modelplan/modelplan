@@ -1,0 +1,1 @@
+The Codex quota read now starts the Codex app-server with plugins off, so a slow or offline network no longer delays the reading while Codex downloads its plugin directory. A Codex version that refuses the option is started once more without it.

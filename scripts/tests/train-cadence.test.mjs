@@ -279,6 +279,23 @@ test("#2619: an unreadable older rerun keeps the finding and does not stop the d
   assert.match(warn.mock.calls[0].arguments[0], /^::warning::cannot read train 1: .*HTTP 502/);
 });
 
+test("#2619: a listed train rerun during the selection is not doubled", async () => {
+  // A candidate reservation reruns a train cancelled before any job: same run id, next attempt. A rerun that was
+  // cancelled before any job again is still no request.
+  const cancelled = { ...run(B), id: 2, conclusion: "cancelled" };
+  for (const [rerun, dispatched] of [[run(B, "queued"), false], [cancelled, true]]) {
+    const runs = [cancelled, run(A)];
+    const { gh, posts } = world({ runs });
+    const get = gh.get;
+    gh.get = async (path) => {
+      if (path.startsWith("/commits/")) runs[0] = { ...rerun, id: 2, run_attempt: 2 };
+      return get(path);
+    };
+    assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, dispatched);
+    assert.deepEqual(posts, dispatched ? [dispatchOf(B)] : []);
+  }
+});
+
 // #2756: a train started with the workflow token raises no workflow_run. Its last job starts the publisher, which waits for
 // the attempt to complete; the sweep starts it when that failed.
 const workflow = (name) => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/" + name, import.meta.url), "utf8")).doc;
@@ -374,6 +391,26 @@ test("#2756: a publisher that begins early waits for its attempt, and a timeout 
   await assert.rejects(wait([{ path: ".github/workflows/other.yml" }]), /not a main train/);
   for (const bad of [{ attempt: "" }, { run: "" }, { run: "10/x" }, { attempt: "0" }]) await assert.rejects(wait([{}], bad), /must be a positive number/);
 });
+test("#2795: a read that ends at or after the deadline is not accepted", async () => {
+  const read = async (took, over = {}) => {
+    let clock = now;
+    return awaitTrain({ gh: { get: async () => { clock += took; return finished(over); } }, run: "10", attempt: "1", now: () => clock, sleep: async (ms) => { clock += ms; } });
+  };
+  assert.equal((await read(LIMIT_MS - 1)).status, "completed");
+  for (const took of [LIMIT_MS, LIMIT_MS + 1]) for (const over of [{}, { run_attempt: 2 }])
+    await assert.rejects(read(took, over), /attempt 1 is not completed after 5 minutes/, took + " " + JSON.stringify(over));
+});
+test("#2795: a slow read is given only the time that is left", async (t) => {
+  // The second read starts 30 ms before the deadline and takes three seconds.
+  let clock = now, reads = 0, slow;
+  t.after(() => clearTimeout(slow));
+  const gh = { get: () => (++reads === 1 ? Promise.resolve(finished({ status: "in_progress", conclusion: null })) : new Promise((ok) => { slow = setTimeout(ok, 3_000, finished()); })) };
+  const started = Date.now();
+  await assert.rejects(awaitTrain({ gh, run: "10", attempt: "1", now: () => clock, sleep: async () => { clock = now + LIMIT_MS - 30; } }), /attempt 1 is not completed after 5 minutes/);
+  assert.equal(reads, 2);
+  assert.ok(Date.now() - started < 3_000);
+});
+
 test("#2756: nothing in train-ok.yml runs before the wait ended, and without the inputs nothing waits", () => {
   const { jobs, on } = workflow("train-ok.yml");
   assert.deepEqual(Object.entries(on.workflow_dispatch.inputs).map(([name, input]) => [name, input.required]), [["candidate_sha", false], ["train_run_id", false], ["train_attempt", false]]);

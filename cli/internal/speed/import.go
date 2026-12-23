@@ -1642,7 +1642,11 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			for _, r := range rows {
 				after = max(after, r.rowid)
 				if r.rowid <= last && r.end > 0 {
-					add(r.session, r.model, time.UnixMilli(r.start))
+					at := time.UnixMilli(r.start)
+					if r.badTokens && !at.Before(cutoff) && !at.After(now) {
+						return 0, nil, "FAIL"
+					}
+					add(r.session, r.model, at)
 				}
 			}
 		}

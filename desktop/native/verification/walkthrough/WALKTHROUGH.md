@@ -69,6 +69,7 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 | `steps.json` | The fixed script: per step the actions, what to expect, what to compare with, and scripted checks |
 | `seed.json` | Invented readings (synthetic leg) |
 | `seed-dogfood.json` | Realistic invented readings, the step subset and the zh-Hans target names (dogfood legs) |
+| `seed-keychain.json` | The synthetic readings beside one reader that needs Keychain access (keychain leg) |
 | `dogfood_seed.py` | Builds and writes the dogfood seed's files; tested in `tests/test_walkthrough.py` |
 | `walkthrough.py` | Runner, checks, manifest. Pure parts are tested in `tests/test_walkthrough.py` |
 | `walkthrough_input.swift` | Reads windows and accessibility for one PID, posts mouse and keys, measures a picture |
@@ -82,6 +83,13 @@ and the walk checks its localized Alerts label. The Widget top key opens
 the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk drags the
 Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
 selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
+
+The synthetic leg ends with `cockpit-widget-raise` (#2097). It drags the Deck off the menu bar, starts a second
+application (`walkthrough_input cover`) and clicks its window, which lies over part of the Deck. The step first requires that
+application to be frontmost with its window ahead of the Deck; if the runner cannot reach that state the step fails and
+says so. It then clicks the widget's top key and requires ModelPlan to be the frontmost application, the same Deck
+window to be ahead of the other one, and the Deck to be the app's focused window. `raise-from-widget-before.png` and
+`raise-from-widget-after.png` show both states. Other Spaces and full-screen applications are not covered.
 
 ## Output
 
@@ -140,6 +148,7 @@ with the approved designs. Each run packages and walks the following profiles in
 | `dogfood-en` | Silver | en | `walkthrough-dogfood-en-<sha>` |
 | `dogfood-zh-black` | Black | zh-Hans | `walkthrough-dogfood-zh-black-<sha>` |
 | `dogfood-en-black` | Black | en | `walkthrough-dogfood-en-black-<sha>` |
+| `keychain` | Default | en | `walkthrough-keychain-<sha>` |
 
 The synthetic leg uses `seed.json`. The four dogfood legs use the `walk.only` steps in `seed-dogfood.json` and save the
 finish and language through the packaged app's settings file. Their jobs retain `continue-on-error` so the coordinator
@@ -180,6 +189,15 @@ The zh-Hans leg launches with `-AppleLanguages (zh-Hans)`. `walk.targets` suppli
 Deck, Settings and tour. The dogfood fixture has two readable tiles. All four dogfood legs capture their hover cards.
 The synthetic leg also captures a third tile and the exhausted tile. The 13-inch display checks use 1600x900 or
 1280x960 when the exact dimensions are unavailable.
+
+### Keychain leg (#2587)
+
+`seed-keychain.json` is `seed.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
+sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
+stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
+subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
+widget tile for each, so the unreadable reader may not hide them. The job does not fail the workflow
+(`continue-on-error`).
 
 ### Two displays and the notch
 

@@ -49,6 +49,30 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   assert.equal(plan("", registry).npm, false);
 });
 
+test("the 2404 scenarios run both opt-in captures from a trusted harness and require their pictures", () => {
+  const p = plan("Design-captures: 2404-te-settings-pages, 2404-te-window-frames", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [pages, frames] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift";
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  for (const s of [pages, frames]) {
+    assert.deepEqual(s.harnessFiles, [file]);
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  }
+  // Each capture test reads its own variable; the workflow only sets MODELPLAN_DESIGN_CAPTURE_OUT.
+  for (const needle of ["TEGeneralSectionTests/testCaptureGeneralWhenRequested", 'writingTo: "TEGENERAL_OUTPUT"',
+    "TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested", 'writingTo: "TESHELL_WINDOW_FRAME_OUTPUT"']) {
+    assert.ok(harness.includes(needle), needle);
+  }
+  const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
+    "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
+  assert.deepEqual(pages.outputs, ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)));
+  assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
+    .map((name) => `${name}.png`));
+});
+
 // Runs the workflow's capture step with stubbed tools for a non-2417 PR that lists both scenarios.
 import { spawnSync } from "node:child_process";
 import os from "node:os";

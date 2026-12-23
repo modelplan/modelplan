@@ -244,6 +244,10 @@ class Host:
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
+    def cover(self, frame):
+        """Start another application with one ordinary window at `frame`; it runs until `stop_stream`."""
+        return subprocess.Popen([self.helper_path, "cover", *map(str, frame)], stdout=subprocess.DEVNULL)
+
     def stream_log(self, command, log):
         """Start a background log reader; a host without the tool (or a refusal) just has no log."""
         try:
@@ -593,6 +597,65 @@ class Walkthrough:
             return
         self.op_click({"target": {"within": target, "match": self.localized("label:Close")}})
         self.op_awaitAbsent({"target": target, "timeout": action.get("timeout", 15)})
+
+    def await_front(self, wanted, what, timeout=10):
+        """Wait until the window server's facts satisfy `wanted`; the reason carries the last facts seen."""
+        deadline = self.host.now() + timeout
+        while True:
+            facts = self.host.helper("front", self.pid)
+            if wanted(facts):
+                return facts
+            if self.host.now() >= deadline:
+                raise WalkthroughError("%s: frontmost pid %s (ModelPlan is %s), focused window %s, order %s" % (
+                    what, facts.get("frontmostPid"), self.pid, facts.get("focused"),
+                    [(win["pid"], win["id"]) for win in facts.get("order", [])][:8]))
+            self.host.sleep(0.25)
+
+    def op_raiseFromWidget(self, action):
+        """#2097: with another application active and its window over part of the detached Deck, a real click on the
+        widget's top key makes ModelPlan the frontmost application and the same Deck window the front, key one."""
+        def deck():
+            node = self.need(DECK_WINDOW)
+            window = self.window_holding(node["frame"], match_frame=True)
+            if window is None:
+                raise WalkthroughError("the window server does not list the Deck")
+            return node["frame"], window["id"]
+
+        def position(facts, key, value):
+            return next((i for i, win in enumerate(facts.get("order", [])) if win[key] == value), None)
+
+        def is_ahead(first, second):
+            return first is not None and second is not None and first < second
+
+        frame, deck_id = deck()
+        x, y, width, height = frame
+        # Only a part is covered: a fully covered Deck is occluded, which the app recognises without its active state.
+        other = self.host.cover([x + width / 4, y + height / 4, width / 2, height / 2])
+        try:
+            self.await_front(lambda f: position(f, "pid", other.pid) is not None, "the other application's window did not open")
+            self.host.helper("click", *centre(frame))  # A real click activates the other application.
+            # Without this starting point the click below would prove nothing, so the step fails here instead.
+            before = self.await_front(
+                lambda f: f.get("frontmostPid") == other.pid
+                and is_ahead(position(f, "pid", other.pid), position(f, "id", deck_id)),
+                "the other application is not in front of the Deck before the click")
+            self.host.capture(self.out / "raise-from-widget-before.png")
+            self.op_click({"target": WIDGET_KEY})
+
+            def raised(facts):
+                focused = facts.get("focused") or {}
+                return (facts.get("frontmostPid") == self.pid
+                        and is_ahead(position(facts, "id", deck_id), position(facts, "pid", other.pid))
+                        and "window:" + str(focused.get("title")) == DECK_WINDOW
+                        and len(focused.get("frame") or ()) == 4
+                        and all(abs(a - b) <= 1 for a, b in zip(focused["frame"], frame)))
+            after = self.await_front(raised, "the widget click did not bring the Deck to the front with the keyboard focus")
+            self.host.capture(self.out / "raise-from-widget-after.png")
+            self.measures["raiseFromWidget"] = {
+                "deckWindow": deck_id, "otherPid": other.pid, "modelplanPid": self.pid,
+                "frontmostBefore": before["frontmostPid"], "frontmostAfter": after["frontmostPid"], "focusedAfter": after["focused"]}
+        finally:
+            stop_stream(other)
 
     def op_clickIn(self, action):
         frame = self.need(action["target"])["frame"]
@@ -1157,6 +1220,25 @@ def widget_frame(walkthrough):
     return node["frame"] if node else None
 
 
+def readable_tiles(host, walkthrough, seconds=45):
+    """Wait for a tile per reading the seed lists in walk.readable (the subscriptions its readers can read), so one
+    reader that cannot be read may not hide the others (#2587). Returns (tile values, listed readings not shown)."""
+    expected = walkthrough.seed.get("walk", {}).get("readable", [])
+    deadline = host.now() + seconds
+    while True:
+        readings = sorted(str(n.get("value", "")) for n in resolve_all(walkthrough.tree(), "ax^:dock.subscription."))
+        shown = [percent for reading in readings for percent in re.findall(r"\d+%", reading)]
+        missing = []
+        for percent in expected:
+            if percent in shown:
+                shown.remove(percent)
+            else:
+                missing.append(percent)
+        if not missing or host.now() >= deadline:
+            return readings, missing
+        host.sleep(0.5)
+
+
 def restart_checks(host, walkthrough, exe, env, log, before):
     """Relaunch on the same profile: nothing the first launch settled may come back or be lost."""
     readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
@@ -1189,9 +1271,14 @@ def restart_checks(host, walkthrough, exe, env, log, before):
         # Same family as G3-36: a station that was there before the quit shows up late (or not yet).
         checks.append({"check": "restart-station-late", "status": "info",
                        "detail": {"heightBefore": before[3], "heightAfter": after[3]}})
-    readings = sorted(n.get("value", "") for n in resolve_all(tree, "ax^:dock.subscription."))
-    reading_state_matches = bool(readings) if readings_expected else walkthrough.is_absent("ax^:dock.subscription.", tree)
-    checks.append(outcome("restart-readings", reading_state_matches, {"readings": readings, "expected": readings_expected}))
+    if readings_expected:
+        readings, missing = readable_tiles(host, walkthrough)
+        reading_state_matches = bool(readings) and not missing
+    else:
+        readings, missing = sorted(n.get("value", "") for n in resolve_all(tree, "ax^:dock.subscription.")), []
+        reading_state_matches = walkthrough.is_absent("ax^:dock.subscription.", tree)
+    detail = {"readings": readings, "expected": readings_expected, **({"missing": missing} if missing else {})}
+    checks.append(outcome("restart-readings", reading_state_matches, detail))
     walkthrough.host.capture(walkthrough.out / "restart.png")
     code, forced = quit_app(host, walkthrough, process)
     checks.append(outcome("restart-quit", code == 0 and not forced, {"exit": code, "forced": forced}))
@@ -1469,6 +1556,9 @@ def walk_app_logged(host, walkthrough, exe, cli, env, out):
             checks.append(outcome("reader-first-reading", reading.get("seconds") is not None, {"seconds": reading.get("seconds")}))
         else:
             checks.append(outcome("no-subscription-reading", walkthrough.is_absent("ax^:dock.subscription."), {}))
+        if walkthrough.seed.get("walk", {}).get("readable"):
+            readings, missing = readable_tiles(host, walkthrough)
+            checks.append(outcome("readable-tiles", not missing, {"readings": readings, "missing": missing}))
         checks.append(outcome("alive-after-walk", process.poll() is None, {"exit": process.poll()}))
         code, report, seconds = doctor(host, cli, env)
         (out / "doctor-readers.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")

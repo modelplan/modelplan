@@ -17,7 +17,7 @@ struct CockpitUnavailableNotice {
     func fullPanelMessage(english: Bool) -> String {
         if bundleProblem {
             return english
-                ? "ModelPlan could not load the interface files used by the Full Panel and Glance. You can still use the Quota Bar. Reinstall ModelPlan and send feedback if the problem continues."
+                ? "ModelPlan could not load the interface files used by the Deck and Glance. You can still use the Quota Bar. Reinstall ModelPlan and send feedback if the problem continues."
                 : "ModelPlan 无法加载完整面板和速览所用的界面文件。额度条仍可使用。请重新安装 ModelPlan；如果问题仍然存在，请发送反馈。"
         }
         return english
