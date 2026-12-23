@@ -603,7 +603,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reminder-action:focus-visible span { visibility:visible }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] { height:96px }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] + :is(.te-lower,.te-snapshot-lower) { height:256px; padding-top:10px }
-.te-deck .te-focused-consent { display:flex; align-items:center; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent { display:flex; align-items:center; gap:8px; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent button.te-outline { margin:0; border:1px solid var(--te-ink); border-radius:0; padding:3px 6px; color:var(--te-ink);
+  background:transparent; font:700 11px/1 var(--te-font); cursor:pointer }
 .te-deck .te-first-row { display:grid; grid-template-columns:18px 100px 1fr; align-items:center; gap:8px; min-height:44px }
 .te-deck .te-first-row button, .te-deck button[data-act^="extra:"] { min-width:0; max-width:100%; white-space:nowrap }
 .te-deck .te-first-row button, .te-deck .te-consent-link { justify-self:start; padding:3px 0; color:inherit; font-size:14px; font-weight:700; text-align:left }

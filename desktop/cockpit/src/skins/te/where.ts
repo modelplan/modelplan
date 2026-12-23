@@ -12,7 +12,7 @@ import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
-import { usageModelRows, usageSourceBindings } from './usage-data.js';
+import { historyWaiting, usageModelRows, usageSourceBindings } from './usage-data.js';
 
 const zcodeHistorySource = providerCatalogue.providers.find(provider =>
   provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
@@ -72,7 +72,7 @@ export function updateWhereIndicator(top: HTMLElement) {
 
 export function whereHTML(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, range: CockpitRange, appearance: Appearance, now: number,
-  deliveredAt: number, brand: (row: QuotaRow) => string) {
+  deliveredAt: number, brand: (row: QuotaRow) => string, detected: Parameters<typeof historyWaiting>[3] = []) {
   const words = teWhereWords[appearance.locale];
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const visibleRefs = new Set(visible.map(row => row.id));
@@ -213,11 +213,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       sessionNotice = words.noLinkedSessions;
     }
   }
+  // All names the tools still waiting for history permission: their sessions are unknown, not zero.
+  const waiting = selected ? '' : historyWaiting(data, rows, appearance.locale, detected).notice;
+  if (waiting) sessionNotice = [waiting, sessionNotice].filter(Boolean).join(' · ');
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   const listedSubtotal = partial && projects.length > 0;
   const summaryCount = pagedAll && otherSessions ? words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
-  const summary = teRangeNames[appearance.locale][range] + words.countSeparator + summaryCount +
-    (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : '');
+  const summary = teRangeNames[appearance.locale][range] + (waiting && !sessionCount ? '' : words.countSeparator + summaryCount +
+    (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : ''));
   const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
   const listed = listedRows.length;
@@ -237,7 +240,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
-        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : currentDay ? words.noProjects : words.noToday}</p>`}
+        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : waiting ? html(waiting) : currentDay ? words.noProjects : words.noToday}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
   };

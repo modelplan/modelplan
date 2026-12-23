@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData } from '../../../generated/wire.js';
+import { teCommonWords } from '../../strings/te/common.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
 import type { QuotaRow } from './quota.js';
@@ -65,6 +66,19 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
   return { values, todaySpend };
 }
 
+/** The tools whose local history still waits for permission: until then All has no count to call zero. */
+export function historyWaiting(data: WireCockpitData | undefined, rows: readonly QuotaRow[], locale: keyof typeof teUsageWords,
+    detected: readonly { id: string; name: string; historyConsentPending?: boolean }[] = []) {
+  const tools = new Set([
+    ...(data?.history?.providerHistory ?? []).filter(entry => entry.availability === 'consent_required').map(entry => entry.tool),
+    ...detected.filter(tool => tool.historyConsentPending).map(tool => tool.id),
+  ]);
+  const names = [...tools].map(id => rows.find(row => row.row.id === id)?.row.name[locale === 'en' ? 'en' : 'zh'] ??
+    detected.find(tool => tool.id === id)?.name ?? id);
+  const notice = names.length ? teUsageWords[locale].historyNotAllowedFor.replace('{tools}', names.join(teUsageWords[locale].listSeparator)) : '';
+  return { tools, notice };
+}
+
 /** The reader's local-history status is independent of quota consent. */
 export function providerHistoryNotice(data: WireCockpitData | undefined, selected: QuotaRow | undefined, locale: keyof typeof teUsageWords): string | undefined {
   if (!selected) return undefined;
@@ -79,4 +93,10 @@ export function providerHistoryNotice(data: WireCockpitData | undefined, selecte
     case 'partial': return words.historyPartial;
     default: return undefined;
   }
+}
+
+/** "Allow local history in Settings" with the key that goes there; other notices stay plain sentences. */
+export function historySettingsOffer(notice: string | undefined, locale: keyof typeof teUsageWords, attributes = ''): string {
+  if (notice !== teUsageWords[locale].historyConsent) return '';
+  return `<div class="te-focused-consent"${attributes}><p class="te-muted">${notice}</p><button type="button" class="te-outline" data-act="subscriptions">${teCommonWords[locale].subscriptions}</button></div>`;
 }

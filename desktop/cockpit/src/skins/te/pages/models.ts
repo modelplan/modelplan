@@ -4,7 +4,7 @@ import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
-import { providerHistoryNotice } from '../usage-data.js';
+import { historySettingsOffer, historyWaiting, providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
@@ -25,7 +25,10 @@ export function createModelsPage(): ModelsPage {
         return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
           heading: pageHeading(c, v), header: marker => marker };
       }
-      const map = modelMap([...(v.chartModels ?? v.models)], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels);
+      // With nothing to draw, say why: the selected tool's history, or in All the tools still waiting for permission.
+      const notice = v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale) ??
+        (v.selected ? undefined : historyWaiting(v.model?.data, v.rows, v.appearance.locale, c.detected).notice || undefined);
+      const map = modelMap([...(v.chartModels ?? v.models)], v.modelKey, v.preview, wireframe, v.appearance.locale, notice, c.showAllModels);
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
@@ -35,7 +38,7 @@ export function createModelsPage(): ModelsPage {
         `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       return {
-        top: map.html, lower, labels: '', showsFailed: true,
+        top: historySettingsOffer(notice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') || map.html, lower, labels: '', showsFailed: true,
         overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
         header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${words.modelCount(count)}</small>` : ''}</span>${marker}`,

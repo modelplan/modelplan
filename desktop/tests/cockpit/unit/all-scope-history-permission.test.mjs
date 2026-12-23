@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+// #2709: All claims no zero while a tool waits for local history permission, and the sentence that asks has a way to Settings.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+linkCompiledStudy();
+globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
+const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
+
+const now = new Date(2026, 11, 22, 12).getTime();
+const member = (id, name) => ({ id: id + '-account', account: { subscriptionRef: id + '-account', plan: {} },
+  row: { id, name: { en: name, zh: name } }, consent: false });
+const rows = [member('codex', 'Codex'), member('claude', 'Claude Code')];
+const reply = waiting => ({ subscriptions: [], history: { coverage: 'unavailable',
+  providerHistory: waiting.map(tool => ({ tool, availability: 'consent_required' })) } });
+const none = () => '';
+const where = (data, locale, selected, detected) =>
+  whereHTML(data, rows, rows, selected, 'today', { locale }, now, now, none, detected);
+const usage = (data, locale, selected, shown = rows) =>
+  usageHTML(data, rows, shown, selected, [], now, now, 'today', locale, none, none, none);
+const models = (data, locale, selected) => createModelsPage().render({ screenPage: 3, detected: [], local: name => name.en, text: key => key },
+  { model: { data }, appearance: { locale }, rows, selected, models: [], preview: null });
+
+for (const [locale, one, two] of [
+  ['en', 'History permission needed: Codex', 'History permission needed: Codex, Claude Code'],
+  ['zh-CN', 'Codex 尚未授权读取历史', 'Codex、Claude Code 尚未授权读取历史'],
+]) {
+  test(`All names the waiting tool and claims no zero (${locale})`, () => {
+    const data = reply(['codex']);
+    const page = where(data, locale);
+    assert.ok(page.top.includes(one));
+    assert.ok(page.lower.includes(one));
+    assert.doesNotMatch(page.top + page.lower, /No sessions recorded|No projects recorded|0 sessions|没有会话记录|没有项目记录|0 个会话/);
+    const used = usage(data, locale);
+    assert.ok(used.lower.includes(one));
+    assert.doesNotMatch(used.lower, /No recorded usage|没有用量记录/);
+    assert.match(used.top, locale === 'en' ? /Waiting for consent/ : /等你同意/);
+    assert.ok(models(data, locale).top.includes(one));
+    assert.ok(where(reply(['codex', 'claude']), locale).top.includes(two));
+  });
+}
+
+test('a pending detected tool is named too, and nothing waiting keeps the empty sentences', () => {
+  const pending = [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }];
+  assert.match(where(reply([]), 'en', undefined, pending).top, /History permission needed: Antigravity/);
+  const clear = where(reply([]), 'en');
+  assert.match(clear.top, /No sessions recorded/);
+  assert.match(clear.lower, /Today · 0 sessions/);
+  assert.match(usage(reply([]), 'en').lower, /No recorded usage/);
+});
+
+test('a waiting tool on another page is named beside the other figures', () => {
+  const day = new Date(now).toISOString();
+  const data = reply(['claude']);
+  data.subscriptions = [{ subscriptionRef: 'codex-account' }];
+  data.history = { ...data.history, coverage: 'local-history',
+    subscriptions: [{ subscriptionRef: 'codex-account', sources: [{ source: 'codex' }] }],
+    daily: [], hourly: [{ at: day, source: 'codex', observedOutputTokens: 5 }] };
+  assert.match(usage(data, 'en', undefined, [rows[0]]).top, /History permission needed: Claude Code/);
+});
+
+test('"Allow local history in Settings" carries the key that goes to Settings, on Usage and Models', () => {
+  for (const [locale, label] of [['en', 'Subscriptions'], ['zh-CN', '订阅管理']]) {
+    const key = new RegExp(`<button[^>]*data-act="subscriptions">${label}</button>`);
+    assert.match(usage(reply(['codex']), locale, rows[0]).lower, key);
+    assert.match(models(reply(['codex']), locale, rows[0]).top, key);
+    assert.doesNotMatch(usage(reply(['codex']), locale).lower, key);
+  }
+});
