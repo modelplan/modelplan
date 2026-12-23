@@ -557,7 +557,10 @@ struct StatusNoticePresentation {
             guard let self else { return }
             let supported = await self.composition.client.supportsCapability("memberRefreshV1")
             guard !self.terminating, self.composition.client.isCurrent(delivery), self.memberRefreshAdapter == nil else { return }
-            if supported { self.memberRefreshAdapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store) }
+            guard supported else { return }
+            let adapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store)
+            adapter.isHidden = { [weak self] id in self?.composition.isHidden(id) ?? true }
+            self.memberRefreshAdapter = adapter
         }
     }
     /// D90: the manual key area shows only while the connected engine negotiated `reader_key`.
@@ -698,7 +701,7 @@ struct StatusNoticePresentation {
             do { try await adapter.request(member: member, delivery: delivery) }
             catch {
                 landed = false
-                guard !self.terminating, self.composition.client.isCurrent(delivery),
+                guard !self.terminating, self.composition.client.isCurrent(delivery), !self.composition.isHidden(id),
                       self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
                 self.unavailableMemberRefreshes.insert(id); self.renderMenu()
             }

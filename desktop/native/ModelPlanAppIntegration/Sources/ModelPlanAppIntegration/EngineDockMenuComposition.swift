@@ -217,6 +217,7 @@ public struct EngineMenuRefreshResult {
     public private(set) var seenSubscriptions: DockSeenSubscriptionsStore?
     public var menuDidChange: (() -> Void)?
     public private(set) var latestSettings: SettingsApplication?
+    func isHidden(_ memberID: String) -> Bool { latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(memberID) ?? false }
     public var settingsDidChange: ((SettingsApplication) -> Void)?
     public func applySettings(_ value: SettingsApplication) {
         latestSettings = value
