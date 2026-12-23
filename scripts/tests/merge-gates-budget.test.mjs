@@ -77,22 +77,21 @@ test("client: a rate limit with a long reset throws RateLimitError naming the re
 test("2323: a targeted PR wake cannot replace a pending scheduled catch-up", () => {
   const y = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   assert.match(y, /schedule:\s*\n\s*- cron: "\*\/10 \* \* \* \*"/);
-  const group = /^    concurrency:\n      group: merge-gates-\$\{\{ (.+) \}\}\n      queue: max\n      cancel-in-progress: false$/m.exec(y)?.[1];
-  assert.ok(group);
-  const concurrencyKey = new Function("github", "inputs", "format", "matrix", `return (${group});`);
+  const jobGroup = /^    concurrency:\n      group: merge-gates-publish\n      queue: max\n      cancel-in-progress: false$/m.test(y);
+  const runGroup = /^concurrency:\n  group: >-\n    \$\{\{ ([^]+?) \}\}\n  cancel-in-progress: false$/m.exec(y)?.[1];
+  assert.ok(jobGroup && runGroup, "GitHub keeps one waiting run per run key; the job slot keeps every admitted job");
+  const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").includes(b);
+  const runKey = new Function("github", "format", "contains", "startsWith", "fromJSON", `return (${runGroup});`);
   const schedule = { event_name: "schedule", ref: "refs/heads/main", event: { workflow_run: {} } };
-  const targeted = { ...schedule, event_name: "workflow_run", event: { workflow_run: { event: "pull_request" } } };
-  const pending = new Map();
-  const queue = (context, id, mode) => {
-    const key = concurrencyKey(context, {}, () => assert.fail("not a targeted group or probe"), { mode });
-    const jobs = pending.get(key) ?? [];
-    jobs.push(id);
-    pending.set(key, jobs);
+  const targeted = { ...schedule, event_name: "workflow_run", event: { action: "completed", workflow_run: { event: "pull_request", conclusion: "success" } } };
+  const waiting = new Map();
+  const queue = (context, id) => {
+    const key = runKey({ ...context, run_id: id }, (text, value) => text.replace("{0}", value), contains, (a, b) => String(a ?? "").startsWith(b), JSON.parse);
+    waiting.set(key, id);
   };
-  queue(schedule, "catch-up", "sweep");
-  queue(schedule, "PR catch-up", "pr");
-  for (let i = 0; i < 30; i++) queue(targeted, i, "event");
-  assert.deepEqual([...pending.values()], [["catch-up", "PR catch-up", ...Array.from({ length: 30 }, (_, i) => i)]]);
+  queue(schedule, "catch-up");
+  for (let i = 0; i < 30; i++) queue(targeted, i);
+  assert.deepEqual([...waiting], [["merge-gates-run-catch-up", "catch-up"], ["merge-gates-drain", 29]]);
 });
 
 test("macrevb-1473-4: pending heads past the cap are visited within a bounded number of sweeps", () => {
@@ -210,6 +209,55 @@ test("#2652: serving the head group is bounded, and only a publication that bega
   assert.throws(() => reads(closed, 1), /closed/);
 });
 
+test("#2723: after the deadline a withdrawal may still be published, a success not", () => {
+  let now = 0;
+  const budget = () => { now = 0; return B.serveBudget(B.SERVE_LIMITS, () => now); };
+  const inTime = budget();
+  assert.equal(inTime.publish("failure"), false);
+  const late = budget();
+  now = 60_000;
+  assert.throws(() => late.publish("success"), /not published/);
+  assert.equal(late.publish("failure"), true);
+  assert.equal(late.publish("pending"), true);
+  assert.throws(() => late.before("GET", "/x"), /60000 ms/, "a late withdrawal buys no more reads");
+  // Its own short limit: the allowance of the status writes.
+  for (const ms of [3_000, 3_000, 3_000, 1_000]) {
+    assert.ok(late.before("POST", "/statuses/a") instanceof AbortSignal);
+    now += ms;
+    late.after("POST", "/statuses/a");
+  }
+  assert.throws(() => late.before("POST", "/statuses/a"), /10000 ms of status writes/);
+  const refused = budget();
+  refused.mayWait("GET", "/x", 60_000);
+  assert.throws(() => refused.publish("success"), /not published/);
+  assert.equal(refused.publish("pending"), true);
+  // A green whose last checks used up the publication's own time is not written either.
+  const slow = budget();
+  slow.publish("success");
+  now = 75_000;
+  assert.throws(() => slow.publish("success"), /not published/);
+});
+
+test("#2723: closing cancels outstanding reads and retry waits, and waits for the code behind them", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => String(url).endsWith("/retried") ? Promise.resolve(new Response("", { status: 502 }))
+    : new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
+  try {
+    const budget = B.serveBudget({ ...B.SERVE_LIMITS, ms: 30_000 });
+    const gh = client({ token: "t", repo: "o/r", api: "http://x", guard: budget });
+    const ended = [];
+    for (const path of ["/pulls/1", "/retried"]) {
+      gh.get(path).catch(async () => { await null; ended.push([path, budget.gitTimeout()]); return gh.get("/pulls/2"); })
+        .catch((e) => ended.push([path, /closed/.test(e.message)]));
+    }
+    await new Promise((ok) => setTimeout(ok, 50)); // the 502 is answered and its 2 s wait has begun
+    const started = Date.now();
+    await budget.close();
+    assert.ok(Date.now() - started < 1_000, "nothing is waited out");
+    assert.deepEqual(ended.sort(), [["/pulls/1", 1], ["/pulls/1", true], ["/retried", 1], ["/retried", true]]);
+  } finally { globalThis.fetch = real; }
+});
+
 test("#2652: a sweep always covers the head group within its cap, and still reaches every other group", () => {
   for (const size of [1, 2, 3, 4, 7, 10]) {
     const shas = Array.from({ length: size }, (_, i) => String(i).repeat(40));
@@ -226,4 +274,29 @@ test("#2652: a sweep always covers the head group within its cap, and still reac
       assert.equal(seen.size, size);
     }
   }
+});
+
+test("#2737: a serving counts as complete only without a refusal and within its time", () => {
+  const limits = { ...B.SERVE_LIMITS, ms: 100, requests: 1 };
+  let now = 0;
+  const budget = B.serveBudget(limits, () => now);
+  budget.before("GET", "/x");
+  assert.equal(budget.complete, true);
+  now = 100;
+  assert.equal(budget.complete, false, "git gave up without a refusal");
+  now = 0;
+  assert.throws(() => budget.before("GET", "/x"), /1 requests/);
+  assert.equal(budget.complete, false);
+});
+
+test("#2723, #2737: a serving that published a late withdrawal is never complete, also in the last moment before the deadline", () => {
+  const limits = { ...B.SERVE_LIMITS, ms: 100 };
+  let now = 0;
+  const budget = B.serveBudget(limits, () => now);
+  assert.equal(budget.publish("pending"), false);
+  assert.equal(budget.complete, true, "a withdrawal in time is a complete result");
+  budget.evaluate();
+  now = 60; // Too late for a success, but the limit itself is not reached.
+  assert.equal(budget.publish("failure"), true);
+  assert.equal(budget.complete, false);
 });

@@ -1183,7 +1183,7 @@ private actor LifecycleEngine: EngineClient {
         }
 
         for (language, reveal, cockpit, settings, close) in [
-            (SettingsLanguage.english, "Show Quota Bar", "Open full panel", "Settings", "Close"),
+            (SettingsLanguage.english, "Show Quota Bar", "Open Deck", "Settings", "Close"),
             (.chinese, "显示额度条", "打开完整面板", "设置", "关闭"),
         ] {
             _ = try await editor.commit(SettingsB21Edit.language(language))

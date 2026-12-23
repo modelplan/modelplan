@@ -188,9 +188,9 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
       <i class="te-gap-reset" data-role="te-gap-reset" title="${teTapeWords[c.appearance.locale].tapeRecovery} · ${html(tapeEventTime(locale, window.reset, now).text)}"></i></div></section>`;
 }
 
-/** The engine's own readers-off message, shown in the Deck while there are no rows. It is never replaced by the first-run empty state. */
-export function deckReadersOff(c: TE) {
-  if (c.glance || c.rows.length) return undefined;
+/** The engine's own readers-off message, shown in the Glance and the Deck while there are no rows. It is never replaced by the first-run empty state. */
+export function readersOffMessage(c: TE) {
+  if (c.rows.length) return undefined;
   const summary = c.model?.data.projection.rowsSummary;
   return summary?.state === 'readers_off' ? summary.text : c.readersOffText;
 }
@@ -200,7 +200,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (c.preview && key && !c.holdingDial) return compare(c, key);
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
   if (selected?.failed) return unread(c, selected);
-  const readersOff = deckReadersOff(c);
+  const readersOff = readersOffMessage(c);
   if (readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
