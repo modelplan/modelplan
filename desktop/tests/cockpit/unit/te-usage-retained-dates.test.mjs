@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { teCopy } from '../../../cockpit/.tmp/compiled/src/strings/te/common.js';
+import { teUsageWords } from '../../../cockpit/.tmp/compiled/src/strings/te/usage.js';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
@@ -39,10 +40,9 @@ const data = ({ usage, models = [], daily = [], windows } = {}) => ({
 const render = (input, { selected, range = '30d', locale = 'en', delivered = now } = {}) =>
   usageHTML(input, [row], [row], selected, [], now, delivered, range, locale, () => '', () => '', () => '');
 const reading = (range, tokens) => new RegExp(`data-reading="usage:${range}:${ref}"\\s+data-reading-value="${tokens}"`);
-const words = {
-  en: { none: 'No recorded usage', noRecord: 'No record', noTime: 'No time breakdown', noAccount: 'No account-scoped time breakdown' },
-  'zh-CN': { none: '没有用量记录', noRecord: '没有记录', noTime: '没有时间明细', noAccount: '没有按账户划分的时间明细' },
-};
+// The sentences come from the string table, so a change of wording there is not a failure here.
+const words = Object.fromEntries(Object.entries(teUsageWords).map(([locale, table]) => [locale,
+  { none: table.empty, noRecord: table.noRecord, noTime: table.noTimeBreakdown, noAccount: table.noAccountBreakdown }]));
 
 for (const [locale, word] of Object.entries(words)) {
   test('CKP-04: a measured zero total is a reading, not a missing record, with or without session bindings: ' + locale, () => {
