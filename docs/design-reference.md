@@ -15,9 +15,11 @@ a build is right. These still come from version 2:
 
 - the layout files in `desktop/shared/te/layout/`, which are written by hand (only the width of the Deck wordmark follows version 5);
 - the official Deck material in `desktop/official-visuals/te-shell/`, where its source notes name version 2 (`params.json` records that
-  capture under `sceneCapture`).
+  capture under `sceneCapture`);
+- `light89.cast` in the parameter table, a kept older value that version 5 no longer declares.
 
-The parameter table and `desktop/tests/cockpit/fidelity/known-mismatches.json` are read from version 5.
+`desktop/tests/cockpit/fidelity/known-mismatches.json` and these parts of the parameter table are read from version 5: `themes`, `constants`,
+`tok26`, `light89` without `cast`, and `lcdEdge.wall/seal/print`. The rest of the table is declared.
 
 **Parts of the written spec replaced by #2630 are void.** Where an older text or picture differs, the source in this table counts:
 
