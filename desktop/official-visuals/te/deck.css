@@ -768,6 +768,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
+.te-deck :is(.te-top,.te-snapshot-top) .te-map-waiting { position:absolute; right:5px; bottom:0; max-width:190px; margin:0;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:13px }
 .te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 /* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */

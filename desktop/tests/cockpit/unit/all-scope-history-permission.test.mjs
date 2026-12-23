@@ -70,3 +70,22 @@ test('"Allow local history in Settings" carries the key that goes to Settings, o
     assert.doesNotMatch(usage(reply(['codex']), locale).lower, key);
   }
 });
+
+test('All Models keeps naming the waiting tool beside other tools\' models', () => {
+  const tier = { effort: 'max', label: 'Max', ability: 90, cost: 1, time: null };
+  const key = efforts => ({ model: { id: 'alpha', name: 'Alpha', efforts, recommended: 'max' }, current: null, base: null });
+  const c = { screenPage: 3, detected: [], models: [], chartModels: [], local: name => name.en, text: word => word, appearance: { locale: 'en' } };
+  const render = (waiting, shown, drawn = shown) => createModelsPage().render(c, { model: { data: reply(waiting) },
+    appearance: { locale: 'en' }, rows, models: shown, chartModels: drawn, modelKey: shown[0], preview: null }).top;
+  const notice = /data-role="te-map-waiting"[^>]*>History permission needed: Claude Code</;
+  const charted = render(['claude'], [key([tier])]);
+  assert.match(charted, /<svg/);
+  assert.match(charted, notice);
+  // A model with no published tier leaves the map empty; the tool is still named.
+  assert.match(render(['claude'], [key([])]), notice);
+  // Only unused models to draw: their chart stays.
+  const unused = render(['claude'], [], [{ ...key([tier]), unused: true }]);
+  assert.match(unused, /<svg/);
+  assert.match(unused, notice);
+  assert.doesNotMatch(render([], [key([tier])]), /te-map-waiting/);
+});
