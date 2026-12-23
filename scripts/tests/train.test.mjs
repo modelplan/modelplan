@@ -14,7 +14,7 @@ import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { requeuePlan, reserveCandidate, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { onlyPublisherJobFailed, PUBLISHER_JOB, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
-import { classifyOutcome } from "../train/outcomes.mjs";
+import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
@@ -696,6 +696,31 @@ test("#2552: a green walkthrough run counts only when its synthetic walk and geo
   assert.ok(walkthrough["notch-geometry"] && !walkthrough["notch-geometry"].name);
 });
 
+test("#2552: a rerun of the failed walkthrough job is judged with the jobs that passed in earlier attempts", async () => {
+  const ra = run(A), walk = { ...walkOf(A), run_attempt: 2 }, [synthetic, geometry] = WALKTHROUGH_JOBS;
+  const attempt = (n, names, over = {}) => walkJobs(walk).filter((j) => names.includes(j.name)).map((j) => ({ ...j, run_attempt: n, ...over }));
+  // As GitHub answers: filter=latest lists only the newest attempt's jobs, filter=all those of every attempt.
+  const check = async (first, second) => {
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: A, runsById: { [walk.id]: walk } });
+    const all = gh.all;
+    gh.all = async (path, ...rest) => path.startsWith("/actions/runs/" + walk.id + "/jobs?")
+      ? (path.includes("filter=all") ? [...second, ...first] : second) : all(path, ...rest);
+    return buildCheck({ gh, git: lineGit([A, G0]), sha: A, walkthroughRun: String(walk.id) });
+  };
+  for (const [kept, rerun] of [[synthetic, geometry], [geometry, synthetic]]) {
+    const first = [...attempt(1, [kept]), ...attempt(1, [rerun], { conclusion: "failure" })];
+    assert.deepEqual((await check(first, attempt(2, [rerun]))).problems, [], rerun + " rerun");
+    for (const over of [{ conclusion: "failure" }, { conclusion: "cancelled" }, { conclusion: "skipped" }, { status: "in_progress", conclusion: null }]) {
+      // Both a rerun that did not pass and a newer result of a job that passed before.
+      assert.equal((await check(first, attempt(2, [rerun], over))).ok, false, rerun + " " + JSON.stringify(over));
+      assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [kept], over)])).ok, false, kept + " " + JSON.stringify(over));
+    }
+    assert.equal((await check(attempt(1, [rerun], { conclusion: "failure" }), attempt(2, [rerun]))).ok, false, kept + " never ran");
+    assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [rerun])])).ok, false, "two records of the newest attempt");
+    assert.equal((await check(first, attempt(undefined, [rerun]))).ok, false, "records that cannot be ordered");
+  }
+});
+
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
   assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
@@ -1200,6 +1225,66 @@ test("issue 2207: issue-shaped outcomes keep capacity, test evidence and cancell
   assert.equal(daily[0].withAcquisitionMiss, 2, "mixed failures retain their confirmed capacity miss");
 });
 
+test("#2282: a cancelled shared job keeps the test failure it already witnessed", async () => {
+  const r = run(A, { conclusion: "cancelled", created_at: "2026-12-18T12:00:00Z" });
+  const records = sharedJobs(r, { fail: "transport" });
+  const shared = records.find((j) => j.name === SHARED_MAC_CHECKS);
+  // The job is cancelled after its failed check: the checks that follow never ran.
+  shared.conclusion = "cancelled";
+  const failedAt = shared.steps.findIndex((s) => s.conclusion === "failure");
+  for (const s of shared.steps.slice(failedAt + 1)) Object.assign(s, { status: "completed", conclusion: "skipped" });
+  const id = "RealBinaryTests.testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows";
+  const read = async (notes) => {
+    const requested = [];
+    const gh = {
+      pages: async (path) => {
+        if (path.startsWith("/actions/workflows/train.yml/runs")) return { complete: true, items: [r] };
+        if (path === `/actions/runs/${r.id}/attempts/1/jobs`) return { complete: true, items: records };
+        requested.push(path);
+        return { complete: true, items: notes };
+      },
+      get: async () => [],
+    };
+    const [record] = await readOutcomes(gh, "2026-12-18");
+    return { record, requested };
+  };
+  const { record, requested } = await read([{ title: "main train test failure", message: `transport | ${id}` }]);
+  assert.deepEqual(requested, [`/check-runs/${shared.id}/annotations`]);
+  assert.equal(record.outcome, "test failure");
+  assert.deepEqual(record.failures.find((f) => f.key === "transport"), { key: "transport", stage: "transport", tests: [id], outcome: "test failure" });
+  // Without a test identifier the failed step alone still proves nothing.
+  assert.equal((await read([])).record.outcome, "incomplete evidence");
+});
+
+test("#2282: a failed dependency install is no test failure in the daily outcomes", () => {
+  const outcome = (key, step) => {
+    const r = run(A, { conclusion: "failure", created_at: "2026-12-18T12:00:00Z" });
+    const records = jobs(r, { [key]: { conclusion: "failure", steps: [{ number: 2, name: step, conclusion: "failure" }] } });
+    const verdict = trainVerdict({ run: r, jobs: records, sha: A });
+    assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [[key, "product"]]);
+    return classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }).outcome;
+  };
+  assert.equal(outcome("perf", "Build the official cockpit and its pins"), "incomplete evidence");
+  assert.equal(outcome("u11-native:native", "Canonical web/native pin regression (no GUI)"), "incomplete evidence");
+  assert.equal(outcome("perf", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)"), "test failure");
+});
+
+test("#2282: a successful run without train proof (MAIN_TRAIN off, every job skipped) can be reserved", async () => {
+  const candidate = run(A);
+  const skipped = jobs(candidate).map((j) => ({ ...j, conclusion: "skipped", runner_name: null, runner_group_name: null, steps: [] }));
+  assert.equal(trainVerdict({ run: candidate, jobs: skipped, sha: A }).state, "void");
+  for (const [evidence, reserved] of [[skipped, true], [jobs(candidate), false]]) {
+    const writes = [];
+    const gh = {
+      pages: async (path) => ({ complete: true, items: path.includes("/jobs?") ? evidence : path.includes("head_sha=") ? [candidate] : [] }),
+      get: async () => [],
+      post: async (path) => writes.push(path),
+    };
+    assert.equal((await reserveCandidate({ gh, sha: A })).run, reserved ? candidate.id : null);
+    assert.deepEqual(writes, reserved ? [`/actions/runs/${candidate.id}/rerun`] : []);
+  }
+});
+
 test("issue 2207: candidate reservation selects exact older SHA in the next free pending train window", async () => {
   const { reservationPlan } = await import("../train/requeue.mjs");
   const candidate = run(A, { conclusion: "cancelled" });
@@ -1361,6 +1446,41 @@ test("#2756: the last job changes no train verdict, also when it fails", () => {
   const second = { ...r, run_attempt: 2 };
   assert.equal(trainVerdict({ run: second, jobs: [startJob(second, "success")], carried: all, sha: A }).state, "pass", "a rerun of the last job alone");
   assert.equal(onlyPublisherJobFailed([...jobs(r, { native: product }), startJob(r, "failure")]), false);
+});
+
+test("#2795: a cancelled rerun of the last job alone keeps the evidence of the earlier attempts", async () => {
+  const product = { conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] };
+  const first = run(A, { conclusion: "failure" });
+  const second = { ...first, run_attempt: 2, conclusion: "cancelled" };
+  const judge = (over = {}, { mine = [startJob(second, "cancelled")], carried = [...jobs(first, over), startJob(first, "failure")] } = {}) =>
+    trainVerdict({ run: second, jobs: mine, carried: carried.map((j) => ({ ...j, run_id: first.id })), sha: A });
+  const v = judge();
+  assert.deepEqual([v.state, v.failed, v.reasons], ["pass", [], []]);
+  assert.ok(v.legs.length > 0 && v.legs.every((l) => l.attempt === 1 && l.conclusion === "success"));
+  assert.equal(classifyOutcome({ run: { ...second, created_at: "2026-12-23T00:00:00Z" }, verdict: v, jobs: [startJob(second, "cancelled")], notes: new Map() }).outcome, "success");
+  // No required leg may be absent, skipped, unfinished or anything but green, whichever leg it is.
+  const keys = [...POLICY.legs, ...hostedLegs()].map((l) => l.key);
+  for (const key of keys) for (const bad of [product, { conclusion: "cancelled" }, { conclusion: "timed_out" }, { conclusion: "skipped" },
+    { status: "in_progress", conclusion: null }, { head_sha: B }, { absent: true }])
+    assert.equal(judge({ [key]: bad }).state, "fail", key + " " + JSON.stringify(bad));
+  assert.deepEqual(judge({ native: product }).failed.map((f) => [f.key, f.cls]), [["native", "product"]], "a product failure stays one");
+  // Other failed train jobs still count, and without a green plan there is no train.
+  const other = { ...startJob(first, "failure"), name: "hosted-ci / go" };
+  assert.equal(judge({}, { carried: [...jobs(first), other] }).state, "fail");
+  assert.equal(judge({}, { carried: jobs(first).filter((j) => j.name !== "plan") }).state, "void");
+  assert.equal(judge({}, { carried: [] }).state, "void");
+  // Any other job in the cancelled attempt, or an empty list, is not a rerun of the last job alone.
+  const waiting = { ...startJob(second, "cancelled"), name: POLICY.legs[0].job, runner_name: null, steps: [] };
+  for (const mine of [[], [waiting], [startJob(second, "cancelled"), waiting], [startJob(second, "cancelled"), { ...waiting, name: "hosted-ci / go" }]])
+    assert.equal(judge({}, { mine }).state, "void", mine.map((j) => j.name).join(", "));
+  // The newest result of a leg counts, not an older pass.
+  const third = { ...second, run_attempt: 3 };
+  const rerun = { ...jobs(first).find((j) => j.name === POLICY.legs[0].job), ...product, run_attempt: 2 };
+  assert.equal(trainVerdict({ run: third, jobs: [startJob(third, "cancelled")], carried: [...jobs(first), rerun], sha: A }).state, "fail");
+  // Reserving that commit again finds the full proof.
+  const all = [...jobs(first), startJob(first, "failure"), startJob(second, "cancelled")].map((j) => ({ ...j, run_id: first.id }));
+  const gh = { pages: async (path) => ({ complete: true, items: path.includes("/jobs") ? all : [second] }), get: async () => [], post: async (path) => assert.fail(path) };
+  assert.equal((await reserveCandidate({ gh, sha: A })).why, "candidate already has full proof");
 });
 
 test("#2756: the last job changes no requeue, retry, reservation or fallback, also when it fails", async () => {

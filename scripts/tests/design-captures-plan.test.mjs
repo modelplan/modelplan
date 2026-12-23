@@ -49,6 +49,51 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   assert.equal(plan("", registry).npm, false);
 });
 
+test("the 2404 scenarios run both opt-in captures from a trusted harness and require their pictures", () => {
+  const p = plan("Design-captures: 2404-te-settings-pages, 2404-te-window-frames", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [pages, frames] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift";
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  for (const s of [pages, frames]) {
+    assert.deepEqual(s.harnessFiles, [file]);
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  }
+  // Each capture test reads its own variable; the workflow only sets MODELPLAN_DESIGN_CAPTURE_OUT.
+  for (const needle of ["TEGeneralSectionTests/testCaptureGeneralWhenRequested", 'writingTo: "TEGENERAL_OUTPUT"',
+    "TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested", 'writingTo: "TESHELL_WINDOW_FRAME_OUTPUT"']) {
+    assert.ok(harness.includes(needle), needle);
+  }
+  const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
+    "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
+  assert.deepEqual(pages.outputs, ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)));
+  assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
+    .map((name) => `${name}.png`));
+});
+
+test("the widget scenarios name tests of their trusted harness, and every picture those tests write", () => {
+  const p = plan("Design-captures: 2592-te-widget-timeout, 2776-te-widget-lamp, 2794-te-widget-float", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [timeout, lamp, float] = p.scenarios;
+  for (const s of p.scenarios) {
+    assert.equal(s.harnessFiles.length, 1);
+    const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+    for (const flag of s.swiftFlags) assert.ok(harness.includes(`#if ${flag.slice(2)}\n`), flag);
+  }
+  const of = (...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), ["widget"]).map((name) => `${name}.png`);
+  const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
+  same(timeout.outputs, of(["timeout"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
+  same(lamp.outputs, of(["lamp"], ["off", "unread", "deck-open"], ["silver", "black"], ["1x", "3x"]));
+  same(float.outputs, [...of(["docked", "floating"], ["silver", "black"], ["display", "2x"]), "position-line.txt"]);
+  // The unread state exists only in #2776, so only that scenario may ask for it.
+  assert.deepEqual([timeout, lamp, float].map((s) => s.swiftFlags), [[], ["-DMODELPLAN_WIDGET_UNREAD"], []]);
+});
+
 // Runs the workflow's capture step with stubbed tools for a non-2417 PR that lists both scenarios.
 import { spawnSync } from "node:child_process";
 import os from "node:os";

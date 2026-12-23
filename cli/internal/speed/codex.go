@@ -36,6 +36,7 @@ type codexParser struct {
 	done     []turn
 	total    *cxUsage
 	record   *cxUsage // the last usage record whose token_count notice has not been seen yet (G3-101)
+	asked    request  // the newest recorded request under the configuration it ran on, whatever became of its turn
 	probe    liveProbe
 	liveOnly bool
 }
@@ -189,6 +190,7 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 		t.reqs = append(t.reqs, r)
 		t.out += out
 		t.used = true
+		p.asked = request{cfg: t.cfg, end: ts}
 	case event == "task_complete" || event == "turn_complete":
 		var c struct {
 			Payload struct {
