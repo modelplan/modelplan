@@ -317,6 +317,12 @@ const roundOffset = (offset: number, range: CockpitRange) => {
   return Math.round(offset / unit) * unit;
 };
 
+/** A row countdown starts at the time the preview shows for a forecast, so that the two add up; the readings stay on its instant. */
+export function countdownOffset(c: TE, now: number) {
+  const quoted = c.tapeOffset ? quotedOffset(c) : 0;
+  return quoted === c.tapeOffset ? readingOffset(c, now) : quoted;
+}
+
 export function plateOffset(c: TE) {
   const held = c.tapeDrag;
   return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : quotedOffset(c);
