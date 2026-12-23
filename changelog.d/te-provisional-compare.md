@@ -1,0 +1,1 @@
+On the TE Models page, a provisional tier is still drawn but is no longer compared across models: it does not hide an unused model or get hidden by one, does not count towards the best-value line or read as close, and a comparison against it says it is provisional.

@@ -280,11 +280,27 @@ func TestFinalizationFailureReturnsDurableCommittedReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0700) })
 	request := Grant{RequestID: "readonly-cleanup", ExpectStoreEpoch: s.StoreEpoch, Deny: []string{"retired.old_path"}}
-	result, err := ApplyGrant(file, request, GrantHooks{Cleanup: func(string, bool) error { return os.Chmod(dir, 0500) }})
+	// The finalization save cannot land, for root too (a permission fault would not stop root): a directory takes
+	// the store's place during cleanup, and the committed store is put back before it is read.
+	saved := file + ".committed"
+	result, err := ApplyGrant(file, request, GrantHooks{Cleanup: func(string, bool) error {
+		if err := os.Rename(file, saved); err != nil {
+			t.Fatal(err)
+		}
+		return os.Mkdir(file, 0700)
+	}})
 	if err != nil {
 		t.Fatal("durable revoke returned as an ordinary permission error", err)
+	}
+	if info, err := os.Stat(file); err != nil || !info.IsDir() {
+		t.Fatal("fixture: the finalization save was not blocked", err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(saved, file); err != nil {
+		t.Fatal(err)
 	}
 	if !result.Committed || result.StoreEpoch != s.StoreEpoch || result.CommittedGeneration == nil || *result.CommittedGeneration != 1 || result.Code != "cleanup_pending" {
 		t.Fatal("committed floor lost", result)
