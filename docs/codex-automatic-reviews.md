@@ -14,3 +14,14 @@ The translator uses the existing reviewer App installation. No ruleset or reposi
 The legacy scheduler reads the authenticated Codex summary's `codex-review-state` marker. A queued or running review, or a usable completed review, at the current head suppresses the initial explicit request. A missing, unreadable or older-head review, or a completed review that the evaluator still reports as pending, receives a 30-minute grace period starting at the successful CI run's completion time. After that period, the scheduler can post one recovery request for that head. The existing timeout and quota fallback after an explicit request remains in place. A trusted Codex quota reply since the current head's CI run began can trigger the configured fallback immediately.
 
 The merge gate continues to require the same usable review evidence and applies the same finding and fallback rules. After a day of observed automatic review coverage, remove the recovery request path in a follow-up.
+
+## Claude as the automatic reviewer (#2802)
+
+The repository variable `AUTO_REVIEW_PROVIDER` selects who reviews ordinary heads. `claude` starts the three Claude jobs of `pr-review-sol.yml`. Unset, `codex` or any other value starts none of them, and the connector rules above apply unchanged. Automatic connector reviews are switched off in the Codex settings while the value is `claude`.
+
+- **Whose heads.** `claudeReviews` in `scripts/merge-gates/rules.mjs` is the only answer: `LOCAL_REVIEW_SCOPE` is `off`, the trusted author, this repository, base `main`, no `review:codex` or `review:gpt` label, no `REVIEW-TIER` comment, and `sensitiveReview` finds nothing. Every other head stays with the connector, which is then asked as soon as `ci` is green.
+- **What counts.** Only a native review by the reviewer App with the first line `REVIEWER-APP: merge|block @ <head> (ghclaude)`, at the exact head. The findings comment and any `(ghclaude)` line in a comment count for nothing.
+- **Gate.** A usable connector pass or a Claude merge admits; a block of either, or an open or unreadable connector finding, does not. This holds under every value of the variable, so switching back keeps the reviews already given.
+- **Failure.** The head gets one comment with a fixed code, and the gate stays pending with that code. The 10-minute sweep of `codex-review.yml` starts the review again, at most three attempts per head. After that push a new head, or add the label `review:codex` to have the connector review it. The provider is never changed automatically.
+
+Rollback: delete the variable or set it to `codex`, and switch automatic connector reviews on again.

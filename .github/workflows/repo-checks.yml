@@ -300,7 +300,7 @@ jobs:
       - name: "source-policy: Sol workflow reviewer tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pr-review-sol.test.mjs
-      - name: "source-policy: Claude shadow reviewer tests"
+      - name: "source-policy: Claude reviewer tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pr-review-claude.test.mjs
       - name: "source-policy: no sound or haptics (MOT-2.3-12)"

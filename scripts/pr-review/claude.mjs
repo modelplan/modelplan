@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
-// Claude shadow reviewer (pr-review-sol.yml jobs claude-prepare, claude-review and claude-post, #2802 PR A): the trusted
-// side, which decides, adds the referenced files to the packet and renders the comment. The provider itself is
-// claudeProvider in providers.mjs. Shadow only: the result is a comment by the Actions bot, an account whose comments the
-// merge gate never reads, and it holds no VERDICT line. Every refusal is a fixed code, never text from the pull request.
+// Claude reviewer (pr-review-sol.yml jobs claude-prepare, claude-review and claude-post, #2802): the trusted side, which
+// decides, adds the referenced files to the packet and renders the comment. The provider itself is claudeProvider in
+// providers.mjs. What counts is the reviewer App's native review (lane (ghclaude), rules.mjs appReviewVerdict). The comment
+// by the Actions bot holds the findings, or the fixed code of a failure, and no VERDICT line; it admits nothing. Every
+// refusal is a fixed code, never text from the pull request.
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { NORMAL } from "../merge-gates/rules.mjs";
+import { CLAUDE_LANE, claudeHeadline, claudeReviews, verdicts } from "../merge-gates/rules.mjs";
 import { ACTIONS_BOT, outsidePr, prRoute } from "./sol.mjs";
-import { CLAUDE_EFFORT } from "./providers.mjs";
+import { CLAUDE_CODES, CLAUDE_EFFORT } from "./providers.mjs";
 
-export const CLAUDE_SHADOW_LANE = "ghclaudeshadow";
-export const CLAUDE_TIERS = Object.freeze([1, 2]);
+// The failures of the jobs around the model call. The model call's own are CLAUDE_CODES.
+export const CLAUDE_JOB_CODES = Object.freeze(["PREPARE_FAILED", "OVERSIZE", "RESULT_MISSING", "RESULT_INVALID", "POST_FAILED"]);
+export const claudeFailure = (code) => (CLAUDE_CODES.includes(code) || CLAUDE_JOB_CODES.includes(code) ? code : "RESULT_INVALID");
 const SHA = /^[0-9a-f]{40}$/;
 
 // The ci run behind the event, read again through the API (the event payload is only a hint). Null when it proves the head.
@@ -36,20 +38,39 @@ export function claudePrProblem(pr, { repo, head = "" }) {
   if (head && pr.head.sha !== head) return "HEAD_STALE";
   return null;
 }
-const firstLine = (head) => `Claude shadow review @ ${head} (${CLAUDE_SHADOW_LANE}): `;
-export const claudeNoted = (comments, head) => comments.some((c) => c.user?.id === ACTIONS_BOT.id && String(c.body).startsWith(firstLine(head)));
+export const claudeReviewed = (items, head) => verdicts(items, head, []).has(CLAUDE_LANE);
+// The one comment of a head: a later attempt replaces its text.
+export const claudeComment = (comments, head) => comments.findLast((c) => c.user?.id === ACTIONS_BOT.id && String(c.body).startsWith(claudeHeadline(head))) ?? null;
 
-// The shape of decideSol()'s result, so sol-prepare.mjs builds the same packet. Fresh context: no earlier verdict, record or
-// delta. The class and tier are the original ones (no connector or fallback routing), so a sensitive head is never admitted.
-export function decideClaude({ pr, files, items, comments, run, repo, triggerSha = "" }) {
+// The shape of decideSol()'s result, so sol-prepare.mjs builds the same packet. Fresh context: no earlier verdict, record or delta.
+export function decideClaude({ pr, files, items, run, repo, localScope, triggerSha = "" }) {
   const skip = (why) => ({ review: false, why });
   const why = claudePrProblem(pr, { repo, head: triggerSha }) ?? claudeRunProblem(run, { repo, pr });
   if (why) return skip(why);
-  const { tier, cls } = prRoute(pr, files, items);
-  if (cls !== NORMAL) return skip("CLASS_IMPORTANT");
-  if (!CLAUDE_TIERS.includes(tier)) return skip("TIER");
-  if (claudeNoted(comments, pr.head.sha)) return skip("ALREADY_REVIEWED");
+  if (!claudeReviews({ pr, files, items, localScope })) return skip("NOT_ELIGIBLE");
+  if (claudeReviewed(items, pr.head.sha)) return skip("ALREADY_REVIEWED");
+  const { tier, cls } = prRoute(pr, files, items, true, localScope);
   return { review: true, head: pr.head.sha, tier, cls, since: null, replace: null, earlier: [], record: null, providers: ["claude"], gpt: false, gptFirst: false };
+}
+
+// ---- The sweep (codex-request.mjs) ----
+export const CLAUDE_ATTEMPTS = 3;
+export const CLAUDE_START_MS = 5 * 60000;   // the ci completion itself starts the first attempt
+export const claudeRunTitle = (n, head) => `claude review #${n} @ ${head}`;   // = run-name in pr-review-sol.yml
+// Whether the sweep starts the review of a green head again. runs: pr-review-sol.yml's runs that can be attempts, or null when
+// they could not all be read. The ci completion always counts as one attempt, also when its run is no longer listed.
+export function claudeNext({ pr, repo, items, ciSucceededAt, runs, now }) {
+  const none = (reason) => ({ action: "none", reason });
+  const head = pr.head.sha, why = claudePrProblem(pr, { repo });
+  if (why) return none(why);
+  if (claudeReviewed(items, head)) return none("this head has its review");
+  if (!(now - Date.parse(ciSucceededAt) >= CLAUDE_START_MS)) return none("the ci completion starts the first attempt");
+  if (!runs) return none("the reviewer runs could not all be read");
+  const mine = runs.filter((r) => r.display_title === claudeRunTitle(pr.number, head));
+  if (mine.some((r) => r.status !== "completed")) return none("an attempt is active");
+  const attempts = (event) => mine.filter((r) => r.event === event).reduce((n, r) => n + (r.run_attempt ?? 1), 0);
+  const used = Math.max(1, attempts("workflow_run")) + attempts("workflow_dispatch");
+  return used >= CLAUDE_ATTEMPTS ? none(`${CLAUDE_ATTEMPTS} attempts used at this head`) : { action: "start", attempt: used + 1 };
 }
 
 // ---- Referenced files ----
@@ -125,10 +146,13 @@ export const plain = (s) => String(s).replace(/\s+/g, " ").replace(/[\p{C}\u2028
   .replace(/@/g, "@\u2060").replace(/#/g, "#\u2060").replace(/:\/\//g, ":\u2060//").replace(/\bwww\./gi, "www\u2060.").replace(/\bGH-/gi, "GH\u2060-");
 export function renderClaudeComment({ result, head, tier, base, runUrl }) {
   const a = result.answer;
-  const out = [`${firstLine(head)}${a.verdict}`, "",
-    `_Advisory shadow review, tier ${tier}, complete review against merge base ${base}. It counts for nothing at the merge gate._`, "", `Summary: ${plain(a.summary)}`];
+  const out = [`${claudeHeadline(head)}${a.verdict}`, "",
+    `_Tier ${tier}, complete review against merge base ${base}. The merge gate reads modelplan-reviewer's review of this commit, not this comment._`, "", `Summary: ${plain(a.summary)}`];
   for (const f of a.findings) out.push("", `- **${f.severity}** ${f.path ? `${plain(f.path)}${f.line ? `:${f.line}` : ""}: ` : ""}${plain(f.title)}`, `  Detail: ${plain(f.detail)}`);
   if (!a.findings.length) out.push("", "No findings.");
   out.push("", `<sub>Model that answered: ${result.model}, effort ${CLAUDE_EFFORT} · ${result.seconds} s · tokens in ${result.usage.input} (cached ${result.usage.cached}) out ${result.usage.output} · [run](${runUrl})</sub>`);
   return out.join("\n");
 }
+export const renderClaudeNotice = ({ code, head, runUrl }) => [`${claudeHeadline(head)}${code}`, "",
+  `This head has no Claude review yet, so modelplan-gates stays pending. The 10-minute sweep starts it again, at most ${CLAUDE_ATTEMPTS} attempts per head. After that, push a new head, or add the label review:codex to have the connector review it.`,
+  "", `<sub>[run](${runUrl})</sub>`].join("\n");

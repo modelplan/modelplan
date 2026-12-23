@@ -545,19 +545,20 @@ function stepBlocks(jobLines) {
   return steps;
 }
 
-// The Claude shadow (#2802 PR A): three jobs of pr-review-sol.yml with their own rules, below. Every other rule of the file
+// Claude (#2802): three jobs of pr-review-sol.yml with their own rules, below. Every other rule of the file
 // is applied to the text without them, unchanged, so the deciding lane may still name no other secret, write or upload.
-export const CLAUDE_SHADOW_JOBS = Object.freeze(["claude-prepare", "claude-review", "claude-post"]);
+export const CLAUDE_JOBS = Object.freeze(["claude-prepare", "claude-review", "claude-post"]);
 const CLAUDE_USES = Object.freeze({
   "claude-prepare": ["actions/checkout", "actions/setup-node", "actions/upload-artifact"],
   "claude-review": ["actions/download-artifact", "actions/upload-artifact"],
-  "claude-post": ["actions/checkout", "actions/setup-node", "actions/download-artifact"],
+  "claude-post": ["actions/checkout", "actions/setup-node", "actions/download-artifact", "actions/create-github-app-token"],
 });
 const CLAUDE_CALL_RUN = 'run: node "$RUNNER_TEMP/claude/bundle/claude-call.mjs"';
+const CLAUDE_POST_RUN = "run: node scripts/pr-review/claude-post.mjs";
 const CLAUDE_RUNS = Object.freeze({
   "claude-prepare": ["run: node scripts/pr-review/sol-prepare.mjs"],
   "claude-review": ["run: |", CLAUDE_CALL_RUN],
-  "claude-post": ["run: node scripts/pr-review/claude-post.mjs"],
+  "claude-post": [CLAUDE_POST_RUN, APP_REVIEW_RUN, `${CLAUDE_POST_RUN} failed`],
 });
 const CLAUDE_PERMISSIONS = Object.freeze({
   "claude-prepare": "contents: read|pull-requests: read|issues: read|actions: read|checks: read|statuses: read",
@@ -565,11 +566,11 @@ const CLAUDE_PERMISSIONS = Object.freeze({
   "claude-post": "contents: read|pull-requests: read|issues: write",
 });
 const CLAUDE_INSTALL = ["set -euo pipefail", 'cd "$RUNNER_TEMP/claude/bundle"', 'cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"', "node claude-call.mjs install"].join("\n");
-export function claudeShadowProblems(text) {
+export function claudeJobProblems(text) {
   const problems = [];
   const all = jobBlocks(text);
   for (const m of text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)) if (!/@[0-9a-f]{40}$/.test(m[1])) problems.push("pr-review-sol.yml pins every action by commit SHA");
-  for (const name of CLAUDE_SHADOW_JOBS) {
+  for (const name of CLAUDE_JOBS) {
     const found = all.filter((j) => j.name === name);
     if (found.length !== 1) { problems.push(`pr-review-sol.yml has exactly one ${name} job`); continue; }
     const lines = found[0].lines, body = lines.join("\n"), trimmed = lines.map((l) => l.trim().replace(/^-\s+/, ""));
@@ -587,10 +588,17 @@ export function claudeShadowProblems(text) {
     const want = { "claude-prepare": "name: claude-packet|path: ${{ runner.temp }}/pr-review-sol/claude|retention-days: 1", "claude-review": "name: claude-answer|path: ${{ runner.temp }}/claude/answer/result.json|retention-days: 1" }[name];
     if (uploads.join("\n") !== (want ?? "")) bad("uploads anything but its one artifact");
     const conjuncts = topConjuncts(jobIfText(lines)) ?? [];
-    if (name === "claude-prepare" && !(requiresMainGate(jobIfText(lines)) && conjuncts.includes("vars.PR_REVIEW_CLAUDE_MODE == 'shadow'"))) bad("runs only in shadow mode on main");
-    if (name !== "claude-prepare" && !conjuncts.includes("needs.claude-prepare.outputs.review == 'true'")) bad("runs only for a prepared packet");
-    if (name !== "claude-review") {
+    if (name === "claude-prepare" && !(requiresMainGate(jobIfText(lines)) && conjuncts.includes("vars.AUTO_REVIEW_PROVIDER == 'claude'"))) bad("runs only on main while the provider is claude");
+    if (name === "claude-review" && !conjuncts.includes("needs.claude-prepare.outputs.review == 'true'")) bad("runs only for a prepared packet");
+    if (/cancel-in-progress: (?!false$)/m.test(body)) bad("never cancels a running review");
+    if (name === "claude-prepare") {
       if (/\bsecrets\b/i.test(body) || /^ {4}environment:/m.test(body)) bad("names a secret or an environment");
+      continue;
+    }
+    if (name === "claude-post") {
+      if (!requiresMainGate(jobIfText(lines)) || !conjuncts.includes("(needs.claude-prepare.outputs.review == 'true' || needs.claude-prepare.outputs.code != '')")) bad("runs only on main, for a prepared packet or a failure code");
+      if (!lines.includes("    needs: [claude-prepare, claude-review]") || !lines.includes("    environment: pr-review")) bad("follows both other jobs in the pr-review environment");
+      problems.push(...claudeAppProblems(body, stepBlocks(lines)).map((why) => `the claude-post job ${why}`));
       continue;
     }
     if (!lines.includes("    needs: claude-prepare") || !lines.includes("    environment: pr-review")) bad("follows claude-prepare in the pr-review environment");
@@ -604,9 +612,23 @@ export function claudeShadowProblems(text) {
   return [...new Set(problems)];
 }
 
+// The App key and token in claude-post: the same pinned mint step as the deciding lane, the key only there, the token read once by
+// the step after it, and both only after the post step selected the App.
+function claudeAppProblems(body, steps) {
+  const trim = (s) => (s ?? []).map((l) => l.trim().replace(/^-\s+/, "")).filter(Boolean);
+  const at = steps.findIndex((s) => s.some((l) => l.includes("create-github-app-token")));
+  const mint = trim(steps[at]), use = trim(steps[at + 1]), problems = [];
+  if ((body.match(/create-github-app-token@/g) ?? []).length !== 1 || (body.match(/\bsecrets\b/gi) ?? []).length !== 1 || (body.match(/\bvars\.REVIEWER_APP_ID\b/g) ?? []).length !== 1 ||
+    !mint.includes(APP_TOKEN_USES) || !mint.includes("id: reviewer-app") || !mint.includes(APP_REVIEW_IF) || mint.slice(mint.indexOf("with:") + 1).join("\n") !== APP_TOKEN_WITH.join("\n")) problems.push("names one secret, the App key, in the pinned mint step with its fixed inputs");
+  if ((body.match(/steps\.reviewer-app\b/g) ?? []).length !== 1 || !use.includes("GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}") || !use.includes(APP_REVIEW_RUN) || !use.includes(APP_REVIEW_IF)) problems.push("reads the App token once, in the step that submits the review");
+  const post = trim(steps[at - 1]);
+  if (!post.includes("id: post") || !post.includes(CLAUDE_POST_RUN)) problems.push("mints the App token right after the post step");
+  return problems;
+}
+
 export function prReviewSolProblems(whole) {
-  const problems = claudeShadowProblems(whole);
-  const text = CLAUDE_SHADOW_JOBS.reduce(withoutJob, whole);
+  const problems = claudeJobProblems(whole);
+  const text = CLAUDE_JOBS.reduce(withoutJob, whole);
   const keys = onKeys(text);
   if (!/^ {4}workflows: \[ci, mac-compile, review-label\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("pr-review-sol.yml's workflow_run follows only ci, mac-compile and review-label");
   if (keys.join(",") !== PR_REVIEW_SOL_TRIGGERS.join(",")) problems.push("pr-review-sol.yml may start only from workflow_run and workflow_dispatch");

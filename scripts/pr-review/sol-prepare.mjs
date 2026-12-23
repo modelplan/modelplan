@@ -3,8 +3,9 @@
 // secret. It decides whether this PR head gets a Sol review (decideSol), fetches the head as data (git objects only:
 // nothing from the PR is checked out, built, installed or run), writes the request under $RUNNER_TEMP/pr-review-sol
 // and sets the step outputs review/head/tier/mode/base.
-// REVIEWER=claude (job claude-prepare, #2802): the same packet for the Claude shadow. decideClaude decides instead, referenced
-// files are added, and the packet goes into the bundle the model job runs from. Its refusals and errors are fixed codes.
+// REVIEWER=claude (job claude-prepare, #2802): the same packet for Claude. decideClaude decides instead, referenced files are
+// added, and the packet goes into the bundle the model job runs from. Its refusals and errors are fixed codes; the output
+// code names the ones claude-post puts on the PR.
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -14,15 +15,17 @@ import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
-import { CLAUDE_SHADOW_LANE, decideClaude, modeOmitReason, parseTree, referencedFiles, referencedSection, writeBundle } from "./claude.mjs";
+import { decideClaude, modeOmitReason, parseTree, referencedFiles, referencedSection, writeBundle } from "./claude.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
 const env = process.env;
 const claude = env.REVIEWER === "claude";
-if (claude) process.on("uncaughtException", () => { console.log("pr-review-claude: PREPARE_FAILED"); process.exit(1); });
 const stdio = ["ignore", "pipe", claude ? "ignore" : "inherit"];   // git's messages can quote names from the PR
 const output = (k, v) => appendFileSync(env.GITHUB_OUTPUT, `${k}=${v}\n`);
 const summary = (s) => env.GITHUB_STEP_SUMMARY && appendFileSync(env.GITHUB_STEP_SUMMARY, s + "\n");
+// A failure that leaves the head unreviewed: claude-post reads the PR again and posts the code.
+const claudeFail = (code) => { console.log(`pr-review-claude: ${code}`); summary(`Claude review: ${code}`); for (const [k, v] of Object.entries({ review: "false", code, pr: env.PR, head: env.TRIGGER_SHA })) output(k, v); process.exit(0); };
+if (claude) process.on("uncaughtException", () => claudeFail("PREPARE_FAILED"));
 const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8", maxBuffer: 512 << 20, stdio });
 const gitBuf = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { maxBuffer: 512 << 20, stdio });
 const tryGit = (...args) => { try { git(...args); return true; } catch { return false; } };
@@ -41,7 +44,7 @@ const pr = await gh.get(`/pulls/${n}`);
 const files = await gh.all(`/pulls/${n}/files`);
 const comments = await gh.all(`/issues/${n}/comments`);
 const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
-const rulings = claude ? [] : coordinatorRulings(items);   // the shadow is blind: it sees no earlier review decision
+const rulings = claude ? [] : coordinatorRulings(items);   // Claude reviews in a fresh context: it sees no earlier review decision
 const head = String(pr.head?.sha ?? "");
 const codex = ["off", "minimal"].includes(env.LOCAL_REVIEW_SCOPE) || env.CODEX_REVIEW_MODE === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codex);
@@ -57,14 +60,14 @@ const checks = { ci: false, compile: false };
 let compile, ciRun;
 if (/^[0-9a-f]{40}$/.test(head)) {
   const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${admittedDataSync ? "workflow_dispatch" : "pull_request"}&per_page=20`)).workflow_runs ?? [];
-  const last = (admittedDataSync ? runs.filter(prRunScope(pr)) : runs).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+  const last = (admittedDataSync || claude ? runs.filter(prRunScope(pr)) : runs).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
   ciRun = last;
   checks.ci = !!last && last.status === "completed" && last.conclusion === "success";
   compile = await compileResult(gh, repo, head, n, { activeRuns: () => activeCompileRuns(gh) });
   checks.compile = compile?.state === "success";
 }
 if (claude && env.EVENT === "workflow_run") ciRun = await gh.get(`/actions/runs/${Number(env.RUN_ID)}`);
-let d = claude ? decideClaude({ pr, files, items, comments, run: ciRun, repo, triggerSha: env.TRIGGER_SHA ?? "" }) : decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
+let d = claude ? decideClaude({ pr, files, items, run: ciRun, repo, localScope, triggerSha: env.TRIGGER_SHA }) : decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
 if (!d.review) stop(n, d.why);
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");
@@ -109,7 +112,7 @@ try {
 } catch (e) { ciLines.push(`CI results could not be read (${e.message.slice(0, 80)})`); }
 ciLines.sort();
 const fixed = buildSolPrompt({ pr, d, lane, stat, diff, delta, checks: ciLines, rulings }).length;
-if (claude && fixed > MAX_PROMPT_CHARS) stop(n, "OVERSIZE");
+if (claude && fixed > MAX_PROMPT_CHARS) claudeFail("OVERSIZE");
 if (fixed > MAX_PROMPT_CHARS) {
   // Not a silent skip (D428): the post step leaves one advisory "oversize" note for the head, and the coordinator routes the head
   // to an interactive Codex lane (its review-order row, land-loop.sh glm_grace_sweep).
@@ -147,7 +150,7 @@ if (claude) {
   const paths = [...changed, ...deleted, ...refs.files.map((f) => f.path)];
   output("bundle", writeBundle({ dir: join(dir, "claude"), scripts: dirname(fileURLToPath(import.meta.url)), request, meta: { pr: n, head: d.head, paths } }));
   output("pr", String(n));
-  console.log(`pr-review-claude: packet of ${request.length} characters, ${refs.files.length} referenced files, ${refs.omitted.length} left out (${CLAUDE_SHADOW_LANE})`);
+  console.log(`pr-review-claude: packet of ${request.length} characters, ${refs.files.length} referenced files, ${refs.omitted.length} left out`);
 }
 
 console.log(`pr-review-sol: review #${n} @ ${d.head} tier ${d.tier} ${mode} from ${base} as (${lane}); ${contents.length} files inline, ${omitted.length} omitted`);

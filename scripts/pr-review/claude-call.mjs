@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// pr-review-sol.yml job "claude-review" (#2802 PR A). The job has no checkout: it runs this file from the bundle that
+// pr-review-sol.yml job "claude-review" (#2802). The job has no checkout: it runs this file from the bundle that
 // claude-prepare built out of main's scripts, so it may import only what the bundle holds (writeBundle, claude.mjs).
 //   node claude-call.mjs install   downloads the pinned CLI and checks its digests; runs before any credential is present
 //   node claude-call.mjs           asks the model; the only step that sees CLAUDE_CODE_OAUTH_TOKEN

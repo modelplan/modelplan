@@ -4,7 +4,7 @@
 // cannot pay for the call (insufficient_quota, billing hard limit, or 429 that outlasted every retry); only that kind
 // moves on to the other provider. OpenAI: the Responses API called directly (the owner's API credit covers direct
 // Responses calls, not the codex CLI). GLM: Zhipu GLM-5.4 through its OpenAI-compatible chat endpoint. Which goes
-// first is vars.REVIEW_PROVIDER_MODE (providerOrder). Claude (claudeProvider, below) is a shadow with its own jobs: it is in
+// first is vars.REVIEW_PROVIDER_MODE (providerOrder). Claude (claudeProvider, below) has its own jobs: it is in
 // no provider order. This file may import only node: modules, because the Claude model job runs it without a checkout.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -180,7 +180,7 @@ export async function reviewInOrder({ input, instructions, order, build }) {
   return { provider: "waiting", who: order, why: out.join("; ") || "no provider can review this tier" };
 }
 
-// ---- Claude (#2802 PR A, shadow only) ----
+// ---- Claude (#2802) ----
 // The pinned Claude Code CLI, headless and without tools. Both digests are SHA-256: the npm tarball as downloaded and the
 // executable in it, which is checked again right before each call.
 export const CLAUDE_CLI = Object.freeze({
