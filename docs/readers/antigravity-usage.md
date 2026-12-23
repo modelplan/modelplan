@@ -12,6 +12,18 @@ snapshot's `localHistory` carries its per-day, per-model rows. Sessions (keyed r
 last time, model, counts) are kept in the same cache and returned by `ReadAntigravityCache`; the
 snapshot wire format is unchanged. Local only: no network, process or credential.
 
+## Detection from the folders alone
+
+Orca and T3 Code keep chats on a machine that has no Antigravity folder or program. A
+conversation folder below (the `conversations` folder itself for the first row, the folder above
+`<profile>` for the others) then detects Antigravity for its history alone: the check reads
+metadata only, lists nothing and refuses a symlink. The `antigravity.local_history` permission is
+offered; `antigravity.runtime_usage` is reported as not detected, tool-level (quota) lists and
+grants leave the tool out, and it does not count as a tool installed later (D240). Allowing the
+history there also records the undecided quota scope as off, because the tool record the grant
+writes would otherwise admit the quota reader (#924); Settings can turn it on once Antigravity is
+installed.
+
 ## Input
 
 `AntigravityDatabases(home)` lists `*.db` files below these conversation folders, never following

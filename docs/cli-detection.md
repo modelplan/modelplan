@@ -41,7 +41,9 @@ Signals are OR-ed. Initial evaluator forms and boundaries:
   A root another tool shares is not a signal by itself: Gemini CLI is detected by
   `gemini`, `.gemini/oauth_creds.json` or `.gemini/tmp`, because Google
   Antigravity also creates `~/.gemini` (G3-104); Antigravity itself is detected by
-  `antigravity` or `.gemini/antigravity`. Kiro is detected by `kiro-cli` only, the
+  `antigravity` or `.gemini/antigravity`. Without either (or the `agy` program), a
+  conversation folder of the local reader detects it for its history alone, see
+  [readers/antigravity-usage.md](readers/antigravity-usage.md) (#2893). Kiro is detected by `kiro-cli` only, the
   CLI its reader uses (the Kiro IDE alone also creates `~/.kiro`). OpenCode Go is detected from the
   OpenCode app (`opencode`, `.config/opencode`); that says nothing about an
   OpenCode Go subscription (G3-105). The subscription is found only by the existence
