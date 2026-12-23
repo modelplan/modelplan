@@ -7,18 +7,20 @@ import (
 )
 
 // A Claude Code transcript line, reduced to what timing needs: the line's kind and time, and for a
-// reply its request id, model, effort, speed mode, output tokens and thinking time. Content is
-// decoded only as far as each block's type, to tell a prompt from a tool result.
+// reply its request id, model, effort, speed mode, output tokens, thinking time and fork origin.
+// Content is decoded only as far as each block's type, to tell a prompt from a tool result.
 type ccLine struct {
-	Type        string   `json:"type"`
-	Timestamp   string   `json:"timestamp"`
-	IsSidechain bool     `json:"isSidechain"`
-	IsMeta      bool     `json:"isMeta"`
-	IsCompact   bool     `json:"isCompactSummary"`
-	RequestID   string   `json:"requestId"`
-	Cwd         string   `json:"cwd"`
-	Effort      string   `json:"effort"`
-	ThinkingMs  *float64 `json:"thinkingDurationMs"`
+	Type        string          `json:"type"`
+	Timestamp   string          `json:"timestamp"`
+	IsSidechain bool            `json:"isSidechain"`
+	IsMeta      bool            `json:"isMeta"`
+	IsCompact   bool            `json:"isCompactSummary"`
+	RequestID   string          `json:"requestId"`
+	SessionID   string          `json:"sessionId"`
+	ForkedFrom  json.RawMessage `json:"forkedFrom"`
+	Cwd         string          `json:"cwd"`
+	Effort      string          `json:"effort"`
+	ThinkingMs  *float64        `json:"thinkingDurationMs"`
 	Message     struct {
 		Model      string          `json:"model"`
 		StopReason string          `json:"stop_reason"`
@@ -31,6 +33,19 @@ type ccLine struct {
 			Speed      string `json:"speed"`
 		} `json:"usage"`
 	} `json:"message"`
+}
+
+// forkCopy: an Agent SDK forkSession transcript copies its parent's entries and marks each with
+// forkedFrom.sessionId naming the parent (ccusage 0720eaef). Any other shape of forkedFrom, or a
+// line that names no session of its own, is not taken as a copy.
+func (l *ccLine) forkCopy() bool {
+	if len(l.ForkedFrom) == 0 || l.SessionID == "" {
+		return false
+	}
+	var from struct {
+		SessionID string `json:"sessionId"`
+	}
+	return json.Unmarshal(l.ForkedFrom, &from) == nil && from.SessionID != "" && from.SessionID != l.SessionID
 }
 
 // A request is the replies sharing one request id. It starts when the prompt or tool result it
@@ -162,6 +177,12 @@ func (p *claudeParser) lineDoc(off, end int64, b, doc []byte) {
 		t := p.cur
 		u := l.Message.Usage
 		if t == nil || u == nil || l.Message.Model == "" || l.Message.Model == "<synthetic>" {
+			return
+		}
+		if l.forkCopy() {
+			// Not this session's reply, so no request and no claim on its id. It still ends the copied
+			// prompt's turn, which would otherwise read as running.
+			t.ended = l.Message.StopReason == "end_turn"
 			return
 		}
 		id := l.RequestID

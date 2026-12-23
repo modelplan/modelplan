@@ -54,7 +54,28 @@
 #   spending tokens it skips a head that already has this lane's verdict (and, counting, any counting verdict or another
 #   sticky reviewer); right before posting it re-reads the PR and posts nothing if the head moved or the verdict
 #   appeared meanwhile.
+#
+# Claude (#2802): while vars.AUTO_REVIEW_PROVIDER is "claude" (unset, "codex" or anything else: these jobs never start), three more
+# jobs review the heads the connector would decide alone and that are not sensitive (rules.mjs claudeReviews). They start with a
+# green ci run, or by the sweep of codex-review.yml (input claude_head), at most three attempts per head.
+# - claude-prepare builds the packet (sol-prepare.mjs with REVIEWER=claude) after checking the ci run, the PR and the head
+#   through the API. Forks, other authors, sensitive and stale heads are refused. No secret.
+# - claude-review runs the pinned, digest-checked Claude Code CLI without tools. It has no checkout, no token permission and
+#   an empty home and working directory; CLAUDE_CODE_OAUTH_TOKEN (environment pr-review) is named only by its call step.
+# - claude-post reads the PR again, writes the findings comment with the job token and submits the result as the reviewer App,
+#   lane (ghclaude). Only that native review counts at the gate. It never sees the model credential. A failure leaves one
+#   comment with a fixed code instead, and the gate stays pending.
+# The packet (public PR data) and the checked answer pass between the jobs as artifacts kept for one day. The jobs do not
+# decide the run's result (continue-on-error): the gate reads the review. scripts/workflow-policy.mjs (claudeJobProblems)
+# enforces this shape.
 name: pr review sol
+# The title names the PR and head of a Claude attempt: codex-request.mjs counts the attempts by it (claude.mjs claudeRunTitle).
+run-name: >-
+  ${{ vars.AUTO_REVIEW_PROVIDER == 'claude'
+  && (inputs.claude_head && format('claude review #{0} @ {1}', inputs.pr, inputs.claude_head)
+  || github.event.workflow_run.name == 'ci' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0].number
+  && format('claude review #{0} @ {1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.head_sha))
+  || 'pr review sol' }}
 on:
   workflow_run:
     workflows: [ci, mac-compile, review-label]
@@ -75,7 +96,21 @@ on:
       fallback_reason:
         description: Connector fallback reason (timeout or quota)
         type: string
+      claude_head:
+        description: Exact SHA for one more Claude attempt (the sweep of codex-review.yml); starts only the Claude jobs
+        type: string
 permissions: {}
+# One Claude attempt per head at a time, from prepare to post: a second ci completion waits and then finds the review or counts
+# the attempt. Any other run has a group of its own.
+concurrency:
+  group: >-
+    pr-review-sol-${{ vars.AUTO_REVIEW_PROVIDER == 'claude'
+    && (inputs.claude_head && format('claude-{0}-{1}', inputs.pr, inputs.claude_head)
+    || github.event.workflow_run.name == 'ci' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0].number
+    && format('claude-{0}-{1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.head_sha))
+    || github.run_id }}
+  queue: max
+  cancel-in-progress: false
 jobs:
   resolve:
     if: >-
@@ -97,7 +132,7 @@ jobs:
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository) ||
-       (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005' && github.triggering_actor == 'guanbear'))
+       (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005' && github.triggering_actor == 'guanbear' && inputs.claude_head == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -163,7 +198,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
@@ -229,3 +264,170 @@ jobs:
       - name: Clean up the review directory
         if: always()
         run: rm -rf "$RUNNER_TEMP/pr-review-sol"
+
+  claude-prepare:
+    if: >-
+      vars.AUTO_REVIEW_PROVIDER == 'claude' &&
+      github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'ci' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.pull_requests[0].number) ||
+       (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005' && github.triggering_actor == 'guanbear' && inputs.claude_head != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+      checks: read
+      statuses: read
+    outputs:
+      review: ${{ steps.prep.outputs.review }}
+      pr: ${{ steps.prep.outputs.pr }}
+      head: ${{ steps.prep.outputs.head }}
+      tier: ${{ steps.prep.outputs.tier }}
+      base: ${{ steps.prep.outputs.base }}
+      bundle: ${{ steps.prep.outputs.bundle }}
+      code: ${{ steps.prep.outputs.code }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - name: Check out main (trusted scripts only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Check the event and build the packet (no secret)
+        id: prep
+        env:
+          REVIEWER: claude
+          LANE: ghclaude
+          LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          PR: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || github.event.workflow_run.pull_requests[0].number }}
+          TRIGGER_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.claude_head || github.event.workflow_run.head_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/pr-review/sol-prepare.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.prep.outputs.review == 'true'
+        with:
+          name: claude-packet
+          path: ${{ runner.temp }}/pr-review-sol/claude
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  claude-review:
+    needs: claude-prepare
+    # A rerun of this job alone would skip the attempt count of claude-prepare, so it asks nothing.
+    if: needs.claude-prepare.outputs.review == 'true' && needs.claude-prepare.outputs.attempt == github.run_attempt
+    runs-on: ubuntu-24.04
+    environment: pr-review
+    timeout-minutes: 30
+    continue-on-error: true
+    concurrency:
+      group: pr-review-claude-${{ needs.claude-prepare.outputs.pr }}
+      cancel-in-progress: false
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: claude-packet
+          path: ${{ runner.temp }}/claude/bundle
+      - name: Check the bundle and install the pinned CLI (no secret)
+        env:
+          BUNDLE: ${{ needs.claude-prepare.outputs.bundle }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/claude/bundle"
+          cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"
+          node claude-call.mjs install
+      - name: Ask the model (model credential only here)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          HEAD_SHA: ${{ needs.claude-prepare.outputs.head }}
+        run: node "$RUNNER_TEMP/claude/bundle/claude-call.mjs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: claude-answer
+          path: ${{ runner.temp }}/claude/answer/result.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  claude-post:
+    needs: [claude-prepare, claude-review]
+    if: >-
+      !cancelled() &&
+      github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
+      (needs.claude-prepare.outputs.review == 'true' || needs.claude-prepare.outputs.code != '')
+    runs-on: ubuntu-24.04
+    environment: pr-review
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - name: Check out main (trusted scripts only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: claude-answer
+          path: ${{ runner.temp }}/claude-answer
+      - name: Write the findings or the failure code (job token only)
+        id: post
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ needs.claude-prepare.outputs.pr }}
+          HEAD_SHA: ${{ needs.claude-prepare.outputs.head }}
+          CODE: ${{ needs.claude-prepare.outputs.code }}
+          TIER: ${{ needs.claude-prepare.outputs.tier }}
+          BASE: ${{ needs.claude-prepare.outputs.base }}
+          LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/pr-review/claude-post.mjs
+      - name: Mint the reviewer App token (App key only here)
+        id: reviewer-app
+        if: steps.post.outputs.app_review == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          owner: modelplan
+          repositories: modelplan
+          permission-pull-requests: write
+      - name: Submit the native review as modelplan-reviewer (App token only here)
+        if: steps.post.outputs.app_review == 'true'
+        env:
+          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}
+          HEAD_SHA: ${{ needs.claude-prepare.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/pr-review/app-review.mjs
+      - name: Say that no review was submitted (job token only)
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ needs.claude-prepare.outputs.pr }}
+          HEAD_SHA: ${{ needs.claude-prepare.outputs.head }}
+          LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/pr-review/claude-post.mjs failed

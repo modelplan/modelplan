@@ -16,6 +16,7 @@ import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
+import { recordSubmissions } from "./mac-retry.mjs";
 import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile, submissionRecord } from "./evidence.mjs";
@@ -150,6 +151,8 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store, su
   gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, requestCounts, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const only = rawPr ? Number(rawPr) : null;
   const force = only !== null && env.FORCE === "true";
+  // #2724: a retry after a missing hosted Mac waits for the Mac PRs that this run submitted. runAsync submits through gh.put.
+  gh.put = recordSubmissions(gh, gh.put ?? (await import("./async.mjs")).submitMerge(env, requestCounts));
   const releaseFreeze = typeof env.RELEASE_FREEZE !== "string" || releaseFrozen(env.RELEASE_FREEZE);
   const loadRequired = async () => releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.

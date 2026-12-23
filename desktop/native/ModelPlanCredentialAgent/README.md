@@ -23,7 +23,8 @@ forwarded. There is no tool fallback, logging, web publication or persistence. M
 zeroing is not claimed.
 
 Security statuses map to `ok`, `canceled`, `denied`, `not_found`,
-`interaction_required` or `error`; logical expiry maps to `timeout`. Invalid/ambiguous data
+`interaction_required`, `temporarily_unavailable` (only `errSecNotAvailable` and
+`errSecInDarkWake`) or `error`; logical expiry maps to `timeout`. Invalid/ambiguous data
 maps to `error`. Failures carry no token or expiry and are not stored as latches.
 
 Run `swift test --package-path desktop/native/ModelPlanCredentialAgent`. Tests inject fake readers or low-level matchers; none calls `SecItemCopyMatching`. They cover query flags, error mapping,

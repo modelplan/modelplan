@@ -15,7 +15,7 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
-  const guide = page.getByRole('dialog', { name: 'Full Panel tour' });
+  const guide = page.getByRole('dialog', { name: 'Deck tour' });
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('heading')).toBeFocused();
   await expect(guide.getByRole('heading')).toHaveText('Number keys = pick a subscription');
@@ -35,9 +35,9 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
     }
     if (step === 5) {
       await expect(guide.locator('[data-tour=skip]')).toHaveCount(0);
-      await expect(guide.getByRole('heading')).toHaveText('Glance, Full Panel, Quota Bar');
-      await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Full Panel on that one');
-      await expect(guide).toContainText('⌘↩ switches Glance and Full Panel. Close or ⌘W closes');
+      await expect(guide.getByRole('heading')).toHaveText('Glance, Deck, Quota Bar');
+      await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Deck on that one');
+      await expect(guide).toContainText('⌘↩ switches Glance and Deck. Close or ⌘W closes');
     }
   }
   await page.keyboard.press('ArrowLeft');

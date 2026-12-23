@@ -243,6 +243,10 @@ class Host:
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
+    def cover(self, frame):
+        """Start another application with one ordinary window at `frame`; it runs until `stop_stream`."""
+        return subprocess.Popen([self.helper_path, "cover", *map(str, frame)], stdout=subprocess.DEVNULL)
+
     def stream_log(self, command, log):
         """Start a background log reader; a host without the tool (or a refusal) just has no log."""
         try:
@@ -592,6 +596,65 @@ class Walkthrough:
             return
         self.op_click({"target": {"within": target, "match": self.localized("label:Close")}})
         self.op_awaitAbsent({"target": target, "timeout": action.get("timeout", 15)})
+
+    def await_front(self, wanted, what, timeout=10):
+        """Wait until the window server's facts satisfy `wanted`; the reason carries the last facts seen."""
+        deadline = self.host.now() + timeout
+        while True:
+            facts = self.host.helper("front", self.pid)
+            if wanted(facts):
+                return facts
+            if self.host.now() >= deadline:
+                raise WalkthroughError("%s: frontmost pid %s (ModelPlan is %s), focused window %s, order %s" % (
+                    what, facts.get("frontmostPid"), self.pid, facts.get("focused"),
+                    [(win["pid"], win["id"]) for win in facts.get("order", [])][:8]))
+            self.host.sleep(0.25)
+
+    def op_raiseFromWidget(self, action):
+        """#2097: with another application active and its window over part of the detached Deck, a real click on the
+        widget's top key makes ModelPlan the frontmost application and the same Deck window the front, key one."""
+        def deck():
+            node = self.need(DECK_WINDOW)
+            window = self.window_holding(node["frame"], match_frame=True)
+            if window is None:
+                raise WalkthroughError("the window server does not list the Deck")
+            return node["frame"], window["id"]
+
+        def position(facts, key, value):
+            return next((i for i, win in enumerate(facts.get("order", [])) if win[key] == value), None)
+
+        def is_ahead(first, second):
+            return first is not None and second is not None and first < second
+
+        frame, deck_id = deck()
+        x, y, width, height = frame
+        # Only a part is covered: a fully covered Deck is occluded, which the app recognises without its active state.
+        other = self.host.cover([x + width / 4, y + height / 4, width / 2, height / 2])
+        try:
+            self.await_front(lambda f: position(f, "pid", other.pid) is not None, "the other application's window did not open")
+            self.host.helper("click", *centre(frame))  # A real click activates the other application.
+            # Without this starting point the click below would prove nothing, so the step fails here instead.
+            before = self.await_front(
+                lambda f: f.get("frontmostPid") == other.pid
+                and is_ahead(position(f, "pid", other.pid), position(f, "id", deck_id)),
+                "the other application is not in front of the Deck before the click")
+            self.host.capture(self.out / "raise-from-widget-before.png")
+            self.op_click({"target": WIDGET_KEY})
+
+            def raised(facts):
+                focused = facts.get("focused") or {}
+                return (facts.get("frontmostPid") == self.pid
+                        and is_ahead(position(facts, "id", deck_id), position(facts, "pid", other.pid))
+                        and "window:" + str(focused.get("title")) == DECK_WINDOW
+                        and len(focused.get("frame") or ()) == 4
+                        and all(abs(a - b) <= 1 for a, b in zip(focused["frame"], frame)))
+            after = self.await_front(raised, "the widget click did not bring the Deck to the front with the keyboard focus")
+            self.host.capture(self.out / "raise-from-widget-after.png")
+            self.measures["raiseFromWidget"] = {
+                "deckWindow": deck_id, "otherPid": other.pid, "modelplanPid": self.pid,
+                "frontmostBefore": before["frontmostPid"], "frontmostAfter": after["frontmostPid"], "focusedAfter": after["focused"]}
+        finally:
+            stop_stream(other)
 
     def op_clickIn(self, action):
         frame = self.need(action["target"])["frame"]

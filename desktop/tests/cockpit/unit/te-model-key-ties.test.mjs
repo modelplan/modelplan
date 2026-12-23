@@ -34,10 +34,17 @@ test('#2031 more use still leads subscription order', () => {
 
 // With engine comparisons. The engine breaks ties by its default subscription order; the page shows the saved one,
 // which arrives here as the order of the rows.
+// A fifth value marks a live session without recorded usage. As the engine sends it, a scope lists a model there
+// only when that scope has no measured use of it.
 const compared = (entries, live = false) => {
-  const scoped = entries.map(([id, tokens, current, subscription]) => ({ entry: { model: id, tokens,
-    ...(current ? { current: { effort: current } } : {}) }, subscription }));
-  const list = values => ({ models: live ? [] : values, liveModels: live ? values : [] });
+  const scoped = entries.map(([id, tokens, current, subscription, liveOnly = live]) => ({ entry: { model: id, tokens,
+    ...(current ? { current: { effort: current } } : {}) }, subscription, liveOnly }));
+  const list = values => {
+    const models = values.filter(value => !value.liveOnly).map(value => value.entry);
+    const measured = new Set(models.map(entry => entry.model));
+    return { models, liveModels: values.filter(value => value.liveOnly && !measured.has(value.entry.model))
+      .map(value => value.entry) };
+  };
   return {
     projection: { rows: [] },
     subscriptions: rows.map(row => ({ subscriptionRef: row.id })),
@@ -47,9 +54,8 @@ const compared = (entries, live = false) => {
       effortComparisons: { publicationId: 'p', fallbackLadders: [],
         ladders: entries.filter(([, , current]) => current).map(([id, , current]) =>
           ({ model: id, current, efforts: ['low', 'high'], targets: [] })),
-        today: [{ scope: 'all', ...list(scoped.map(value => value.entry)) },
-          ...rows.map(row => ({ scope: row.id,
-            ...list(scoped.filter(value => value.subscription === row.id).map(value => value.entry)) }))] },
+        today: [{ scope: 'all', ...list(scoped) },
+          ...rows.map(row => ({ scope: row.id, ...list(scoped.filter(value => value.subscription === row.id)) }))] },
     },
   };
 };
@@ -73,6 +79,12 @@ test('#2031 equal use of no subscription scope keeps the engine order, after the
 
 test('#2031 live-only models follow the same tie order', () => {
   assert.deepEqual(ids(compared([['B', 0, 'high', 'sub2'], ['A', 0, 'low', 'sub1']], true)), ['A', 'B']);
+});
+
+test('#2628 a live session without usage does not move a measured model ahead on equal use', () => {
+  // sub1 has a live session on B; only sub2 measured B.
+  assert.deepEqual(ids(compared([['B', 100, null, 'sub2'], ['A', 100, null, 'sub1'], ['B', 0, null, 'sub1', true]])),
+    ['A', 'B']);
 });
 
 // A capped or dropped scope no longer says which subscription used a model; the engine ranked with all of it.

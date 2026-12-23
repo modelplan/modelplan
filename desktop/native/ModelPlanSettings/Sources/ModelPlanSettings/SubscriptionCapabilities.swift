@@ -58,7 +58,7 @@ public enum SubscriptionCapabilities {
     public static let notProvided = SettingsText("Not provided", "不提供")
 
     /// Codes that heal by themselves: the provider, the network or the tool's own service.
-    static let transient: Set<String> = ["timeout", "rpc_error", "http_5xx", "http_429", "closed", "network", "other", "reader_busy"]
+    static let transient: Set<String> = ["timeout", "rpc_error", "http_5xx", "http_429", "closed", "network", "other", "reader_busy", "keychain_temporarily_unavailable"]
     static let permission: Set<String> = ["consent_required", "consent_denied", "consent_outdated", "consent_changed", "no_consent",
                                           "browser_session_consent_required", "privacy_blocked"]
     static let keychain: Set<String> = ["keychain_unset", "keychain_unavailable", "keychain_not_found"]
