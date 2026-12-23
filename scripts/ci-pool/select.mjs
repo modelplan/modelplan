@@ -162,7 +162,9 @@ export async function readJobs(repo, token, { workflow, queueWorkflow, completed
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
   const queueList = queueWorkflow && `${base}/workflows/${queueWorkflow}/runs`;
-  for (const status of ["in_progress", ...QUEUE_STATUSES]) {
+  // One read per status is not a snapshot (#2264). in_progress is read on both sides of the waiting states, so a run that
+  // starts, or goes back to waiting, between two reads is still listed. The map keeps one entry per run.
+  for (const status of ["in_progress", ...QUEUE_STATUSES, "in_progress"]) {
     const active = await readAll(`${list}?status=${status}`, "workflow_runs", token);
     for (const run of active) runs.set(run.id, run);
     if (queueList) for (const run of await readAll(`${queueList}?status=${status}&event=merge_group`, "workflow_runs", token)) runs.set(run.id, run);

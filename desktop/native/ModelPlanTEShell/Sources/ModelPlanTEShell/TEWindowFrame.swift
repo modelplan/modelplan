@@ -6,6 +6,8 @@ import ModelPlanShellInterface
 
 /// Shared body and navigation for a native TE window. Hosts provide their own pane content.
 @MainActor public final class TEWindowFrame: NSView {
+  /// The app supplies the same checked variable font as the Deck. Standalone shell tools have no app bundle.
+  public static var latinFont: (CGFloat, NSFont.Weight) -> NSFont = { .systemFont(ofSize: $0, weight: $1) }
   public enum Finish: String, CaseIterable, Sendable { case silver, black }
   public enum KeyStyle: Sendable { case light, grey, primary }
 
@@ -19,9 +21,9 @@ import ModelPlanShellInterface
   private let renderer: TEShellRenderer
   private let template: TEShellScene
   private let plate = NSImageView()
-  private let windowTitle = NSTextField(labelWithString: "")
+  private let windowTitle = TEWindowLabel(labelWithString: "")
   private let navigation: [TELayout.Part]
-  private(set) var navigationKeys: [NSButton] = []
+  public private(set) var navigationKeys: [NSButton] = []
   private(set) var materialRenderCount = 0
   private(set) var materialError: Error?
   private var cachedPlate: PlateKey?
@@ -101,9 +103,16 @@ import ModelPlanShellInterface
 
   public func setTitle(_ title: String, in window: NSWindow) {
     window.title = title
-    windowTitle.stringValue = title
+    setLegend(title)
+  }
+
+  public func setLegend(_ title: String) {
     let t = WindowDesign.Typography.self
-    windowTitle.font = TEWindowDrawing.font(size: t.titleSize, weight: t.titleWeight, text: title)
+    let legend = TEWindowDrawing.text(title, size: t.titleSize, weight: t.titleWeight, color: palette.title)
+    let style = NSMutableParagraphStyle()
+    style.alignment = .center
+    legend.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: legend.length))
+    windowTitle.attributedStringValue = legend
   }
 
   public func setDefaultKey(_ button: NSButton?) {
@@ -224,6 +233,10 @@ import ModelPlanShellInterface
     TEWindowActionKey(title: title, style: style, palette: TEWindowPalette(finish: finish))
   }
 
+  public static func makeReadout(_ text: String, empty: Bool = false, finish: Finish) -> TEWindowReadout {
+    TEWindowReadout(text: text, empty: empty, finish: finish)
+  }
+
   public static func makePopup(_ options: [String], selected: Int, finish: Finish) -> NSPopUpButton {
     TEWindowPopupKey(options: options, selected: selected, palette: TEWindowPalette(finish: finish))
   }
@@ -231,6 +244,15 @@ import ModelPlanShellInterface
 
 private final class TEFrameWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) { performClose(sender) }
+
+  /// Command-W closes the window. A menu bar app has no Close item in a main menu to carry the shortcut.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
 }
 
 #endif
