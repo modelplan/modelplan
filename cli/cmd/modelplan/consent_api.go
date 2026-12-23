@@ -177,6 +177,8 @@ func consentTools(s consent.State, report detect.Report) []consentTool {
 	}
 	for _, t := range report.Tools {
 		known[t.ProviderID] = true
+		// These rows are offered for the tool-level (quota) grant.
+		t.Detected = t.Detected && !t.HistoryOnly()
 		if _, persisted := s.Tools[t.ProviderID]; !t.Detected && !persisted {
 			continue
 		}
@@ -379,7 +381,7 @@ func grantConsent(request consentRequest, stdout io.Writer, st *store.Store) int
 		report = detection(st)
 		tools := map[string]detect.Tool{}
 		for _, t := range report.Tools {
-			if t.Detected {
+			if t.Detected && !t.HistoryOnly() {
 				tools[t.ProviderID] = t
 			}
 		}

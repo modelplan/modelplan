@@ -16,6 +16,7 @@ import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE,
 import { RELEASES, NEVER_RELEASED, gateCovers, groupRelease, lastRelease, releaseUrl } from "./release.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import { readQueue } from "./gui-defer.mjs";
+import { notQueued } from "./group-gone.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
 import { isTestFile } from "./decision-tests.mjs";
@@ -23,11 +24,12 @@ import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
+import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { CI_FILE, MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, claudeSelected, claudeWait, dataSyncRunId, DATA_SYNC, queuePrOf } from "./rules.mjs";
+import { CI_FILE, MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, claudeSelected, claudeWait, dataSyncRunId, DATA_SYNC, queuePrOf, changesRequestedBy } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -37,11 +39,14 @@ const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
 const cwd = flag("--repo-dir") ?? process.cwd();
 const evaluatorCounts = new Map();
 const issuesCounts = new Map();
+const unchangedCounts = new Map();
 // The limits of the head group's evaluation while it runs (serveHeadGroup); every client here obeys them.
 let serving = null;
+// The runs that a read by id showed as completed, for every client here (github.mjs withFinished).
+const finishedRuns = new Map();
 const guard = { before: (...a) => serving?.before(...a), after: (...a) => serving?.after(...a), mayWait: (...a) => serving?.mayWait(...a) ?? true, track: (...a) => serving?.track(...a) };
-const githubOptions = { guard, token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts };
-const issuesOptions = { ...githubOptions, token: env.GATE_ISSUES_TOKEN || githubOptions.token, requestCounts: issuesCounts };
+const githubOptions = { guard, token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts, unchangedCounts, etags: new Map(), finishedRuns, budgets: new Map() };
+const issuesOptions = { ...githubOptions, token: env.GATE_ISSUES_TOKEN || githubOptions.token, requestCounts: issuesCounts, unchangedCounts: undefined, etags: undefined, budgets: new Map() };
 const appUnavailable = env.GATE_TOKEN_SOURCE === "fallback" ||
   (env.GATE_TOKEN_SOURCE === "app" && (!githubOptions.token || githubOptions.token === env.GATE_ISSUES_TOKEN));
 const batchGh = client(githubOptions);
@@ -60,8 +65,11 @@ function log(obj) {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, "`" + line.replaceAll("`", "'") + "`\n\n");
 }
 
-function apiUsage(token, counts) {
-  return { token, requests: counts.size ? Object.fromEntries(counts) : "unknown" };
+// charged: the requests that GitHub takes from the hourly REST budget. GET /rate_limit and a 304 are free, GraphQL has its own.
+function apiUsage(token, counts, unchanged) {
+  const sum = (map) => [...map].reduce((n, [family, count]) => (["rate-limit", "graphql"].includes(family) ? n : n + count), 0);
+  return { token, requests: counts.size ? Object.fromEntries(counts) : "unknown",
+    ...(unchanged && counts.size && { unchanged: sum(unchanged), charged: sum(counts) - sum(unchanged) }) };
 }
 
 async function reportApiUsage() {
@@ -72,7 +80,7 @@ async function reportApiUsage() {
   log({
     apiBudget: Number.isFinite(budget?.remaining) ? { remaining: budget.remaining, limit: budget.limit, reset: budget.reset } : "unavailable",
     apiRequests: {
-      evaluator: apiUsage(evaluatorToken, evaluatorCounts),
+      evaluator: apiUsage(evaluatorToken, evaluatorCounts, unchangedCounts),
       hostedRetryIssues: apiUsage(env.GATE_ISSUES_TOKEN ? "github.token" : evaluatorToken, issuesCounts),
     },
   });
@@ -561,6 +569,9 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
   }
+  // #2791: a standing native "changes requested" blocks the head and every group with it, like a block verdict.
+  const requested = changesRequestedBy(reviews, head);
+  if (requested.length && result.state !== FAILURE) result = { ...result, state: FAILURE, why: `changes requested by ${requested.join(", ")}` };
   return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
@@ -723,7 +734,8 @@ const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 // A group's status carries the legs of every earlier entry below it (evaluateGroup members), so when one entry's run
 // finishes (or its retry window expires), the queue commits built on top of it are re-evaluated too; otherwise a head that
 // finished first would stay pending.
-async function refreshGroupAndLater(groupSha) {
+// completion: the wake says only that a workflow ended, so the groups that wait for another required one are left out.
+async function refreshGroupAndLater(groupSha, { completion = false } = {}) {
   let later;
   try {
     later = await laterQueueCommits(groupSha);
@@ -734,7 +746,47 @@ async function refreshGroupAndLater(groupSha) {
     await evaluateGroupAndPost(groupSha);
     throw e;
   }
+  if (completion) later = await withoutWaiting(later);
   await evaluateStack([groupSha, ...later].filter((sha) => !refreshed.has(sha)));
+}
+
+// #2425: whether a workflow completion at this commit can be answered without an evaluation, because another required workflow
+// still runs whose completion wakes the gate again. That run is read by its id: a list can show a run as unfinished for a moment
+// after it ended, and its own wake may be the one served here. Only a commit without a success or a failure waits. Whatever
+// cannot be read is evaluated. A run that ended meanwhile is kept for the evaluation, whose own list may be as old, and the next
+// unfinished run is asked about: several can end at once, and the wake of each may be served here. The answer "waits" holds for the whole run: it was read after the wakes were listed.
+const waitingCommits = new Set();
+async function waitsForRequired(sha, scope) {
+  if (waitingCommits.has(sha)) return true;
+  try {
+    // The same requests as headGroupWaits and the evaluation of a PR head make, so a repeated one is free (github.mjs etags).
+    const { items, complete } = await gh.pages(`/actions/runs?head_sha=${sha}${scope === groupRuns ? "&event=merge_group" : ""}`, "workflow_runs", 500);
+    let runs = items, open;
+    for (;;) {
+      open = complete ? unfinishedRequired(runs, scope(repo, sha)) : null;
+      if (!open) return false;
+      const live = await gh.get(`/actions/runs/${open.id}`);
+      if (live?.id !== open.id || live.head_sha !== sha || typeof live.status !== "string") return false;
+      if (live.status !== "completed") break;
+      if (!(live.run_attempt >= open.run_attempt)) return false;
+      finishedRuns.set(live.id, live);
+      runs = runs.map((run) => run.id === live.id ? live : run);
+    }
+    const { statuses } = await gh.get(`/commits/${sha}/status`);
+    if (!Array.isArray(statuses) || ![undefined, PENDING].includes(gateStatus(statuses)?.state)) return false;
+    waitingCommits.add(sha);
+    log({ sha, skipped: `required workflow unfinished: ${open.name ?? open.path}`, run: open.id });
+    return true;
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    log({ sha, unfinishedLookup: String(e).slice(0, 160) });
+    return false;
+  }
+}
+async function withoutWaiting(shas) {
+  const out = [];
+  for (const sha of shas) if (refreshed.has(sha) || !await waitsForRequired(sha, groupRuns)) out.push(sha);
+  return out;
 }
 
 // The group at the head of the merge queue: the one built on main itself. Main's first parents are read locally, so a ref
@@ -797,7 +849,7 @@ async function serveHeadGroup(waiting = new Set()) {
     if (waiting.has(sha)) return sha;
     const budget = await gh.rateLimit();
     if (!(budget?.remaining >= SERVE_MIN_REMAINING)) return skipped(`${budget?.remaining ?? "unknown"} requests left, ${SERVE_MIN_REMAINING} needed`);
-    if (!sha || evaluatedGroups.has(sha) || !await headGroupWaits(sha)) return;
+    if (!sha || evaluatedGroups.has(sha) || !await headGroupWaits(sha) || await waitsForRequired(sha, groupRuns)) return;
     log({ headGroup: sha });
     recordRun = sha;
     await evaluateStack([sha]);
@@ -865,8 +917,9 @@ async function groupsForPrHead(head) {
   return [...matches.keys()].sort((a, b) => matches.get(a) - matches.get(b));
 }
 
-async function refreshGroupsForPrHead(head) {
-  await evaluateStack((await groupsForPrHead(head)).filter((sha) => !refreshed.has(sha)));
+async function refreshGroupsForPrHead(head, { completion = false } = {}) {
+  const groups = (await groupsForPrHead(head)).filter((sha) => !refreshed.has(sha));
+  await evaluateStack(completion ? await withoutWaiting(groups) : groups);
   requireGroupRecovery();
 }
 
@@ -1034,6 +1087,24 @@ async function failedGroupRuns() {
   return items.map((r) => /^merge-gates group ([0-9a-f]{40})(?: gh-readonly-queue\/\S+)?(?: \(wake \d\))?$/.exec(r.display_title)?.[1]).filter(Boolean);
 }
 
+// #2425: every gate run that a spent budget stopped asks for a recovery after the reset, and all of them are dispatched in the
+// same second (eight on 2026-12-23), before one can see another in the run list. The publishers run one after the other, so here
+// the first successful one is known: it began after the reset and swept every live group, so it answers for the others with the
+// same reset. One that also hands on the PR batch answers for one that does not. Whatever cannot be read is swept.
+async function recoveryAnswered(reset, withBatch) {
+  if (!Number.isFinite(Date.parse(reset))) return false;
+  try {
+    const { workflow_runs: runs } = await issuesGh.get(`/actions/workflows/merge-gates.yml/runs?branch=main&event=workflow_dispatch&status=success&created=${encodeURIComponent(`>=${reset}`)}&per_page=100`);
+    const title = `merge-gates recovery ${reset}`, batch = `${title} with PR batch`;
+    const by = runs.find((run) => run.conclusion === "success" && String(run.id) !== env.GITHUB_RUN_ID && (run.display_title === batch || !withBatch && run.display_title === title));
+    if (by) log({ sweep: "skipped", why: `recovery already done by run ${by.id}` });
+    return Boolean(by);
+  } catch (e) {
+    log({ warning: "earlier recoveries unreadable", why: String(e).slice(0, 160) });
+    return false;
+  }
+}
+
 async function sweepQueue(recovery, preferred, retryPr = []) {
   // An explicit wake covers the live queue. Ordinary catch-up stays bounded,
   // including on a fresh runner with no cache.
@@ -1083,13 +1154,10 @@ async function admit() {
 }
 
 // Whether GitHub's merge queue itself no longer holds this group commit: the second sign beside a missing queue ref, which
-// can be absent for a moment. An unreadable or possibly cut list proves nothing, and neither does an entry that names no
-// commit although it should have one, or that belongs to the group's own PR (null when the wake does not name it).
+// can be absent for a moment. An unreadable list proves nothing. pr: null when the wake does not name it.
 async function leftQueue(groupSha, pr) {
   try {
-    const entries = await readQueue(gh, repo);
-    return entries.length < 100 && !entries.some((e) => e?.headCommit?.oid ? e.headCommit.oid === groupSha
-      : e?.state !== "QUEUED" || (pr != null && e.pullRequest?.number === pr));
+    return notQueued(await readQueue(gh, repo), groupSha, pr);
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
     log({ group: groupSha, warning: "merge queue not read", why: String(e).slice(0, 160) });
@@ -1127,7 +1195,7 @@ function readEvaluations() {
 }
 
 // One wake of a merge group. Returns "left" for a group that is gone, "missing" if its queue ref is missing without proof of that.
-async function evaluateGroupWake(groupSha, { created = false, pr = null } = {}) {
+async function evaluateGroupWake(groupSha, { created = false, pr = null, completion = false } = {}) {
   // A merged or dequeued group has no queue ref left: end here instead of evaluating it and every group after it.
   // An unreadable or incomplete list proves nothing, and a ref can be absent for a moment, so a second sign is needed: the
   // commit is on main, or the merge queue no longer holds it. Without one the gate stays as it is, and the next run
@@ -1148,7 +1216,8 @@ async function evaluateGroupWake(groupSha, { created = false, pr = null } = {}) 
       return "missing";
     }
   }
-  await refreshGroupAndLater(groupSha);
+  if (completion && await waitsForRequired(groupSha, groupRuns)) return;
+  await refreshGroupAndLater(groupSha, { completion });
 }
 
 // #2737: one run serves every ordinary wake that waits. The wakes were listed before any of their evidence is read here, so
@@ -1191,10 +1260,13 @@ async function drain(name, own) {
     for (const [i, { runs: served, group, branch, ...subject }] of list.entries()) {
       if (i && Date.now() > until) return record(new Error(`${left.size} waiting wakes left to the next run`));
       await serve(served, async (note) => {
-        if (group) return refreshed.has(group) ? undefined : evaluateGroupWake(group, { pr: queuePrOf(branch) });
+        if (group) return refreshed.has(group) ? undefined : evaluateGroupWake(group, { pr: queuePrOf(branch), completion: true });
         // A verdict comment or a GUI run names the PR: the groups that contain its live head rest on the same evidence. A
         // lifecycle event can withdraw the approval, so there the PR goes first.
-        if (!subject.lifecycle) try { await refreshGroupsForPrHead(subject.head ?? (await gh.get(`/pulls/${subject.pr}`)).head.sha); } catch (e) { note(e); }
+        // A wake that names only the head is a completed workflow or a review; a review also counts when the last workflow ends.
+        const completion = Boolean(subject.head) && !subject.lifecycle;
+        if (!subject.lifecycle) try { await refreshGroupsForPrHead(subject.head ?? (await gh.get(`/pulls/${subject.pr}`)).head.sha, { completion }); } catch (e) { note(e); }
+        if (completion && await waitsForRequired(subject.head, headRuns)) return;
         await evaluatePrHeads(note, { ...subject, open: pulls?.open }, name, seen);
       });
     }
@@ -1228,6 +1300,7 @@ async function fromEvent() {
     if (!validRecovery(recovery)) throw new Error("invalid queue recovery order");
     const batch = String(retryPr) === "true" ? [{ batch: true }] : [];
     wake = [{ recovery }, ...batch];
+    if (recovery === "start" && await recoveryAnswered(ev.inputs.queue_reset, batch.length > 0)) { wake = []; return; }
     await sweepQueue(recovery, preferred, batch);
     wake = [];
     // The wake dispatches this batch into the publisher slot.
@@ -1245,7 +1318,7 @@ async function fromEvent() {
       : !SHA.test(wr.head_sha ?? "") ? log({ skipped: "invalid wake head" })
       : wr.event === "merge_group" ? inQueue ? { group: wr.head_sha, branch: wr.head_branch } : null
       : path === PROBE_PATH && wr.event === "pull_request" ? { head: wr.head_sha, lifecycle: true } : headOrPr(wr.head_sha, gui && wr.display_title);
-    // What a rate limit hands on. The schedule also recovers budget-limited PR-head reads without widening them into batch retries.
+    // What a rate limit hands on. The wake runs the PR batch after the queue for a queue head too: its PR need not be queued.
     const queueHead = queueHeadOfRun(wr);
     const targeted = ["pull_request", "pull_request_review"].includes(wr?.event) && (RETRY_WORKFLOWS.includes(path) || path === PROBE_PATH);
     wake = subject?.group ? [{ group_sha: subject.group }] : [...(targeted ? [] : [{ batch: true }]), ...(queueHead ? [{ queue_head: queueHead }] : [])];

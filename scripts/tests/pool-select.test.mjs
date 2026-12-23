@@ -112,7 +112,7 @@ test("#2430: the inventory counts online runners with every required label, over
     return { ok: true, json: async () => ({ total_count: groups[group].length, runners: groups[group].slice((page - 1) * 3, page * 3) }) };
   };
   const result = await readInventory({ token: "synthetic-token", fetch: paged, now: () => now });
-  assert.deepEqual(result, { at: now, pools: { [L]: { online: 2, idle: 1 }, "modelplan-mac-nongui": { online: 1, idle: 1 }, "modelplan-compile": { online: 0, idle: 0 } } });
+  assert.deepEqual(result, { at: now, pools: { [L]: { online: 2, idle: 1 }, "modelplan-mac-nongui": { online: 1, idle: 1 }, "modelplan-compile": { online: 0, idle: 0 } }, seed_slots: {} });
   assert.equal(calls.length, 3, "two pages of group 3 and one of group 5");
   assert.doesNotMatch(JSON.stringify(result), /secret-host|synthetic-token/);
   const failures = [
@@ -128,6 +128,20 @@ test("#2430: the inventory counts online runners with every required label, over
     assert.doesNotMatch(JSON.stringify(failed), /synthetic-token/, name);
     assert.equal(decide({ ...base, inventory: failed }).pool, "hosted", name);
   }
+});
+
+test("#2259: the inventory gives the numeric IDs of the runners that hold each seed slot, and nothing else about them", async () => {
+  const mac = (id, status, ...labels) => ({ id, name: `secret-host-${id}`, status, busy: false, labels: ["self-hosted", "macOS", "ARM64", ...labels].map((name) => ({ name })) });
+  const slots = async (...runners) => {
+    const fetch = async (url) => { const list = url.includes("/5/") ? runners : []; return { ok: true, json: async () => ({ total_count: list.length, runners: list }) }; };
+    const result = await readInventory({ token: "synthetic-token", fetch, now: () => now });
+    assert.doesNotMatch(JSON.stringify(result), /secret-/);
+    return result.seed_slots;
+  };
+  const C = "modelplan-compile", ONE = `${C}-slot-1`, TWO = `${C}-slot-2`;
+  assert.deepEqual(await slots(mac(11, "online", C, ONE), mac(22, "offline", C, TWO, "secret-label")), { [ONE]: [11], [TWO]: [22] }, "an offline runner still holds its slot");
+  assert.deepEqual(await slots(mac(22, "offline", C, TWO), mac(33, "online", C, TWO)), { [TWO]: [33] }, "a replaced runner left registered offline does not count");
+  assert.deepEqual(await slots(mac(44, "online", ONE), mac(55, "online", C)), {}, "a runner that cannot take the leg");
 });
 
 test("#2430: the inventory token reaches one step of one main-only job, and callers get counts only", () => {
@@ -603,6 +617,30 @@ test("default single GUI slot routes busy to hosted and idle to owner, compile i
   const hosted = { name: "native-hosted-gui", status: "in_progress", run_id: 5 };
   assert.equal(decide({ label: compile, now, inventory: online, jobs: [owner, owner, hosted, hosted] }).pool, "hosted");
 });
+
+// #2264: the run list is read one status at a time, so a run can change status between two of those reads.
+for (const [from, to] of [["queued", "in_progress"], ["in_progress", "queued"]]) {
+  test(`#2264: a compile run that moves from ${from} to ${to} between the status reads still occupies the pool`, async (t) => {
+    let status = from, jobReads = 0;
+    t.mock.method(console, "log", () => {});
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith("/jobs")) {
+        jobReads++;
+        const busy = { status, labels: ["self-hosted", "modelplan-compile"], created_at: new Date().toISOString(), run_id: 1 };
+        return { ok: true, json: async () => ({ jobs: [busy, busy] }) };
+      }
+      const asked = u.searchParams.get("status");
+      const workflow_runs = asked === status ? [{ id: 1 }] : [];
+      if (asked === from || asked === to) status = to; // the run moves right after the first read of either status
+      return { ok: true, json: async () => ({ workflow_runs }) };
+    });
+    const result = await main({ LABEL: "modelplan-compile", RUNNER_INVENTORY: live(), OWN_RUN_ID: "99", GITHUB_REPOSITORY: "o/r" });
+    assert.equal(result.pool, "hosted", result.reason);
+    assert.match(result.reason, /modelplan-compile is occupied/);
+    assert.equal(jobReads, 1, "a run listed under two statuses is read once");
+  });
+}
 
 test("an Actions rate limit selects hosted and logs the failed read", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 403 }));

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+# #2425: says whether a merge-gates run is for a merge group that left the queue. merge-gates.yml calls it before its publisher job.
+# Trust boundary: main's scripts only (no group code), read-only, and the workflow token, whose budget is not the gates App's.
+name: merge-gates decide
+on:
+  workflow_call:
+    inputs:
+      group_sha:
+        description: The merge-group commit of the run
+        type: string
+        required: true
+      group_branch:
+        description: Its queue branch when a completed workflow names it; empty for a dispatch
+        type: string
+        default: ""
+    outputs:
+      gone:
+        description: "'true' when the run can end; anything else runs the evaluator"
+        value: ${{ jobs.queue-branch.outputs.gone }}
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+jobs:
+  queue-branch:
+    name: queue branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      gone: ${{ steps.check.outputs.gone }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: check
+        run: node scripts/merge-gates/group-gone.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GROUP_SHA: ${{ inputs.group_sha }}
+          GROUP_BRANCH: ${{ inputs.group_branch }}

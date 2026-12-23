@@ -39,7 +39,14 @@ func usageCmd(args []string, stdout, stderr io.Writer, c common) int {
 	}
 	r := status(home, time.Now())
 	if sub == "read" {
-		r = permittedLocalUsage(home, args[0], time.Now())
+		now := time.Now()
+		r = stableOutput(func(admission consent.Admission, _ bool) localusage.Report {
+			return permittedLocalUsage(home, args[0], admission, now)
+		})
+		// The tool's own switch (usage <tool> disable) is not in the consent store: read it last too.
+		if current := status(home, now); r.Enabled && !current.Enabled {
+			r = current
+		}
 	}
 	if c.json {
 		return printJSON(stdout, r)
@@ -87,8 +94,8 @@ func usageCmd(args []string, stdout, stderr io.Writer, c common) int {
 	return 0
 }
 
-func permittedLocalUsage(home, tool string, now time.Time) localusage.Report {
-	if !consent.Allowed(tool, consent.Local) {
+func permittedLocalUsage(home, tool string, admission consent.Admission, now time.Time) localusage.Report {
+	if !admission.Allows(tool, consent.Local) {
 		var r localusage.Report
 		if tool == "qwen" {
 			r = localusage.QwenStatus(home, now)
