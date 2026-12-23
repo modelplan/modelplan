@@ -25,14 +25,16 @@ protocol ReaderKeyItems: Sendable {
     func read(_ provider: String) -> ReaderKeyItem
     func write(_ key: String, for provider: String) -> OSStatus
     func delete(_ provider: String) -> OSStatus
+    /// Whether an item is there, without asking for its key.
+    func exists(_ provider: String) -> Bool
 }
 
 /// P2-54: ModelPlan's own pasted keys in the login Keychain, one item per provider. The app alone holds
 /// them; the engine asks for one per read over `credentials/request` (ADR 0003) and keeps no copy.
 @MainActor public final class ReaderKeyVault {
-    /// Where the item is written: only under a signing identity that stays the same across updates. The
-    /// item's access list names that identity, so an ad-hoc build would lose the key with every new build.
-    /// Such a build keeps the engine's 0600 file; it still answers for an item that is already there.
+    /// Whether this build uses the items at all: only under a signing identity that stays the same across
+    /// updates. The item's access list names that identity, so an ad-hoc build would lose the key with every new
+    /// build. Such a build keeps the engine's 0600 file and never touches an item a signed build left (`run`).
     nonisolated let keepsKeys: Bool
     private nonisolated let items: any ReaderKeyItems
     /// Every item operation runs here, so a read never sees an item between its write and its check.
@@ -42,9 +44,10 @@ protocol ReaderKeyItems: Sendable {
     init(items: any ReaderKeyItems, keepsKeys: Bool) { self.items = items; self.keepsKeys = keepsKeys }
     public static func installed() -> ReaderKeyVault { .init(items: SystemReaderKeyItems(), keepsKeys: ReaderKeySigning.isStable) }
 
+    /// The one way to an item, so the signature decides here for reading, writing and removal alike.
     private nonisolated func run<T: Sendable>(_ work: @escaping @Sendable (any ReaderKeyItems) -> T) async -> T {
         await withCheckedContinuation { continuation in
-            queue.async { [items] in continuation.resume(returning: work(items)) }
+            queue.async { [items, keepsKeys] in continuation.resume(returning: work(keepsKeys ? items : NoReaderKeyItems())) }
         }
     }
     /// One save, removal or migration at a time, including its engine calls: a removal cannot be followed by
@@ -60,6 +63,9 @@ protocol ReaderKeyItems: Sendable {
     }
 
     nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { Self.current(provider, in: $0).item } }
+
+    /// Whether the provider has an item under either name. No key is read.
+    nonisolated func holdsItem(_ provider: String) async -> Bool { await run { $0.exists(provider) || $0.exists(Self.spare(provider)) } }
 
     /// The second item name of a provider. A replacement is written under the free name, so the old item
     /// stays until the new one was read back.
@@ -198,6 +204,14 @@ private struct AuthorizedReaderKeyItems: ReaderKeyItems {
     }
     func write(_ key: String, for provider: String) -> OSStatus { stopped() == nil ? items.write(key, for: provider) : errSecUserCanceled }
     func delete(_ provider: String) -> OSStatus { items.delete(provider) }
+    func exists(_ provider: String) -> Bool { stopped() == nil && items.exists(provider) }
+}
+/// What a build without a stable signature gets in place of the items: every access is refused before the Keychain.
+private struct NoReaderKeyItems: ReaderKeyItems {
+    func read(_ provider: String) -> ReaderKeyItem { .unreadable(.interactionRequired) }
+    func write(_ key: String, for provider: String) -> OSStatus { errSecInteractionNotAllowed }
+    func delete(_ provider: String) -> OSStatus { errSecInteractionNotAllowed }
+    func exists(_ provider: String) -> Bool { false }
 }
 
 /// The real items: generic passwords, this device only, no access group.
@@ -239,6 +253,11 @@ struct SystemReaderKeyItems: ReaderKeyItems {
     func delete(_ provider: String) -> OSStatus {
         guard isUnlocked else { return errSecInteractionNotAllowed }
         return SecItemDelete(quiet(provider) as CFDictionary)
+    }
+    /// Asks for no data, so no access list is consulted. A refusal still says that there is an item.
+    func exists(_ provider: String) -> Bool {
+        let query = quiet(provider).merging([kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
+        return [errSecSuccess, errSecInteractionNotAllowed, errSecAuthFailed].contains(SecItemCopyMatching(query as CFDictionary, nil))
     }
     static func outcome(_ status: OSStatus) -> WireCredentialOutcome {
         switch status {

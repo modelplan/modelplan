@@ -80,6 +80,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
             return keys.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess
         }
     }
+    func exists(_ account: String) -> Bool { note("exists", account); return lock.withLock { keys[account] != nil } }
 }
 
 /// The engine's side of `readerkey/*` for one provider (zai): a key in its file, or a record that the app has it.
@@ -88,13 +89,16 @@ private actor VaultEngine: EngineClient {
     private let store: EngineStore, journal: Journal
     nonisolated let live = LiveConsent()
     private(set) var fileKey: String?
-    private(set) var inKeychain = false
+    private(set) var inKeychain: Bool
+    private(set) var recordedRegion: WireReaderKeyRegion?
     private var handed = false, refusal = Refusal.none
     private(set) var testedKey: String?
     private var testOutcome = WireReaderKeyOutcome.ok
     private var calls = 0
     private let context = EngineDeliveryContext(sessionID: "synthetic-vault", floor: .init(storeEpoch: "synthetic-vault", generation: 1), revision: 1)
-    init(_ store: EngineStore, _ journal: Journal, fileKey: String? = nil) { self.store = store; self.journal = journal; self.fileKey = fileKey }
+    init(_ store: EngineStore, _ journal: Journal, fileKey: String? = nil, inKeychain: Bool = false) {
+        self.store = store; self.journal = journal; self.fileKey = fileKey; self.inKeychain = inKeychain
+    }
     func refuse(_ value: Refusal) { refusal = value }
     func answerTest(_ value: WireReaderKeyOutcome) { testOutcome = value }
 
@@ -115,7 +119,7 @@ private actor VaultEngine: EngineClient {
             XCTAssertEqual(params.key, "", "a key the app keeps never travels to the engine to be stored")
             if refusal == .noAnswer { throw EngineClientError.interrupted(.connectionLost) }
             outcome = refusal == .none ? .saved : .failed
-            if refusal != .refused { fileKey = nil; inKeychain = true }
+            if refusal != .refused { fileKey = nil; inKeychain = true; if method == .kept { recordedRegion = params.region } }
         }
         if method == .set { fileKey = params.key; inKeychain = false; outcome = .saved }
         if method == .remove { fileKey = nil; inKeychain = false; outcome = .removed }
@@ -147,10 +151,10 @@ private actor VaultEngine: EngineClient {
 
 @MainActor final class ReaderKeyVaultTests: XCTestCase {
     private struct Setup { let backend: AppServerReaderKeyBackend; let engine: VaultEngine; let items: MemoryItems; let vault: ReaderKeyVault; let journal: Journal }
-    private func setup(fileKey: String? = nil, item: String? = nil, keepsKeys: Bool = true) -> Setup {
+    private func setup(fileKey: String? = nil, item: String? = nil, inKeychain: Bool = false, keepsKeys: Bool = true) -> Setup {
         let journal = Journal(), store = EngineStore()
         let items = MemoryItems(journal, item.map { ["zai": $0] } ?? [:])
-        let engine = VaultEngine(store, journal, fileKey: fileKey)
+        let engine = VaultEngine(store, journal, fileKey: fileKey, inKeychain: inKeychain)
         let vault = ReaderKeyVault(items: items, keepsKeys: keepsKeys)
         return .init(backend: .init(client: engine, store: store, vault: vault, allow: { _ in true }), engine: engine, items: items, vault: vault, journal: journal)
     }
@@ -292,6 +296,179 @@ private actor VaultEngine: EngineClient {
         let removed = await s.backend.remove(.zai)
         XCTAssertEqual(removed.outcome, .removed)
         XCTAssertEqual(s.journal.take(), ["readerkey/set", "readerkey/remove"], "no item is read, written or deleted")
+    }
+
+    /// The profile a signed build migrated, opened by a build without a stable signature: no item is read, written,
+    /// deleted or looked for on any path, the record stays, and the text says who keeps the key.
+    func testAnAdHocBuildLeavesAMigratedKeyToTheSignedApp() async throws {
+        let signed = setup(fileKey: keyA)
+        await signed.backend.settleAtLaunch()
+        let recorded = await signed.engine.inKeychain
+        XCTAssertTrue(recorded)
+
+        let s = setup(item: signed.items.key("zai"), inKeychain: recorded, keepsKeys: false)
+        await s.backend.settleAtLaunch()
+        XCTAssertTrue(s.backend.leavesKeyToSignedApp(.zai)); XCTAssertFalse(s.backend.leavesKeyToSignedApp(.opencodego))
+        let status = await s.backend.status(.zai)
+        XCTAssertTrue(status.present); XCTAssertTrue(status.keptBySignedApp); XCTAssertFalse(status.foundInKeychain)
+        XCTAssertEqual(status.keychainLine, ReaderKeyStatus.keptBySignedAppLine)
+        let tested = await s.backend.test(.zai, key: nil, region: .global)
+        XCTAssertEqual(tested.outcome, .keptBySignedApp)
+        let removed = await s.backend.remove(.zai)
+        XCTAssertEqual(removed.outcome, .keptBySignedApp)
+        XCTAssertTrue(removed.status.inKeychain)
+        let used = await s.backend.useFound(.zai, region: .global)
+        XCTAssertEqual(used.outcome, .failed)
+        let read = await agent(s).handle(try operation())
+        XCTAssertEqual(read.outcome, .interactionRequired)
+        XCTAssertNil(read.accessToken)
+        XCTAssertEqual(s.journal.take(), [], "neither an item nor the engine's record was touched")
+        XCTAssertEqual(s.items.key("zai"), keyA)
+        // The vault itself refuses, whatever its caller does.
+        let forgotten = await s.vault.forget("zai"), direct = await s.vault.read("zai")
+        let kept = await s.vault.keep(keyB, for: "zai", replacesUnreadable: true), holds = await s.vault.holdsItem("zai")
+        await s.vault.restore(.absent, for: "zai")
+        XCTAssertFalse(forgotten); XCTAssertEqual(direct, .unreadable(.interactionRequired)); XCTAssertNil(kept); XCTAssertFalse(holds)
+        XCTAssertEqual(s.journal.take(), [])
+        XCTAssertEqual(s.items.key("zai"), keyA)
+    }
+
+    // MARK: an end during a save or a removal
+
+    /// The next launch over the state an earlier one left.
+    private func relaunch(_ s: Setup) async -> Setup {
+        let next = setup(fileKey: await s.engine.fileKey, item: s.items.key("zai"), inKeychain: await s.engine.inKeychain)
+        if let other = s.items.key(spare) { _ = next.items.write(other, for: spare) }
+        await next.backend.settleAtLaunch()
+        _ = next.journal.take()
+        return next
+    }
+    func testAnEndBeforeTheItemIsWrittenLeavesNothing() async {
+        let next = await relaunch(setup())
+        let status = await next.backend.status(.zai)
+        XCTAssertFalse(status.hasKey)
+        XCTAssertFalse(next.backend.offersFoundKey(.zai))
+    }
+    /// The first save ended after the item was written (checked or not) and before `readerkey/kept`.
+    func testAnEndBetweenTheItemAndItsRecordIsFoundAtTheNextLaunchAndCanBeUsed() async {
+        let first = setup()
+        let written = await first.vault.keep(keyA, for: "zai", replacesUnreadable: true)
+        XCTAssertNotNil(written) // the app ends here
+        let next = await relaunch(first)
+        XCTAssertTrue(next.backend.offersFoundKey(.zai)); XCTAssertFalse(next.backend.offersFoundKey(.opencodego))
+        let status = await next.backend.status(.zai)
+        XCTAssertFalse(status.present); XCTAssertTrue(status.foundInKeychain)
+        XCTAssertEqual(next.journal.take(), ["exists"], "the comparison reads no key")
+
+        // A key that does not work for the chosen region is not recorded and stays offered.
+        await next.engine.answerTest(.keyRefused)
+        let refused = await next.backend.useFound(.zai, region: .global)
+        XCTAssertEqual(refused.outcome, .keyRefused)
+        XCTAssertTrue(refused.status.foundInKeychain)
+        XCTAssertFalse(next.journal.take().contains("readerkey/kept"))
+        await next.engine.answerTest(.ok)
+        let used = await next.backend.useFound(.zai, region: .china)
+        XCTAssertEqual(used.outcome, .saved)
+        XCTAssertTrue(used.status.inKeychain); XCTAssertFalse(used.status.foundInKeychain)
+        XCTAssertEqual(next.journal.take(), ["exists", "read", "readerkey/test", "readerkey/kept"])
+        let region = await next.engine.recordedRegion
+        XCTAssertEqual(region, .china)
+        XCTAssertFalse(next.backend.offersFoundKey(.zai))
+        XCTAssertEqual(next.items.key("zai"), keyA)
+    }
+    func testAFoundKeyCanBeRemoved() async {
+        let first = setup()
+        _ = await first.vault.keep(keyA, for: "zai", replacesUnreadable: true)
+        let next = await relaunch(first)
+        let removed = await next.backend.remove(.zai)
+        XCTAssertEqual(removed.outcome, .removed)
+        XCTAssertNil(next.items.key("zai"))
+        XCTAssertFalse(next.backend.offersFoundKey(.zai))
+        let status = await next.backend.status(.zai)
+        XCTAssertFalse(status.hasKey)
+    }
+    func testAFoundItemThatCannotBeReadStaysAndIsStillRemovable() async {
+        let first = setup()
+        _ = await first.vault.keep(keyA, for: "zai", replacesUnreadable: true)
+        let next = await relaunch(first)
+        next.items.block(.denied)
+        let used = await next.backend.useFound(.zai, region: .global)
+        XCTAssertEqual(used.outcome, .keychainUnavailable)
+        XCTAssertTrue(used.status.foundInKeychain)
+        let removed = await next.backend.remove(.zai)
+        XCTAssertEqual(removed.outcome, .removed)
+    }
+    /// A replacement ended with both items there, or with only the new one: one of the two keys is in use and removable.
+    func testAnEndDuringAReplacementLeavesOneKeyInUse() async {
+        for (oldIsThere, inUse) in [(true, keyB), (false, keyA)] {
+            let first = setup()
+            _ = await first.backend.set(.zai, key: keyB, region: .global)
+            XCTAssertEqual(first.items.write(keyA, for: spare), errSecSuccess)
+            if !oldIsThere { XCTAssertEqual(first.items.delete("zai"), errSecSuccess) } // the app ends here
+            let next = await relaunch(first)
+            let status = await next.backend.status(.zai), held = await next.vault.read("zai")
+            XCTAssertTrue(status.inKeychain); XCTAssertFalse(status.foundInKeychain)
+            XCTAssertEqual(held, .key(inUse))
+            let removed = await next.backend.remove(.zai)
+            XCTAssertEqual(removed.outcome, .removed)
+            XCTAssertNil(next.items.key("zai")); XCTAssertNil(next.items.key(spare))
+        }
+    }
+    /// An item without a record under the second name only is found too.
+    func testAnUnrecordedItemUnderTheSecondNameIsFound() async {
+        let first = setup()
+        XCTAssertEqual(first.items.write(keyA, for: spare), errSecSuccess)
+        let next = await relaunch(first)
+        XCTAssertTrue(next.backend.offersFoundKey(.zai))
+        let removed = await next.backend.remove(.zai)
+        XCTAssertEqual(removed.outcome, .removed)
+        XCTAssertNil(next.items.key(spare))
+    }
+    /// The engine recorded the key and the app ended before it saw the answer.
+    func testAnEndAfterTheRecordLeavesASavedKey() async {
+        let first = setup()
+        _ = await first.backend.set(.zai, key: keyA, region: .global)
+        let next = await relaunch(first)
+        let status = await next.backend.status(.zai)
+        XCTAssertTrue(status.inKeychain); XCTAssertFalse(status.foundInKeychain)
+        XCTAssertEqual(next.journal.take(), [])
+    }
+    /// A save whose record failed says so at once, without a restart.
+    func testASaveWithoutAnAnswerOffersItsKey() async {
+        let s = setup()
+        await s.engine.refuse(.noAnswer)
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.outcome, .failed)
+        XCTAssertTrue(reply.status.foundInKeychain)
+    }
+    /// A removal ended after the item went and before the record did: the record is shown and can still be removed.
+    func testAnEndDuringARemovalIsFinishedByTheNextOne() async {
+        let first = setup()
+        _ = await first.backend.set(.zai, key: keyA, region: .global)
+        let deleted = await first.vault.forget("zai")
+        XCTAssertTrue(deleted) // the app ends here
+        let next = await relaunch(first)
+        let status = await next.backend.status(.zai)
+        XCTAssertTrue(status.present)
+        let removed = await next.backend.remove(.zai)
+        XCTAssertEqual(removed.outcome, .removed)
+        XCTAssertFalse(removed.status.hasKey)
+    }
+    /// A status asked for during a save waits for it, so an unfinished save is never offered as a found key.
+    func testAStatusDuringASaveWaitsForItsRecord() async {
+        let s = setup(), backend = s.backend
+        let gate = s.items.holdNextRead()
+        let save = Task { await backend.set(.zai, key: keyA, region: .global) }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async { gate.entered.wait(); done.resume() }
+        }
+        let asked = Task { await backend.status(.zai) }
+        await Task.yield()
+        gate.release.signal()
+        _ = await save.value
+        let status = await asked.value
+        XCTAssertTrue(status.inKeychain); XCTAssertFalse(status.foundInKeychain)
+        XCTAssertFalse(s.journal.take().contains("exists"))
     }
 
     // MARK: a pasted key

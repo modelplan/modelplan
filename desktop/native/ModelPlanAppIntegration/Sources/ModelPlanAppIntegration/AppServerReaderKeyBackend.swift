@@ -15,6 +15,10 @@ import ModelPlanWire
     private let allow: @MainActor (String) async -> Bool
     private let vault: ReaderKeyVault?
     private var replies: [String: (WireReaderKeyResult, EngineDeliveryContext)] = [:]
+    /// Providers whose Keychain item the engine has no record of, as of the last comparison.
+    private var found: Set<ReaderKeyProvider> = []
+    /// Providers whose key only the signed app reads, as this build (without a stable signature) last saw it.
+    private var signedAppKeys: Set<ReaderKeyProvider> = []
     /// Filled only while `takeFileKey` waits for its own answer.
     private var handoffs: [String: (WireReaderKeyHandoff, EngineDeliveryContext)]?
 
@@ -49,44 +53,105 @@ import ModelPlanWire
         return .init(outcome: outcome(result.outcome), status: .init(present: result.present, region: region(result.region), otherKeyFound: result.otherKeyFound, inKeychain: result.inKeychain))
     }
 
-    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus {
-        reply(await call(.status, provider, key: "", region: nil)).status
+    /// The engine's record compared with the app's own item. An item without a record is what a save leaves that
+    /// ended between the Keychain and `readerkey/kept`: it is offered for use or removal, and its key is not read.
+    private func compared(_ provider: ReaderKeyProvider, _ result: WireReaderKeyResult?) async -> ReaderKeyStatus {
+        let recorded = reply(result).status
+        guard let vault, result != nil else { return recorded }
+        guard vault.keepsKeys else {
+            if recorded.inKeychain { signedAppKeys.insert(provider) } else { signedAppKeys.remove(provider) }
+            return recorded.inKeychain ? recorded.keptBySignedBuild() : recorded
+        }
+        let unrecorded: Bool
+        if recorded.present { unrecorded = false } else { unrecorded = await vault.holdsItem(wire(provider).rawValue) }
+        if unrecorded { found.insert(provider) } else { found.remove(provider) }
+        return unrecorded ? .init(present: false, region: nil, foundInKeychain: true) : recorded
     }
+    /// For work that already runs in the vault's one line of saves and removals.
+    private func current(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus {
+        await compared(provider, await call(.status, provider, key: "", region: nil))
+    }
+    /// Waits for a save, removal or move in progress, so a save is never seen between its item and its record.
+    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus {
+        guard let vault else { return await current(provider) }
+        return await vault.serially { await self.current(provider) }
+    }
+    func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found.contains(provider) }
+    func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeys.contains(provider) }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
-        guard let vault, vault.keepsKeys else { return reply(await call(.set, provider, key: key, region: region)) }
+        guard let vault, vault.keepsKeys else {
+            let result = await call(.set, provider, key: key, region: region)
+            if result?.inKeychain == false { signedAppKeys.remove(provider) } // this build's own file key is in use now
+            return reply(result)
+        }
         return await vault.serially { await self.keep(key, provider, region: region, in: vault) }
     }
     private func keep(_ key: String, _ provider: ReaderKeyProvider, region: ReaderKeyRegion?, in vault: ReaderKeyVault) async -> ReaderKeyReply {
         // The engine's own rule for a key (manualkey.go): it never sees this one, so it is checked here.
         guard !key.isEmpty, key.utf8.count <= 4096, key.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else {
-            return .init(outcome: .notAccepted, status: await status(provider))
+            return .init(outcome: .notAccepted, status: await current(provider))
         }
         guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true) else {
-            return .init(outcome: .keychainUnavailable, status: await status(provider))
+            return .init(outcome: .keychainUnavailable, status: await current(provider))
         }
         // No answer is not a refusal: the engine may have recorded the key, so the checked item stays.
         guard let result = await call(.kept, provider, key: "", region: region) else {
-            return .init(outcome: .failed, status: await status(provider))
+            return .init(outcome: .failed, status: await current(provider))
         }
         if outcome(result.outcome) != .saved { await vault.restore(kept.before, for: wire(provider).rawValue) }
-        return reply(result)
+        return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
+    }
+    /// Finishes a save that ended before the engine recorded it. Like a paste this is the user's own act: the key is
+    /// tested for the chosen region first, and only a key that works is recorded. On any failure the item stays.
+    func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply {
+        guard let vault else { return .init(outcome: .failed, status: await current(provider)) }
+        return await vault.serially { await self.recordFound(provider, region: region, in: vault) }
+    }
+    private func recordFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?, in vault: ReaderKeyVault) async -> ReaderKeyReply {
+        let before = await current(provider)
+        guard before.foundInKeychain else { return .init(outcome: .failed, status: before) }
+        guard case .key(let key) = await vault.read(wire(provider).rawValue) else { return .init(outcome: .keychainUnavailable, status: before) }
+        let check = reply(await call(.test, provider, key: key, region: region)).outcome
+        guard check == .ok else { return .init(outcome: check, status: before) }
+        guard let result = await call(.kept, provider, key: "", region: region) else {
+            return .init(outcome: .failed, status: await current(provider))
+        }
+        return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
     }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply {
         // A saved key is never read here: the engine checks the live consent first, then takes the key from its
         // file or asks for the Keychain item with `credentials/request`.
-        reply(await call(.test, provider, key: key ?? "", region: region))
+        if key == nil, let vault, !vault.keepsKeys {
+            let stored = await status(provider)
+            if stored.keptBySignedApp { return .init(outcome: .keptBySignedApp, status: stored) }
+        }
+        return reply(await call(.test, provider, key: key ?? "", region: region))
     }
     func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply {
         guard let vault else { return reply(await call(.remove, provider, key: "", region: nil)) }
         return await vault.serially { await self.forget(provider, in: vault) }
     }
     private func forget(_ provider: ReaderKeyProvider, in vault: ReaderKeyVault) async -> ReaderKeyReply {
-        let stored = await status(provider)
+        let answer = await call(.status, provider, key: "", region: nil)
+        let stored = await compared(provider, answer)
         // The item goes first: while it cannot be deleted, the engine's record of it stays.
-        if vault.keepsKeys || stored.inKeychain {
+        if vault.keepsKeys {
             guard await vault.forget(wire(provider).rawValue) else { return .init(outcome: .keychainUnavailable, status: stored) }
+            found.remove(provider)
+        } else {
+            // This build cannot delete the item, so it must not drop the record that says where the key is.
+            guard answer != nil else { return .init(outcome: .failed, status: stored) }
+            if stored.keptBySignedApp { return .init(outcome: .keptBySignedApp, status: stored) }
         }
         return reply(await call(.remove, provider, key: "", region: nil))
+    }
+
+    /// Once per engine session: finishes what an earlier launch left open, then compares every item with the record.
+    /// A build without a stable signature only asks the engine for its records.
+    func settleAtLaunch() async {
+        await moveFileKeys()
+        guard vault != nil else { return }
+        for provider in ReaderKeyProvider.allCases { _ = await status(provider) }
     }
 
     /// Moves the keys an earlier version left in the engine's file, once per engine session. The file keeps its

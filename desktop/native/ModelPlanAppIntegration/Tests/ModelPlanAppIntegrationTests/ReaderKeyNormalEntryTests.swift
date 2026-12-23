@@ -11,6 +11,20 @@ import ModelPlanWire
 private let fakeKey = "fake-normal-entry-key-0001"
 private let zaiScope = "zai.account_usage.api_key"
 
+/// The backend as the last comparison left it: a found key, or one that only the signed app reads (P2-54).
+@MainActor private final class ComparedKeys: ReaderKeyBackend {
+    var found = false, signedAppKeeps = false
+    private var state: ReaderKeyStatus { .init(present: signedAppKeeps, region: nil, inKeychain: signedAppKeeps, foundInKeychain: found, keptBySignedApp: signedAppKeeps) }
+    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { state }
+    func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found }
+    func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeeps }
+    func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
+}
+
 /// A stand-in engine: it answers `readerkey/*` like the real one and, once it is asked to allow the
 /// provider's reading scope after a key was saved, publishes that provider's row.
 private actor KeyEngine: EngineClient {
@@ -106,7 +120,7 @@ private actor KeyEngine: EngineClient {
         ])
     }
 
-    private func teSubscriptions(facts: WireConsentFacts, root: URL) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
+    private func teSubscriptions(facts: WireConsentFacts, root: URL, context: SettingsPageContext = SettingsPageContext()) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
         _ = NSApplication.shared
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
@@ -119,7 +133,7 @@ private actor KeyEngine: EngineClient {
         })
         entry.readerKeys = AppServerReaderKeyBackend(client: client, store: store, allow: { _ in false })
         entry.acceptedFacts(facts)
-        let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("settings.json")))
+        let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("settings.json")), context: context)
         return (TEManagedSubscriptions(entry: entry, editor: editor, focus: "zai"), entry, client)
     }
 
@@ -208,6 +222,25 @@ private actor KeyEngine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("key"))
         let grants = await client.recordedGrants()
         XCTAssertTrue(grants.isEmpty)
+    }
+
+    /// P2-54: a key found without a record is offered even while its scope is on; an unsigned build names the signed app.
+    func testTESubscriptionsOffersAFoundKeyAndNamesTheSignedApp() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-found-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var context = SettingsPageContext()
+        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, causeCode: "keychain_not_found", tool: "zai")]
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
+        let keys = ComparedKeys()
+        entry.readerKeys = keys
+        XCTAssertFalse(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
+        keys.found = true
+        XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
+        keys.found = false
+        let signedAppLines = [ReaderKeyStatus.keptBySignedAppLine.english, ReaderKeyStatus.keptBySignedAppLine.chinese]
+        XCTAssertFalse(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
+        keys.signedAppKeeps = true
+        XCTAssertTrue(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
     }
 
     func testTESubscriptionsAsksToAllowOnlyTheUndecidedZCodeHistoryScope() async throws {

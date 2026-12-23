@@ -44,6 +44,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
     case notAllowed
     /// The Keychain item could not be read, written or deleted without asking (P2-54).
     case keychainUnavailable
+    /// A signed ModelPlan app keeps the key in its Keychain item; this build neither reads nor removes it (P2-54).
+    case keptBySignedApp
     public init(wire: String) {
         switch wire {
         case "saved": self = .saved
@@ -76,6 +78,7 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .notAllowed: return .init("Reading is off for this provider, so the saved key was not tested. Allow it under Permissions first.",
                                        "这个服务商的读取未获允许，因此没有测试已保存的密钥。请先在“权限”里允许。")
         case .keychainUnavailable: return .init("Keychain access needed. Nothing was changed; paste the key again.", "需要允许读取钥匙串。没有做任何更改，请重新粘贴密钥。")
+        case .keptBySignedApp: return ReaderKeyStatus.keptBySignedAppLine
         case .failed: return .init("The check could not be completed.", "无法完成检查。")
         }
     }
@@ -88,9 +91,26 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public let otherKeyFound: Bool
     /// The app holds the key in its Keychain item; the engine has no copy to test.
     public let inKeychain: Bool
-    public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false) {
+    /// The app's Keychain item holds a key the engine has no record of: a save that did not finish.
+    public let foundInKeychain: Bool
+    /// `inKeychain`, in a build without a stable signature: only the signed app reads or removes the key.
+    public let keptBySignedApp: Bool
+    public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false,
+                foundInKeychain: Bool = false, keptBySignedApp: Bool = false) {
         self.present = present; self.region = region; self.otherKeyFound = otherKeyFound; self.inKeychain = inKeychain
+        self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp
     }
+    public func keptBySignedBuild() -> ReaderKeyStatus {
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true)
+    }
+    public static let foundLine = SettingsText("The Keychain holds a ModelPlan key that is not in use. Use it or remove it.",
+                                               "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
+    public static let keptBySignedAppLine = SettingsText("The signed ModelPlan app keeps this key in the Keychain. This build does not read or remove it.",
+                                                         "这个密钥由已签名的 ModelPlan 应用保管在钥匙串中，当前版本不会读取或移除它。")
+    /// The standing line about where the key is, when the user has something to know or decide.
+    public var keychainLine: SettingsText? { foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
+    /// There is a key to test, remove or use, so the entry stays reachable.
+    public var hasKey: Bool { present || foundInKeychain }
     /// The short line on the row when another key was also found (one row; the entered key wins).
     public static let otherKeyLine = SettingsText("Another key was also found; using the key you entered.",
                                                   "还检测到另一个密钥，当前使用你手动填写的密钥。")
@@ -109,6 +129,12 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply
+    /// Use the key found in the Keychain without a record (`foundInKeychain`): test it, then record it.
+    func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply
+    /// Whether the last comparison found such a key, for a host that builds its rows without waiting.
+    func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool
+    /// Whether the key was last seen in the signed app's Keychain item, which this build leaves alone (`keptBySignedApp`).
+    func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool
     /// Saving a key is the user's explicit choice to have this provider read: grant its consent
     /// through the existing grant path. Returns false when the grant could not be requested.
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool
@@ -139,7 +165,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
     /// Test is available with a typed key, or with a saved one when the field is empty.
     public var canTest: Bool { !isBusy && (!trimmed.isEmpty || status.present) }
     public var canSave: Bool { !isBusy && !trimmed.isEmpty }
-    public var canRemove: Bool { !isBusy && status.present }
+    public var canRemove: Bool { !isBusy && status.hasKey }
+    public var canUseFound: Bool { !isBusy && status.foundInKeychain }
 
     public func load() async {
         let current = await backend.status(provider)
@@ -174,6 +201,15 @@ public struct ReaderKeyReply: Equatable, Sendable {
             verifiedKey = key
         }
         let reply = await backend.set(provider, key: key, region: effectiveRegion)
+        await finishSave(reply)
+    }
+    /// Use the key an unfinished save left in the Keychain. It ends as Save does.
+    public func useFound() async {
+        guard canUseFound else { return }
+        begin()
+        await finishSave(await backend.useFound(provider, region: effectiveRegion))
+    }
+    private func finishSave(_ reply: ReaderKeyReply) async {
         guard reply.outcome == .saved else { finish(reply); return }
         typed = ""; verifiedKey = nil
         let allowed = await backend.allowReading(provider)

@@ -145,7 +145,8 @@ import ModelPlanWire
                 var actions: [String] = []
                 if controller.canMutate {
                     if status == "waiting" && !mayRead && local { actions.append("allow") }
-                    if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
+                    let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
+                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
@@ -172,7 +173,10 @@ import ModelPlanWire
                 let observed = found?.observedAt
                 let formatter = DateFormatter()
                 formatter.dateFormat = "HH:mm"
-                let label = ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
+                // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
+                let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
+                let label = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
+                    : ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String((found?.name.value(language) ?? toolTitle(toolID)).prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
@@ -307,7 +311,8 @@ import ModelPlanWire
             }
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
-            showKeyEntry(provider, backend: backend, window: window)
+            guard backend.offersFoundKey(provider) else { showKeyEntry(provider, backend: backend, window: window); break }
+            showFoundKey(provider, backend: backend, window: window)
         case "permissions":
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
         case "retry": controller.onRetryTool?(tool)
@@ -341,6 +346,43 @@ import ModelPlanWire
                 let alert = NSAlert()
                 alert.messageText = self.text("Could not save subscription visibility.", "无法保存订阅显示设置。")
                 _ = await alert.beginSheetModal(for: window)
+            }
+        }
+    }
+
+    /// P2-54: a save ended between the Keychain and the engine's record. The user decides about the key it left.
+    private func showFoundKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = provider.title.value(language)
+        alert.informativeText = ReaderKeyStatus.foundLine.value(language)
+        let region = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
+        if provider.hasRegion {
+            region.addItems(withTitles: ReaderKeyRegion.allCases.map { $0.title.value(language) })
+            alert.accessoryView = region
+        }
+        alert.addButton(withTitle: text("Use this key", "使用这个密钥"))
+        alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = ""
+        alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+            guard reply == .alertFirstButtonReturn || reply == .alertSecondButtonReturn else { return }
+            Task { @MainActor in
+                guard let self, self.entry.readerKeys === backend, window?.isVisible == true else { return }
+                let key = ReaderKeyEntry(provider: provider, backend: backend)
+                await key.load()
+                if provider.hasRegion, ReaderKeyRegion.allCases.indices.contains(region.indexOfSelectedItem) {
+                    key.region = ReaderKeyRegion.allCases[region.indexOfSelectedItem]
+                }
+                // Only the key that was offered: one that was recorded in the meantime is left alone.
+                if key.status.foundInKeychain {
+                    if reply == .alertFirstButtonReturn { await key.useFound() } else { await key.remove() }
+                }
+                if let message = key.message, let window, window.isVisible {
+                    let result = NSAlert()
+                    result.messageText = message.value(self.language)
+                    _ = await result.beginSheetModal(for: window)
+                }
+                self.refresh?()
             }
         }
     }

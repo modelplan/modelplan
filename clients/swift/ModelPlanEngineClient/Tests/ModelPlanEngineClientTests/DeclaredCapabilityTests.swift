@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import ModelPlanWire
 @testable import ModelPlanEngineClient
 
 final class DeclaredCapabilityTests: XCTestCase {
@@ -34,6 +35,27 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertFalse(try own("zai", "zai.account_usage.saved_login"))
         XCTAssertFalse(try own("zai", "opencodego.account_usage.api_key"))
         XCTAssertFalse(try own("claude", "claude.account_usage.saved_login"))
+    }
+
+    /// The consent of an own key's scope is enough; another tool's login still needs its own Keychain choice.
+    func testOnlyAnOwnKeyIsPermittedWithoutAKeychainChoice() throws {
+        func permits(_ provider: String, _ path: String, state: WireConsentState = .allowed, keychain: WireKeychainChoice? = nil, asked: String? = nil) throws -> Bool {
+            let scope = provider + "." + path
+            return ProcessEngineClient.permits(
+                try .init(operationId: "op", provider: provider, scope: asked ?? scope, interactive: false),
+                by: try .init(scope: scope, tool: provider, route: .apiKeyApi, detected: true, retired: false, state: state, defaultCheck: true,
+                              keychain: keychain, cleanupPending: false))
+        }
+        for provider in ["zai", "opencodego"] {
+            XCTAssertTrue(try permits(provider, "account_usage.api_key"))
+            XCTAssertFalse(try permits(provider, "account_usage.api_key", state: .denied))
+            XCTAssertFalse(try permits(provider, "account_usage.api_key", state: .unset))
+        }
+        XCTAssertFalse(try permits("zai", "account_usage.saved_login"))
+        XCTAssertFalse(try permits("zai", "account_usage.saved_login", asked: "zai.account_usage.api_key"))
+        XCTAssertFalse(try permits("claude", "account_usage.saved_login"))
+        XCTAssertFalse(try permits("claude", "account_usage.saved_login", keychain: .deny))
+        XCTAssertTrue(try permits("claude", "account_usage.saved_login", keychain: .allow))
     }
 
     func testDeclaredCapabilitiesHaveNoDuplicates() {

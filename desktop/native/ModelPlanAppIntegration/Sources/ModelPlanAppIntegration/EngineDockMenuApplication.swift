@@ -579,7 +579,7 @@ struct StatusNoticePresentation {
                                                     vault: keepsInVault ? self.readerKeyVault : nil, allow: { scope in await binding.allow(scope: scope) })
             self.readerKeyBackend = backend
             binding.entry.readerKeys = backend
-            await backend.moveFileKeys()
+            await backend.settleAtLaunch()
         }
     }
     /// SET-9-29: capabilities are fixed per engine session, so each session asks once. The

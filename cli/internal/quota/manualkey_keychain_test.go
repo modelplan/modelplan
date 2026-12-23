@@ -263,6 +263,58 @@ func TestKeychainHeldKeyIsReadThroughTheAppForOneRequest(t *testing.T) {
 	}
 }
 
+// After the move the engine's file has no key: a test of the saved key and a refresh both take the app's item, for the
+// host of the recorded region only. The key's own scope is the only choice that was made.
+func TestAMigratedKeyIsTestedAndRefreshedForEachProviderAndRegion(t *testing.T) {
+	for _, c := range []struct{ name, provider, region, scope, host, body string }{
+		{"GLM global", "zai", "global", consent.ScopeZaiAccountUsageAPIKey, "api.z.ai", zaiOKBody},
+		{"GLM China", "zai", "china", consent.ScopeZaiAccountUsageAPIKey, "open.bigmodel.cn", zaiOKBody},
+		{"OpenCode Go", "opencodego", "", consent.ScopeOpenCodeGoAccountUsageAPIKey, "opencode.ai", goOKBody},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_READERS", "")
+			t.Setenv("Z_AI_API_KEY", "")
+			t.Setenv("OPENCODE_API_KEY", "")
+			ks := &keyServer{body: c.body}
+			useClient(t, ks.serve(t), c.host)
+			p := nativePaths(t)
+			if err := SetManualKey(p.Cache, c.provider, fakeZaiKey, c.region); err != nil {
+				t.Fatal(err)
+			}
+			state, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "migrated-key", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+				ConsentTextVersion: consent.TextVersion, Allow: []string{c.scope}}, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+				return consent.Record{Backend: BackendNative}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			held, ok, err := FileManualKey(p.Cache, c.provider)
+			if !ok || err != nil {
+				t.Fatalf("handoff: %v %v", ok, err)
+			}
+			if err := DropMovedManualKey(p.Cache, c.provider, held.Digest()); err != nil {
+				t.Fatal(err)
+			}
+			app := &appKeychain{key: fakeZaiKey, status: "ok"}
+			if got := TestStoredManualKey(context.Background(), nil, p.Cache, c.provider, time.Now(), app.read); got != ManualKeyOK {
+				t.Fatalf("test = %s", got)
+			}
+			p.ManualKeychain = app.read
+			refreshWith(t, p, c.provider)
+			if a := ks.seen(); len(a) != 2 || a[0] != "Bearer "+fakeZaiKey || a[1] != a[0] || app.asked != 2 {
+				t.Fatalf("one test and one refresh: %d requests, %d reads", len(a), app.asked)
+			}
+			if !ManualKeyInKeychain(p.Cache, c.provider) || strings.Contains(keyFileText(t, p.Cache), fakeZaiKey) {
+				t.Fatal("the key came back into the file")
+			}
+		})
+	}
+}
+
 func TestKeychainFailuresSendNothingAndKeepTheEntry(t *testing.T) {
 	for status, want := range map[string]string{"denied": "keychain_not_found", "canceled": "keychain_not_found", "not_found": "keychain_not_found",
 		"interaction_required": "keychain_not_found", "timeout": "timeout", "error": "timeout", "app_required": "timeout", "ok": "keychain_not_found"} {
