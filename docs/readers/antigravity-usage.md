@@ -14,9 +14,22 @@ snapshot wire format is unchanged. Local only: no network, process or credential
 
 ## Input
 
-`AntigravityDatabases(home)` lists `*.db` files below `conversations/` of `~/.gemini/antigravity`,
-`-cli`, `-ide`, `-backup`, `-acp` and `~/.config/antigravity`, never following a symlink and
-opening nothing. `ReadAntigravityUsage` takes the chosen paths and the existing `HistoryAccess`
+`AntigravityDatabases(home)` lists `*.db` files below these conversation folders, never following
+a symlink and opening nothing:
+
+| Folder below the home directory | Kept by |
+|---|---|
+| `.gemini/antigravity{,-cli,-ide,-backup,-acp}/conversations`, `.config/antigravity/conversations` | Antigravity |
+| `.gemini/sessions/<profile>/conversations` | Orca |
+| `.config/orca/agy-sessions/<profile>/conversations`, and the same below `Library/Application Support/orca` and `AppData/Roaming/orca` | Orca |
+| `.t3/{userdata,dev}/providers/antigravity/<profile>/antigravity-acp/conversations` | T3 Code |
+
+The folders follow ccusage `9dc125a5`, `rust/adapters/antigravity/src/paths.rs`. They are the same
+conversation databases under the same `antigravity.local_history` decision. No environment variable
+moves or adds a folder: ccusage's `ORCA_USER_DATA_PATH`, `T3CODE_HOME` and `ANTIGRAVITY_DATA_DIR`,
+and an `XDG_CONFIG_HOME` other than `~/.config`, are not read, and there is no custom-folder setting.
+Reading one would need its own consent decision. Each root has its own limit of 20,000 scanned
+entries, so a crowded folder does not hide the others. `ReadAntigravityUsage` takes the chosen paths and the existing `HistoryAccess`
 consent fence. Each database is opened with SQLite `mode=ro`, `query_only` and `trusted_schema=off`
 under a ten-second overall deadline. Only the native `gen_metadata` table (and optionally `steps`
 and `trajectory_metadata_blob`) is read; a database with `steps` or a trajectory table but no
@@ -34,7 +47,8 @@ Bounds: 64 databases, 256 MiB per database, 50,000 rows and 4 MiB per blob, 200,
 
 Reference: ccusage `rust/adapters/antigravity` (`loader.rs`, `parser.rs`, `parser/proto.rs`,
 `parser/model.rs`), including the step-index de-duplication of unkeyed mirror usage (ccusage
-`00fead09`) and real model names (ccusage `5e5c475c`). The Go implementation is original; no
+`00fead09`) and real model names (ccusage `5e5c475c`). The exact Hydrogen tiered IDs are
+listed in ccusage `ba98b3e`, `parser/model.rs` (`fallback_base_ids`). The Go implementation is original; no
 upstream source or data is vendored.
 
 - Generation and step blobs are protobuf; usage carries input, cache creation, cache read, total
@@ -42,11 +56,16 @@ upstream source or data is vendored.
   minus reasoning, so the buckets add up.
 - Each usage record has identity keys (response, provider-assigned and message ids, else its step
   or generation index). Records sharing any key collapse into one, taking the larger of each
-  counter, across all databases (a backup copy of a conversation counts once). A retry that mirrors
-  the primary attempt is dropped; distinct retries stay.
+  counter, across all databases (a copy of a conversation in another folder counts once). A retry
+  that mirrors the primary attempt is dropped; distinct retries stay. A retry with no id of its own
+  is keyed by the conversation and its position, so a copy does not add it again.
 - Timestamp order: the record's own, then a known one for the same identity, then the
   trajectory's. A record with none is dropped and the result is `partial`.
-- Model names (D541): the id table and display names are mapped to provider names (`gemini-3-pro`, `gemini-3.8-flash-high`, ...); a provider-name form (`gemini-...`, `claude-...`, `gpt-...`) or an unresolved placeholder name is kept. Free text, paths and the word `unknown` never become a label: they fall back to the id's name or `Antigravity`. Cached labels are re-validated on read.
+- Model names (D541): the reader matches literal model IDs, display names and Antigravity harness
+  aliases from the same verified, local publication cache used by the cockpit. The compiled table
+  retains reviewed historical spellings and the offline fallback, including the Hydrogen base and
+  two tiered IDs. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
+  name or `Antigravity`. Cached labels undergo the same allow-list validation on read.
 
 ## Privacy
 

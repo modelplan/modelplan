@@ -3,6 +3,7 @@ package localusage
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // HistoryProviders is the supported count-adapter inventory. The projection
@@ -97,19 +99,14 @@ func HistoryRootLive(multi bool, root string) bool {
 }
 
 // HistoryToolRootLive is HistoryRootLive after consent: for Antigravity it also checks that a
-// conversation directory exists, which lists nothing; Copilot is live with either its
-// session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
+// conversation folder or a profile parent folder exists, which lists nothing; Copilot is live with
+// either its session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
 func HistoryToolRootLive(tool, root string) bool {
 	if tool == "copilot" {
 		return HistoryDetected(tool, root)
 	}
 	if tool == antigravityTool {
-		for _, r := range antigravityRoots {
-			if safePath(filepath.Join(root, filepath.FromSlash(r), "conversations"), true) == nil {
-				return true
-			}
-		}
-		return false
+		return agRootLive(root)
 	}
 	return HistoryRootLive(tool == "kimi", root)
 }
@@ -150,6 +147,10 @@ func ProductionHistoryAccess(home, tool string, createKey bool) (string, History
 // ProductionHistoryAccessWithAdmission captures no second permission state.
 // StillValid and Publish are live revocation fences, including for read-only caches.
 func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, admission consent.Admission) (string, HistoryAccess) {
+	return productionHistoryAccess(home, tool, createKey, false, admission)
+}
+
+func productionHistoryAccess(home, tool string, createKey, ephemeralKey bool, admission consent.Admission) (string, HistoryAccess) {
 	state, mode := admission.State(), admission.Mode()
 	record, decided := state.Tools[tool]
 	setting, err := loadSetting(SettingsPath(home))
@@ -190,10 +191,19 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 			setting, err = loadSetting(SettingsPath(home))
 		}
 	}
-	if err != nil {
-		return root, a
+	if ephemeralKey && (errors.Is(err, os.ErrNotExist) || (err == nil && setting.Key == "")) {
+		// The diagnostic needs only temporary keyed references; production can
+		// create its own installation identity on the next ordinary refresh.
+		a.Key = make([]byte, 32)
+		if _, err := rand.Read(a.Key); err != nil {
+			return root, HistoryAccess{}
+		}
+	} else {
+		if err != nil {
+			return root, a
+		}
+		a.Key, _ = hex.DecodeString(setting.Key)
 	}
-	a.Key, _ = hex.DecodeString(setting.Key)
 	if len(a.Key) == 32 {
 		a.ProfileRef = historyHash(a.Key, "production/profile", tool+"\x00"+root)
 		if tool == "kimi" {
@@ -333,4 +343,106 @@ func ForgetProductionHistoryLocked(cache, tool string) error {
 		}
 	}
 	return nil
+}
+
+// CheckUsage runs the production history decoder with a fresh, in-memory
+// checkpoint. The caller receives only session counts and observed model IDs.
+func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
+	if admission.CleanupPending(tool) || admission.CleanupPending(tool+".local_history") || !consent.CurrentFence(admission.Fence()) {
+		return 0, nil, "SKIP"
+	}
+	root, access := productionHistoryAccess(home, tool, false, true, admission)
+	if !access.Allowed || access.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" {
+		return 0, nil, "SKIP"
+	}
+	if !historyDiscoveryAllowed(access.StillValid) || !HistoryToolRootLive(tool, root) {
+		return 0, nil, "SKIP"
+	}
+	if blocked := historyAdmission(tool, access); blocked != "" {
+		if blocked == "privacy_blocked" {
+			return 0, nil, "FAIL"
+		}
+		return 0, nil, "SKIP"
+	}
+	cutoff := now.AddDate(0, 0, -30)
+	sessions, models := map[string]bool{}, map[string]bool{}
+	status := ""
+	if tool == geminiTool.source || tool == qwenTool.source {
+		historyTool := geminiTool
+		if tool == qwenTool.source {
+			historyTool = qwenTool
+		}
+		result := readHistoryWindow(home, now, historyTool, cutoff, access.StillValid)
+		status = result.Status
+		if status == "empty" {
+			status = "ok"
+		}
+		for _, session := range result.Sessions {
+			sessions[session.Ref] = true
+		}
+		for _, row := range result.Rows {
+			if row.Model != "" && row.Model != "unknown" {
+				models[row.Model] = true
+			}
+		}
+	} else if tool == antigravityTool {
+		result := readAntigravityUsage(ctx, antigravityDatabases(root, access.StillValid), access, now, 30)
+		status = result.Availability
+		for _, session := range result.Sessions {
+			if !session.ObservedAt.Before(cutoff) {
+				sessions[session.SessionRef] = true
+			}
+		}
+		for _, row := range result.Rows {
+			if row.Model != "" {
+				models[row.Model] = true
+			}
+		}
+	} else {
+		var state historyState
+		result := refreshHistory(ctx, tool, root, "", access, now, nil, &state)
+		status = result.Availability
+		emit := func(entry historyStored) {
+			if entry.At.IsZero() || entry.At.Before(cutoff) || entry.At.After(now) {
+				return
+			}
+			if tool == toolid.Grok && !historyGrokScopeEligible(state, entry) {
+				return
+			}
+			if entry.diagnosticSession != "" {
+				sessions[entry.diagnosticSession] = true
+			}
+			if entry.Model != "" {
+				models[entry.Model] = true
+			}
+		}
+		if tool == toolid.Copilot {
+			for _, entry := range reconcileCopilot(state.Entries) {
+				emit(entry)
+			}
+		} else {
+			entries := state.Entries
+			if tool == toolid.Kimi {
+				entries = kimiUnpairedEntries(entries, cutoff, now)
+			}
+			for _, entry := range entries {
+				emit(entry)
+			}
+		}
+	}
+	if consent.Capture().Fence() != admission.Fence() {
+		return 0, nil, "SKIP"
+	}
+	if status == "not_detected" || status == "consent_required" || status == "off" {
+		return 0, nil, "SKIP"
+	}
+	result := ""
+	if status != "ok" {
+		result = "FAIL"
+	}
+	ids := make([]string, 0, len(models))
+	for id := range models {
+		ids = append(ids, id)
+	}
+	return len(sessions), ids, result
 }

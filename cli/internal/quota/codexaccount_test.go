@@ -31,6 +31,7 @@ func fakeCodex(t *testing.T, result string) (bin, log string) {
 	dir := t.TempDir()
 	bin, log = filepath.Join(dir, "codex"), filepath.Join(dir, "calls")
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 [ "$1" = app-server ] || exit 2
 email=${MODELPLAN_TEST_CODEX_EMAIL:-Someone@Example.com}
 while IFS= read -r line; do
@@ -521,6 +522,7 @@ func TestModelListIsBestEffort(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codex")
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 while IFS= read -r line; do
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{}}' ;;
@@ -563,6 +565,7 @@ func TestModelListLaterPageFailureAdvertisesNoPartialList(t *testing.T) {
 			cache := t.TempDir()
 			bin := filepath.Join(t.TempDir(), "codex")
 			script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 while IFS= read -r line; do
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{}}' ;;

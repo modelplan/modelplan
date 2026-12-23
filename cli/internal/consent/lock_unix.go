@@ -10,7 +10,7 @@ import (
 
 // Kernel locks are released even when the App/hook kills a reader. Keep the
 // lock inode in place; unlinking it would let a third process lock a new inode.
-func lockFileOS(path string) (func(), error) {
+func lockFileOS(path string, _ bool) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err

@@ -12,11 +12,11 @@ import (
 	"testing"
 )
 
-// The test binary doubles as the stand-in runtime: re-executed with this
-// variable set, it echoes its arguments. /bin/echo cannot be used because
+// The test binary doubles as the stand-in runtime: re-executed with a fixture
+// marker in the synthetic home, it echoes its arguments. /bin/echo cannot be used because
 // multi-call coreutils (Ubuntu 26.04) dispatch on argv[0], which is the Amp path.
 func init() {
-	if os.Getenv("MODELPLAN_TEST_AMP_ECHO") == "1" {
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".modelplan-test-amp-echo")); err == nil {
 		fmt.Println(strings.Join(os.Args[1:], " "))
 		os.Exit(0)
 	}
@@ -34,7 +34,9 @@ func TestAmpExecutesSealedBytesAfterPathReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MODELPLAN_TEST_AMP_ECHO", "1")
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".modelplan-test-amp-echo"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "amp")
 	if err := os.WriteFile(path, body, 0700); err != nil {
 		t.Fatal(err)
@@ -46,9 +48,8 @@ func TestAmpExecutesSealedBytesAfterPathReplacement(t *testing.T) {
 	}
 	defer file.Close()
 	marker := filepath.Join(t.TempDir(), "replacement-ran")
-	t.Setenv("MODELPLAN_TEST_AMP_MARKER", marker)
 	replacement := filepath.Join(t.TempDir(), "replacement")
-	_ = os.WriteFile(replacement, []byte("#!/bin/sh\ntouch \"$MODELPLAN_TEST_AMP_MARKER\"\n"), 0700)
+	_ = os.WriteFile(replacement, []byte("#!/bin/sh\ntouch \""+marker+"\"\n"), 0700)
 	if err := os.Rename(replacement, path); err != nil {
 		t.Fatal(err)
 	}

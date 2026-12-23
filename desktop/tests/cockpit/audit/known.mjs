@@ -3,10 +3,15 @@
 // green today and goes red the day the bug is fixed (the entry must then be deleted: "flipped"). Product code is not fixed in the audit's PR.
 import { readFileSync } from 'node:fs';
 
-export const KNOWN = JSON.parse(readFileSync(new URL('./known-bugs.json', import.meta.url), 'utf8'));
+export const ALL_KNOWN = JSON.parse(readFileSync(new URL('./known-bugs.json', import.meta.url), 'utf8'));
+// Reader entries are exercised by TestProviderSurfaceReaderDiagnostics in Go.
+export const KNOWN = ALL_KNOWN.filter(entry => entry.harness !== 'reader');
 
 const matches = (entry, v) => entry.invariant === v.invariant && (entry.scenario === '*' || entry.scenario === v.scenario) &&
-  (!entry.views || entry.views.includes(v.view.kind + ':' + v.view.page)) && (!entry.contains || v.detail.includes(entry.contains));
+  (!entry.views || entry.views.includes(v.view.kind + ':' + v.view.page)) &&
+  (!entry.scopes || entry.scopes.includes(v.view.scope)) && (!entry.contains || v.detail.includes(entry.contains));
+
+export const knownFinding = (violation, known = KNOWN) => known.find(entry => matches(entry, violation));
 
 /**
  * violations: [{ invariant, scenario, view, detail }]; ran: Set of scenario ids that ran; full: whether every entry's states were run.
@@ -15,7 +20,7 @@ const matches = (entry, v) => entry.invariant === v.invariant && (entry.scenario
 export function classify(violations, ran, { full = false, known = KNOWN } = {}) {
   const hits = new Map(known.map(e => [e.id, 0])), unexpected = [];
   for (const v of violations) {
-    const entry = known.find(e => matches(e, v));
+    const entry = knownFinding(v, known);
     if (entry) hits.set(entry.id, hits.get(entry.id) + 1); else unexpected.push(v);
   }
   const flipped = !full ? [] : known.filter(e => hits.get(e.id) === 0 && (e.scenario === '*' ? ran.size > 0 : ran.has(e.scenario)));

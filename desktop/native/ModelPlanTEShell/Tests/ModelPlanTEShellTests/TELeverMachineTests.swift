@@ -28,6 +28,16 @@ final class TELeverMachineTests: XCTestCase {
     XCTAssertEqual(lever.position, 1)
   }
 
+  /// Design review #2479 B1: the handle follows a widened preview, so a press on the lit cell must reach the page,
+  /// which keeps that range as the user's own.
+  func testAPressOnTheSeatedCellStillPicksIt() {
+    lever.setSelected(1)
+    advance(148)
+    XCTAssertEqual(lever.pointerDown(x: 120, trackWidth: width, button: .primary, pointerId: 1), [])
+    XCTAssertEqual(lever.pointerUp(pointerId: 1), [.select(1)])
+    XCTAssertEqual(lever.selected, 1)
+  }
+
   func testDragCatchChangesPastPoint55AndBackBelowPoint45() {
     lever.pointerDown(x: 40, trackWidth: width, button: .primary, pointerId: 1)
     XCTAssertEqual(lever.pointerMove(x: 42, pointerId: 1), [])

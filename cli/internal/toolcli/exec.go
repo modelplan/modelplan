@@ -183,12 +183,44 @@ func stateOf(cmd *exec.Cmd) *runState {
 	return nil
 }
 
+// Environment keeps only the ambient settings needed to locate and run tools,
+// find their own local configuration, and use the configured network proxy.
+// Callers may append fixed tool-specific options to this copy.
+func Environment(input []string) []string {
+	return toolEnvironment(input, false)
+}
+
+func toolEnvironment(input []string, explicit bool) []string {
+	out := make([]string, 0, len(input))
+	for _, entry := range input {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "HOME", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
+			"USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "SYSTEMROOT", "WINDIR", "PATHEXT",
+			"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CODEX_HOME", "COPILOT_HOME", "CLAUDE_CONFIG_DIR",
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS":
+			out = append(out, entry)
+		case "AMP_SKIP_UPDATE_CHECK", "NO_COLOR", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "CODEXBAR_CONFIG":
+			if explicit {
+				out = append(out, entry)
+			}
+		}
+	}
+	return out
+}
+
 // Start starts a command from Command with its run tag added to the environment the caller set.
 func Start(cmd *exec.Cmd) error {
 	if st := stateOf(cmd); st != nil {
 		env := cmd.Env
 		if env == nil {
-			env = os.Environ()
+			env = Environment(os.Environ())
+		} else {
+			env = toolEnvironment(env, true)
 		}
 		// A tool probe launched from Finder has no proxy variable; it gets the system proxy like our own requests.
 		cmd.Env = append(netproxy.Default.ChildEnv(env), runTag+"="+st.tag)

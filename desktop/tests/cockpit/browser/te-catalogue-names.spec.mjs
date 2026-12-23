@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { snapshot } from '../audit/invariants.mjs';
+import { classify, KNOWN } from '../audit/known.mjs';
+import { openState, SCENARIOS } from '../audit/open.mjs';
+import { providerNameViolations, snapshot } from '../audit/invariants.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:00:00Z');
@@ -84,4 +86,29 @@ test('Catalogue 3 Quota keeps Copilot in its original name column', async ({ pag
       await bounded(row.locator('.te-reading-name'), copilot, row.locator('.te-home-quota-cell').first());
     }
   }
+});
+
+test('Provider model names fit the Usage row and key and retain the published name', async ({ page, baseURL }) => {
+  const scenario = 'provider-codex-bound';
+  const { provider } = SCENARIOS[scenario];
+  const { modelName } = provider;
+  await openState(page, baseURL, scenario, { lang: 'en' });
+  await page.locator('[data-role=te-subscription]').first().press('Enter');
+  await page.locator('[data-role=te-page-key]').nth(1).press('Enter');
+  const usage = page.locator('[data-role=te-usage-rows] .te-usage-name b');
+  const key = page.locator('[data-role=te-model-key]').first();
+  await expect(usage).toHaveAttribute('title', modelName);
+  await expect(key).toBeEnabled();
+  await expect(key).toHaveAttribute('title', modelName);
+  const { providerNames } = await page.evaluate(snapshot);
+  const names = providerNames.filter(name => name.full === modelName);
+  expect(names).toHaveLength(2);
+  const violations = providerNameViolations(names, provider).map(detail => ({
+    invariant: 'provider-name-fits', scenario, view: { kind: 'deck', page: 1, scope: 0 }, detail,
+  }));
+  const { unexpected, flipped } = classify(violations, new Set([scenario]), {
+    full: true, known: KNOWN.filter(entry => entry.invariant === 'provider-name-fits' && entry.scenario === scenario),
+  });
+  expect(unexpected).toEqual([]);
+  expect(flipped.map(entry => entry.id)).toEqual([]);
 });

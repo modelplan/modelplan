@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Project resolution (owner decision D470, replacing G3-100). A session's project is where the work
@@ -378,7 +380,8 @@ func (r *projectResolver) byRepo(dir string, np nativeProject) (info projectInfo
 		}
 		return projectInfo{}, false, true
 	}
-	if root == r.home {
+	// The home folder or a temp base folder is never a project, even when it holds a .git.
+	if root == r.home || r.isTempRoot(root) {
 		return projectInfo{}, false, true
 	}
 	info, _ = r.repo(root, np)
@@ -448,7 +451,7 @@ func (r *projectResolver) byWorkspace(source, dir string, np nativeProject) (pro
 		if np.ID != "" && np.ID != "global" {
 			return r.named("opencode:"+np.ID, r.labelOf(nativeLabel(np.Name), np.Title), KindWorkspace), true
 		}
-	case "zcode":
+	case toolid.ZCodeSource:
 		if np.ID != "" && np.ID != "global" {
 			// ZCode stores no project name; its own record of the session folder gives the folder name.
 			return r.named("zcode:"+np.ID, r.labelOf(nativeLabel(dir), np.Title), KindWorkspace), true

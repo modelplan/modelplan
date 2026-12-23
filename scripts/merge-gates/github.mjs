@@ -15,7 +15,25 @@ export function rateLimitNote(headers) {
 
 export const firstCompletedAttempt = (run) => run?.run_attempt === 1 && run.status === "completed";
 
-export function client({ token, repo, api = "https://api.github.com" }) {
+// Use fixed labels so IDs, queries and externally supplied URLs never enter the summary.
+const ENDPOINT_FAMILIES = [
+  ["rate-limit", /^\/rate_limit$/],
+  ["graphql", /^\/graphql$/],
+  ["actions-jobs", /^\/actions\/runs\/\d+\/(?:attempts\/\d+\/)?jobs$/],
+  ["actions", /^\/actions\//],
+  ["checks", /^(?:\/check-runs\/|\/commits\/[^/]+\/check-runs$)/],
+  ["pr-reviews", /^\/pulls\/\d+\/(?:reviews|comments)$/],
+  ["issue-comments", /^\/issues\/\d+\/comments$/],
+  ["pulls", /^\/pulls(?:\/|$)/],
+  ["issues", /^\/issues(?:\/|$)/],
+  ["statuses", /^(?:\/statuses\/|\/commits\/[^/]+\/status(?:es)?$)/],
+  ["contents", /^\/(?:contents|git\/blobs)(?:\/|$)/],
+  ["git-evidence", /^\/(?:git|commits|compare)(?:\/|$)/],
+];
+
+// guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; after() hears that
+// it ended; mayWait() may refuse a retry wait.
+export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry, guard }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
   const stats = { requests: 0, cached: 0, jobsCached: 0, jobConfirmRequests: 0 };
@@ -23,17 +41,34 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   const jobMemo = new Map();
   const jobFlight = new Map();
   const jobUses = new Map();
-  async function req(method, path, body, retry = true) {
+  async function request(method, path, body, retry, etag) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
+    const endpoint = requestCounts && new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+    const family = requestCounts && (ENDPOINT_FAMILIES.find(([, match]) => match.test(endpoint))?.[0] ?? "other");
     for (let attempt = 0, waited = false; ; attempt++) {
+      const requestHeaders = etag ? { ...headers, "if-none-match": etag } : headers;
+      const requestBody = body ? JSON.stringify(body) : undefined;
+      const signal = guard?.before(method, path);
+      const mayWait = (ms) => guard?.mayWait(method, path, ms) ?? true;
       stats.requests++;
-      const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
-      if (retry && r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
+      if (family) requestCounts.set(family, (requestCounts.get(family) ?? 0) + 1);
+      const r = await fetch(url, { method, headers: requestHeaders, body: requestBody, signal });
+      if (retry && r.status >= 500 && attempt < 2 && mayWait(2000 * (attempt + 1))) {
+        onRetry?.(r.status);
+        await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1)));
+        continue;
+      }
+      if (r.status === 304 && etag) return { unchanged: true };
       if (!r.ok) {
         const text = (await r.text()).slice(0, 200);
         if (isRateLimit(r.status, r.headers, text)) {
           const secs = resetSeconds(r.headers);
-          if (retry && !waited && shouldWait(secs)) { waited = true; await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000)); continue; }
+          if (retry && !waited && shouldWait(secs) && mayWait((secs + 1) * 1000)) {
+            waited = true;
+            onRetry?.(r.status);
+            await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000));
+            continue;
+          }
           const resetAt = secs == null ? null : new Date(Date.now() + secs * 1000).toISOString();
           throw new RateLimitError(`${method} ${path}: HTTP ${r.status} rate limit exceeded${resetAt ? `, budget resets at ${resetAt}` : ""}${rateLimitNote(r.headers)}`, resetAt);
         }
@@ -41,9 +76,22 @@ export function client({ token, repo, api = "https://api.github.com" }) {
       }
       // An empty body (a 201/202 with no content) is accepted, as 204 is; a non-empty one must be JSON.
       const text = r.status === 204 ? "" : await r.text();
-      return { json: text.trim() ? JSON.parse(text) : null, link: r.headers.get("link") ?? "" };
+      let json;
+      try { json = text.trim() ? JSON.parse(text) : null; }
+      catch { throw new Error(`${method}: HTTP ${r.status} returned invalid JSON`); }
+      return { json, status: r.status, link: r.headers.get("link") ?? "", etag: r.headers.get("etag") };
     }
   }
+  async function req(method, path, body, retry = true) {
+    let response;
+    try { response = await request(method, path, body, retry); }
+    finally {
+      guard?.after(method, path);
+      observe?.({ method, path, body, response });
+    }
+    return response;
+  }
+  const revalidate = (path, etag) => request("GET", path, undefined, false, etag);
   // Immutable reads (a commit by sha, a file at a sha, annotations) are fetched once per process.
   const get = async (path) => {
     if (!isImmutable(path)) return (await req("GET", path)).json;
@@ -59,12 +107,20 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   async function pages(path, key, max) {
     const out = [];
     let next = path + (path.includes("?") ? "&" : "?") + "per_page=100";
-    while (next && out.length < max) {
-      const { json, link } = await req("GET", next);
-      const items = key ? json?.[key] : json;
-      if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
-      out.push(...items);
-      next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
+    let readPage = false;
+    try {
+      while (next && out.length < max) {
+        const { json, link } = await req("GET", next);
+        const items = key ? json?.[key] : json;
+        if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
+        out.push(...items);
+        readPage = true;
+        next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
+      }
+    } catch (e) {
+      // Preserve the original error (including rate-limit metadata) and signal a partial read.
+      if (readPage && e instanceof Error) e.partialRead = true;
+      throw e;
     }
     return { items: out, complete: next === null };
   }
@@ -73,7 +129,8 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   // run attempt never change, so that list is read by its attempt number (/attempts/<n>/jobs, the same answer as
   // filter=latest for the newest attempt) once per process, keyed by repo, run id and attempt, and kept only when every
   // page was read and every job is a completed job of that attempt. A run that is not completed (its current attempt) is
-  // read fresh through filter=latest every time. Incomplete lists are rejected and filter=latest answers are never kept. A rerun
+  // read fresh through filter=latest by default. Queue scope also binds live reads to an attempt for confirmation.
+  // Incomplete lists are rejected and live answers are never cached. A rerun
   // makes a new attempt number, which is never served from the old one's entry. Each caller gets its own copy.
   // macrev2-1535-1: readers that overlap (a group's members are read in parallel) join the one traversal already under way
   // for the same attempt and max, instead of fetching its pages again. That shared read is dropped once it settles, so
@@ -83,18 +140,20 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     if (!complete) throw new Error(`GET ${path}: incomplete jobs list (limit ${max})`);
     return items;
   }
-  async function runJobs(run, max = 500, { historical = false } = {}) {
+  async function runJobs(run, max = 500, { historical = false, confirmAttempt = false } = {}) {
     const n = run?.run_attempt;
-    if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return readJobPages(`/actions/runs/${run.id}/jobs?filter=latest`, max);
+    const completed = run?.status === "completed";
+    if (!Number.isSafeInteger(n) || n < 1 || (!completed && !confirmAttempt)) return readJobPages(`/actions/runs/${run.id}/jobs?filter=latest`, max);
     const k = `${repo}#${run.id}#${n}`;
-    if (!historical) jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null });
+    if (!historical) jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null,
+      completed: completed || jobUses.get(k)?.completed });
     if (jobMemo.has(k)) { stats.cached++; stats.jobsCached++; return structuredClone(jobMemo.get(k)); }
     const f = `${k}#${max}`;
     let read = jobFlight.get(f);
     if (read) { stats.cached++; stats.jobsCached++; }
     else {
       read = readJobPages(`/actions/runs/${run.id}/attempts/${n}/jobs`, max).then((items) => {
-        if (items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
+        if (completed && items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
         return items;
       });
       jobFlight.set(f, read);
@@ -122,7 +181,8 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     for (const [k, u] of uses) {
       jobUses.delete(k);
       const r = now.get(u.id);
-      if (r?.status === "completed" && r?.run_attempt === u.n) continue;
+      if (r?.run_attempt === u.n && (u.completed ? r.status === "completed"
+        : r.status === "in_progress" || (r.status === "completed" && !["cancelled", "skipped", "startup_failure"].includes(r.conclusion)))) continue;
       jobMemo.delete(k);
       moved.push({ run: u.id, attempt: u.n, now: r?.run_attempt ?? null, status: r?.status ?? null });
     }
@@ -131,10 +191,11 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   const post = async (path, body, { retry = true } = {}) => (await req("POST", path, body, retry)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
   // GraphQL (D488 reads the merge queue); a response with errors throws, like a failed REST call.
-  async function graphql(query, variables = {}) {
-    const json = (await req("POST", `${api}/graphql`, { query, variables })).json;
-    if (json?.errors?.length) throw new Error(`graphql: ${JSON.stringify(json.errors).slice(0, 200)}`);
+  async function graphql(query, variables = {}, { retry = true } = {}) {
+    const { json, status } = await req("POST", `${api}/graphql`, { query, variables }, retry);
+    if (json?.errors?.length) throw Object.assign(new Error(`graphql: ${JSON.stringify(json.errors).slice(0, 200)}`), { status });
+    if (!json?.data) throw new Error(`GraphQL: HTTP ${status} returned no data`);
     return json?.data;
   }
-  return { get, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
+  return { get, revalidate, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
 }
