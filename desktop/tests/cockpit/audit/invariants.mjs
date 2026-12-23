@@ -88,6 +88,8 @@ export function snapshot() {
     usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
     whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
     chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    // A published model nobody used is drawn too, as a ring: it is not evidence of this provider's usage.
+    usedChart: chartPoints.filter(el => !el.classList.contains('unused-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
     nonRingPoints: chartPoints.filter(el => !el.classList.contains('unused-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
@@ -272,7 +274,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
     if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
     if (page === 3) {
-      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
+      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Local-count Model keys');
     }
     return;
@@ -307,7 +309,8 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       }
       if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
       if (page === 3) {
-        const shown = facts.chart.some(label => label.startsWith(provider.modelName + ' · '));
+        // Outside All nothing of the model may be drawn; in All it must be drawn as used.
+        const shown = (scope === 'all' ? facts.usedChart : facts.chart).some(label => label.startsWith(provider.modelName + ' · '));
         if (shown !== (scope === 'all')) regression('Historic Models chart');
         if (facts.keys.includes(provider.modelName) !== (scope === 'all')) regression('Historic Model keys');
       }
@@ -324,7 +327,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       if (variant === 'imported' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
     }
     if (page === 3) {
-      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
+      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Historic Model keys');
     }
     return;

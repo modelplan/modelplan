@@ -3547,7 +3547,8 @@
             "interaction_required",
             "timeout",
             "error",
-            "login_expired"
+            "login_expired",
+            "temporarily_unavailable"
           ],
           "type": "string"
         }
@@ -3812,6 +3813,7 @@
             "keychain_canceled",
             "keychain_not_found",
             "keychain_unavailable",
+            "keychain_temporarily_unavailable",
             "keychain_confirmation_needed",
             "login_expired",
             "runtime_missing",
@@ -5489,6 +5491,7 @@
             "keychain_canceled",
             "keychain_not_found",
             "keychain_unavailable",
+            "keychain_temporarily_unavailable",
             "keychain_confirmation_needed",
             "login_expired",
             "runtime_missing",
@@ -6976,6 +6979,7 @@
             "keychain_canceled",
             "keychain_not_found",
             "keychain_unavailable",
+            "keychain_temporarily_unavailable",
             "keychain_confirmation_needed",
             "login_expired",
             "runtime_missing",
@@ -7448,7 +7452,8 @@
           "enum": [
             "wake",
             "network_lost",
-            "network_returned"
+            "network_returned",
+            "unlock"
           ],
           "type": "string"
         }

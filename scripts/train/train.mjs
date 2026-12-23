@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
-import { trainUnstarted } from "../merge-gates/hosted-retry.mjs";
+import { onlyPublisherJobFailed, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
 
@@ -104,9 +104,11 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     return v;
   }
   if (run.status !== "completed") { v.state = "pending"; v.reasons.push("train run " + run.id + " is " + run.status); return v; }
-  const rawJobs = jobs ?? [];
+  // #2756: the job that starts train-ok.yml is no part of the proof.
+  const onlyStartFailed = onlyPublisherJobFailed(jobs);
+  const rawJobs = withoutPublisherJob(jobs);
   jobs = sharedMacJobs(rawJobs);
-  carried = sharedMacJobs(carried);
+  carried = sharedMacJobs(withoutPublisherJob(carried));
   const physicalGroups = new Set([...jobs, ...carried].map((j) => j.shared).filter(Boolean));
   let legs = allLegs(policy, physicalGroups.size > 0);
   // The red-train policy follows the shared checks that existed in that train.
@@ -187,9 +189,13 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       row.deferred = true;
       v.deferred.push(leg.key);
       // A test that failed on owner hardware stays failed: a hosted rerun does not run every check that leg ran. A job
-      // whose runner disappeared records no failed step, so it can be replaced.
-      const real = [...jobs, ...carried].find((x) => x.name === leg.job && x.head_sha === sha && x.runner_name && x.conclusion === "failure"
-        && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+      // whose runner disappeared records no failed step, so it can be replaced. Only the newest owner result counts: a
+      // pass on owner hardware in a later attempt clears an earlier failure (#2732).
+      const at = (x) => x.run_attempt ?? run.run_attempt;
+      const results = [...jobs, ...carried].filter((x) => x.name === leg.job && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
+      const newest = results.find((x) => x.conclusion === "failure" && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+      const cleared = newest && results.some((x) => x.conclusion === "success" && runnerOk(x, leg.runner) && at(x) > at(newest));
+      const real = cleared ? null : newest;
       if (real && j.conclusion === "success") {
         Object.assign(row, { job: real.name, runner: where(real), conclusion: real.conclusion, id: real.id, url: real.html_url ?? null, attempt: real.run_attempt });
         v.failed.push({ key: leg.key, cls: "product", why: "failed on owner hardware in attempt " + real.run_attempt + "; a hosted pass does not replace it" });
@@ -244,7 +250,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   for (const j of unjudged) v.failed.push({ key: j.name, cls: "infrastructure", why: "other train job " + j.conclusion });
   // A first-attempt failure without a failed job is incomplete evidence. On a
   // retry, the current job records can instead prove recovery from the earlier failure.
-  if (run.run_attempt === 1 && run.conclusion !== "success" && !v.failed.length && !current.some((job) => !OK.has(job.conclusion))) {
+  if (run.run_attempt === 1 && run.conclusion !== "success" && !onlyStartFailed && !v.failed.length && !current.some((job) => !OK.has(job.conclusion))) {
     v.reasons.push("workflow " + run.conclusion + " without a recorded failed job");
   }
   if (!v.reasons.length) {

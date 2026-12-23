@@ -69,6 +69,11 @@ type member struct {
 
 func (m member) api() bool { return m.account.Kind == rows.AccountKindAPI }
 
+// hasExpiredNotice: the engine withdrew this subscription's reading because it is out of date.
+func (m member) hasExpiredNotice() bool {
+	return m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable
+}
+
 func (m member) displayUsedUp() bool { return m.left != nil && *m.left <= 0 && !m.window.Full }
 
 // known: the reading, fresh or old, still says something (prototype known26).
@@ -181,7 +186,7 @@ func (b *builder) shows(m member) bool {
 		m.State == rows.QuotaStateFailed && !reading && !established:
 		return false
 	}
-	return b.in.Params.Seen == nil || slices.Contains(*b.in.Params.Seen, m.id) || reading || established
+	return b.in.Params.Seen == nil || slices.Contains(*b.in.Params.Seen, m.id) || reading || established || m.hasExpiredNotice()
 }
 
 // verdict is the entry of Go's own timeline that holds now; the next one is a reason to ask again.
