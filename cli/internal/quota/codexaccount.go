@@ -1195,11 +1195,29 @@ func askCodexModelsOnly(ctx context.Context, codex string) []string {
 	return r.models
 }
 
+// codexPluginsOff starts the app-server without plugins: with them on, Codex 0.145.0 downloads the
+// whole global plugin directory on every start before it answers (#2474, Pulse f0dd7b1).
+var codexPluginsOff = []string{"-c", "features.plugins=false"}
+
+// askCodexWith asks the app-server with plugins off. A CLI that exits with a failure before it
+// answers initialize may not know the flag, so it is started once more without it, under the same
+// deadline and launch gate.
 func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlResponse, error) {
+	failedStart := false
+	r, err := askCodexOnce(ctx, codex, modelsOnly, &failedStart, codexPluginsOff...)
+	if failedStart && ctx.Err() == nil {
+		return askCodexOnce(ctx, codex, modelsOnly, &failedStart)
+	}
+	return r, err
+}
+
+// askCodexOnce is one app-server run. It sets failedStart when the CLI itself exited with a failure
+// code before it answered initialize (not a clean exit, and not a process this read had to stop).
+func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStart *bool, flags ...string) (*rlResponse, error) {
 	if err := codexLaunchRefused(ctx); err != nil {
 		return nil, err
 	}
-	cmd, err := toolcli.CommandContext(ctx, codex, "app-server")
+	cmd, err := toolcli.CommandContext(ctx, codex, append([]string{"app-server"}, flags...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1216,6 +1234,7 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		return nil, err
 	}
 	markReadingDispatched(ctx)
+	answered := false // initialize got its answer, a result or an error
 	// A descendant that inherited stdout can keep the pipe open after the launcher dies: on the
 	// deadline, stop the whole group and close the read end so the scan below returns.
 	fired := make(chan struct{})
@@ -1228,6 +1247,8 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		}
 		_ = in.Close()
 		_ = toolcli.Finish(cmd)
+		// A process stopped by a signal, ours included, has no exit code (-1).
+		*failedStart = !answered && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0
 	}()
 	send := func(v any) error { b, _ := json.Marshal(v); _, err := in.Write(append(b, '\n')); return err }
 	sc := bufio.NewScanner(out)
@@ -1247,6 +1268,9 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 			}
 			if json.Unmarshal(sc.Bytes(), &m) != nil || m.ID == nil || *m.ID != id {
 				continue
+			}
+			if id == 1 {
+				answered = true
 			}
 			if m.Error != nil {
 				rpcMessage = m.Error.Message
