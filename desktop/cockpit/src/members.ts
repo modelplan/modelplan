@@ -19,6 +19,8 @@ export function unavailableZCodeMember(row:WireRow,account:WireAccount):boolean{
 // Members the saved order names come first, in that order; the rest keep the emitted order after them — the same
 // rule as the native DockSubscriptionPreferences.orderedIDs. A refresh never re-sorts: every paint reads this order.
 let savedOrder:readonly string[]=[];
+// The host's hidden entries: member keys hidden in Settings or with the Subscriptions window's Hide, and the tool id of
+// an entry that window can only name by its tool (no account, or accounts sharing one unverified route).
 let hiddenMembers:ReadonlySet<string>=new Set();
 export function memberOrder():readonly string[]{return savedOrder;}
 /** Replaces the saved order; returns whether it changed. */
@@ -32,6 +34,12 @@ export function setHiddenMembers(ids:readonly string[]):boolean {
  const next=new Set(ids),changed=next.size!==hiddenMembers.size||[...next].some(id=>!hiddenMembers.has(id));
  hiddenMembers=next;return changed;
 }
+/** Whether the host hides this account. A tool id hides only that tool's numbered fallback accounts. */
+export function isHiddenMember({key,row}:{key:string;row:WireRow}):boolean {
+ return hiddenMembers.has(key)||(/#\d+$/.test(key)&&hiddenMembers.has(row.id));
+}
+/** An entry without an account is named by its tool id alone. */
+export function isHiddenTool(id:string):boolean { return hiddenMembers.has(id); }
 // D474 decision 3 (C13, C45): a subscription gets a column only after its first good reading on this Mac. The host keeps
 // that memory (seen-subscriptions.json, #1289) and sends `seen {ids}`; until a host has sent it (older app, tests) every
 // member shows as before. With it, a member shows when its key is in the set or the engine proves a reading. A member
@@ -60,22 +68,23 @@ export function seenMember({key,row,account}:{key:string;row:WireRow;account:Wir
 }
 /** Members kept out by decision 3 (never read on this Mac): the alert list still gives them their grey line. */
 export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[]{
- return seenSubscriptions===null?[]:emittedMembers(data).filter(m=>!hiddenMembers.has(m.key)&&!seenMember(m));
+ return seenSubscriptions===null?[]:emittedMembers(data).filter(m=>!isHiddenMember(m)&&!seenMember(m));
 }
 export function hasHiddenMembers(data:WireCockpitData):boolean {
- return emittedMembers(data).some(member=>hiddenMembers.has(member.key));
+ return emittedMembers(data).some(isHiddenMember);
 }
 /** ADR 0002, one rule for every surface. 'all': at least one connected entry is hidden and none is visible. 'some': one is
  *  hidden and another is visible. Connected entries are those Subscriptions lists: each account of each row (read or not,
  *  with a column or not), each row that has no account, and each detected tool that has no row. */
 export function hiddenState(data:WireCockpitData,detected:readonly {id:string;detected:boolean}[]):'all'|'some'|undefined {
-  const rows=data.projection.rows,members=emittedMembers(data,rows);
-  if(!members.some(member=>hiddenMembers.has(member.key)))return undefined;
-  return members.some(member=>!hiddenMembers.has(member.key))||rows.some(row=>!row.accounts.length)||
-    detected.some(tool=>tool.detected&&!rows.some(row=>row.id===tool.id))?'some':'all';
+  const rows=data.projection.rows;
+  const hidden=[...emittedMembers(data,rows).map(isHiddenMember),...rows.filter(row=>!row.accounts.length).map(row=>isHiddenTool(row.id)),
+    ...detected.filter(tool=>tool.detected&&!rows.some(row=>row.id===tool.id)).map(tool=>isHiddenTool(tool.id))];
+  if(!hidden.includes(true))return undefined;
+  return hidden.includes(false)?'some':'all';
 }
 export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
- const members=emittedMembers(data).filter(m=>(includeHidden||!hiddenMembers.has(m.key))&&seenMember(m));if(!savedOrder.length)return members;
+ const members=emittedMembers(data).filter(m=>(includeHidden||!isHiddenMember(m))&&seenMember(m));if(!savedOrder.length)return members;
  const rank=new Map(savedOrder.map((key,i)=>[key,i] as const));
  return members.map((member,i)=>({member,i,r:rank.get(member.key)??savedOrder.length})).sort((a,b)=>a.r-b.r||a.i-b.i).map(x=>x.member);
 }

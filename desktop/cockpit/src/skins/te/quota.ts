@@ -2,7 +2,7 @@
 import { displayEffort, observedModelName } from '../../../shared/runtime/model-display.js';
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hasHiddenMembers, isHiddenTool, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -84,7 +84,7 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
     if (row.state === 'off') return row.reason.code === 'ok' && hasReading;
     return !failed || hasReading || (account !== undefined && unavailableZCodeMember(row, account));
   });
-  const consentRows = data.projection.rows.filter(row => quotaDisplay(row, undefined, now).state === 'consent' && !rows.some(member => member.row === row));
+  const consentRows = data.projection.rows.filter(row => !isHiddenTool(row.id) && quotaDisplay(row, undefined, now).state === 'consent' && !rows.some(member => member.row === row));
   const order = memberOrder();
   const positions = new Map(data.projection.rows.map((row, index) => [row.id, index]));
   const rank = (row: QuotaRow) => {

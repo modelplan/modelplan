@@ -164,3 +164,33 @@ for (const [locale, words] of Object.entries(COPY)) {
     }
   });
 }
+
+// #2693: the window's Hide names an entry with no member key by its tool id.
+test('a hidden tool id covers that tool\u2019s entry without an account and its numbered fallback accounts', () => {
+  const failedOnly = () => { const data = accountless(nothing(), 'failed', 'allowed'); data.projection.rows = [data.projection.rows.at(-1)]; return data; };
+  hiding(['claude'], () => {
+    for (const managedSubscriptions of [true, false]) assert.equal(lower(deck('en', failedOnly(), { managedSubscriptions })), hiddenHTML(COPY.en));
+    assert.equal(lower(deck('en', nothing(), { detected: [{ id: 'claude', name: 'Claude Code', detected: true }] })), hiddenHTML(COPY.en));
+    // The same tool waiting for consent gets no column on an older host either.
+    assert.equal(quotaRows(accountless(nothing(), 'needs_consent', 'unset'), now, false).length, 0);
+  });
+  // Two accounts share one unverified route, so their keys are numbered and the window hides them by tool.
+  const unbound = () => {
+    const data = capture(), row = data.projection.rows[0];
+    data.projection.rows = [row]; data.subscriptions = [];
+    row.accounts = [0, 1].map(() => ({ ...structuredClone(row.accounts[0]), subscriptionRef: null }));
+    return data;
+  };
+  hiding([unbound().projection.rows[0].id], () => {
+    assert.equal(cockpitMembers(unbound()).length, 0);
+    assert.equal(lower(deck('en', unbound())), hiddenHTML(COPY.en));
+  });
+});
+
+test('a hidden tool id does not hide a subscription with its own key', () => {
+  const tool = capture().projection.rows[0].id;
+  hiding([tool], () => {
+    assert.deepEqual(cockpitMembers(capture()).map(member => member.key), members);
+    assert.equal(lower(deck('en', capture())), emptyHTML(COPY.en), 'nothing counts as hidden');
+  });
+});

@@ -221,6 +221,14 @@ test('hidden members cannot be scoped or refreshed until visible again',()=>{
   assert.equal(f.bridge.receive(f.send('appearance',{...appearance,hiddenMembers:['/secret']}),source),false);
 });
 
+test('#2693: the hidden list may name a tool by its id, the saved order may not',()=>{
+  const f=fixture();
+  assert.equal(f.bridge.receive(f.send('appearance',{...appearance,hiddenMembers:['cursor','codex#saved_login_api']}),source),true);
+  for(const hiddenMembers of [['all'],['Cursor'],['claude\n'],['cursor','cursor']])
+    assert.equal(f.bridge.receive(f.send('appearance',{...appearance,hiddenMembers}),source),false,JSON.stringify(hiddenMembers));
+  assert.equal(f.bridge.receive(f.send('appearance',{...appearance,memberOrder:['cursor']}),source),false);
+});
+
 test('macrev-403-2: indexed fallback scopes are current, canonical and session-only',()=>{
   const f=fixture(),data=capture(),row=data.projection.rows[0];data.subscriptions=[];row.accounts[0].subscriptionRef=null;
   const duplicate=structuredClone(row.accounts[0]);duplicate.subscriptionRef='fedcba9876543210';row.accounts.push(duplicate);
