@@ -577,7 +577,7 @@ const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month
   poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
 
 for (const [locale, words] of Object.entries({
-  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5 hours', small: 'mo · In 11d 20h', alone: 'In 11d 20h', unknown: 'mo · Time unknown' },
+  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5 hours', small: 'mo · in 11d 20h', alone: 'In 11d 20h', unknown: 'mo · unknown' },
   'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
 })) {
   test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
@@ -599,9 +599,16 @@ for (const [locale, words] of Object.entries({
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: testInfo.outputPath(`deck-week-month-${locale}.png`) });
 
+    // The line ends where its bar ends, clear of the cost beside it.
+    const past = () => cell.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node.querySelector('small'));
+      return range.getBoundingClientRect().right - node.querySelector('.te-bar').getBoundingClientRect().right;
+    });
+    expect(await past()).toBeLessThanOrEqual(0);
     claude.accounts[0].windows = [monthOf(week, 72, null)];
     expect(await receive('display', { data })).toBe(true);
     await expect(cell.locator('small')).toHaveText(words.unknown);
+    expect(await past()).toBeLessThanOrEqual(0);
 
     // The ZCode call count beside a week leaves the column to the week.
     claude.accounts[0].windows = [week, { ...monthOf(week, 1, '2026-11-16T08:00:00Z'), limitKey: 'mcp', label: { en: 'MCP', zh: 'MCP' } }];

@@ -999,6 +999,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-row .te-badge { position:relative; top:-1px; margin-left:7px; padding:0 3px; line-height:12px }
 .te-deck[data-form=glance] .te-glance-row .te-bar { position:absolute; left:0; top:var(--te-glance-bar); width:79.8px; max-width:none; gap:1.8px }
 .te-deck[data-form=glance] .te-glance-row .te-value > small { position:absolute; left:0; top:32px; width:86px; line-height:13px; white-space:nowrap; color:var(--te-muted) }
+.te-deck[data-form=glance] .te-glance-row .te-glance-cell[data-column=long] .te-value > small { width:84px }
 .te-deck[data-form=glance] .te-glance-row:not(.stale) .te-value[data-remaining="0"] > small { color:var(--te-ink) }
 .te-deck[data-form=glance] .te-glance-row .te-glance-wallet b { font-size:14px }
 .te-deck[data-form=glance] .te-glance-wallet-label { top:calc(var(--te-glance-line) - 10px); line-height:13px; white-space:nowrap; color:var(--te-muted) }

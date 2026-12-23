@@ -3,7 +3,7 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
+import { teEdgeWords, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -40,9 +40,19 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
   const overage = window.full && remaining <= 0;
-  const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset, narrow) :
-    teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
   const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
+  // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
+  const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
+  const sentence = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset, narrow) :
+    teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
+  const description = monthPrefix ? sentence.replace(/^In /, 'in ') : sentence;
+  const words = teQuotaWords[c.appearance.locale];
+  const unknownWords = monthPrefix ? words.unknownAfterLabel : words.unknownReset;
+  // In a Glance column of 84 to 90 a line that does not fit takes a shorter form, the longest that does (fitGlance).
+  const forms = (...texts: string[]) => narrow ? ` data-forms="${html(JSON.stringify(texts))}" title="${html(texts[0]!)}"` : '';
+  const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ');
+  const noReading = teTapeWords[c.appearance.locale].tapeNoReading, shortNoReading = teGlanceWords[c.appearance.locale].noReading;
+  const payg = `${teGlanceWords[c.appearance.locale].payg} ${reset.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1')}`;
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
   const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;
@@ -58,10 +68,10 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${keptWindow ? `<small>${html([label, teTapeWords[c.appearance.locale].tapeNoReading].filter(Boolean).join(' · '))}</small>` :
-        unknownReset ? `<small>${label ? html(label) + ' · ' : ''}<span>${teQuotaWords[c.appearance.locale].unknownReset}</span></small>` :
+      ${keptWindow ? `<small${forms(joined(label, noReading), joined(label, shortNoReading), shortNoReading)}>${html(joined(label, noReading))}</small>` :
+        unknownReset ? `<small${forms(joined(label, unknownWords), joined(label, words.unknownAfterLabel), words.unknownAfterLabel)}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>` :
         label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
-        label || description ? `<small${overage ? ` class="te-overage-reset"${narrow ? ` title="${html(teOverageReset(c.appearance.locale, reset))}"` : ''}` : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+        label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` data-forms="${html(JSON.stringify([joined(label, description), joined(label, payg), payg]))}" title="${html(teOverageReset(c.appearance.locale, reset))}"`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
 }
 
 /** Q15: used share minus elapsed share. More than 5 points above is "above even pace", more than 5 below is "below"; within 5 nothing. */

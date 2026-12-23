@@ -768,7 +768,7 @@ for (const locale of ['en', 'zh-CN']) {
     // One week among them, and the strip is seven days again.
     expect(await receive('display', { data: scene([only, codex]) })).toBe(true);
     await expect(tape).toHaveAttribute('data-range', '7d');
-    await expect(page.locator('.te-glance-row .te-value > small').first()).toHaveText(zh ? '月 · 11天20时后' : 'mo · In 11d 20h');
+    await expect(page.locator('.te-glance-row .te-value > small').first()).toHaveText(zh ? '月 · 11天20时后' : 'mo · in 11d 20h');
   });
 }
 
@@ -990,5 +990,62 @@ for (const locale of ['en', 'zh-CN']) {
     await settle(page);
     await expect(line).toHaveText(zh ? '够用到恢复' : 'Lasts to the reset');
     await expect(lanes).toHaveCount(3);
+  });
+}
+
+// #2733, design review of 1ec2ba5c.
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const kimiMonth = ['kimi', 'Kimi', 'Pro', ['m', 40, 284]];
+  const account = (data, id) => data.projection.rows.find(row => row.id === id).accounts[0];
+  const states = [
+    // The kept window has the most left, so the row itself still has a current reading.
+    ['kept-five', [['codex', 'Codex', 'Pro 200', ['h', 80, 3], ['w', 38, 111]], max], data => Object.assign(account(data, 'codex').windows[0], { current: false }), zh ? /没有当前读数|没有读数/ : /^no reading$/],
+    ['kept-week', [['codex', 'Codex', 'Pro 200', ['h', 38, 3], ['w', 80, 111]], max], data => Object.assign(account(data, 'codex').windows[1], { current: false }), zh ? /没有当前读数|没有读数/ : /^no reading$/],
+    ['month-unknown', [kimiMonth, codex], data => Object.assign(account(data, 'kimi').windows[0], { resetsAt: null }), zh ? /^月 · 时间未知$/ : /^mo · unknown$/],
+    ['month-billed', [kimiMonth, codex], data => Object.assign(account(data, 'kimi').windows[0], { remainingPercent: 0, full: true }), zh ? /^月 · 按量 11天$/ : /^mo · PAYG 11d$/],
+  ];
+
+  test(`#2733: with two to four rows a small line stays in its column (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [state, members, change, words] of states) {
+      for (const all of [members, [...members, zcode], [...members, zcode, antigravity]]) {
+        const data = scene(all);
+        change(data);
+        expect(await receive('display', { data })).toBe(true);
+        await finishes(page, receive, locale, async finish => {
+          await page.screenshot({ path: testInfo.outputPath(`glance-${state}-rows-${all.length}-${finish}-${name}.png`) });
+          await expect(page.locator('.te-glance-row')).toHaveCount(all.length);
+          const lines = await page.locator('.te-glance-row .te-value > small').evaluateAll(nodes => {
+            const glass = document.querySelector('.te-top').getBoundingClientRect();
+            return nodes.map(node => {
+              const range = document.createRange(); range.selectNodeContents(node);
+              return { text: node.textContent, column: node.closest('[data-column]').dataset.column, right: range.getBoundingClientRect().right - glass.x };
+            });
+          });
+          for (const line of lines) expect(line.right, line.text).toBeLessThanOrEqual(line.column === 'short' ? 240 : 330);
+          expect(lines.some(line => words.test(line.text)), `${state} ${all.length} ${finish} ${JSON.stringify(lines)}`).toBe(true);
+        });
+      }
+    }
+  });
+
+  test(`#2733: with no current reading the last line speaks of no other subscription (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [kind, retain] of [['failed', failRead], ['old', own => Object.assign(own, { valueState: 'retained', observedAt: '2026-11-04T09:00:00Z' })]]) {
+      for (const members of [[codex, max, pro, zcode, antigravity], [codex, max, pro, zcode, antigravity, kimi, gemini, grok]]) {
+        const data = scene(members);
+        for (const row of data.projection.rows) row.accounts.forEach(own => retain(own));
+        expect(await receive('display', { data })).toBe(true);
+        await finishes(page, receive, locale, async finish => {
+          await page.screenshot({ path: testInfo.outputPath(`glance-none-current-${kind}-rows-${members.length}-${finish}-${name}.png`) });
+          await expect(page.locator('[data-role=tape-lane]')).toHaveCount(0);
+          await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? `${members.length} 个都没有当前读数` : `None of the ${members.length} has a current reading`);
+          await expect(page.locator('[data-role=te-screen]')).not.toContainText(zh ? '其余' : /\bother\b/);
+        });
+      }
+    }
   });
 }

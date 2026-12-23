@@ -303,6 +303,8 @@ function pickLanes(c: TE, visible: readonly QuotaRow[], events: readonly QuotaEv
   const lanes = [...new Set([...changing, ...c.rows.filter(readingCurrent)])].slice(0, PAGE_SIZE - 1);
   const rest = c.rows.filter(row => !lanes.includes(row) && row.account?.kind !== 'api');
   if (!rest.length) return { lanes, rest: '' };
+  // Only a current reading gets a lane. With none drawn there is no "other", and nothing is known about changes.
+  if (!lanes.length) return { lanes, rest: words.noneCurrent(c.rows.length) };
   const more = rest.filter(row => changing.has(row)).length, good = rest.filter(lasts).length;
   return { lanes, rest: more ? words.restChanges(more, range === '30d' ? 30 : 7) : good === rest.length ? words.restLasts(good) :
     good ? words.restSome(good, rest.length) : words.restNone(rest.length) };
@@ -326,7 +328,8 @@ export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible:
 /** What does not fit is shortened, never cut: first the basis goes, then the window's name; a row's time loses "后", then the time itself. */
 export function fitGlance(c: TE) {
   for (const time of c.top.querySelectorAll<HTMLElement>('[data-forms]')) {
-    const clip = time.parentElement!;
+    // A dense row's text shares its box with the number; a line under a bar is its own box.
+    const clip = time.closest<HTMLElement>('.te-reading-clip') ?? time;
     for (const form of JSON.parse(time.dataset.forms!) as string[]) {
       time.textContent = form;
       if (clip.scrollWidth <= clip.clientWidth) break;
