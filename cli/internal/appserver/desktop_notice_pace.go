@@ -35,6 +35,11 @@ func DesktopQuotaPace(_ quota.Report, _ rows.Row, _ rows.Account, window rows.Wi
 		} else {
 			fact.ValidUntil = minTime(fact.ValidUntil, window.ResetsAt.Add(-time.Duration(quota.NearMinResetMinutes)*time.Minute))
 		}
+		// The days begun, and with them the even share, step up a full minute into the next day.
+		if facts.DaysBegun < facts.DaysTotal {
+			left := input.WindowMinutes - facts.DaysBegun*24*60 - 1
+			fact.ValidUntil = minTime(fact.ValidUntil, window.ResetsAt.Add(-time.Duration(left)*time.Minute))
+		}
 		// State the cycle-average deadline from the actual observation.
 		// Rechecking an unchanged reading must not move that deadline.
 		observedRemaining := int(math.Ceil(window.ResetsAt.Sub(*window.ObservedAt).Minutes()))

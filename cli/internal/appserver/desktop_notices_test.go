@@ -272,3 +272,21 @@ func noticeTestDisplay(windows ...rows.Window) []rows.QuotaDisplay {
 	}
 	return []rows.QuotaDisplay{display}
 }
+
+// D889: the days begun grow with the clock, so the weekly pace can end while the reading is still fresh.
+func TestP241_D889_WeeklyPaceEndsAtTheNextDayBegun(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(6*24*time.Hour + 5*time.Minute)
+	duration, left := int64(7*24*3600), 60.0
+	window := rows.Window{ID: "weekly", Role: rows.RoleWeekly, PoolKey: "main", ResetMode: rows.ResetModeFixed,
+		DurationSeconds: &duration, RemainingPercent: &left, ResetsAt: &reset, ObservedAt: &now}
+	// One day has begun until a full minute past the first day of the cycle: six minutes from now.
+	boundary := now.Add(6 * time.Minute)
+	before := DesktopQuotaPace(quota.Report{}, rows.Row{}, rows.Account{}, window, boundary.Add(-time.Second))
+	if len(before) != 1 || before[0].Key != DesktopPaceTooFast || before[0].DaysBegun != 1 || !before[0].ValidUntil.Equal(boundary) {
+		t.Fatalf("forecast before the second day = %+v", before)
+	}
+	if got := DesktopQuotaPace(quota.Report{}, rows.Row{}, rows.Account{}, window, boundary); len(got) != 0 {
+		t.Fatalf("40%% used with two days begun is not too fast: %+v", got)
+	}
+}
