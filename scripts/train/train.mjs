@@ -19,7 +19,7 @@
 //   node scripts/train/train.mjs verify --sha <sha>                    exit 0 only for a passing train at exactly <sha>
 //   node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>
 //        a test build of <sha> is allowed only with a passing train at exactly <sha>, <sha> at or behind green, and a
-//        green "Test build walkthrough <sha>" run (D553). Prints the evidence; exit 1 otherwise.
+//        green "Test build walkthrough <sha>" run (D553) whose synthetic walk and geometry job ran. Prints the evidence; exit 1 otherwise.
 // Needs GITHUB_REPOSITORY and main's git history in the working directory.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
@@ -189,9 +189,13 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       row.deferred = true;
       v.deferred.push(leg.key);
       // A test that failed on owner hardware stays failed: a hosted rerun does not run every check that leg ran. A job
-      // whose runner disappeared records no failed step, so it can be replaced.
-      const real = [...jobs, ...carried].find((x) => x.name === leg.job && x.head_sha === sha && x.runner_name && x.conclusion === "failure"
-        && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+      // whose runner disappeared records no failed step, so it can be replaced. Only the newest owner result counts: a
+      // pass on owner hardware in a later attempt clears an earlier failure (#2732).
+      const at = (x) => x.run_attempt ?? run.run_attempt;
+      const results = [...jobs, ...carried].filter((x) => x.name === leg.job && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
+      const newest = results.find((x) => x.conclusion === "failure" && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+      const cleared = newest && results.some((x) => x.conclusion === "success" && runnerOk(x, leg.runner) && at(x) > at(newest));
+      const real = cleared ? null : newest;
       if (real && j.conclusion === "success") {
         Object.assign(row, { job: real.name, runner: where(real), conclusion: real.conclusion, id: real.id, url: real.html_url ?? null, attempt: real.run_attempt });
         v.failed.push({ key: leg.key, cls: "product", why: "failed on owner hardware in attempt " + real.run_attempt + "; a hosted pass does not replace it" });
@@ -490,6 +494,18 @@ export async function publish({ gh, app = null, git, dryRun = false, say = () =>
   return { green, next, held, records };
 }
 
+// #2552: a scheduled walkthrough ends green without walking the app while a main train waits. The run's own job records must
+// show that both required Mac jobs ran and passed. The other walkthrough legs are reports and may fail.
+export const WALKTHROUGH_JOBS = Object.freeze(["walkthrough (synthetic)", "notch-geometry"]);
+export function walkthroughProblems(walk, jobs) {
+  return WALKTHROUGH_JOBS.flatMap((name) => {
+    const mine = (jobs ?? []).filter((j) => j.name === name);
+    const j = mine.length === 1 ? mine[0] : null;
+    if (j && j.run_id === walk.id && j.head_sha === walk.head_sha && j.status === "completed" && j.conclusion === "success" && j.runner_name) return [];
+    return [name + " " + (!mine.length ? "has no job" : !j ? "has more than one job" : j.conclusion === "success" ? "has no matching run record" : (j.conclusion ?? j.status))];
+  });
+}
+
 export async function verify({ gh, git, sha }) {
   if (!SHA_RE.test(sha ?? "")) throw new Error("--sha must be a full commit sha");
   const e = await evaluateSha({ gh, git, sha, run: latestPerSha(await runsAt(gh, sha)).get(sha) ?? null });
@@ -514,6 +530,12 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
     if (file(walk.path) !== ".github/workflows/test-build-walkthrough.yml" || walk.head_branch !== "main" || !["workflow_dispatch", "schedule"].includes(walk.event)
       || (walk.event === "schedule" && walk.head_sha !== sha) || walk.display_title !== "Test build walkthrough " + sha || walk.status !== "completed" || walk.conclusion !== "success")
       problems.push("walkthrough run " + walkthroughRun + " is not a green main dispatch or scheduled run titled 'Test build walkthrough " + sha + "'");
+    else {
+      let jobs = null;
+      try { jobs = await gh.all("/actions/runs/" + walkthroughRun + "/jobs?filter=latest", "jobs", 1000); } catch { /* unreadable: refused below */ }
+      const missing = jobs ? walkthroughProblems(walk, jobs) : ["its jobs are unreadable"];
+      if (missing.length) problems.push("walkthrough run " + walkthroughRun + " did not walk the app: " + missing.join(", "));
+    }
   }
   // The last read before authorizing: the judged train run is still the newest at this commit, at that attempt.
   if (!problems.length && !(await confirmNewest(gh, e))) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");

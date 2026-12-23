@@ -74,4 +74,5 @@ jobs:
         run: node scripts/train/owner-evidence.mjs
         env:
           RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
           GITHUB_TOKEN: ${{ github.token }}
