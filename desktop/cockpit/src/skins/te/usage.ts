@@ -232,9 +232,21 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       }
     }
   }
+  // All adds up the rows it lists: each subscription's reading and the unbound row. A selected account keeps its own sum.
+  const subscriptionValues = subscriptionUsageTotals(data, rows, range, instant, locale, currentDay, deliveredAt);
+  const rowCount = (value: QuotaUsage): UsageCount => ({ tokens: value.tokens, priced: value.usd === null ? 0 : 1, usd: value.usd ?? 0 });
   const total = zero();
-  for (const value of totals.values()) add(total, value);
-  if (!selected) add(total, unbound);
+  if (selected) for (const value of totals.values()) add(total, value);
+  else {
+    for (const value of subscriptionValues.values()) add(total, rowCount(value));
+    add(total, unbound);
+  }
+  const shown = [...subscriptionValues.values()].map(({ tokens, unit }) => ({ tokens, unit }));
+  if (unboundBySource.size) shown.push({ tokens: unbound.tokens, unit: usageUnit });
+  // A zero reads the same in either unit, so only readings above zero name it when there are any.
+  const counting = shown.some(value => value.tokens > 0) ? shown.filter(value => value.tokens > 0) : shown;
+  const totalUnit = selected || !counting.length ? usageUnit :
+    counting.every(value => value.unit === 'output') ? 'output' : 'total';
   const models = new Map<string, UsageCount>();
   if (selected && !usage?.bindings && (currentDay || retained)) for (const entry of subscriptionUsageModelRows(bindings, range, selected.id)) {
     const count = models.get(entry.model) ?? zero();
@@ -301,13 +313,12 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <div role="cell">${trendHTML(modelID ?? key)}</div>
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
-  const subscriptionValues = subscriptionUsageTotals(data, rows, range, instant, locale, currentDay, deliveredAt);
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const entries = selected ? single.map(([id, value]) =>
     line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
     visible.map(row => {
       const value = subscriptionValues.get(row.id);
-      return line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, value && { tokens: value.tokens, priced: value.usd === null ? 0 : 1, usd: value.usd ?? 0 }, null, undefined, value?.unit);
+      return line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, value && rowCount(value), null, undefined, value?.unit);
     });
 
   if (bindingRows && unboundBySource.size) {
@@ -332,8 +343,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     [...chartSources].every(source => chartBindings.some(binding => binding.source === source && binding.subscriptionRef === selected.id && binding.state === 'bound') &&
       chartBindings.every(binding => binding.source !== source || (binding.subscriptionRef === selected.id && binding.state === 'bound'))) &&
     chartBindings.every(binding => binding.subscriptionRef !== selected.id || chartSources.has(binding.source));
-  const chartScoped = !chartBindings || (chartSources.size > 0 && chartCoverage &&
-    usageUnit === (cost ? 'total' : 'output') && bars.reduce((sum, bar) => sum + bar.tokens, 0) === total.tokens);
+  // All can have readings without any time bucket; it then has no chart to draw.
+  const chartScoped = (!!selected || chartSources.size > 0) && (!chartBindings || (chartSources.size > 0 && chartCoverage &&
+    usageUnit === (cost ? 'total' : 'output') && bars.reduce((sum, bar) => sum + bar.tokens, 0) === total.tokens));
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));
@@ -356,14 +368,15 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <span>${html(slot.label)}</span></div>`;
   }).join('');
   const price = usagePrice(total);
-  const unit = usageUnit === 'total' ? words.tokens : words.output;
-  const hasTotals = totals.size > 0 || (!selected && unboundBySource.size > 0);
+  const unit = totalUnit === 'total' ? words.tokens : words.output;
+  const hasTotals = selected ? totals.size > 0 : shown.length > 0;
   const allTotalPrefix = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) + ' · ' : '';
   const totalLabel = hasTotals ? amount(total) + ' ' + unit + (price ? ' · ' + price + ' ' + words.estimate : '') :
     pagedAll ? words.tokens : unit;
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
   const staleLabel = price && cost?.publicationStale ? ` · <span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
-  const retainedLabel = retained && totals.size ? ` · <span data-role="te-usage-retained">${html(words.asOf.replace('{date}',
+  // Every retained figure is dated, including a selected account's model rows that have no total.
+  const retainedLabel = retained && (hasTotals || (!!selected && single.length > 0)) ? ` · <span data-role="te-usage-retained">${html(words.asOf.replace('{date}',
     delivery.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
   return {
     scopeLabel,

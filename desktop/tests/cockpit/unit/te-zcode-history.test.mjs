@@ -149,3 +149,92 @@ test('#2590 vendor caption is independent of range and quota read state', () => 
     }
   }
 });
+
+// Usage · All: the lower half agrees with the rows above it. `today`, `recent7d` and `recent30d` share one reading.
+const allRows = ['ZCode', 'Cursor'].map((name, index) => ({ id: 'account-' + index, windows: [], display: {}, consent: false,
+  account: { subscriptionRef: 'account-' + index, plan: {} }, row: { id: ['zai', 'cursor'][index], name: { en: name, zh: name } } }));
+const reading = (tokens, state = 'measured', unit = 'total') => ({ state, tokens, unit });
+const binding = (subscriptionRef, tokens, source) => ({ subscriptionRef, source, state: subscriptionRef ? 'bound' : 'unbound',
+  tokens: { total: tokens, output: tokens, complete: true }, pricedTokens: 0, costUsd: null, sessions: 1, reason: 'no-account' });
+function allData(readings, bindings) {
+  const window = bindings && { sessions: [], projects: [], subscriptionProjects: [], otherSessions: { count: 0 },
+    otherProjects: { count: 0 }, bindings };
+  return { subscriptions: allRows.map(member => ({ subscriptionRef: member.id })), history: { coverage: 'local-history',
+    subscriptions: readings.map((value, index) => ({ subscriptionRef: allRows[index].id, sources: [{ source: 'source-' + index }],
+      usage: { today: value, recent7d: value, recent30d: value } })),
+    ...(window ? { usage: { today: window, recent7d: window, recent30d: window } } : {}) } };
+}
+const allUsage = (data, range, locale = 'en', instant = now, deliveredAt = now) =>
+  usageHTML(data, allRows, allRows, undefined, [], instant, deliveredAt, range, locale, () => '', () => '', () => '');
+const heading = view => /<h2>[^<]*<small>(.*?)<\/small><\/h2>/s.exec(view.lower)[1];
+const rowSum = view => [...view.top.matchAll(/data-reading-value="(\d+)"/g)].reduce((sum, match) => sum + Number(match[1]), 0);
+const noRecorded = /No recorded usage|没有用量记录/;
+const noBreakdown = { en: /No time breakdown/, 'zh-CN': /没有时间明细/ };
+
+test('#2590 Usage All totals readings that have no time buckets', () => {
+  // Without bindings there is no unbound row; with them it counts as one more row.
+  for (const [bindings, sum, total] of [[undefined, 8000, '8K'],
+    [[binding('account-0', 8000, 'source-0'), binding(null, 1000, 'loose')], 9000, '9K']]) {
+    const data = allData([reading(8000), reading(0)], bindings);
+    for (const locale of ['en', 'zh-CN']) for (const range of ['today', '7d', '30d']) {
+      const view = allUsage(data, range, locale);
+      assert.equal(/usage:\w+:unbound:loose/.test(view.top), !!bindings);
+      assert.equal(rowSum(view), sum);
+      assert.equal(heading(view), total + (locale === 'en' ? ' tokens' : ' token'));
+      assert.match(view.lower, noBreakdown[locale]);
+      assert.doesNotMatch(view.lower, noRecorded);
+    }
+  }
+});
+
+test('#2590 Usage All shows a total of zero when every reading is a measured zero', () => {
+  for (const unit of ['total', 'output']) {
+    const data = allData([reading(0, 'measured', unit), reading(0, 'measured', unit)]);
+    for (const range of ['today', '7d', '30d']) {
+      const view = allUsage(data, range);
+      assert.equal(rowSum(view), 0);
+      assert.equal([...view.top.matchAll(/data-reading-value="0"/g)].length, 2);
+      assert.equal(heading(view), unit === 'total' ? '0 tokens' : '0 output tokens');
+      assert.match(view.labels, unit === 'total' ? />tokens</ : />output tokens</);
+      assert.match(view.lower, noBreakdown.en);
+      assert.doesNotMatch(view.lower, noRecorded);
+    }
+  }
+});
+
+test('#2590 Usage All leaves a missing row with bound observations out of its total', () => {
+  const data = allData([reading(0, 'not-reported'), reading(8000)],
+    [binding('account-0', 5000, 'source-0'), binding('account-1', 8000, 'source-1'), binding(null, 1000, 'loose')]);
+  for (const range of ['today', '7d', '30d']) {
+    const view = allUsage(data, range);
+    assert.match(view.top, /No record/);
+    assert.equal(rowSum(view), 9000);
+    assert.equal(heading(view), '9K tokens');
+    assert.doesNotMatch(view.lower, noRecorded);
+  }
+  // With no reading at all, and nothing unbound, the page has no usage to total.
+  const none = allUsage(allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
+    [binding('account-0', 5000, 'source-0')]), '7d');
+  assert.equal(heading(none), 'tokens');
+  assert.match(none.lower, noRecorded);
+});
+
+test('#2590 retained Usage figures carry their delivery date', () => {
+  const delivered = new Date(2026, 10, 4, 12).getTime(), nextDay = new Date(2026, 10, 5, 12).getTime();
+  for (const tokens of [8000, 0]) for (const locale of ['en', 'zh-CN']) for (const range of ['7d', '30d']) {
+    const data = allData([reading(tokens), reading(0)]);
+    const date = new Date(delivered).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+    const asOf = (locale === 'en' ? 'As of ' : '截至 ') + date;
+    const view = allUsage(data, range, locale, nextDay, delivered);
+    assert.match(view.top, /data-role="reading-number">0/);
+    assert.ok(heading(view).startsWith((tokens ? '8K ' : '0 ') + (locale === 'en' ? 'tokens' : 'token')));
+    assert.ok(heading(view).includes(`data-role="te-usage-retained">${asOf}<`));
+    const unknown = allUsage(data, range, locale, nextDay, NaN);
+    assert.doesNotMatch(unknown.top, /data-reading=/, 'no figure without a known delivery day');
+    assert.doesNotMatch(heading(unknown), /\d|te-usage-retained/);
+  }
+  // A selected account can list model figures without any total.
+  const view = usageHTML(fixture(), [row], [row], row, [], nextDay, delivered, '30d', 'en', () => '', () => '', () => '');
+  assert.match(view.top, /data-role="reading-number">1\.9/);
+  assert.match(heading(view), /data-role="te-usage-retained">As of /);
+});
