@@ -95,10 +95,12 @@ export const SERVE_START_MS = 120_000;
 
 // A client guard (github.mjs) with these limits. A commit status write can be the withdrawal of a green, so it is not refused
 // by the read limits; it has its own allowance on top, 3 s for one attempt and 10 s for all of them, so serving ends within
-// 85 s whatever GitHub does. Once a limit is reached the evaluation may rest on refused reads, so publish() refuses to start.
+// 85 s whatever GitHub does. Once a limit is reached the evaluation may rest on refused reads, so publish() refuses a success.
+// Any other result may still be written then, in the allowance of the status writes (#2723); publish() returns true for it.
 export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
   const start = clock();
   let used = 0, publishing = false, refused = false, closed = false, written = 0, writing = null;
+  const open = new Set(), reads = new Set();
   const left = () => limits.ms + (publishing ? limits.publishMs : 0) - (clock() - start);
   const statusWrite = (method, path) => method === "POST" && path.startsWith("/statuses/");
   const refuse = (why) => { refused = true; throw new Error(`head group limit reached: ${why}`); };
@@ -115,7 +117,16 @@ export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
       if (left() <= 0) refuse(`${limits.ms} ms`);
       if (used >= limits.requests + (publishing ? limits.publishRequests : 0)) refuse(`${limits.requests} requests`);
       used++;
-      return AbortSignal.timeout(left());
+      const read = new AbortController();
+      reads.add(read);
+      setTimeout(() => read.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), left()).unref();
+      return read.signal;
+    },
+    // A request that has started, with its retries; close() waits for it.
+    track(request) {
+      open.add(request);
+      const ended = () => open.delete(request);
+      request.then(ended, ended);
     },
     // The status write that before() admitted has ended, answered or not.
     after(method, path) {
@@ -124,18 +135,28 @@ export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
       writing = null;
     },
     mayWait(method, path, ms) {
-      if (ms < left()) return true;
+      if (!closed && ms < left()) return true;
       refused = true;
       return false;
     },
-    gitTimeout: () => Math.max(1, Math.ceil(left())),
+    gitTimeout: () => (closed ? 1 : Math.max(1, Math.ceil(left()))),
     evaluate() { publishing = false; },
     // A timer can fire a moment before the clock agrees.
-    publish() {
-      if (refused || left() <= 50) refuse("not published");
-      publishing = true;
+    publish(state = "success") {
+      const late = refused || left() <= 50;
+      if (late && state === "success") refuse("not published");
+      if (!late) publishing = true;
+      return late;
     },
-    close() { closed = true; },
+    // Cancels the outstanding reads and waits until they, and the code that awaited them, have ended.
+    async close() {
+      closed = true;
+      for (const read of reads) read.abort();
+      do {
+        await Promise.allSettled(open);
+        await new Promise((ok) => setImmediate(ok));
+      } while (open.size);
+    },
     get used() { return used; },
     get refused() { return refused; },
   };

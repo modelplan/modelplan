@@ -174,6 +174,9 @@ extension ReaderCauseTable {
         case "timeout":
             return .init(reason: .init("The reading timed out; it will retry on its own", "读取超时，稍后自动重试"),
                          action: .init("Retry now", "立即重试"), target: .retry)
+        case "keychain_temporarily_unavailable":
+            return .init(reason: .init("The Keychain is temporarily unavailable; it will retry on its own", "钥匙串暂时不可用，稍后自动重试"),
+                         action: .init("Retry now", "立即重试"), target: .retry)
         case "rpc_error":
             return .init(reason: .init(name.map { "\($0)'s background service returned an error" } ?? "The tool's background service returned an error",
                                        name.map { "\($0) 后台服务出错" } ?? "工具后台服务出错"),

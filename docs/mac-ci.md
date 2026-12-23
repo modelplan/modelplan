@@ -314,7 +314,8 @@ test, so its green step is **not** coverage. No GUI class is verified on hosted 
 
 When everything that ran passes, a separate `train-deferred` check is `success` and lists the deferred evidence,
 `train-ok` is `neutral`, and `green` does not move. Test builds and releases still need a full train at their exact commit. A failure stays a
-failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run.
+failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
+the owner Mac passed the same leg in a later attempt.
 
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
 open obligation. Evidence outstanding for two hours, or at once for a release candidate reserved in the last day, opens
@@ -324,8 +325,25 @@ When main does not move, the job repeats the deferred train at the newest commit
 waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
 charge. A candidate must be reserved again after recovery.
 
-`train-ok.yml` (main only; after each train) runs
-`scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
+`train-ok.yml` (main only) evaluates finished trains. It is started, in this order:
+
+1. **Normally by the train itself.** The last job of `train.yml`, `start-train-ok`, dispatches `train-ok.yml` with the run
+   id and attempt, whether the train is green, red or cancelled, and again in every rerun. The train is still in progress
+   then, so the `wait` job of `train-ok.yml` (`scripts/train/await-train.mjs`) holds the requeue and the evaluation until
+   that attempt is completed. After five minutes it fails, and nothing is evaluated. The job is no leg: its result changes
+   no verdict, retry or fallback.
+2. **Backstop: the sweep.** The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/start-publisher.mjs`) looks
+   at the attempt that finished last and dispatches `train-ok.yml` if no publisher run evaluated it, at most twice per
+   attempt. A publisher run that only requeued is no evaluation. The sweep is scheduled every ten minutes, but GitHub
+   delivered it only four to six times a day from 18 to 22 December 2026, so this can take hours.
+3. **Last resort: by hand.** Dispatch `train-ok.yml` on `main` without inputs. It evaluates at once and waits for nothing.
+
+GitHub creates no `workflow_run` run for events of the workflow token, with which the cadence starts trains
+([GitHub's rule](https://docs.github.com/en/actions/concepts/security/github_token)); only `workflow_dispatch` and
+`repository_dispatch` are exempt. The `workflow_run` trigger still fires for a train that a person started, which is then
+evaluated twice. A repeat is harmless, because the publisher rereads everything.
+
+`train-ok.yml` runs `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
 hosted macOS leg in the same run, with the D857 substitution below. The shared jobs supply one completed step
 result per check. The reader also accepts the original job records from trains before the change. The last read before any success
@@ -335,7 +353,8 @@ later failed attempt supersedes an earlier success) and moves `green` forward, f
 commit, written with the modelplan-gates App token (environment merge-gates), and only while green's ruleset is
 publisher-only: creation, update, deletion and non_fast_forward rules, bypass for that App alone (read back each time).
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
-its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
+its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553)
+whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552).
 
 For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
 [release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
@@ -449,7 +468,8 @@ verified commit, and builds use only that commit or hold.
 `test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
 pinned reusable workflow or the dedicated group. It runs daily (TG-05) at main's head, binding its title and the packaged
 app to the commit it was triggered at, and by manual dispatch with a full candidate sha (the fallback for a commit with no
-scheduled run of its own). Either way `build-check` accepts only a green main run titled with exactly the build's sha; a
+scheduled run of its own). A scheduled run that left the Macs to a waiting train is green without a walk, so `build-check` also reads its jobs.
+Either way it accepts only a green main run titled with exactly the build's sha; a
 scheduled run must also have been triggered at that sha. It walks a packaged owner test app with synthetic
 data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
@@ -567,7 +587,7 @@ python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
 ```
 
 The package report has a row for every budget, including missing values. Missing current values and missing values in a supplied baseline fail
-even with `--report-only`. The hosted job reports these package rows as missing and enforces its
+even with `--report-only`. A supplied baseline file that does not contain a JSON object, `null` included, is rejected. The hosted job reports these package rows as missing and enforces its
 fixture and engine rows. Package measurements remain open until collected and compared.
 
 ## Nightly GUI run (D169, D193)

@@ -33,6 +33,26 @@ not. Equal responses that two threads each recorded as their own are both counte
 A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix or
 the leading burst), so its counted usage does not shrink. The live observer or an import that
 parses it again supplies the ownership. If its source file is gone, the earlier rule stays.
+A log that was both observed live and imported stores both reads. Once its ownership is read, replay
+is matched on one copy of each response in time order, for the fork and for its parent, so neither
+the second copy nor a day imported later is counted again.
+
+Usage views replace timing usage with response accounting only where accounting read the same log.
+The session records name each live row's logs. Timing usage of a log the live accounting scan never
+read (it was recorded before the accounting existed and its log is gone or unchanged) stays, with
+unknown token kinds left unknown. Imported rows are replaced once an import has read usage for
+their source; before that they give up only the responses from before the live ledger's start that a
+live scan read again, never the rest of the day. Live usage that no session record explains stays only
+on days without any accounted response, because on the other days it may repeat one.
+
+A Claude Code fork (`--resume --fork-session`) copies the responses of the session it continues, with
+their times. When accounting read the fork and never the older log, the older session's timing usage
+gives up those responses, matched by time, model and tokens. The timing ledger stores no response
+identity, so the copies are what the fork's log holds up to the older session's newest request, when it
+holds that request at the same instant, and otherwise what lies within the older session's time before
+the fork's own first timed turn. If a copy fits none of the older session's sums, that one session's
+timing usage is dropped and the accounted responses stand. A turn that never finished in another log
+at the same time and with the same model cannot be told from a copy and is treated as one.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
