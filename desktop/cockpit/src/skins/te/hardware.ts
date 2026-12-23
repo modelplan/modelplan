@@ -37,6 +37,7 @@ export interface TEHardware {
 
 const LCD = 'lcd-main', KNOB = 'knob';
 const tiers: readonly (readonly [HardwareTier, string])[] = [['L', 'low'], ['M', 'medium'], ['H', 'high'], ['XH', 'xhigh'], ['MAX', 'max']];
+const tierPartId = (index: number) => 'knob-tier-' + tiers[index][0].toLowerCase();
 
 export function mountHardware(c: TE, port: HardwarePort): TEHardware {
   const { signal } = c.abort;
@@ -96,7 +97,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         (waiting ? words.locked : partId === KNOB ? words.noTiers : words.noMoreModels) });
     }
     if (!dial.disabled) tierKeys.forEach((button, index) => {
-      if (button.disabled) list.push({ partId: 'knob-tier-' + tiers[index][0].toLowerCase(), reason: words.noTier });
+      if (button.disabled) list.push({ partId: tierPartId(index), reason: words.noTier });
     });
     return list;
   }
@@ -247,7 +248,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       }
       case 'key': if (c.active) press(event); return true;
       case 'lockedKeyHint': {
-        const button = parts.get(event.partId);
+        // A printed tier is no part of its own: its line comes from the web dial's detent key.
+        const button = parts.get(event.partId) ?? tierKeys.find((_, index) => tierPartId(index) === event.partId);
         if (button) showLockedKeyHint(c, button);
         return true;
       }

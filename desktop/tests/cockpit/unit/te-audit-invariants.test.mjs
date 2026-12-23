@@ -2,7 +2,7 @@
 // D863: the audit's judge and known-bug bookkeeping are pure; prove each invariant fires on a state that breaks it and stays quiet on a clean one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
+import { INVARIANTS, judge, providerWithData, whoIs } from '../audit/invariants.mjs';
 import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
@@ -153,6 +153,20 @@ test('an unused published ring is not evidence that local or historic usage reac
   }
 });
 
+test('older Antigravity history is expected unassigned in Destination', () => {
+  const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
+  const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+    expect: { provider, variant: 'older-session' } });
+  const facts = { sessions: [], whereNotice: ['History can’t be linked to an account'] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, sessions: ['member'] } }, state), [{
+    invariant: 'provider-data-visible', detail: 'Destination privacy (older-session history attributed to account): Antigravity has no matching rendered data',
+  }]);
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, whereNotice: ['No sessions recorded'] } }, state), [{
+    invariant: 'provider-field-regression', detail: 'Older-session Destination attribution notice',
+  }]);
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
@@ -209,6 +223,40 @@ test('ZCode sign-in route cases decode without borrowing a reading', async () =>
   assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
 });
 
+test('#2512: outside the historic range only the account’s own measured zero may show in Usage, and it must', () => {
+  const provider = { name: 'ZCode', id: 'zai', model: 'glm-5.4', modelName: 'GLM-5.4' };
+  const check = (usage, { measuredZero = true, scope = 'all' } = {}) => judge({ ...clean(), provider: { usage } },
+    ctx({ view: { kind: 'deck', page: 1, range: 'today', scope }, who: who({ withData: { ref: 'member', quota: true, measuredZero } }),
+      expect: { provider, variant: 'imported' } })).map(v => v.detail.split(':')[0]);
+  const zero = ['usage:today:member', 0];
+  assert.deepEqual(check([zero]), []);
+  assert.deepEqual(check([]), ['Usage measured zero outside historic range']);
+  for (const reading of [['usage:today:member', 9300], ['usage:today:unbound:zcode', 0], ['usage:today:other', 0]])
+    assert.deepEqual(check([zero, reading]), ['Usage outside historic range'], String(reading));
+  assert.deepEqual(check([zero], { measuredZero: false }), ['Usage outside historic range']);
+  assert.deepEqual(check([zero], { scope: 0 }), ['Usage outside historic range']);
+  assert.deepEqual(check([], { measuredZero: false }), []);
+});
+
+// The engine payloads the browser audit replays: only the imported history's own empty day holds a zero to show.
+test('#2512: the ZCode payloads say a measured zero only where nothing of the source is unlinked, and Usage follows', async () => {
+  const { engineProviders, PROVIDER_SCENARIOS } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const now = Date.parse('2026-11-04T12:00:00Z'), blank = () => '';
+  for (const [fixture, zeroRanges] of [['zcode-imported', ['today']], ['zcode-unbound', []]]) {
+    const data = engineProviders()[fixture].display;
+    const rows = quotaRows(data, now);
+    const { provider } = PROVIDER_SCENARIOS['provider-' + fixture];
+    for (const range of ['today', '7d', '30d']) {
+      const zero = zeroRanges.includes(range);
+      assert.equal(providerWithData(data, provider, range).measuredZero, zero, fixture + ' ' + range);
+      const { top } = usageHTML(data, rows, rows, undefined, [], now, now, range, 'en', blank, blank, blank);
+      assert.equal(top.includes(`data-reading="usage:${range}:${rows[0].id}"`), zero, fixture + ' ' + range);
+    }
+  }
+});
+
 // Run the field contracts through the actual renderers even on hosts without WebKit.
 for (const [scenario, fixture, variant, model] of [
   ['provider-zcode-imported', 'zcode-imported', 'imported', 'glm-5.4'],
@@ -245,11 +293,8 @@ for (const [scenario, fixture, variant, model] of [
       assert.ok(allKeys.some(key => key.model.id === model));
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
-    if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
-    if (variant === 'imported') {
-      assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
-      if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
-    }
+    assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
+    if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, (variant === 'imported' ? 'Imported' : 'Older-session') + ' Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };

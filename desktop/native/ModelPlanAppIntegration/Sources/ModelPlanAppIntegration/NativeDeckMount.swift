@@ -71,13 +71,18 @@ import WebKit
     var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-    override func mouseExited(with event: NSEvent) { dismissKnobHint() }
+    override func mouseExited(with event: NSEvent) {
+        input.hoverTier(at: nil)
+        dismissKnobHint()
+    }
     override func mouseMoved(with event: NSEvent) {
         guard NSEvent.pressedMouseButtons == 0, allowsKnobHint, let knob = input.parts["knob"] else {
+            input.hoverTier(at: nil)
             dismissKnobHint()
             return
         }
         let point = controls.layoutPoint(inParent: convert(event.locationInWindow, from: nil))
+        input.hoverTier(at: point)
         let target: KnobHintTarget?
         if let tier = input.tier(at: point) { target = .tier(tier) }
         else {
@@ -199,6 +204,10 @@ import WebKit
         controls.tierAtPoint = { [weak self] point in
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
             return self.input.tier(at: point)
+        }
+        controls.missingTierAtPoint = { [weak self] point in
+            guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
+            return self.input.missingTier(at: point)
         }
     }
 
@@ -372,7 +381,8 @@ private final class RangePreviewMark: NSView {
         // The printed tiers extend beyond the knob view. Resolve them in the
         // control layer before AppKit tests individual subviews.
         let local = layoutPoint(inParent: point)
-        if !isHiddenOrHasHiddenAncestor, bounds.contains(local), tierAtPoint?(local) != nil,
+        if !isHiddenOrHasHiddenAncestor, bounds.contains(local),
+           tierAtPoint?(local) != nil || missingTierAtPoint?(local) != nil,
            let knob = subviews.first(where: { ($0 as? DeckPartView)?.id == "knob" }),
            !knob.isHiddenOrHasHiddenAncestor {
             return knob
@@ -388,6 +398,8 @@ private final class RangePreviewMark: NSView {
     }
 
     var tierAtPoint: ((CGPoint) -> TEEffortLevel?)?
+    /// A printed tier the model lacks still takes the press, to say why; it is never highlighted.
+    var missingTierAtPoint: ((CGPoint) -> TEEffortLevel?)?
     private var tierTracking: NSTrackingArea?
     private var hoveredTier: TEEffortLevel? { didSet { if hoveredTier != oldValue { needsDisplay = true } } }
     private var lastAlertPulse: CFTimeInterval = -.infinity

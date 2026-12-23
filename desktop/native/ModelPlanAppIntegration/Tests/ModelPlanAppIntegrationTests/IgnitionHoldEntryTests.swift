@@ -7,16 +7,10 @@ import ModelPlanShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-@MainActor private final class IgnitionConsoleProbe: EngineRowsConsoleSurface {
-    var shows = 0
-    func show() { shows += 1 }
-    func render() {}
-    func hide() {}
-}
-
 /// CKP-ENTRY-02 (C-34; owner C03, D59): in v1 holding the ignition opens the cockpit exactly as a press does.
 /// There is no charge, countdown or entrance: the press, however long, opens once on release. The press lands on
 /// the real ignition button of the normal entry on the real Dock panel.
+/// #2624: the same press closes what it opened, so the next press on the Deck in front closes it.
 ///
 /// The hold is driven through the button's own press API (highlight on mouse-down, action on mouse-up inside),
 /// not through AppKit's private tracking loop: a synthetic mouse-down sent in-process does not enter that loop on
@@ -34,14 +28,15 @@ import ModelPlanWire
         _ = try await settings.update { $0.showDock = true; $0.autoHide = false }
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let snapshot = try HostPairedProjectionTests.rows(weekly: 75, secondWeekly: 55)
-        let probe = IgnitionConsoleProbe()
+        let console = IgnitionConsole()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: true,
             cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) },
-            makeConsole: { _ in probe }, activateSettings: {})
+            makeConsole: { _ in console }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        app.teEntry.doubleClickMs = { 0 }    // every press below is a press of its own, not half of a double click
 
         let dock = app.composition.dock
         var button: NSButton?
@@ -73,16 +68,17 @@ import ModelPlanWire
         /// Presses the ignition for `seconds` the way AppKit's tracking does: highlight on mouse-down, keep the main
         /// run loop running for the hold (so any hold timer would fire), then unhighlight and send the action once on
         /// mouse-up inside. The console and the cap pose are read halfway through the hold.
-        func press(for seconds: TimeInterval) async throws -> (held: TimeInterval, opensDuringHold: Int, poseDuringHold: String) {
+        func press(for seconds: TimeInterval) async throws
+            -> (held: TimeInterval, opensDuringHold: Int, closesDuringHold: Int, poseDuringHold: String) {
             let half = Int(seconds * 500)
             let started = ProcessInfo.processInfo.systemUptime
             ignition.highlight(true)
             try await Task.sleep(for: .milliseconds(half))
-            let opens = probe.shows, pose = dock.ignitionPoseForChecks.pose
+            let opens = console.opens.count, closes = console.closes, pose = dock.ignitionPoseForChecks.pose
             try await Task.sleep(for: .milliseconds(half))
             ignition.highlight(false)
             XCTAssertTrue(ignition.sendAction(ignition.action, to: ignition.target), "The ignition's press reaches its target")
-            return (ProcessInfo.processInfo.systemUptime - started, opens, pose)
+            return (ProcessInfo.processInfo.systemUptime - started, opens, closes, pose)
         }
 
         // A hold past the v1.1 hold timing (200 ms + 3 x 250 ms = 950 ms) still opens like a press, once, on release.
@@ -90,14 +86,31 @@ import ModelPlanWire
         XCTAssertGreaterThanOrEqual(hold.held, 1.1, "The ignition was held for the whole hold")
         XCTAssertEqual(hold.opensDuringHold, 0, "Nothing opens, charges or counts down while the ignition is held")
         XCTAssertEqual(hold.poseDuringHold, "pressed", "The held ignition shows its pressed cap")
-        XCTAssertEqual(probe.shows, 1, "Releasing a held ignition opens the cockpit once")
+        XCTAssertEqual(console.opens.count, 1, "Releasing a held ignition opens the cockpit once")
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(probe.shows, 1, "Nothing more opens after the release")
+        XCTAssertEqual(console.opens.count, 1, "Nothing more opens after the release")
+        XCTAssertEqual(console.closes, 0, "Nothing closes it after the release")
+        XCTAssertTrue(console.isShowing)
 
-        // A short press opens the same way.
+        // #2624: the next press on the Deck in front closes it.
+        let closing = try await press(for: 0.08)
+        XCTAssertEqual(closing.closesDuringHold, 0, "Nothing closes before the press is released")
+        XCTAssertEqual(console.closes, 1, "A press on the Deck in front closes it")
+        XCTAssertEqual(console.opens.count, 1, "and does not open it again")
+        XCTAssertFalse(console.isShowing)
+
+        // A short press on the closed Deck opens the same way as the hold.
         let tap = try await press(for: 0.08)
         XCTAssertLessThan(tap.held, 1)
         XCTAssertEqual(tap.opensDuringHold, 1, "Nothing opens before a short press is released")
-        XCTAssertEqual(probe.shows, 2, "A press opens the cockpit once, the same as a hold")
+        XCTAssertEqual(console.opens.count, 2, "A short press on a closed Deck opens it once")
+        XCTAssertEqual(console.closes, 1)
+        XCTAssertTrue(console.isShowing)
+
+        // And the next press on that Deck closes it again.
+        _ = try await press(for: 0.08)
+        XCTAssertEqual(console.closes, 2, "The next press on the Deck in front closes it")
+        XCTAssertEqual(console.opens.count, 2)
+        XCTAssertFalse(console.isShowing)
     }
 }

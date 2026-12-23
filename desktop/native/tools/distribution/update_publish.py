@@ -282,10 +282,17 @@ def _time(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 
+def _feed_job_succeeded(run_id, *, gh=_gh):
+    """Whether any attempt of the run finished the release workflow's feed job, which alone uploads the signed artifact."""
+    jobs = json.loads(gh(['api', f'repos/{REPOSITORY}/actions/runs/{run_id}/jobs?filter=all&per_page=100']))['jobs']
+    return any(job['name'] == 'feed' and job['conclusion'] == 'success' for job in jobs)
+
+
 def signed_builds(now, *, gh=_gh):
     """(builds, notes): every signed update build of the window, newest first, with its digests from the run's own
-    artifact. Runs without that artifact (owner test, updater off) are no update builds. A build whose artifact cannot be
-    read carries an error instead of digests; an expired artifact leaves only a note."""
+    artifact. Runs without that artifact and without a successful feed job (owner test, updater off) are no update builds.
+    A build whose artifact cannot be read carries an error instead of digests; an expired or deleted artifact, listed or
+    not, leaves only a note."""
     since = (now - timedelta(days=PUBLICATION_WINDOW_DAYS)).strftime('%Y-%m-%d')
     runs, page = [], 1
     try:
@@ -296,17 +303,18 @@ def signed_builds(now, *, gh=_gh):
             if len(rows) < 100:
                 break
             page += 1
-        found = [(run['id'], json.loads(gh(['api', f'repos/{REPOSITORY}/actions/runs/{run["id"]}/artifacts?name={UPDATE_ARTIFACT}&per_page=100']))['artifacts'])
-                 for run in runs]
+        found = []
+        for run in runs:
+            artifacts = json.loads(gh(['api', f'repos/{REPOSITORY}/actions/runs/{run["id"]}/artifacts?name={UPDATE_ARTIFACT}&per_page=100']))['artifacts']
+            if artifacts or _feed_job_succeeded(run['id'], gh=gh):
+                found.append((run['id'], artifacts))
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as error:
         raise PublishError(f'the release runs could not be read ({type(error).__name__})') from None
     builds, notes = [], []
     for run_id, artifacts in found:
-        if not artifacts:
-            continue
         kept = [each for each in artifacts if not each['expired']]
         if not kept:
-            notes.append(f'run {run_id}: the signed artifact expired, so its publication can no longer be checked')
+            notes.append(f'run {run_id}: the signed artifact expired or was deleted, so its publication can no longer be checked')
             continue
         build = {'run': run_id, 'signed': max(_time(each['created_at']) for each in kept)}
         try:
@@ -334,12 +342,12 @@ def github_published(tag, *, gh=_gh):
         raise PublishError(f'release {tag} could not be read ({type(error).__name__})') from None
 
 
-def publication_record(build, newer, now, *, fetch_live, archive_digest, published):
+def publication_record(build, successors, now, *, fetch_live, archive_digest, published):
     """The one record of a signed build: {step key: (state, detail)}, states done, superseded, open or overdue.
 
-    A feed file is superseded only when the live bytes are exactly those a newer signed build made for it (newer). A build
-    superseded in all its feeds whose archive was never uploaded was passed over: its open steps are superseded too, and
-    shown, not reported."""
+    A feed file is superseded only when the live bytes are exactly those another signed build in successors made for it:
+    a newer build, or one of the other channel with the same build number. A build superseded in all its feeds whose
+    archive was never uploaded was passed over: its open steps are superseded too, and shown, not reported."""
     feeds = _feed_module()
     done, passed, waiting = 'done', 'superseded', 'open'
 
@@ -356,7 +364,7 @@ def publication_record(build, newer, now, *, fetch_live, archive_digest, publish
         digest = None if live is None else hashlib.sha256(live).hexdigest()
         if digest is not None and digest == build['digests'][name]:
             states.append(done); offered.append(True)
-        elif digest is not None and any(digest == each['digests'].get(name) for each in newer):
+        elif digest is not None and any(digest == each['digests'].get(name) for each in successors):
             states.append(passed); offered.append(True)
         else:
             states.append(waiting)
@@ -402,8 +410,12 @@ def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_arc
             lines += [f'### Run {build["run"]}', '', build['error'], '']
             continue
         name = f'{build["version"]} (build {build["build"]})'
-        newer = [each for each in readable if int(each['build']) > int(build['build'])]
-        record = publication_record(build, newer, now, fetch_live=fetch_live, archive_digest=archive_digest,
+        # #2817: one commit gives a beta and a stable release the same build number, and check_upload lets the stable one
+        # keep the live beta feed, or take it from a beta that never went up. Only stable artifacts hold appcast.xml.
+        successors = [each for each in readable if int(each['build']) > int(build['build'])
+                      or (int(each['build']) == int(build['build'])
+                          and ('appcast.xml' in each['digests']) != ('appcast.xml' in build['digests']))]
+        record = publication_record(build, successors, now, fetch_live=fetch_live, archive_digest=archive_digest,
                                     published=lambda tag: github_published(tag, gh=gh))
         lines += [f'### {name}, run {build["run"]}', '', '| Step | State | Owner | Deadline (UTC) | Detail |', '| --- | --- | --- | --- | --- |']
         for key, label, owner, hours in PUBLICATION_STEPS:

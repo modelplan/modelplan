@@ -534,50 +534,50 @@ startup p90, 96 MiB engine peak RSS, and 45,000 ms accumulated engine CPU over 1
 (the Linux 1,500 ms per minute budget scaled to 30 minutes). The job publishes both reports with the
 tested commit. The engine measurement excludes native shell and WebKit usage.
 
-The following table records the outstanding packaged-app comparison for #2101. Before means the last
-commit before the common reader scheduler, and after means the beta.5-or-later packaged candidate.
-Both package source commits and package hashes are **open** until the packages used for measurement
-are identified. The ceilings in `PACKAGE_LIMITS` in the existing `reader_perf.py` reporter are prospective
-budgets, using the established scheduler cadence, cockpit CPU ceiling and latency limits with
-headroom for native refresh and the process tree.
+The `packaged-app` job of the same workflow packages one commit with `package-neutral.sh --owner-test`, runs that
+app on throwaway profiles and measures the values below. The `packaged-table` job prints them as one table.
+The nightly run measures the commit it was started on. A manual run takes two full commit SHAs: `sha` (empty is the
+commit it was started on) and `before_sha`, which is packaged and measured the same way for the Before column. Its default is
+`49e0083a918425575379e0bf71e7e2e0985a8765`, the last commit before the common reader scheduler (#1721); an empty value skips it.
 
-| Measurement | Before value / commit | After value / commit | Package budget | Hosted CI evidence |
-|---|---|---|---:|---|
-| Antigravity automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
-| Claude automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
-| Codex automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
-| Copilot automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
-| Kiro automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
-| Z.AI automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
-| Mean idle CPU (% of one core, 30 min) | Open / open | Open / open | ≤ 10 | Offline engine accumulated CPU |
-| Peak sampled idle RSS (MiB, 30 min) | Open / open | Open / open | ≤ 512 | Offline engine sampled RSS |
-| Manual Codex refresh p90 (ms) | Open / open | Open / open | ≤ 5,000 | Synthetic scheduler dispatch to response |
-| Engine start to current Codex quota p90 (ms) | Open / open | Open / open | ≤ 2,000 | Offline process launch to fixture-backed subscription |
+The app contains the engine built from the same commit, not the released engine that the commit pins: the commits before
+and after the scheduler pin the same release, so packages built the usual way would compare one engine with itself.
+The job uses no account, token or stable signing identity. Stand-ins for the vendors' own command-line programs
+(`packaged_fixtures.py`) answer the readers with invented quota and note the time of each quota request.
 
-For the packaged comparison, use the same Mac, account scopes, app settings and workload on both
-packages. Record the source commit, package hash, macOS version and architecture for each. Hosted CI
-has synthetic local data and no real account or stable signing identity for Keychain access. Use
-consented accounts and record only counts, durations and resource usage, never credentials or payloads.
+| Measurement | Package budget | How the hosted job measures it |
+|---|---:|---|
+| Antigravity, Codex, Copilot, Kiro automatic requests/hour | ≤ 12 each | Quota requests the stand-in answered during 60 minutes with no manual refresh |
+| Claude, Z.AI automatic requests/hour | ≤ 12 each | Not measured, see below |
+| Mean idle CPU (% of one core, 30 min) | ≤ 10 | `ps` once per second over the app, the processes it started and its WebKit helpers |
+| Peak sampled idle RSS (MiB, 30 min) | ≤ 512 | The same samples, summed over those processes |
+| Manual Codex refresh p90 (ms) | ≤ 5,000 | Ten presses of the failed Codex row's Retry button until the app logs the row as current |
+| Engine start to current Codex quota p90 (ms) | ≤ 2,000 | Ten relaunches, engine process start to the first current Codex row, from the app's launch log |
 
-- Count automatic account-reader requests per tool during 24 complete one-hour intervals with no
-  manual refresh; record the maximum hourly count for each tool. Use redacted dispatch counters or
-  request metadata from the reader routes, including retries, with the same counting method on each
-  revision. A tool without a working consented route stays open.
-- After startup settles, leave the app idle with the same cockpit state for 30 minutes. Sample the
-  app, engine and associated WebKit/helper processes once per second using Activity Monitor or process
-  sampling. Sum CPU time deltas across the tree (including exited helpers), divide by elapsed wall time
-  and multiply by 100, and take the maximum of summed resident memory across samples in MiB.
-  This measures native work that the offline engine process cannot capture.
-- Perform ten manual Codex refreshes via the native UI with the same supported route and account,
-  respecting the existing reader cooldown. Time each from the refresh action to its resulting current
-  quota reading in the UI; use nearest-rank p90. Keychain handoff and provider latency require the
-  installed signed app and account.
-- Restart the package ten times with the same local Codex fixture and no existing engine. Time from
-  engine process launch to the first matching current quota projection in the native client; use
-  nearest-rank p90. The hosted probe measures the corresponding engine-only endpoint.
+Before and after values are both **open** until the first run. Until then the budgets in `PACKAGE_LIMITS` are
+printed and not enforced (`--packaged-collect`). They are prospective, taken from the scheduler cadence, the cockpit CPU
+ceiling and the latency limits with headroom for the process tree. `packaged-app` does fail when a value it should deliver could not be
+measured; the table then gives the reason. The other values are kept.
 
-Record the resulting values as a JSON object using these keys (all values are numbers; omit unknowns):
-`requestsPerHour.antigravity`, `requestsPerHour.claude`, `requestsPerHour.codex`,
+What the numbers leave out:
+
+- **Claude and Z.AI requests.** Their readers have no local program to stand in for and ask only compiled-in HTTPS vendor
+  hosts. Answering for those hosts would need a real account or a trusted interception certificate on the runner. Hosted CI covers
+  them by the synthetic scheduler count above; the packaged count needs the manual procedure below.
+- **Vendor and Keychain time.** A manual refresh is timed against a local program, so vendor latency and a Keychain handoff are not in it.
+  The time starts before the accessibility press is sent, so it includes finding the button.
+- **Short helper processes.** A process that lives for less than a second can fall between two samples, and its CPU time is lost. The stand-ins
+  themselves are left out on purpose.
+- **WebKit helpers** are started by launchd, so they are recognised as WebKit processes that appeared after the app was launched.
+
+For a value that hosted CI cannot measure, use one Mac with consented accounts and the same account scopes, app settings and
+workload on both packages. Record the source commit, package hash, macOS version and architecture for each, and only counts and
+durations, never credentials or payloads. Count automatic requests during 24 complete one-hour intervals with no manual
+refresh and record the maximum hourly count. Use redacted dispatch counters or request metadata from the reader routes, including
+retries, with the same counting method on each revision. A tool without a working consented route stays open.
+
+Record values as a JSON object using these keys (all values are numbers; omit unknowns, and give a reason under
+`notMeasured` if there is one): `requestsPerHour.antigravity`, `requestsPerHour.claude`, `requestsPerHour.codex`,
 `requestsPerHour.copilot`, `requestsPerHour.kiro`, `requestsPerHour.zai`, `idleCpuPercent`,
 `idleRssMiB`, `manualRefreshMs`, `firstCodexReadingMs`. Run the same reporter against those values:
 
@@ -587,9 +587,9 @@ python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
   --meta "sha=AFTER_COMMIT" "baselineSha=BEFORE_COMMIT"
 ```
 
-The package report has a row for every budget, including missing values. Missing current values and missing values in a supplied baseline fail
-even with `--report-only`. A supplied baseline file that does not contain a JSON object, `null` included, is rejected. The hosted job reports these package rows as missing and enforces its
-fixture and engine rows. Package measurements remain open until collected and compared.
+The package report has a row for every budget, including missing values. Without `--packaged-collect`, missing current values and
+missing values in a supplied baseline fail even with `--report-only`. A supplied baseline file that does not contain a JSON object,
+`null` included, is rejected.
 
 ## Nightly GUI run (D169, D193)
 
@@ -609,10 +609,15 @@ online, the nightly waits in the queue.
 A PR does not have to merge `main` before it lands. The queue builds "PR + latest
 `main`" and the `modelplan-gates` status on that commit requires `ci`, `desktop` and
 the Linux path-scoped `u11-cockpit`, `official-visuals`, `u11a-aggregate`, `u14-harness`
-and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merge-gates/rules.mjs`). `desktop`'s
-`queue-scope` job applies the workflow's pull-request path list, because
-`merge_group` has no paths filter, and skips the jobs when the group changes none
-of those paths or its tree equals the PR head. Otherwise `app`, `shell`,
+and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merge-gates/rules.mjs`). Only `ci.yml` has a
+`merge_group` trigger. Its `shared-queue-scope` job (`scripts/ci-ok/queue-scope.mjs`, issue #2312) decides once per group,
+on the exact group commit, which workflows the group needs: it applies each workflow's own pull-request path list, because
+`merge_group` has no paths filter. `ci.yml` then calls every other queue workflow in the same run with its decision, so the
+jobs API lists their jobs as `<workflow file stem> / <job>`. The job records the group SHA and each decision as step names. The gate
+(`scripts/merge-gates/queue-mac.mjs`) reads them and fails closed on a missing, repeated, conflicting, stale or failed
+record. The required `<workflow> result` checks of a group come from `ci.yml` jobs that judge the called workflow's own jobs.
+To roll back, revert that change: the workflows then get their own trigger and `queue-scope` job back, which the gate still
+reads. In a group that changes a desktop path `app`, `shell`,
 `native-partition`, `app-smoke` and `native-headless` run on the group commit. The
 pinned `trusted-mac.yml` routes only the GUI tasks of a `merge_group` run to the self-hosted
 group, and `native-headless` stays hosted in the merge queue (D246 reverted). D524 (2026-11-30): in the queue
@@ -620,7 +625,7 @@ group, and `native-headless` stays hosted in the merge queue (D246 reverted). D5
 that `gui-defer` covered skips it; the gate then also requires the verified covering run's `native-headless` to be green
 (`coverGuiState`). Push and PR runs are unchanged. The full GUI leg runs in the
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
-below); the five Linux workflows have their own `queue-scope` job and no Mac job.
+below); the five Linux workflows have no Mac job.
 
 `u11-cockpit`'s `visual` job (D489, [cockpit-visual-diff.md](cockpit-visual-diff.md)) renders the four full-cockpit
 scenes for the base and the subject on one runner and diffs them; there are no committed full-* baselines. On a PR the
