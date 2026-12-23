@@ -314,7 +314,8 @@ test, so its green step is **not** coverage. No GUI class is verified on hosted 
 
 When everything that ran passes, a separate `train-deferred` check is `success` and lists the deferred evidence,
 `train-ok` is `neutral`, and `green` does not move. Test builds and releases still need a full train at their exact commit. A failure stays a
-failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run.
+failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
+the owner Mac passed the same leg in a later attempt.
 
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
 open obligation. Evidence outstanding for two hours, or at once for a release candidate reserved in the last day, opens
