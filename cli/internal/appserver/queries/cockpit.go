@@ -147,6 +147,12 @@ func cockpitParams(raw json.RawMessage, details, visibleScope bool) (wire.Cockpi
 	if json.Unmarshal(raw, &presence) != nil {
 		return p, invalid
 	}
+	// The decoder above matches names without regard to case; the checks below look them up exactly.
+	for name := range presence {
+		if name != "redBelow" && name != "hiddenSubscriptions" {
+			return p, invalid
+		}
+	}
 	null := func(value json.RawMessage) bool { return bytes.Equal(bytes.TrimSpace(value), []byte("null")) }
 	if value, present := presence["hiddenSubscriptions"]; present {
 		if !visibleScope || null(value) || len(p.HiddenSubscriptions) > 128 {

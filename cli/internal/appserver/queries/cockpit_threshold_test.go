@@ -48,6 +48,9 @@ func TestCockpitHiddenSubscriptionsRequireNegotiationAndReferences(t *testing.T)
 		{`{"hiddenSubscriptions":["` + a + `"]}`, false, nil, false}, {`{"hiddenSubscriptions":null}`, true, nil, false},
 		{`{"hiddenSubscriptions":[null]}`, true, nil, false}, {`{"hiddenSubscriptions":["claude#1"]}`, true, nil, false},
 		{`{"hiddenSubscriptions":["` + a + `","` + a + `"]}`, true, nil, false}, {`{"hiddenSubscriptions":` + string(tooMany) + `}`, true, nil, false},
+		// The decoder matches names without regard to case, so only the exact spelling is a parameter.
+		{`{"HiddenSubscriptions":["` + a + `"]}`, false, nil, false}, {`{"hiddensubscriptions":["claude#1"]}`, true, nil, false},
+		{`{"hiddenSubscriptions":[],"HiddenSubscriptions":["` + a + `","` + a + `"]}`, true, nil, false}, {`{"RedBelow":10}`, true, nil, false},
 	} {
 		got, err := cockpitParams(json.RawMessage(tc.raw), false, tc.enabled)
 		if (err == nil) != tc.ok || (tc.ok && (got.RedBelow != 25 || !slices.Equal(got.HiddenSubscriptions, tc.want))) {
