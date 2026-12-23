@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // CKP-02 (#2512) / ADR 0002: when every connected subscription is hidden, the TE surfaces say so and lead to restoring one.
-// A truly empty catalogue keeps its "No subscriptions yet" state, word for word.
+// One rule for the Deck, Glance, Models page and Subscriptions window: something connected is hidden and nothing connected
+// is visible. A truly empty catalogue keeps its "No subscriptions yet" state, word for word.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
@@ -11,14 +12,19 @@ const { conclusions } = await import('../../../cockpit/.tmp/compiled/src/skins/t
 const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
 const { subscriptionPanel } = await import('../../../cockpit/.tmp/compiled/src/skins/te/subscriptions.js');
 const { cockpitMembers, setHiddenMembers, setSeenSubscriptions } = await import('../../../cockpit/.tmp/compiled/src/members.js');
+const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 
 const COPY = {
   en: { hidden: 'All subscriptions are hidden', restore: 'Restore one in Subscriptions', button: 'Subscriptions',
     empty: 'No subscriptions yet', add: 'Add one in Subscriptions',
-    panelHint: 'Restore one to show it again', panelAdd: 'Use Add… above to connect one' },
+    panelHint: 'Restore one to show it again', panelAdd: 'Use Add… above to connect one',
+    some: 'No quota to show', check: 'Some are hidden. Check Subscriptions',
+    folded: 'Hidden subscriptions', status: 'Hidden', reading: 'Reading', line: 'Pro · Local sign-in', other: 'Team · API key' },
   'zh-CN': { hidden: '订阅已全部隐藏', restore: '在订阅管理里恢复显示', button: '订阅管理',
     empty: '还没有订阅', add: '在订阅管理里接入一家',
-    panelHint: '恢复一个就会重新显示', panelAdd: '按右上「接入…」加一家' },
+    panelHint: '恢复一个就会重新显示', panelAdd: '按右上「接入…」加一家',
+    some: '没有可显示的额度', check: '有订阅已隐藏，到订阅管理里查看',
+    folded: '已隐藏的订阅', status: '已隐藏', reading: '读取中', line: 'Pro · 本机登录', other: 'Team · API 密钥' },
 };
 const now = Date.parse('2026-11-04T12:00:00Z');
 const members = cockpitMembers(capture(), true).map(member => member.key);
@@ -30,10 +36,58 @@ const nothing = () => {
 
 /** The Deck's state after `refresh` found no row to show. */
 const deck = (locale, data, extra = {}) => ({ preview: null, models: [], modelID: '', holdingDial: false, scope: 'all', rows: [],
-  gap: null, tapeOffset: 0, note: '', appearance: { locale }, engineBusy: false, managedSubscriptions: true, model: { data, now }, ...extra });
+  gap: null, tapeOffset: 0, note: '', appearance: { locale }, engineBusy: false, managedSubscriptions: true, model: { data, now }, detected: [], ...extra });
 const lower = c => conclusions(c, undefined, [], now, false);
 const emptyHTML = words => `<h2>${words.empty}</h2><p class="te-muted">${words.add}</p><button type="button" data-primary data-act="subscriptions">${words.button}</button>`;
 const hiddenHTML = words => `<h2 data-role="te-all-hidden">${words.hidden}</h2><p class="te-muted">${words.restore}</p><button type="button" data-primary data-act="subscriptions">${words.button}</button>`;
+const someHTML = words => `<h2 data-role="te-some-hidden">${words.some}</h2><p class="te-muted">${words.check}</p><button type="button" data-primary data-act="subscriptions">${words.button}</button>`;
+/** The lower half the Models page shows when it has no column. */
+const models = c => {
+  const view = { ...c, pages: { list: [{ render: () => ({ lower: lower(c) }) }] }, scope: 'all', screenPage: 3, text: () => '', local: () => '' };
+  return createModelsPage().render(view, { rows: [], selected: undefined, appearance: c.appearance, models: [] }).lower;
+};
+const panel = (locale, tools) => subscriptionPanel(() => {}).render({ subscriptionTools: tools }, locale).body;
+const entry = (id, tool, name, extra) => ({ id, tool, name, plan: 'Pro', last: '', location: '', attached: true,
+  dismissed: false, status: 'reading', routes: ['local'], actions: [], ...extra });
+const hiddenCodex = entry(members[0], 'codex', 'Codex', { dismissed: true, actions: ['restore'] });
+/** A second connected tool with no account yet, on the Settings surface only, as the engine sends a failed or undecided one. */
+const accountless = (data, state, consent) => {
+  data.projection.rows.push({ ...structuredClone(data.projection.rows[0]), id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' },
+    state, consent, surfaces: ['menu', 'settings'], accounts: [] });
+  return data;
+};
+const neverRead = () => {
+  const data = capture();
+  for (const account of [...data.projection.rows.flatMap(row => row.accounts),
+    ...data.subscriptions.flatMap(group => group.accounts.map(member => member.account))]) {
+    account.valueState = 'none'; delete account.quotaDisplay;
+  }
+  return data;
+};
+const failedAccount = () => {
+  const data = capture(), row = structuredClone(data.projection.rows[0]);
+  Object.assign(row, { id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' }, state: 'failed' });
+  for (const account of row.accounts) Object.assign(account, { subscriptionRef: null, valueState: 'none', windows: [],
+    quotaDisplay: [{ state: 'failed', available: false, payAsYouGo: false, readingUsable: false, order: '', cells: [{}, {}], windows: [] }] });
+  data.projection.rows.push(row);
+  return data;
+};
+const other = status => entry('claude', 'claude', 'Claude Code', { status });
+
+// The three cases of the second design review, and the plain one. `verdict` is what every surface must say.
+const CASES = [
+  { name: 'one hidden with a reading, one visible that failed before any account', data: () => accountless(capture(), 'failed', 'allowed'),
+    tools: [hiddenCodex, other('failed')], verdict: 'some' },
+  { name: 'one hidden with a reading, one visible account that failed', data: failedAccount,
+    tools: [hiddenCodex, other('failed')], verdict: 'some' },
+  { name: 'one hidden with a reading, one visible row that waits for consent', data: () => accountless(capture(), 'needs_consent', 'unset'),
+    tools: [hiddenCodex, other('waiting')], verdict: 'some' },
+  { name: 'one hidden with a reading, one detected tool that waits for consent', data: capture,
+    detected: [{ id: 'claude', name: 'Claude Code', detected: true }], tools: [hiddenCodex, other('waiting')], verdict: 'some' },
+  { name: 'one hidden and never read', data: neverRead, seen: [], tools: [{ ...hiddenCodex, status: 'failed' }], verdict: 'all' },
+  { name: 'one hidden with a reading, also reported as detected', data: capture,
+    detected: [{ id: 'codex', name: 'Codex', detected: true }], tools: [hiddenCodex], verdict: 'all' },
+];
 
 function hiding(ids, run) {
   setHiddenMembers(ids);
@@ -66,16 +120,32 @@ for (const [locale, words] of Object.entries(COPY)) {
     });
   });
 
-  test(`${locale}: a hidden subscription that would not be shown anyway is not "all hidden"`, () => {
-    // Never read on this Mac: restoring it would add no column (D474 decision 3).
-    const data = capture();
-    for (const row of data.projection.rows) for (const account of row.accounts) account.valueState = 'none';
-    for (const group of data.subscriptions) for (const member of group.accounts) member.account.valueState = 'none';
-    for (const row of data.projection.rows) for (const account of row.accounts) delete account.quotaDisplay;
-    hiding(members, () => {
-      setSeenSubscriptions([]);
-      assert.equal(lower(deck(locale, data)), emptyHTML(words));
+  for (const { name, data, detected = [], seen = null, tools, verdict } of CASES) {
+    test(`${locale}: ${name} reads the same on the Deck, Glance, Models page and window`, () => {
+      hiding(members, () => {
+        setSeenSubscriptions(seen);
+        assert.equal(quotaRows(data(), now, true).length, 0, 'the pages have no column');
+        const expected = verdict === 'all' ? hiddenHTML(words) : someHTML(words);
+        for (const glance of [false, true]) assert.equal(lower(deck(locale, data(), { glance, detected })), expected);
+        assert.equal(models(deck(locale, data(), { detected })), expected);
+        const body = panel(locale, tools);
+        assert.equal(body.includes(`<h2>${words.hidden}</h2>`), verdict === 'all');
+        assert.equal(body.includes(`<summary>${words.folded}</summary>`), verdict === 'some');
+        assert.ok(!body.includes(words.empty));
+      });
     });
+  }
+
+  test(`${locale}: a hidden row says it is hidden and carries its plan and sign-in route`, () => {
+    const second = { ...hiddenCodex, id: 'codex#api_key', plan: 'Team', routes: ['local', 'key'], activeRoute: 'key' };
+    const body = panel(locale, [hiddenCodex, second]);
+    const rows = body.split('<div class="te-sub-manage-row">').slice(1);
+    assert.equal(rows.length, 2);
+    for (const [index, line] of [words.line, words.other].entries()) {
+      assert.match(rows[index], new RegExp(`<small[^>]*>${line}</small>`));
+      assert.ok(rows[index].includes(`<span class="te-sub-status" data-state="hidden"><i aria-hidden="true">·</i><span>${words.status}</span></span>`));
+      assert.ok(!rows[index].includes(words.reading));
+    }
   });
 
   test(`${locale}: the Subscriptions panel lists what is hidden with Restore instead of saying there is none`, () => {

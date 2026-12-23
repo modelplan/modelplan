@@ -38,6 +38,46 @@ for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 
   });
 }
 
+const MIXED = { en: 'No quota to show', 'zh-CN': '没有可显示的额度' };
+
+for (const [locale, title] of Object.entries(MIXED)) for (const form of ['deck', 'glance']) {
+  test(`some hidden (${locale}, ${form}): not called all hidden or a first run`, async ({ page }) => {
+    await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+    await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    for (const managed of [true, false]) for (const visible of ['failed', 'consent']) {
+      const scene = `${visible} tool, ${managed ? 'host with seen' : 'older host'}`;
+      await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+      const send = commands();
+      const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+      const data = sample();
+      const codex = data.projection.rows[0], hidden = [data.subscriptions[0].subscriptionRef];
+      data.projection.rows = [codex];
+      // A failed reader has a row without an account; an undecided tool may only be in the detected list.
+      if (visible === 'failed') data.projection.rows.push({ ...structuredClone(codex), id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' },
+        state: 'failed', surfaces: ['menu', 'settings'], accounts: [] });
+      const tools = [{ id: 'codex', name: 'Codex', detected: true }];
+      if (visible === 'consent') tools.push({ id: 'claude', name: 'Claude Code', detected: true });
+      expect(await receive('load', { appearance: { ...appearance, locale }, shell, hiddenMembers: hidden }), scene).toBe(true);
+      expect(await receive('visibility', { visible: true, occluded: false, key: true }), scene).toBe(true);
+      if (managed) expect(await receive('seen', { ids: hidden }), scene).toBe(true);
+      expect(await receive('detected', { tools }), scene).toBe(true);
+      expect(await receive('display', { data }), scene).toBe(true);
+      const state = page.locator('[data-role=te-some-hidden]');
+      await expect(state, scene).toHaveText(title);
+      await expect(page.locator('[data-role=te-all-hidden]'), scene).toHaveCount(0);
+      await expect(page.locator('.te-consent, .te-focused-consent, [data-act^="consent-settings:"]'), scene).toHaveCount(0);
+      await state.locator('xpath=..').locator('[data-act=subscriptions]').click();
+      const actions = await page.evaluate(() => window.sent.filter(m => m.type === 'action' && /Settings/.test(m.action))
+        .map(m => m.key === undefined ? m.action : m.action + ':' + m.key));
+      expect(actions, scene).toEqual(['openSettingsSubscriptions']);
+    }
+  });
+}
+
 for (const [locale, title] of Object.entries(COPY)) {
   test(`all hidden (${locale}): the Subscriptions panel shows Restore without opening or scrolling anything`, async ({ page }) => {
     await page.setViewportSize({ width: 536, height: 448 });

@@ -65,13 +65,22 @@ export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;acco
 export function hasHiddenMembers(data:WireCockpitData):boolean {
  return emittedMembers(data).some(member=>hiddenMembers.has(member.key));
 }
+/** ADR 0002, one rule for every surface. 'all': at least one connected entry is hidden and none is visible. 'some': one is
+ *  hidden and another is visible. Connected entries are those Subscriptions lists: each account of each row (read or not,
+ *  with a column or not), each row that has no account, and each detected tool that has no row. */
+export function hiddenState(data:WireCockpitData,detected:readonly {id:string;detected:boolean}[]):'all'|'some'|undefined {
+  const rows=data.projection.rows,members=emittedMembers(data,rows);
+  if(!members.some(member=>hiddenMembers.has(member.key)))return undefined;
+  return members.some(member=>!hiddenMembers.has(member.key))||rows.some(row=>!row.accounts.length)||
+    detected.some(tool=>tool.detected&&!rows.some(row=>row.id===tool.id))?'some':'all';
+}
 export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
  const members=emittedMembers(data).filter(m=>(includeHidden||!hiddenMembers.has(m.key))&&seenMember(m));if(!savedOrder.length)return members;
  const rank=new Map(savedOrder.map((key,i)=>[key,i] as const));
  return members.map((member,i)=>({member,i,r:rank.get(member.key)??savedOrder.length})).sort((a,b)=>a.r-b.r||a.i-b.i).map(x=>x.member);
 }
-function emittedMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
-  const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef)),rows=dockRows(data);
+function emittedMembers(data:WireCockpitData,rows=dockRows(data)):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
+  const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
   const fallbackCounts=new Map<string,number>();
   for(const row of rows)for(const account of row.accounts){
     if(account.subscriptionRef&&verified.has(account.subscriptionRef))continue;

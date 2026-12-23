@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
+import { hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { tePayAsYouGo } from '../../strings/te/quota.js';
@@ -12,7 +13,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { allRowsHidden, PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
+import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { paintTapeCursor, resetTape } from './tape-input.js';
@@ -33,9 +34,9 @@ export function refresh(c: TE, deliveredAt: number) {
     c.scope = 'all'; c.gap = null;
   }
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
-  // Hidden subscriptions are connected, so hiding them all is not a first run.
+  // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent) &&
-    !allRowsHidden(c.model?.data, now);
+    !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);

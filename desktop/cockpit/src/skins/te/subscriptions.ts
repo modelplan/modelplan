@@ -109,9 +109,18 @@ export function subscriptionPanel(post: (message: string) => void) {
         <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ') || words[tool.status]}</small></button>`).join('')}</div>`;
     const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
       retry: words.shortRetry, key: words.key };
+    const currentRoute = (tool: Tool) => tool.activeRoute ?? tool.routes[0];
+    // Listed and hidden rows name a subscription the same way, so two of one tool stay apart.
+    const identity = (tool: Tool) => {
+      const mode = currentRoute(tool);
+      const routeLabel = isDeclared(tool) ? tool.location : mode ? routeName(mode) : words.noRoute;
+      return `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}
+            ${nameHTML([tool.plan, routeLabel].filter(Boolean).join(' · '), 'small')}</span>`;
+    };
+    // A hidden row says that it is hidden: the host's status describes its reader, not what the pages show.
     const hiddenRows = dismissed.map(tool => `<div class="te-sub-manage-row"><span class="te-sub-summary">
-          <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}</span></span>
-          <span class="te-sub-status">${html(words[tool.status])}</span>
+          ${identity(tool)}</span>
+          <span class="te-sub-status" data-state="hidden"><i aria-hidden="true">·</i><span>${words.hidden}</span></span>
           <div class="te-sub-row-action">${button(words.restore, 'restore', tool.id, 'te-sub-outline')}</div></div>`).join('');
     // ADR 0002: with every connected entry hidden, the hidden list is the page, so Restore needs no disclosure or scroll.
     const allHidden = !attached.length && dismissed.some(entry => entry.attached);
@@ -126,10 +135,8 @@ export function subscriptionPanel(post: (message: string) => void) {
           tool.status === 'failed' ? failure(tool) : tool.status !== 'reading' ? words[tool.status] :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
         const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' ? '·' : '?'}</i>`;
-        const currentRoute = tool.activeRoute ?? tool.routes[0];
-        const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
-          ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
+          ${definition(words.reads, routeDetails(tool, currentRoute(tool)))}${definition(words.keeps, words.storage)}
           ${definition(words.last, tool.last || words.dash)}
           ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
@@ -144,8 +151,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}">
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
-            <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}
-            ${nameHTML([tool.plan, routeLabel].filter(Boolean).join(' · '), 'small')}</span>
+            ${identity(tool)}
           </button>
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
             ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
