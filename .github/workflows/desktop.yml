@@ -41,7 +41,7 @@ on:
         type: boolean
         default: false
       gui_pool:
-        description: Where the GUI-native job runs (default follows the MAC_CI_GUI_POOL variable)
+        description: "Where the GUI-native job runs (default: live selection, or hosted while MAC_CI_GUI_POOL is hosted; owner-mac skips the availability check)"
         type: choice
         options: [default, hosted, owner-mac]
         default: default
@@ -399,7 +399,7 @@ jobs:
 
   cockpit-spi-tests:
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The ModelPlanCockpitWeb test classes (or test methods) behind #if MODELPLAN_TEST_ONLY_SPI are not compiled
     # by the pinned trusted-mac.yml U11 job, which runs `swift test` without the flag. Compile and run them here on a
     # hosted Mac, only those classes. test_spi_gated_tests_run.py (native-partition) fails if a gated class is in no workflow.
@@ -457,8 +457,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     needs: [queue-scope, pr-ref, pr-scope, gui-defer]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.hosted == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     # The actual Apple silicon Community bundle, with no secrets, live reader or displayed UI.
     runs-on: macos-latest
     timeout-minutes: 25
@@ -472,6 +473,14 @@ jobs:
           # the bundle's ModelPlanPublicSource must all name the tree that was actually built. A pr=<N>
           # dispatch builds the resolved merge commit and names that instead (D112).
           ref: ${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
+      - name: Require full train proof for an owner test build
+        if: ${{ inputs.owner_test }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || exit 1
+          git fetch --unshallow origin refs/heads/green
+          node scripts/train/train.mjs verify --sha "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         if: ${{ inputs.owner_test }}
         with:
@@ -718,10 +727,16 @@ jobs:
 
   # Owner 2026-12-02: the GUI leg uses both pools at once. This picks owner-mac (native) when an owner GUI Mac
   # runner is online and idle, else hosted (native-hosted + native-owner-gui), instead of every run queueing for the owner Macs.
-  # MAC_CI_GUI_POOL or gui_pool forces a pool. Job counts use the read-only Actions token.
+  # Only the gui_pool=owner-mac dispatch input selects the owner pool without a live inventory entry (maintenance);
+  # MAC_CI_GUI_POOL can force hosted only. Job counts use the read-only Actions token.
   # Work already queued on an owner Mac cannot be moved independently of its workflow.
-  gui-pool:
+  gui-inventory:
     needs: [gui-scope, gui-defer]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
+    uses: ./.github/workflows/runner-inventory.yml
+
+  gui-pool:
+    needs: [gui-scope, gui-defer, gui-inventory]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -732,6 +747,7 @@ jobs:
       pool: ${{ steps.pick.outputs.pool }}
       owner_gui: ${{ steps.pick.outputs.owner_gui }}
       deferred: ${{ steps.pick.outputs.deferred }}
+      owner_gone: ${{ steps.pick.outputs.owner_gone }}
       hosted_slot: ${{ steps.pick.outputs.hosted_slot }}
       owner_admitted: ${{ steps.pick.outputs.owner_admitted }}
       partition_aligned: ${{ steps.pick.outputs.partition_aligned }}
@@ -752,10 +768,12 @@ jobs:
           OWNER_GUI_ELIGIBLE: ${{ github.repository == 'modelplan/modelplan' && vars.MAC_CI_GUI == 'enabled' && ((github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear') || (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/desktop.yml@refs/heads/main' && github.event.schedule == '23 9 * * *')) && (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/')) || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
           OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
           LABEL: modelplan-mac-gui
+          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           OWNER_VALUE: owner-mac
           CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
-          FORCE: ${{ inputs.gui_pool || vars.MAC_CI_GUI_POOL }}
+          FORCE: ${{ inputs.gui_pool == 'owner-mac' && 'owner-mac' || (inputs.gui_pool == 'hosted' || vars.MAC_CI_GUI_POOL == 'hosted') && 'hosted' || '' }}
           GUI_CLASSES: ${{ needs.gui-scope.outputs.classes }}
           EVENT_NAME: ${{ github.event_name }}
           HOSTED_CAP: ${{ vars.MAC_CI_HOSTED_GUI_CAP || '2' }}
@@ -787,12 +805,12 @@ jobs:
 
   gui-owner-unavailable:
     needs: gui-pool
-    if: ${{ !cancelled() && needs.gui-pool.result == 'success' && ((needs.gui-pool.outputs.owner_admitted != 'true' && (needs.gui-pool.outputs.pool == 'owner-mac' || (needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true'))) || (needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned != 'true')) }}
+    if: ${{ !cancelled() && needs.gui-pool.result == 'success' && (needs.gui-pool.outputs.owner_gone == 'true' || (needs.gui-pool.outputs.owner_admitted != 'true' && (needs.gui-pool.outputs.pool == 'owner-mac' || (needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true'))) || (needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned != 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Report missing owner GUI evidence
         run: |
-          echo "::error::Owner GUI evidence is required. Check owner runner admission and the selected classes against main's partition, then run the whole owner GUI leg."
+          echo "::error::Owner GUI evidence is required and was not measured on owner hardware. Check that a GUI Mac is online, then owner runner admission and the selected classes against main's partition, then run the whole owner GUI leg."
           exit 1
 
   gui-deferral-alert:
@@ -865,7 +883,7 @@ jobs:
     # paired with native-hosted above: together they are exactly the GUI leg. gui-pool skips it when the selected classes
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
     needs: [gui-scope, gui-defer, gui-pool]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_gone != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: native-owner-gui
@@ -878,6 +896,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     uses: ./.github/workflows/nongui-pool.yml
 
   # D524 (owner 2026-11-30): in the merge queue it runs once per group window, on the group head, like the GUI leg: a

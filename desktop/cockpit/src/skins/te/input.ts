@@ -321,7 +321,9 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       const button = c.buttons('te-page-key')[Number(event.key) - 1];
       event.preventDefault();
       if (button.disabled) return;
+      const fromGlass = !c.hardware && c.screen.contains(target);
       pressKey(c, button); releaseKey(c, button); c.act(button.dataset.act!, button);
+      if (fromGlass) focusElement(c, button);
     }
     return;
   }
@@ -585,7 +587,7 @@ export function wireInput(c: TE) {
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
       moveToEvent(c, true, Number(button.dataset.tapeEvent));
-      c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
+      c.noteTimer?.cancel(); c.note = button.dataset.note ?? '';
       c.noteTimer = after(c, c.screen, 6000, () => { c.note = ''; c.refresh(); });
       c.refresh();
     } else c.act(button.dataset.act, button);
