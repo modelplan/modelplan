@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { onHostedMac } from "./hosted.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
+import { HOSTED_WORKFLOWS, onHostedMac } from "./hosted.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
 export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smoke.yml", ".github/workflows/macos-updater-compile.yml"];
@@ -44,16 +45,71 @@ export async function readCapacityOnly(gh, jobs) {
   return failed.every((job) => isCapacityMiss(job, notes));
 }
 
-// The native smoke's job name in a merge_group run of desktop.yml, or of ci.yml when it calls desktop.yml (#2312).
-export const NATIVE_SMOKE_JOBS = Object.freeze({ ".github/workflows/desktop.yml": "native-smoke", ".github/workflows/ci.yml": "desktop / native-smoke" });
+// ci.yml calls every other queue workflow in one merge-group run (#2312). Its jobs then read "<family> / <job>", and the
+// required "<family> result" jobs judge a family from outside the call.
+export const SHARED_SCOPE_JOB = "shared-queue-scope";
+export const SHARED_SCOPE_WORKFLOW = ".github/workflows/ci.yml";
+export const DESKTOP_FAMILY = ".github/workflows/desktop.yml";
+export const QUEUE_FAMILIES = Object.freeze([...new Set([...Object.keys(resultNames), ...HOSTED_WORKFLOWS])].filter((path) => path !== SHARED_SCOPE_WORKFLOW));
+export const familyName = (path) => path.slice(".github/workflows/".length, -".yml".length);
+const byPrefix = new Map(QUEUE_FAMILIES.map((path) => [familyName(path), path]));
+const byResult = new Map(Object.entries(resultNames).map(([path, name]) => [name, path]));
+// The workflow whose call holds this job; null for a job of ci.yml itself.
+export function calledFamily(name) {
+  const slash = String(name).indexOf(" / ");
+  return slash > 0 ? byPrefix.get(name.slice(0, slash)) ?? null : null;
+}
+export const isSharedRun = (run, jobs = run?.jobs) => run?.path === SHARED_SCOPE_WORKFLOW && Array.isArray(jobs) && jobs.some((job) => job.name === SHARED_SCOPE_JOB);
+
+const SMOKE_ATTEMPTS = 2;
+const SHARED_SMOKE = "desktop / native-smoke";
 
 export async function classifyHostedCapacity(gh, run, jobs) {
+  if (run.event === "merge_group" && isSharedRun(run, jobs)) return classifyFamilies(gh, run, jobs);
   run.hostedCapacityOnly = await readCapacityOnly(gh, jobs);
-  if (run.hostedCapacityOnly && run.event === "merge_group" && Object.hasOwn(NATIVE_SMOKE_JOBS, run.path)) {
+  if (run.hostedCapacityOnly && run.event === "merge_group" && run.path === DESKTOP_FAMILY) {
     const failed = retryJobs(jobs);
-    run.nativeSmokeCapacity = failed.length === 1 && failed[0].name === NATIVE_SMOKE_JOBS[run.path];
+    run.nativeSmokeCapacity = failed.length === 1 && failed[0].name === "native-smoke";
   }
 }
+
+// A shared run holds every family, so its conclusion and attempt number say nothing about one of them. Each family is
+// classified from its own failed jobs, and each missed job counts its own misses: run.hostedFamilies[path] =
+// {capacityOnly, smoke, misses: [{id, name, count, limit}]}, only for families with a failed job.
+async function classifyFamilies(gh, run, jobs) {
+  const failed = retryJobs(jobs);
+  const names = new Set(failed.filter(unstarted).map((job) => job.name));
+  const records = [];
+  if (names.size) {
+    for (let n = 1; n < run.run_attempt; n++) records.push(...await gh.runJobs({ ...run, run_attempt: n }, 1000, { historical: true }));
+    records.push(...jobs);
+  }
+  // A partial rerun copies the jobs it leaves alone into the new attempt: another id and no annotation, but the same times.
+  const time = (job) => `${job.started_at} ${job.completed_at}`;
+  const notes = await capacityNotes(gh, records.filter((job) => names.has(job.name)));
+  const misses = new Map([...names].map((name) => [name, new Set()]));
+  for (const job of records) if (names.has(job.name) && isCapacityMiss(job, notes)) misses.get(job.name).add(time(job));
+  const missed = (job) => unstarted(job) && misses.get(job.name).has(time(job));
+
+  run.hostedFamilies = {};
+  for (const job of failed) {
+    const path = calledFamily(job.name) ?? byResult.get(job.name) ?? SHARED_SCOPE_WORKFLOW;
+    const own = run.hostedFamilies[path] ??= { capacityOnly: true, smoke: false, misses: [] };
+    if (!missed(job)) { own.capacityOnly = false; continue; }
+    own.misses.push({ id: job.id, name: job.name, count: misses.get(job.name).size, limit: job.name === SHARED_SMOKE ? SMOKE_ATTEMPTS : HOSTED_ATTEMPTS });
+  }
+  const smoke = run.hostedFamilies[DESKTOP_FAMILY];
+  if (smoke) smoke.smoke = smoke.capacityOnly && smoke.misses.length === 1 && smoke.misses[0].name === SHARED_SMOKE;
+  run.hostedCapacityOnly = failed.length > 0 && failed.every(missed);
+}
+
+// One family of a shared run, in the shape the retry rules read for a run of its own.
+export function familyRetry(run, path) {
+  const own = run.hostedFamilies?.[path];
+  return { ...run, hostedFamily: path, hostedCapacityOnly: own?.capacityOnly ?? false, nativeSmokeCapacity: own?.smoke ?? false,
+    hostedMisses: own?.misses ?? [], hostedRetryStopped: own?.stopped ?? false };
+}
+export const familyRetries = (run) => Object.keys(run.hostedFamilies ?? {}).filter((path) => run.hostedFamilies[path].capacityOnly).map((path) => familyRetry(run, path));
 
 export const canHaveCapacityMiss = (run) => run.status === "completed" && ["failure", "cancelled"].includes(run.conclusion);
 
@@ -61,13 +117,17 @@ export function hostedRetryDeadline(run) {
   return Date.parse(run.created_at) + HOSTED_BUDGET_MS;
 }
 
+// How often the hosted Mac was missed: the run's attempts, or in a shared run the family's own misses.
+const missCount = (run) => run.hostedMisses ? Math.max(...run.hostedMisses.map((miss) => miss.count)) : run.run_attempt;
+
 export function hostedRetryDelay(run) {
-  return 60_000 * 2 ** run.run_attempt;
+  return 60_000 * 2 ** missCount(run);
 }
 
 export function hostedRetryStop(run, now) {
   if (run.hostedRetryStopped) return "automatic retry stopped (see coordinator issue)";
-  if (run.run_attempt >= (run.nativeSmokeCapacity ? 2 : HOSTED_ATTEMPTS)) return "attempt limit reached";
+  if (run.hostedMisses ? run.hostedMisses.some((miss) => miss.count >= miss.limit)
+    : run.run_attempt >= (run.nativeSmokeCapacity ? SMOKE_ATTEMPTS : HOSTED_ATTEMPTS)) return "attempt limit reached";
   if (now >= hostedRetryDeadline(run)) return "time limit reached";
   if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
       !Number.isFinite(hostedRetryDeadline(run)) || !Number.isFinite(Date.parse(run.updated_at)))
@@ -77,7 +137,7 @@ export function hostedRetryStop(run, now) {
   return null;
 }
 
-export const hostedIncidentTitle = (run) => `Hosted Mac retry exhausted for run ${run.id}`;
+export const hostedIncidentTitle = (run) => `Hosted Mac retry exhausted for run ${run.id}${run.hostedFamily ? ` (${familyName(run.hostedFamily)})` : ""}`;
 
 export async function hostedIncident(gh, run) {
   const since = Number.isFinite(Date.parse(run.created_at)) ? `&since=${encodeURIComponent(run.created_at)}` : "";
@@ -88,6 +148,12 @@ export async function hostedIncident(gh, run) {
 // Attach the same retry evidence for PR and merge-group judgments.
 export async function readHostedRetry(gh, run, now = Date.now(), issuesGh = gh) {
   await classifyHostedCapacity(gh, run, run.jobs);
+  if (run.hostedFamilies) {
+    for (const own of familyRetries(run)) {
+      run.hostedFamilies[own.hostedFamily].stopped = !hostedRetryStop(own, now) && await hostedIncident(issuesGh, own);
+    }
+    return;
+  }
   if (run.hostedCapacityOnly) {
     run.hostedRetryStopped = false;
     if (!hostedRetryStop(run, now)) run.hostedRetryStopped = await hostedIncident(issuesGh, run);

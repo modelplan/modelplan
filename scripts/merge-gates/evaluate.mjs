@@ -1010,8 +1010,10 @@ async function groupResultOnce(groupSha, reads) {
   const diff = G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", c, groupSha], { allowFail: true });
   if (diff === null) return { state: PENDING, why: "queue diff unavailable for producer scope validation" };
   const requireProducerJobs = touchesProducerScope(diff.split("\0"));
+  // The native smoke follows this candidate's own diff, against the queue entry below it.
+  const ownDiff = requireProducerJobs ? G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", G.parents(cwd, groupSha)[0], groupSha], { allowFail: true }) : "";
   const { scopeRuns, ...own } = await readQueueCommit(groupSha, macExempt, requireProducerJobs);
-  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt }) : null;
+  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null }) : null;
   const visual = await readQueueVisual(groupSha, own.queueRuns);
   // Earlier entries report their own required CI and Mac results. Re-read only
   // their visual evidence: a comparison for this group cannot show their changes.

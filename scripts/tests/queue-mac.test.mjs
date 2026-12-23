@@ -784,7 +784,7 @@ function bindJobs(c) {
 }
 
 const smokeVerdict = (c, queueStatuses = []) => R.queueNativeSmoke({ queueRuns: c.queueRuns, queueStatuses, groupSha: G, now: T0 });
-const producerVerdict = (c) => Q.producerJobsState(R.latestRuns(c.queueRuns, R.queueRunScope(REPO), { keepCancelled: true }), G);
+const producerVerdict = (c, candidatePaths = []) => Q.producerJobsState(R.latestRuns(c.queueRuns, R.queueRunScope(REPO), { keepCancelled: true }), G, { candidatePaths });
 const scopeLayouts = [localCompatibilityGroup, sharedCommit, reusableGroup];
 
 test("#2265 a candidate with neither a native-smoke job nor a smoke_mac decision stays pending", () => {
@@ -904,6 +904,23 @@ test("#2312 missing, conflicting, mixed and unreadable scope evidence blocks adm
       bindJobs(c);
       blocked("mixed scope layouts");
     }
+  }
+});
+
+test("#2844 a changed producer cannot scope the native smoke out of a native change", () => {
+  for (const make of scopeLayouts) {
+    const c = bindJobs(make());
+    familyJob(c, DESKTOP, "native-smoke").conclusion = "skipped";
+    if (make === localCompatibilityGroup) {
+      const scope = familyJob(c, DESKTOP, "queue-scope");
+      scope.steps = scope.steps.filter((s) => s.name !== Q.SCOPE_DECISION("smoke_mac", true)).concat(decided({ smoke_mac: false }));
+    } else sharedJob(c).steps.find((s) => s.name === Q.SHARED_SCOPE_DECISION(DESKTOP, "smoke_mac", true)).name = Q.SHARED_SCOPE_DECISION(DESKTOP, "smoke_mac", false);
+    const wrong = producerVerdict(c, [".github/workflows/ci.yml", "desktop/native/A.swift"]);
+    assert.equal(wrong.state, R.FAILURE, "the trusted path policy asks for the smoke");
+    assert.match(wrong.why, /native-smoke must succeed/);
+    for (const paths of [["scripts/ci-ok/final.mjs"], ["scripts/ci-ok/final.mjs", "desktop/native/README.md"]])
+      assert.equal(producerVerdict(c, paths).state, R.SUCCESS, "no native change: the smoke may stay out");
+    assert.equal(producerVerdict(c, null).state, R.PENDING, "an unread candidate diff never admits");
   }
 });
 

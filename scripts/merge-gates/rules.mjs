@@ -1594,7 +1594,8 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
         completedOnly && (r.status !== "completed" || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
-    const ids = rerun ? new Set(r.jobs.map((job) => job.id)) : null;
+    // Families of one shared run share its suite: each brings only its own checks.
+    const ids = rerun || r.sharedRun ? new Set(r.jobs.map((job) => job.id)) : null;
     const previous = suites.get(r.check_suite_id);
     // Several reusable families can share one real workflow run and check suite.
     suites.set(r.check_suite_id, ids && previous ? new Set([...previous, ...ids]) : previous === null ? null : ids);

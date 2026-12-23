@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as R from "../merge-gates/rules.mjs";
 import * as Q from "../merge-gates/queue-mac.mjs";
-import { classifyHostedCapacity, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
+import { classifyHostedCapacity, NOT_ACQUIRED, readHostedRetry } from "../merge-gates/hosted-retry.mjs";
+import { main as rerunOnce } from "../rerun-once.mjs";
 import * as Tail from "../merge-gates/mac-tail.mjs";
 import * as Gui from "../merge-gates/gui-defer.mjs";
 import { allJobs, collectDeferrals } from "../ci-pool/deferrals.mjs";
@@ -253,7 +254,7 @@ const UNRELATED = scopeOf([]);
 const DESKTOP_CHANGE = scopeOf(["desktop-run", "desktop-smoke_mac"]);
 const PRODUCER = scopeOf(["desktop-run", "u11-cockpit-visual", ...LINUX.map((family) => `${family}-run`)]);
 const smoke = (run) => R.queueNativeSmoke({ queueRuns: [run], queueStatuses: [], groupSha: G, now: T0 });
-const producer = (run) => Q.producerJobsState([run], G);
+const producer = (run, candidatePaths = ["scripts/ci-ok/final.mjs"]) => Q.producerJobsState([run], G, { candidatePaths });
 const full = (run, queueMac = "train", macExempt = true) => R.queueCommitState({ queueRuns: [run], queueCheckRuns: run.jobs.map((j) => ({ ...j, check_suite: { id: 9 } })), groupSha: G, now: T0, queueMac, macExempt });
 const RESULTS = Object.values(JSON.parse(readFileSync(join(root, "scripts/ci-ok/results.json"), "utf8")));
 
@@ -391,17 +392,116 @@ test("#2312 only a missing Mac for the called native smoke gets the retry budget
   const run = make(["desktop / native-smoke"]);
   assert.equal(Q.smokeRun([run]), run);
   await classifyHostedCapacity(gh, run, run.jobs);
-  assert.deepEqual([run.hostedCapacityOnly, run.nativeSmokeCapacity], [true, true]);
+  assert.deepEqual([run.hostedCapacityOnly, run.hostedFamilies[".github/workflows/desktop.yml"].smoke], [true, true]);
   const waiting = smoke(run);
   assert.equal(waiting.state, R.PENDING, waiting.why);
   assert.match(waiting.why, /native-smoke/);
-  assert.equal(smoke({ ...run, run_attempt: 2, jobs: run.jobs.map((j) => ({ ...j, run_attempt: 2 })) }).state, R.FAILURE, "one retry only");
+  const one = attemptOf(DESKTOP_CHANGE, 1, { mac: [SMOKE] }), second = capacityWorld([one, attemptOf(DESKTOP_CHANGE, 2, { mac: [SMOKE], from: one })]);
+  await readHostedRetry(second.gh, second.run, T0, second.gh);
+  assert.equal(smoke(second.run).state, R.FAILURE, "one retry only");
+  assert.match(smoke(second.run).why, /attempt limit reached/);
   const unknown = make(["desktop / native-smoke"]);
   await classifyHostedCapacity({ get: async () => [] }, unknown, unknown.jobs);
-  assert.ok(!unknown.nativeSmokeCapacity);
+  assert.ok(!unknown.hostedFamilies[".github/workflows/desktop.yml"].smoke);
   assert.equal(smoke(unknown).state, R.FAILURE);
   const old = { path: ".github/workflows/desktop.yml", jobs: [] };
   assert.equal(Q.smokeRun([{ path: CI, jobs: [{ name: "cli" }] }, old]), old, "an older group keeps its own desktop run");
+});
+
+// ---- One run, many families: a family's verdict and retry budget are its own (architecture review of #2844) ----
+const LEGACY_MACS = scopeOf(["desktop-run", "desktop-smoke_mac", "official-dock-run"], { train: false });
+const SMOKE = "desktop / native-smoke", DOCK = "official-dock / geometry";
+const missed = (job) => ({ ...job, conclusion: "cancelled", labels: ["macos-15"], steps: [], runner_id: 0, runner_name: "" });
+// One attempt of the shared run. GitHub copies the jobs a partial rerun leaves alone into the new attempt: new ids, the old times.
+function attemptOf(decisions, n, { mac = [], failed = [], from = null, mode = "train" } = {}) {
+  const at = (k) => new Date(T0 - 600000 + k * 60000).toISOString();
+  return replay(decisions, { mode }).map((job, i) => {
+    const before = from?.find((j) => j.name === job.name);
+    const reran = !from || mac.includes(job.name) || failed.includes(job.name) || !["success", "skipped"].includes(before.conclusion) && from.reran?.includes(job.name);
+    const base = reran ? { ...job, started_at: at(n), completed_at: at(n) } : before;
+    const now = mac.includes(job.name) ? missed(base) : failed.includes(job.name) ? { ...base, conclusion: "failure" } : base;
+    return { ...now, id: n * 10000 + i, run_attempt: n };
+  });
+}
+// The API as the evaluator and the retry worker read it. Only a job's own first record carries GitHub's annotation, not its copies.
+function capacityWorld(attempts, over = {}) {
+  const run = groupRun(attempts.at(-1), { run_attempt: attempts.length, conclusion: "failure", html_url: "https://example.invalid", ...over });
+  const originals = new Map();
+  for (const job of attempts.flat()) if (job.runner_id === 0) { const key = job.name + job.started_at; if (!originals.has(key)) originals.set(key, job.id); }
+  const annotated = new Set(originals.values()), posts = [], issues = [];
+  const gh = {
+    async get(path) {
+      const note = /^\/check-runs\/(\d+)\/annotations$/.exec(path);
+      if (note) return annotated.has(Number(note[1])) ? [{ message: NOT_ACQUIRED }] : [];
+      return structuredClone({ ...run, jobs: undefined });
+    },
+    async all(path) { return path.startsWith("/issues") ? issues : [structuredClone({ ...run, jobs: undefined })]; },
+    async runJobs(r) { return structuredClone(attempts[r.run_attempt - 1]); },
+    async post(path, body) { posts.push(path === "/issues" ? body.title : path); if (path === "/issues") issues.push({ ...body, user: { id: 41898282 } }); },
+  };
+  const work = () => rerunOnce({ GITHUB_REPOSITORY: REPO, RUN_ID: "1" }, { gh, now: () => T0, sleep: async () => {}, event: null });
+  return { run, gh, posts, issues, work, id: (name) => attempts.at(-1).find((j) => j.name === name).id };
+}
+
+test("#2844 a missed native smoke keeps its one retry when another family fails", { skip: !HAVE_YAML }, async () => {
+  const first = attemptOf(DESKTOP_CHANGE, 1, { mac: [SMOKE], failed: ["repo-checks / checks"] });
+  const w = capacityWorld([first]);
+  await w.work();
+  assert.deepEqual(w.posts, [`/actions/jobs/${w.id(SMOKE)}/rerun`], "only the smoke runs again");
+  assert.equal(smoke(w.run).state, R.FAILURE, "the other family's failure stays its own");
+  const again = capacityWorld([first, attemptOf(DESKTOP_CHANGE, 2, { mac: [SMOKE], failed: ["repo-checks / checks"], from: first })]);
+  await again.work();
+  assert.deepEqual(again.posts, ["Hosted Mac retry exhausted for run 1 (desktop)"], "two smoke misses end its budget");
+});
+
+test("#2844 two families without a Mac keep separate budgets, and the smoke never gets a third attempt", { skip: !HAVE_YAML }, async () => {
+  const at = { mode: "legacy" }, both = [SMOKE, DOCK];
+  const one = attemptOf(LEGACY_MACS, 1, { ...at, mac: both });
+  const start = capacityWorld([one]);
+  await start.work();
+  assert.deepEqual(start.posts, ["/actions/runs/1/rerun-failed-jobs"], "every failed job is a miss with budget left");
+  const two = attemptOf(LEGACY_MACS, 2, { ...at, mac: both, from: one });
+  const w = capacityWorld([one, two]);
+  await w.work();
+  assert.deepEqual(w.posts, ["Hosted Mac retry exhausted for run 1 (desktop)", `/actions/jobs/${w.id(DOCK)}/rerun`]);
+  // The Dock job runs again alone. The smoke's record is copied, so its count stays at two and the Dock's own count goes on.
+  const copy = (jobs, n) => jobs.map((job, i) => job.name === DOCK ? { ...job, id: n * 10000 + i, run_attempt: n, started_at: `2026-12-17T0${n}:00:00Z`, completed_at: `2026-12-17T0${n}:00:00Z` } : { ...job, id: n * 10000 + i, run_attempt: n });
+  const three = copy(two, 3), later = capacityWorld([one, two, three]);
+  await readHostedRetry(later.gh, later.run, T0, later.gh);
+  assert.deepEqual(Object.fromEntries(Object.entries(later.run.hostedFamilies).map(([path, f]) => [familyOf(path), f.misses.map((m) => [m.count, m.limit])])),
+    { desktop: [[2, 2]], "official-dock": [[3, 6]] });
+});
+
+test("#2844 a missing Mac in one family leaves every other family's verdict alone", { skip: !HAVE_YAML }, async () => {
+  for (const conclusion of ["failure", "cancelled"]) {
+    const jobs = attemptOf(LEGACY_MACS, 1, { mode: "legacy", mac: [DOCK] });
+    const w = capacityWorld([jobs], { conclusion });
+    await readHostedRetry(w.gh, w.run, T0, w.gh);
+    const views = Q.queueFamilyRuns([w.run]).runs;
+    assert.deepEqual(views.filter((r) => r.conclusion !== "success").map((r) => familyOf(r.path)), ["official-dock"], `run ${conclusion}`);
+    const verdict = full(w.run, "legacy");
+    assert.equal(verdict.state, R.PENDING, verdict.why);
+    assert.match(verdict.why, /^waiting for a hosted Mac: official-dock$/);
+  }
+  // Without the annotation it is an ordinary cancellation, and a superseded run counts for no family.
+  const jobs = attemptOf(LEGACY_MACS, 1, { mode: "legacy", mac: [DOCK] });
+  const plain = capacityWorld([jobs], { conclusion: "cancelled" });
+  await readHostedRetry({ ...plain.gh, get: async () => [] }, plain.run, T0, plain.gh);
+  assert.ok(Q.queueFamilyRuns([plain.run]).runs.every((r) => r.conclusion === "cancelled"));
+  assert.notEqual(full(plain.run, "legacy").state, R.SUCCESS);
+});
+
+test("#2844 while one family's job runs again, no other missing Mac fails the group", { skip: !HAVE_YAML }, async () => {
+  const one = attemptOf(LEGACY_MACS, 1, { mode: "legacy", mac: [SMOKE, DOCK] });
+  const rerun = one.map((job, i) => ({ ...job, id: 20000 + i, run_attempt: 2, ...(job.name === DOCK ? { status: "queued", conclusion: null, started_at: null, completed_at: null } : {}) }));
+  const w = capacityWorld([one, rerun], { status: "in_progress", conclusion: null });
+  await readHostedRetry(w.gh, w.run, T0, w.gh);
+  const verdict = full(w.run, "legacy");
+  assert.equal(verdict.state, R.PENDING, verdict.why);
+});
+
+test("#2844 the families of a shared run are the queue workflows", () => {
+  assert.deepEqual([...Q.QUEUE_FAMILIES].sort(), [...FAMILIES].sort());
 });
 
 test("#2312 an earlier entry's visual evidence is found in its shared run, and never in an unproven or mixed one", { skip: !HAVE_YAML }, async () => {
