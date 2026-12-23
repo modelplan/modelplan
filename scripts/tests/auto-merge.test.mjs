@@ -7,6 +7,7 @@ import { decide, GATE_APP, LANDING_BLOCKERS, parseSwitch, queueHold, requiredChe
 import { GATE_CREATOR } from "../auto-merge/shadow.mjs";
 import { errorCode, FREEZE_WAIT_MS, HEAD_ROLLUP, run } from "../auto-merge/arm.mjs";
 import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMark, requiredEvidence } from "../auto-merge/evidence.mjs";
+import { REMOVAL_FIELDS } from "../auto-merge/queue-removals.mjs";
 import os from "node:os";
 import path from "node:path";
 import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
@@ -330,6 +331,41 @@ test("08:00Z rollback replay: a scheduled sweep holds #2370's manually removed h
   }
   assert.ok(lines.some(line => /^#2370: none \(removed from the merge queue by hand/.test(line)));
   assert.equal(lines.filter(line => line === "LANDER_SWEEP completed").length, 2);
+});
+
+test("#2598 a head that the gate's invalidation dequeued is admitted again; a person's dequeue still holds it", async () => {
+  const group = "3".repeat(40), base = "6".repeat(40);
+  const bot = { __typename: "Bot", databaseId: 41898282 };
+  const by = (actor, minutes = 60) => ({ createdAt: new Date(NOW - minutes * 60_000).toISOString(), reason: "manual", beforeCommit: { oid: group }, ...(actor === undefined ? {} : { actor }) });
+  const mergeGroup = { head_sha: group, event: "merge_group", head_repository: { full_name: REPO }, head_branch: `gh-readonly-queue/main/pr-7-${base}` };
+  const land = async (removals, over = {}, runs = [mergeGroup]) => {
+    const gh = fakeGh([pr({ removals, ...over })], { commits: { [`/commits/${group}`]: { parents: [{ sha: base }, { sha: H }] } }, runs: { [`/actions/runs?head_sha=${group}`]: runs } });
+    const lines = [];
+    const result = await run(env("on"), { gh, now: NOW, out: line => lines.push(line) });
+    return { sent: submissions(gh).length, failed: result.failed, lines: lines.join("\n") };
+  };
+  // Admitted at once and however often it happened, also when the PR left the queue before its group had a run.
+  for (const [removals, runs] of [[[by(bot, 1)]], [[by(bot, 90), by(bot, 60), by(bot, 1)]], [[by(bot, 1)], []]]) {
+    const { sent, failed, lines } = await land(removals, {}, runs);
+    assert.deepEqual([sent, failed], [1, 0], lines);
+  }
+  // The blocker itself still holds the head while it is there.
+  for (const over of [{ labels: ["priority:P1", "hold"] }, { labels: ["priority:P1", "overlap"] }, { isDraft: true }]) assert.equal((await land([by(bot)], over)).sent, 0);
+  // A person, another app, an actor of another kind with that ID, and an unreadable actor hold, also next to a removal by the gate.
+  for (const actor of [{ __typename: "User" }, { __typename: "Bot", databaseId: 118344674 }, { __typename: "User", databaseId: 41898282 }, null, undefined])
+    for (const removals of [[by(actor)], [by(actor), by(bot, 1)]]) {
+      const { sent, lines } = await land(removals);
+      assert.equal(sent, 0, JSON.stringify(removals));
+      assert.match(lines, /removed from the merge queue by hand/);
+    }
+  // Only the recorded reason "manual" is exempt.
+  assert.match(queueHold([{ ...by(bot), reason: "failed_checks" }], undefined, NOW, false, group), /checks failed/);
+  // The lander can only tell the two apart if it asks for the actor.
+  assert.match(REMOVAL_FIELDS, /RemovedFromMergeQueueEvent \{ createdAt reason actor \{ __typename \.\.\. on Bot \{ databaseId \} \}/);
+  // The exemption stands on the invalidation job dequeuing with the workflow token.
+  const invalidate = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/merge-gates-probe.yml", import.meta.url), "utf8")).doc.jobs.invalidate;
+  const step = invalidate.steps.find(s => s.run?.includes("dequeuePullRequest"));
+  assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
 });
 
 test("a manual hold survives newer timeline pages and an unreadable older page fails closed", async () => {
@@ -1651,12 +1687,12 @@ test("#2480 a delayed queue retry is not carried past its end", async () => {
 
 test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
   const entry = { number: 8, mark: "a".repeat(64), by: 8, stack: null, gate: null, at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
-  const parse = over => parseEvidence(JSON.stringify({ version: 3, entries: [{ ...entry, ...over }] }), NOW).size;
+  const parse = over => parseEvidence(JSON.stringify({ version: 5, entries: [{ ...entry, ...over }] }), NOW).size;
   assert.equal(parse({}), 1);
   for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 },
     { by: undefined }, { by: 0 }, { by: 7 }, { stack: "x" }, { stack: undefined }, { gate: "x" }, { gate: undefined }])
     assert.equal(parse(over), 0, JSON.stringify(over));
-  for (const raw of ["", "null", "[]", JSON.stringify({ version: 2, entries: [entry] }), '{"version":3}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
+  for (const raw of ["", "null", "[]", JSON.stringify({ version: 4, entries: [entry] }), '{"version":5}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
   try {
     const file = path.join(dir, "evidence.json");

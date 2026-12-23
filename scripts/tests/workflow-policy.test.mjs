@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
@@ -551,6 +551,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(macReader, /persist-credentials: false/);
   assert.match(macReader, /reader_perf\.py --dir/);
   assert.doesNotMatch(macReader, /--report-only|secrets\./);
+  // #2101: the packaged app is measured for a given commit on the same runners, read-only, and only collected so far.
+  assert.match(macReader, /^permissions:\n  contents: read\nconcurrency:/m);
+  assert.deepEqual([...new Set(macReader.match(/runs-on: .*/g))].sort(), ["runs-on: macos-15", "runs-on: ubuntu-latest"]);
+  assert.equal(macReader.match(/permissions:/g).length, 2, "only train-idle has its own permissions");
+  assert.match(macReader, /before_sha:[\s\S]*?default: 49e0083a918425575379e0bf71e7e2e0985a8765\n/);
+  assert.match(macReader, /"\$SUBJECT_SHA" =~ \^\[0-9a-f\]\{40\}\$/);
+  assert.match(macReader, /packaged_perf\.py measure/);
+  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-collect/);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -1538,21 +1546,20 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.equal(evalTerm("schedule", "skipped", ""), true);
 });
 
-test("workflow policy: merge-gates.yml is the only route to the gates runner, on main's definition", () => {
+test("workflow policy: merge-gates.yml runs on GitHub-hosted runners only (#2737)", () => {
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   assert.deepEqual(mergeGatesProblems(text), []);
-  assert.ok(workflowProblems(text, ".github/workflows/other.yml").length > 0, "another file cannot use the route");
-  // Default is the owner runner; the switch and a non-main ref both fall back to hosted.
-  assert.ok(MERGE_GATES_ROUTE.includes("vars.MERGE_GATES_RUNNER != 'hosted'") && MERGE_GATES_ROUTE.includes("github.ref == 'refs/heads/main'"));
-  assert.ok(MERGE_GATES_ROUTE.includes('"modelplan-gates"') && MERGE_GATES_ROUTE.endsWith("|| 'ubuntu-latest' }}"));
+  assert.doesNotMatch(text, /self-hosted|MERGE_GATES_RUNNER|runner_probe/);
+  const RETIRED = `runs-on: \${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}`;
   const variants = [
     text.replace("on:\n  issue_comment:", "on:\n  pull_request:\n  issue_comment:"),
     text.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n"),
-    text.replace("github.ref == 'refs/heads/main' && ", ""),
-    text.replace("vars.MERGE_GATES_RUNNER != 'hosted'", "true"),
+    text.replace("runs-on: ubuntu-latest", RETIRED),
+    text.replace("runs-on: ubuntu-latest", "runs-on: [self-hosted, Linux, ARM64, modelplan-gates]"),
+    text.replace("runs-on: ubuntu-latest", "runs-on: modelplan-gates"),
     text.replace("persist-credentials: false", "persist-credentials: true"),
-    text + "  second:\n    " + MERGE_GATES_ROUTE + "\n",
+    text + "  second:\n    " + RETIRED + "\n",
     text.replace("GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: ${{ secrets.X }}"),
     text.replace("    environment: merge-gates\n", ""),
     text.replace("secrets.GATES_APP_PRIVATE_KEY", "secrets.OTHER_KEY"),
@@ -1580,13 +1587,8 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   const cases = [
-    // #2696: the only other job is the read-only slot decision.
-    [text.replace("\njobs:\n", "\njobs:\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"), "gates-runner job"],
-    [text.replace("  decide:\n", "  decide:\n    environment: merge-gates\n"), "gates-runner job"],
-    [text.replace("    runs-on: ubuntu-latest\n", "    runs-on: macos-15\n"), "gates-runner job"],
-    [text.replace("      pull-requests: read\n", "      pull-requests: write\n"), "gates-runner job"],
-    [text.replace("  decide:\n", "  decide:\n    container: example/image\n"), "gates-runner job"],
-    [text.replace("    steps:\n      - id: head\n", "    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n      - id: head\n"), "gates-runner job"],
+    [text.replace("\njobs:\n", "\njobs:\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"), "publisher job"],
+    [text.replace("    runs-on: ubuntu-latest\n", "    runs-on: macos-15\n"), "publisher job"],
     [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],

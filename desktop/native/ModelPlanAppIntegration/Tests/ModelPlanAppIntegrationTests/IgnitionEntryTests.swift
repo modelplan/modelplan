@@ -19,6 +19,7 @@ import ModelPlanSettings
     var isDetached: Bool { detached }
     var isInFront: Bool { !behindOtherWindows }
     var isVisibleToUser: Bool { showing }
+    var isOverlapped: Bool { behindOtherWindows }
     func requestClose() { closes += 1; showing = false; onShowingChanged?() }
     /// The page's own close (the title strip's close key, an outside click).
     func closeFromPage() { showing = false; onShowingChanged?() }
@@ -97,13 +98,16 @@ import ModelPlanSettings
         XCTAssertTrue(console.isShowing && console.isInFront)
     }
 
-    func testTEWidgetEntriesRaiseVisibleCockpitBehindAnotherAppAndSelectScope() async throws {
+    /// #2624 row 8 through the application: a covered Deck comes to the front first, the next press closes it.
+    func testTEWidgetEntriesRaiseACoveredDeckAndThenCloseIt() async throws {
         _ = NSApplication.shared
         let app = try await makeApp()
         app.showConsole()
         let console = try XCTUnwrap(console)
         var selected: [TEDeckScope] = []
         app.selectTEDeckScope = { selected.append($0) }
+        app.teDeckScope = { selected.last ?? .all }
+        app.teEntry.doubleClickMs = { 0 }
 
         let point = CGPoint(x: 100, y: 100)
         for subscription in ["codex#1", nil] as [String?] {
@@ -114,9 +118,16 @@ import ModelPlanSettings
         }
 
         XCTAssertEqual(console.opens.count, 3, "each widget click brings the existing cockpit forward")
-        XCTAssertEqual(selected, [.subscription("codex#1"), .all])
+        XCTAssertEqual(selected, [.subscription("codex#1")], "the mark brings the Deck forward as it is")
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "codex#2", at: point))
+        XCTAssertEqual(selected.last, .subscription("codex#2"))
+        XCTAssertEqual(console.opens.count, 3, "the uncovered Deck only changes its content")
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "codex#2", at: point))
+        XCTAssertEqual(console.closes, 1, "the cell it shows closes it")
         XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: point))
-        XCTAssertEqual(console.opens.count, 3, "the key cockpit can select without reopening")
+        XCTAssertEqual(selected.last, .all)
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: point))
+        XCTAssertEqual(console.closes, 2, "and so does the mark on top")
     }
 
     /// Closed by its own title-strip close key, the cockpit opens again on the next press.

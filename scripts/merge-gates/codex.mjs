@@ -86,6 +86,8 @@ export function findingSeverity(body) {
 // rule, unchanged from before H1 (a thread resolved by anyone counts; unreadable thread state is pending).
 export function codexReview({ comments = [], reviewComments = [], threads = [], head, rule = "qualified", strictSummary = false }) {
   const pending = (why) => ({ state: "pending", why });
+  // Only missing here: every finding was read and no P0/P1 is open, so another reviewer's merge may admit the head (#2802).
+  const absent = (why) => ({ ...pending(why), clear: true });
   if (!SHA.test(String(head ?? ""))) return pending("no head");
   const st = codexState(comments);
   // A trusted clean re-review supersedes only old findings whose diff anchors GitHub marks outdated.
@@ -139,10 +141,10 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   const hard = sev.filter((s) => s.sev === "P0" || s.sev === "P1");
   if (hard.length) return { state: "block", why: `Codex ${hard[0].sev} finding open (${hard.length})` };
   if (sev.some((s) => s.sev === null)) return pending("a Codex finding has no readable severity");
-  if (!st) return pending("no Codex review");
+  if (!st) return absent("no Codex review");
   if (st.unreadable) return pending("Codex review state unreadable");
-  if (st.sha !== head) return pending(st.sha ? `Codex reviewed ${st.sha.slice(0, 8)}, not the head` : "Codex review names no commit");
-  if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
+  if (st.sha !== head) return st.sha ? absent(`Codex reviewed ${st.sha.slice(0, 8)}, not the head`) : pending("Codex review names no commit");
+  if (st.status !== "completed") return st.status ? absent(`Codex review ${st.status}`) : pending("Codex review status unknown");
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
   const openThreadIds = new Set(Array.isArray(threads) ? threads.filter((t) => t?.resolved === false).map((t) => t.firstCommentId) : []);
   const advisories = open.filter((c) => openThreadIds.has(c.id)).length;
@@ -271,6 +273,7 @@ export function allCodexThreadsResolved({ reviewComments = [], threads }) {
 // What the request workflow does for one PR head. routine: NORMAL class at tier 1/2 (rules.mjs prReview); ciGreen: ci.yml
 // passed at the head (the PR-stage checks the review waits for); reviewed: a counting workflow VERDICT already exists at the
 // head. At most one request and one fallback dispatch per head; a tracked fallback can be rerun once.
+// askAtOnce: automatic connector reviews are off (#2802), so there is nothing to wait for once ci is green.
 // AUD-06: does one of the head's verdicts (Map lane -> merge|block, rules.mjs verdicts) settle the review the way the merge gate counts it? A block
 // from any non-shadow lane stops the gate; a merge counts only from a lane eligible at this tier and class (Terra is advice on tier 2, D482).
 export function reviewSettled(lanes, tier, cls, glmTiers) {
@@ -281,7 +284,7 @@ export function reviewSettled(lanes, tier, cls, glmTiers) {
   return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
-export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, ciStartedAt = ciSucceededAt, admittedDataSync = false, reviewed = false, codex, localOnly = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, ciStartedAt = ciSucceededAt, admittedDataSync = false, reviewed = false, codex, localOnly = false, askAtOnce = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
@@ -305,9 +308,9 @@ export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, 
   if (!asked) {
     if (Number.isFinite(Date.parse(ciStartedAt)) && codexQuota(comments, ciStartedAt)) return { action: "fallback", reason: "quota" };
     const ciCompleted = Date.parse(ciSucceededAt);
-    if (now - ciCompleted >= waitMs) {
+    if (askAtOnce || now - ciCompleted >= waitMs) {
       if (currentStatus !== "queued" && currentStatus !== "in_progress") {
-        return { action: "request", reason: "no usable automatic Codex review within 30 minutes of CI success" };
+        return { action: "request", reason: askAtOnce ? "automatic Codex reviews are off" : "no usable automatic Codex review within 30 minutes of CI success" };
       }
       const updated = Date.parse(st.at);
       const lastActivity = Number.isFinite(updated) ? updated : ciCompleted;

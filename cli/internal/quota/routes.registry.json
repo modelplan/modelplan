@@ -546,7 +546,7 @@
       ],
       "custom": [
         {
-          "behaviour": "summary group names map to fixed labels (Gemini, Gemini 4 Argon, Claude/GPT, Other models); vendor text is never stored",
+          "behaviour": "summary group names and model lists map to fixed labels (Gemini, Gemini 4 Argon, Claude/GPT, Claude, GPT, Other models); vendor text is never stored",
           "gap": "privacy",
           "reason": "a group name is free vendor text; only reviewed names are kept (code comment antigravity.go:419)",
           "ours": "cli/internal/quota/antigravity.go:421"
@@ -1688,7 +1688,7 @@
       "reader": "antigravity",
       "scope": "antigravity.local_history",
       "status": "local",
-      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations and ~/.config/antigravity/conversations, protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
+      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations, ~/.config/antigravity/conversations and the Orca and T3 Code per-profile folders below the home directory (~/.gemini/sessions, orca/agy-sessions, ~/.t3), protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
       "ours": [
         {
           "path": "cli/internal/localusage/antigravity_usage.go",

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {displayEffort} from '../shared/runtime/model-display.js';
+import {comparableAcrossModels,displayEffort} from '../shared/runtime/model-display.js';
 // Maps published public model data to the launch-field scene's model shape. No personal data.
 import {rocketColour,NEUTRAL} from './livery.js';
 export interface PublishedEffort {readonly effort:string;readonly label:string;readonly star?:boolean;readonly ability?:number|null;readonly cost?:number|null;readonly time?:number|null;readonly provisional?:boolean}
@@ -25,7 +25,7 @@ export function fieldModel(m:PublishedModel,short:(name:string)=>string=name=>na
  // No ★: the highest published effort is shown (the website's effortFor), and no ★ is drawn (rec stays empty).
  if(!sel)return null;
  const developer=Object.hasOwn(developers,m.developerId)?developers[m.developerId]!:{dev:m.developerId,colour:NEUTRAL};
- return {id:m.id,name:m.name,short:short(m.name),dev:developer.dev,colour:developer.colour,rec:display.isStar?sel[0]:'',e:rows,sel,provisional:display.effort?.provisional===true,reportedEffort:null,previewEffort:null,labels};
+ return {id:m.id,name:m.name,short:short(m.name),dev:developer.dev,colour:developer.colour,rec:display.isStar?sel[0]:'',e:rows,sel,provisional:!comparableAcrossModels(display.effort),reportedEffort:null,previewEffort:null,labels};
 }
 /** The rockets to fly: the chosen IDs in publication order, never more than the field's limit. */
 export function fieldFleet(models:readonly FieldModel[],chosen:ReadonlySet<string>):FieldModel[] {
@@ -59,5 +59,5 @@ export function windowModel(m:PublishedModel):WindowModel|null {
 /** The ids whose displayed index is provisional: the flag comes from the same effort that supplies the displayed row
  * (macrevb-1062-4), so a dropped provisional ★ never marks a nonprovisional fallback row. */
 export function provisionalIds(models:readonly PublishedModel[]):string[] {
- return models.filter(m=>displayedEffort(m)?.provisional===true).map(m=>m.id);
+ return models.filter(m=>!comparableAcrossModels(displayedEffort(m))).map(m=>m.id);
 }

@@ -141,6 +141,18 @@ test('quota-only Models allows unused rings and rejects usage points and enabled
   }
 });
 
+test('an unused published ring is not evidence that local or historic usage reached Models', () => {
+  const provider = { name: 'Kimi', id: 'kimi', model: 'kimi-k2.6', modelName: 'Kimi K2.6' };
+  const label = 'Kimi K2.6 · Unused';
+  for (const [variant, range, detail] of [['local-counts', 'today', 'Local-count Models chart'], ['older-session', '30d', 'Historic Models chart']]) {
+    const state = ctx({ view: { kind: 'deck', page: 3, range, scope: 'all' }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+      expect: { provider, variant } });
+    const facts = { chart: [label], usedChart: [label], keys: [provider.modelName] };
+    assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, usedChart: [] } }, state), [{ invariant: 'provider-field-regression', detail }]);
+  }
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
@@ -179,6 +191,22 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(retained.windows[0].remaining, 60);
   assert.equal(readingCurrent(fresh), true);
   assert.equal(readingCurrent(retained), false);
+});
+
+test('ZCode sign-in route cases decode without borrowing a reading', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const fixtures = engineProviders();
+  const decode = (state, at) => quotaRows(fixtures['zcode-login-' + state].display, Date.parse(at));
+  const facts = rows => rows.map(row => [row.account.subscriptionRef, readingCurrent(row), row.windows.map(window => window.remaining)]);
+  const first = '0123456789abcdef', second = 'fedcba9876543210';
+  for (const state of ['selected-key', 'keyless-leftover']) assert.deepEqual(facts(decode(state, '2026-11-04T12:00:00Z')), [[first, true, [60, 0]]], state);
+  assert.ok(decode('expired', '2026-11-04T12:00:00Z').every(row => !readingCurrent(row) && row.windows.length === 0), 'expired');
+  assert.deepEqual(facts(decode('expired-after-reading', '2026-11-04T12:10:00Z')), [[first, false, [60, 0]]]);
+  // The placeholder's identity is the engine's to choose; the decoder must only show no reading for it.
+  const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
+  assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
+  assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.
@@ -311,7 +339,7 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
     if (button.title !== modelName || legends.get(button)?.text?.replace(/\s+/g, ' ') !== shortModelName) finding('Model key name');
     assert.ok(usage.includes('aria-label="' + modelName + '"'));
-    assert.equal(attributes.get('aria-label'), modelName);
+    assert.equal(attributes.get('aria-label'), modelName + ' · High · Recommended');
     const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
     const where = whereHTML(data, rows, rows, selected, 'today', { locale: 'en', showProjectNames: true }, now, now, blank).top;
     assert.ok(where.includes('title="' + modelName + '" aria-label="' + modelName + '">' + shortModelName + '<'));
@@ -412,6 +440,35 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
     assert.ok(!destination.includes('1234567890abcdee'));
     assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 1);
   }
+});
+
+// A published model nobody used may be offered to the selected account. A model the account is shown as having used may not.
+test('unbound Codex usage is not on the account’s Models page, while its unused catalogue model may be', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const provider = SCENARIOS['provider-codex-unbound'].provider;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const judged = fixture => {
+    const data = engineProviders()[fixture].display;
+    const keys = modelKeys(data, quotaRows(data, now), 'today', now, false, true, true);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    let chart;
+    try { chart = modelMap(keys, keys[0], null, false, 'en').html; } finally { globalThis.document = originalDocument; }
+    const facts = {
+      keys: keys.map(key => key.model.name),
+      chart: [...chart.matchAll(/<title>([^<]* · [^<]*)<\/title>/g)].map(match => match[1]),
+      chartSummary: chart.match(/aria-label="([^"]*)"/)[1],
+      usedMarks: (chart.match(/<circle[^>]*class="(?:current|used-model)"/g) ?? []).length,
+    };
+    assert.ok(facts.keys.includes(provider.modelName) && facts.chart.length, fixture + ' draws the model');
+    return judge({ ...clean(), provider: facts }, ctx({ view: { kind: 'deck', page: 3, range: 'today', scope: 0 },
+      who: who({ withData: { ref: 'member', quota: true, usage: 0, unbound: 9300, explicitBinding: true } }), expect: { provider, variant: 'unbound' } }));
+  };
+  assert.deepEqual(judged('codex-unbound'), []);
+  // The same check on the bound reading, where the account has used the model, still reports it.
+  assert.deepEqual(judged('codex-bound').map(violation => violation.detail), ['Models privacy: Codex has no matching rendered data']);
 });
 
 // Missing and provisional recommendations come from the publication producer.

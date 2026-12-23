@@ -33,6 +33,9 @@ not. Equal responses that two threads each recorded as their own are both counte
 A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix or
 the leading burst), so its counted usage does not shrink. The live observer or an import that
 parses it again supplies the ownership. If its source file is gone, the earlier rule stays.
+A log that was both observed live and imported stores both reads. Once its ownership is read, replay
+is matched on one copy of each response in time order, for the fork and for its parent, so neither
+the second copy nor a day imported later is counted again.
 
 Usage views replace timing usage with response accounting only where accounting read the same log.
 The session records name each live row's logs. Timing usage of a log the live accounting scan never
@@ -50,6 +53,15 @@ holds that request at the same instant, and otherwise what lies within the older
 the fork's own first timed turn. If a copy fits none of the older session's sums, that one session's
 timing usage is dropped and the accounted responses stand. A turn that never finished in another log
 at the same time and with the same model cannot be told from a copy and is treated as one.
+
+Claude copies and cache writes (ccusage d1450843, 0720eaef, c0aab394). A stated
+`cache_creation_input_tokens` is the cache-write count; the `cache_creation` split, or the summed
+splits of the message iterations, is the count only without it, and a sum too large to count refuses
+the record. An iteration split with a null or negative counter is no split at all. A record with zero top-level counters beside message iterations that report usage is the
+copy auto-compact writes: it is skipped. So is a record whose `forkedFrom.sessionId` names another
+session (Agent SDK `forkSession`). Advisor iterations are not counted as entries of their own.
+Records stored by an earlier version are replaced when their transcript changes and is read again;
+otherwise they, and imported ones, stay until the 35-day retention drops them.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or

@@ -403,7 +403,7 @@ func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 		lane      string
 	}{
 		{45 * time.Minute, true, "No known changes in the next 7 days", "+ | 26"},
-		{70 * time.Minute, false, "Nothing usable right now", "- | 26"},
+		{70 * time.Minute, false, "Readings are out of date", "- | 26"},
 	} {
 		t.Run(tc.age.String(), func(t *testing.T) {
 			p := project(sub{tool: "codex", plan: "prolite", age: tc.age, windows: []rows.WindowInput{week(70, 26*hour)}})
@@ -422,6 +422,86 @@ func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 				t.Errorf("lane = %q, want %q", got, tc.lane)
 			}
 		})
+	}
+}
+
+func TestD791SurfacesDrawTheEngineAvailabilityNotice(t *testing.T) {
+	expiring := sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}
+	deadline := now.Add(time.Minute)
+	every := text("读数已过期", "Readings are out of date")
+	codex := text("Codex 读数已过期", "Codex reading is out of date")
+	wantDetail := text("下次成功读取后更新", "Updates after the next successful read.")
+
+	for _, c := range []struct {
+		name     string
+		subs     []sub
+		at       time.Time
+		forecast bool
+		heading  rows.Text
+		widget   rows.Text
+	}{
+		{"clock-only expiry", []sub{expiring}, deadline, false, every, every},
+		{"mixed current and expired", []sub{expiring, claudeOK}, deadline, false, codex, codex},
+		{"forecast still comes first in Glance", []sub{expiring, zcodeRisk}, deadline, true, codex,
+			text("ZCode / GLM 会提前用完；Codex 读数已过期", "ZCode / GLM runs out early; Codex reading is out of date")},
+		{"rebuilt after expiry", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, now, false, every, every},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			projection := project(c.subs...)
+			if c.at.After(now) {
+				before := at(projection, now)
+				if before.NextChangeAt == nil || !before.NextChangeAt.Equal(deadline) {
+					t.Fatalf("next change = %v, want expiry deadline %v", before.NextChangeAt, deadline)
+				}
+			}
+			got := at(projection, c.at, func(in *Input) { in.Params.Seen = ptr([]string{}) })
+			if got.Widget.Sentence != c.widget || got.Widget.Note != wantDetail {
+				t.Errorf("widget notice = %+v / %+v, want %+v / %+v", got.Widget.Sentence, got.Widget.Note, c.widget, wantDetail)
+			}
+			if c.forecast {
+				if got.Glance.Note.EN != "Estimate at the current pace" {
+					t.Errorf("Glance lost its forecast: %+v / %+v", got.Glance.Sentence, got.Glance.Note)
+				}
+			} else if got.Glance.Sentence != c.heading || got.Glance.Note != wantDetail {
+				t.Errorf("Glance notice = %+v / %+v, want %+v / %+v", got.Glance.Sentence, got.Glance.Note, c.heading, wantDetail)
+			}
+		})
+	}
+}
+
+// One old reading never sounds like all of them: beside a usable reading, used up or not, the notice names the old ones.
+func TestD791TheExpiryNoticeNamesTheOldReadingsBesideAUsableOne(t *testing.T) {
+	old := func(tool string) sub {
+		return sub{tool: tool, windows: []rows.WindowInput{five(42, -time.Minute)}}
+	}
+	spentBeyondTheRange := sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{month(0, 310*hour)}}
+	for _, c := range []struct {
+		name         string
+		subs         []sub
+		want, widget rows.Text
+	}{
+		{"two old beside a current one", []sub{old("codex"), old("claude"), gravity},
+			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date"),
+			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date")},
+		{"old beside a current one that is used up", []sub{old("codex"), spentBeyondTheRange},
+			text("Codex 读数已过期", "Codex reading is out of date"),
+			text("Cursor 已用完；Codex 读数已过期", "Cursor used up; Codex reading is out of date")},
+		{"every reading old", []sub{old("codex"), old("claude")}, text("读数已过期", "Readings are out of date"),
+			text("读数已过期", "Readings are out of date")},
+	} {
+		got := at(project(c.subs...), now)
+		if got.Glance.Sentence != c.want || got.Widget.Sentence != c.widget {
+			t.Errorf("%s: %+v / %+v, want %+v / %+v", c.name, got.Glance.Sentence, got.Widget.Sentence, c.want, c.widget)
+		}
+	}
+}
+
+// What comes back goes ahead of the expiry notice, directly after a run-out (D26 8, #2644).
+func TestD791AReturnComesBeforeTheExpiryNotice(t *testing.T) {
+	expired := sub{tool: "claude", windows: []rows.WindowInput{five(42, -time.Minute)}}
+	got := at(project(codexOut, expired), now).Glance
+	if got.Sentence != text("Codex 周额 1天2时后恢复", "Codex weekly back in 1d 2h") || got.Note != (rows.Text{}) {
+		t.Errorf("sentence = %+v / %+v, want the return ahead of the expiry notice", got.Sentence, got.Note)
 	}
 }
 
@@ -705,6 +785,9 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		{"two records", "有 2 条未读记录", "2 unread records", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
 		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
 		{"after the marks", "ZCode / GLM 会提前用完；有 1 条未读记录", "ZCode / GLM runs out early; 1 unread record", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
+		{"after the expiry notice", "读数已过期；有 1 条未读记录", "Readings are out of date; 1 unread record", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
+		{"marks, then the expiry notice, then the records", "ZCode / GLM 会提前用完；Codex 读数已过期；有 1 条未读记录", "ZCode / GLM runs out early; Codex reading is out of date; 1 unread record",
+			[]sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
 	} {
 		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence
 		if got.ZH != c.zh || got.EN != c.en {

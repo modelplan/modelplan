@@ -82,6 +82,8 @@ struct StatusNoticePresentation {
     private var teMarkRect: CGRect?
     /// D695: the Deck selection a widget tile or the widget's top key asks for, attached with the TE Deck's scope channel.
     var selectTEDeckScope: ((TEDeckScope) -> Void)?
+    /// #2624: what the Deck shows now, so a second press of the same widget cell closes it.
+    var teDeckScope: (() -> TEDeckScope)?
     private(set) var liveStatusMenu: NSMenu?
     /// CKP-SHELL-50 / MENU-52 (WP-09): the app's one range, kept across restarts. The status menu's selector, the
     /// cockpit's title bar and its big-screen keys show it and ask to change it; the cockpit factory hands it to the page.
@@ -96,7 +98,7 @@ struct StatusNoticePresentation {
     }()
     private let applicationCloseItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
-    private let applicationMinimizeItem = NSMenuItem(title: "Close Full Panel", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    private let applicationMinimizeItem = NSMenuItem(title: "Close Deck", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
     /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
@@ -539,7 +541,11 @@ struct StatusNoticePresentation {
         composition.dock.menuNoticeDidChange = { [weak self] notice, first in self?.applyMenuNotice(notice, first: first) }
         composition.dock.showSettings = settingsHost.action
         composition.dock.resetPosition = { [weak self] in self?.resetPositions() }
-        composition.dock.showConsole = { [weak self] in self?.showConsole(openPoint: NSEvent.mouseLocation) }
+        composition.dock.showConsole = { [weak self] in
+            let point = NSEvent.mouseLocation
+            self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
+        }
+        composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
         composition.dock.teWidgetEntryRequested = { [weak self] id, point in
             self?.teWidgetEntry(subscriptionID: id, at: point) ?? false
         }
@@ -1093,7 +1099,7 @@ struct StatusNoticePresentation {
             context.unavailableControls.removeValue(forKey: .dockShortcut)
             // A build without the cockpit entry has nothing for this shortcut to open.
             if cockpitEntryEnabled { context.unavailableControls.removeValue(forKey: .openShortcut) }
-            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the full panel.", "此版本可打开完整面板前不可用。") }
+            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the Deck.", "此版本可打开完整面板前不可用。") }
         }
         // Project names reach the cockpit through `applySettings`, so the row is a real control.
         context.unavailableControls.removeValue(forKey: .projectNames)
@@ -1334,7 +1340,7 @@ struct StatusNoticePresentation {
         // WP-17: the open-cockpit shortcut keeps its open during the launch pause like every other open entry.
         guard !terminating, !lifecyclePaused || (action == .openCockpit && inLaunchPause) else { return }
         switch action {
-        case .openCockpit: showConsole()
+        case .openCockpit: openDeckEntry()
         // D56: the SET-9-05 widget slot is the Find Quota Gauges shortcut.
         case .toggleDock: findQuotaWidget()
         }
@@ -1727,10 +1733,7 @@ struct StatusNoticePresentation {
                     // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
                     // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
                     teMarkRect = press?.rect
-                    let cancelsReopen = currentCockpitPage?()?.isClearingAfterClose == true &&
-                        console?.isClosing == false && !teEntry.glance.isOpen
-                    teEntry.handle(cancelsReopen ? .deckClose : .markClick,
-                                   display: teDisplay(at: press?.point), point: press?.point)
+                    teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
                     teMarkRect = nil
                 }
                 else {
@@ -1759,10 +1762,10 @@ struct StatusNoticePresentation {
         teEntry.handle(subscriptionID.map(TEEntry.widgetTile) ?? .widgetTopKey, display: teDisplay(at: point), point: point)
         return true
     }
-    /// D695: ⌘↩ and 收起 / ⌘W from the TE Deck, and Glance's own keys.
-    func teDeckKey(_ entry: TEEntry) {
-        guard usesTEMenuBar, !terminating else { return }
-        teEntry.handle(entry, display: teDisplay(at: console?.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+    /// #2624: the TE Deck's collapse key, ⌘W and its last Esc. False when nothing was closed.
+    func teDeckAsksToClose() -> Bool {
+        guard usesTEMenuBar, !terminating else { return false }
+        return !teEntry.handle(.deckClose).isEmpty
     }
     private func teDisplay(at point: CGPoint?) -> CGRect? {
         point.flatMap { StatusItemAnchor.display(at: $0, in: statusDisplays())?.frame }
@@ -1823,53 +1826,59 @@ struct StatusNoticePresentation {
     }
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = TEEntryCoordinator.Performers()
-        performers.showGlance = { [weak self] origin, offers, display in
-            self?.teGlance?.show(origin: origin, offersDeck: offers, display: display); self?.refreshStatusTooltip() }
+        let select: @MainActor (TEDeckScope?) -> Void = { [weak self] scope in if let scope { self?.selectTEDeckScope?(scope) } }
+        func middle(_ display: CGRect?) -> CGPoint? { display.map { CGPoint(x: $0.midX, y: $0.midY) } }
+        performers.showGlance = { [weak self] offers, display in
+            self?.teGlance?.show(origin: .mark, offersDeck: offers, display: display); self?.refreshStatusTooltip() }
         performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
-        performers.expandGlance = { [weak self] scope in
-            guard let self else { return }
-            self.teGlance?.handOffToDeck()
-            self.showConsole()
-            if let scope { self.selectTEDeckScope?(scope) }
+        performers.expandGlance = { [weak self] scope, display in
+            self?.teGlance?.handOffToDeck()
+            self?.showConsole(openPoint: middle(display))
+            select(scope)
         }
-        performers.openDeck = { [weak self] origin, scope, point in
-            guard let self else { return }
-            if origin == .widget, let point { self.showConsole(openPoint: point) } else { self.showConsole() }
-            if let scope { self.selectTEDeckScope?(scope) }
+        performers.openDeck = { [weak self] scope, point, display in
+            self?.showConsole(openPoint: point ?? middle(display))
+            select(scope)
         }
-        performers.revealDeck = { [weak self] scope in
-            guard let self else { return }
-            // D204: brought forward where it is (minimised: restored; another Space: onto this one); never moved to
-            // the entry's display.
-            self.showConsole()
-            self.console?.flashEdge()
-            if let scope { self.selectTEDeckScope?(scope) }
+        performers.moveDeck = { [weak self] scope, display in
+            self?.moveDeck(to: middle(display))
+            select(scope)
         }
-        performers.flashDeck = { [weak self] scope in
-            guard let self else { return }
-            self.console?.flashEdge()
-            if let scope { self.selectTEDeckScope?(scope) }
-        }
-        performers.shrinkDeck = { [weak self] display in
-            guard let self else { return }
-            self.console?.requestClose()
-            self.teGlance?.show(origin: .mark, offersDeck: false, display: display)
-            self.refreshStatusTooltip()
-        }
+        // Minimised: restored; on another Space or behind a full-screen app: onto this one; never to another display.
+        performers.raiseDeck = { [weak self] scope in self?.showConsole(); select(scope) }
+        performers.selectInDeck = { select($0) }
         performers.closeDeck = { [weak self] in self?.console?.requestClose(); self?.refreshStatusTooltip() }
-        return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers, deckFacts: { [weak self] in
+        return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
+                                  doubleClickMs: { UInt64(NSEvent.doubleClickInterval * 1000) }, deckFacts: { [weak self] in
             guard let self, let console = self.console, console.isShowing else { return .closed }
-            return .init(showing: true, visibleToUser: console.isVisibleToUser, inFront: console.isInFront,
+            // An open asked for while the closed page is still being cleared: the Deck is on its way, not covered.
+            let reopening = self.currentCockpitPage?()?.isClearingAfterClose == true && !console.isClosing
+            return .init(showing: true, visibleToUser: reopening || console.isVisibleToUser,
+                         overlapped: !reopening && console.isOverlapped,
                          display: self.teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }),
-                         closing: console.isClosing)
+                         closing: console.isClosing, content: self.teDeckScope?() ?? .all)
         }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
+    }
+    /// #2624: a cell, row or key was pressed on a display the open Deck is not on: it comes to its place there.
+    private func moveDeck(to point: CGPoint?) {
+        if let console, let point {
+            statusClickAnchor = nil
+            cockpitActed = chooseTarget(.at(point, displays: statusDisplays()))
+            console.goHome()
+        }
+        showConsole()
+    }
+    /// The entries that only ever open the Deck: a menu, the shortcut, opening the app again.
+    private func openDeckEntry(display: CGRect? = nil, point: CGPoint? = nil) {
+        if usesTEMenuBar, !terminating { teEntry.handle(.menuOpenDeck, display: display, point: point) }
+        else { showConsole(openPoint: point) }
     }
 
     /// D44: opening the running app again from Spotlight or Launchpad opens the cockpit.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Owner 11-12 (E6): while setup is not finished, opening the app again returns to the guide, not the cockpit.
         if setupActive { Task { await reopenSetup() }; return false }
-        showConsole()
+        openDeckEntry()
         return false
     }
 
@@ -1910,7 +1919,7 @@ struct StatusNoticePresentation {
         var items: [DockMenuPresentationItem] = []
         if let update { items += [update, .init(title: nil)] }
         items += [
-            .init(title: label("Open Full Panel", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
+            .init(title: label("Open Deck", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
             .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
             .init(title: label("Close", "收起"), accessibilityID: "status.close", keyEquivalent: "w", action: close),
             .init(title: nil),
@@ -2064,7 +2073,7 @@ struct StatusNoticePresentation {
         menuItems += [
             .init(title: nil),
             // WP-17: the item stays enabled during the launch pause; the open is kept until the engine is ready.
-            .init(title: cockpitEntryEnabled ? label("Open Full Panel", "打开完整面板") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
+            .init(title: cockpitEntryEnabled ? label("Open Deck", "打开完整面板") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
         ]
         // b8-owner-27: while the cockpit is open, one checkable item switches it between attached and detached, like the
         // strip's detach / put-back key. A constant title; the checkmark is the state.
@@ -2112,7 +2121,8 @@ struct StatusNoticePresentation {
                     guard let self, self.teStatusInputOwner == nil else { return }
                     self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
                 } : nil,
-                glance: available && teGlance != nil ? { [weak self] in
+                // The Deck never turns into the Glance (#2624): no Open Glance where the Deck stands.
+                glance: available && teGlance != nil && (teEntry.glanceOpen || teEntry.canHandle(.menuOpenGlance, display: teStatusDisplay)) ? { [weak self] in
                     guard let self, self.teStatusInputOwner == nil else { return }
                     self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
                 } : nil,
@@ -2326,8 +2336,8 @@ struct StatusNoticePresentation {
     func refreshStatusTooltip() {
         // Master spec §7.4 (D473): the ignition's tooltip says what its press does now.
         composition.dock.ignitionCockpitState = console?.isShowing == true
-            ? (console?.isDetached == true ? .detachedOpen : .dockedOpen) : .closed
-        composition.dock.teGlanceOpen = teGlance != nil && teEntry.glance.isOpen
+            ? (console?.isDetached == true && !usesTEMenuBar ? .detachedOpen : .dockedOpen) : .closed
+        composition.dock.teGlanceOpen = teGlance != nil && teEntry.glanceOpen
         // G3-62: a tip shown for the ignition key goes when the cockpit opens, and stays away while it is open.
         dockHelp?.setCockpitShowing(statusTooltipHidden)
         guard let button = status?.button else { return }

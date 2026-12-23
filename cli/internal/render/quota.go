@@ -316,7 +316,9 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				reset = fmt.Sprintf("↻ %s", q.Dur(*x.ResetsInMinutes))
 			}
 			kind := q.Kinds[x.Kind]
-			if x.Limit != "" {
+			if member, ok := rows.PoolMember(x.Limit, x.ScopeName); ok {
+				kind += " " + member
+			} else if x.Limit != "" {
 				kind += " " + LimitName(a.SafeLimit(x.Limit))
 			}
 			var line string
