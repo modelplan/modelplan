@@ -198,3 +198,33 @@ func TestTemporaryKeychainFailureRow(t *testing.T) {
 		t.Fatalf("mapping: %+v", outcome)
 	}
 }
+
+// A Settings read that only records its Keychain result leaves the earlier attempt's time and
+// deadline. That attempt did ask the provider, so an unlock must not end its hold.
+func TestUnlockKeepsTheHoldWhenAGrantReadOverlaysAnEarlierRequest(t *testing.T) {
+	for _, status := range []int{200, 429} {
+		r := newKeychainRecoveryRig(t)
+		r.status = status
+		start := claudeTestNow
+		if _, requests := r.read(start); requests == 0 {
+			t.Fatalf("%d: the provider was not asked", status)
+		}
+		held := r.plan(start.Add(time.Minute)).At
+		r.outcome = "temporarily_unavailable"
+		prompts, requests := r.prompts, len(r.requests)
+		if err := KeychainGrantRead(context.Background(), r.p, "claude", start.Add(time.Minute)); err != nil {
+			t.Fatalf("%d: %v", status, err)
+		}
+		if r.prompts != prompts+1 || len(r.requests) != requests {
+			t.Fatalf("%d: the grant read asked %d, %d", status, r.prompts-prompts, len(r.requests)-requests)
+		}
+		r.outcome, r.p.UnlockedAt = "ok", start.Add(2*time.Minute)
+		at := start.Add(3 * time.Minute)
+		if plan := r.plan(at); plan.Early || plan.KeychainTemporary || !plan.At.Equal(held) {
+			t.Fatalf("%d: an unlock ended a provider hold: %+v, want %s", status, plan, held)
+		}
+		if prompts, requests := r.read(at); prompts != 0 || requests != 0 {
+			t.Fatalf("%d: an unlock passed a provider hold: %d, %d", status, prompts, requests)
+		}
+	}
+}

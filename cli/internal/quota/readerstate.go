@@ -308,9 +308,14 @@ const (
 	keychainRetryFirst = 30 * time.Second
 )
 
-// keychainTemporary reports whether the newest result stopped at a temporarily unavailable
-// Keychain, before any provider request.
+// keychainTemporary reports whether the newest attempt stopped at a temporarily unavailable
+// Keychain, before any provider request. The count is the proof: only such an attempt raises it.
+// A Settings read that records the same result over an earlier attempt leaves it at zero, and
+// that attempt's holds stay.
 func (s *readerState) keychainTemporary() bool {
+	if s.KeychainRetries == 0 {
+		return false
+	}
 	for _, e := range s.Entries {
 		if e.CredentialReadState == keychainTemporary && !e.AttemptedAt.IsZero() && e.AttemptedAt.Equal(s.AttemptedAt) {
 			return true
@@ -321,7 +326,7 @@ func (s *readerState) keychainTemporary() bool {
 
 // keychainRecovering: that failure is still inside its bounded retry window.
 func (s *readerState) keychainRecovering() bool {
-	return s.keychainTemporary() && s.KeychainRetries > 0 && s.KeychainRetries <= keychainRetryLimit
+	return s.keychainTemporary() && s.KeychainRetries <= keychainRetryLimit
 }
 
 // unlockedSince: the user unlocked the Mac after that failure. The retry is a newer attempt, so
