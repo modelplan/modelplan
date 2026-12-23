@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1113,6 +1114,7 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 	}
 	replayed, responses := 0, map[string]bool(nil)
 	if f.Ownership == ownershipRead {
+		f.Records = inLogOrder(f.Records)
 		replayed, responses = matchedReplay(f, l)
 	} else {
 		replayed = unprovenReplay(f, l)
@@ -1137,6 +1139,35 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 		}
 	}
 	return own
+}
+
+// inLogOrder returns the records of a log that was both observed live and imported as one read of it
+// gives them. Such a log stores the two reads one after the other, so a response both found is there
+// twice, and an earlier day can follow a later one. The live copy stands for both. The records of
+// one instant keep their order: a read holds all of them, or the first ones when the log has grown.
+func inLogOrder(records []usageRecord) []usageRecord {
+	live := map[string]usageRecord{}
+	for _, r := range records {
+		if !r.Imported {
+			live[r.Key] = r
+		}
+	}
+	if len(live) == 0 || !slices.ContainsFunc(records, func(r usageRecord) bool { return r.Imported }) {
+		return records // one kind of read: as it is stored
+	}
+	one, seen := make([]usageRecord, 0, len(records)), map[string]bool{}
+	for _, r := range records {
+		if seen[r.Key] {
+			continue
+		}
+		seen[r.Key] = true
+		if observed, ok := live[r.Key]; ok {
+			r = observed
+		}
+		one = append(one, r)
+	}
+	slices.SortStableFunc(one, func(a, b usageRecord) int { return a.At.Compare(b.At) })
+	return one
 }
 
 // matchedReplay counts the fork's leading ordinary records that repeat its parent's usage, and
@@ -1181,7 +1212,7 @@ func matchedReplay(f usageFile, l accountingLedger) (replayed int, responses map
 		// prefix: how far the replay follows the parent from its first record. tail: how much of
 		// the replay the parent's usage up to the fork ends with.
 		prefix, tail, compared := 0, 0, 0
-		for _, r := range candidate.Records {
+		for _, r := range inLogOrder(candidate.Records) {
 			if r.Response {
 				responses[r.Key] = true
 				continue
