@@ -12,11 +12,11 @@ The app rebuilt "one row per tool" from `accounts`, `sources`, `connections`, `s
 - The app renders rows. It applies only presentation preferences and the clock rules the row carries. Go never reads app preferences.
 - One exception to "Go never reads app preferences", for privacy (#2672): the app tells the engine which subscriptions are hidden, so that the engine does not read them.
   - The app sends a do-not-read list of member ids with the handshake, before the first automatic read, and again on each change. Go opens no settings file, and it never stores the list: it ends with the session.
-  - Only the read scheduler uses the list. It never filters, reorders or changes a row.
+  - The read scheduler holds the list and hands it to the readers it starts, which check it too. The list never filters, reorders or changes a row.
   - An engine that never received a list reads everything.
   - The list holds back scheduled reads and every refresh that names no subscription. An explicit action of the user on one subscription may still read it. Local usage logs are not affected, and consent stays as it is.
   - A tool with one login is not read at all while its known account is hidden. Whose login it is can only be learned by reading, so a newly signed-in account appears after the hidden subscription is shown again. A tool with separate profiles skips only the hidden ones.
-  - The engine recognises a hidden account by the accounts in its rows. When a tool's rows name no account (a first read, a sign-in change the engine can see locally, consent granted again, a failed reading that aged out), one read may find out whose login it is. That read only identifies: for a hidden account it sends no usage request, and it stores and shows nothing but the local reference the app already knows the account by. The next read is then withheld.
+  - The engine recognises a hidden account by the accounts in its rows. When a tool's rows name no account (a first read, a sign-in change the engine can see locally, consent granted again, a failed reading that aged out), one read may find out whose login it is. That read only identifies: for a hidden account it sends no usage request and stores no usage, and nothing is shown but the local reference the app already knows the account by. The snapshots keep that reference, and those of Codex, Z.ai and the shared native reader also mark the entry `withheld: true`. The next read is then withheld.
   - No tool needs its usage request to learn the account:
 
     | Tool | How the account is known | Sent for a hidden account |
