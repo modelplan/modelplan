@@ -24,7 +24,8 @@ import ModelPlanWire
     }
     private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
 
-    /// The lamp's three states, at 1x and 3x. A picture is written only when the lamp's pixels show the state it is named for.
+    /// The lamp's three states, at 1x and 3x. The scenario fails unless the lamp's pixels show the state
+    /// each picture is named for.
     func testHostedDesignCapture2776WidgetLamp() async throws {
         let out = try output()
         for finish in Self.finishes {
