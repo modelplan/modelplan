@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT
+// #2325: reads the Deck's glass for the click list. The native test and the WebKit check evaluate this same function in the
+// page. It only reads: no listener, no attribute and no focus change.
+(() => {
+  const root = document.querySelector('[data-role=te-deck]');
+  if (!root) return null;
+  const screens = [root.querySelector('[data-role=te-screen]'), root.querySelector('[data-role=te-dot]')].filter(Boolean);
+  // What the page itself, HTML or the pointer's shape presents as clickable. An element needs no data-act to be found.
+  const markup = 'button, a[href], input, select, textarea, summary, label, [role=button], [role=link], [role=tab], [role=switch], ' +
+    '[role=checkbox], [role=menuitem], [onclick], [data-act], [data-lcd-key], [data-role=quota-tape]:not([data-read-only])';
+  const clickable = element => !element.disabled && element.getAttribute('aria-disabled') !== 'true' &&
+    (element.matches(markup) || getComputedStyle(element).cursor === 'pointer' &&
+      getComputedStyle(element.parentElement).cursor !== 'pointer');
+  const owner = element => { while (element && !clickable(element)) element = element.parentElement; return element; };
+  const name = element => {
+    const { act, lcdKey, member, gapRow, gapWindow, role } = element.dataset;
+    if (act === 'quota-gap') return act + ':' + gapRow + ':' + gapWindow;
+    if (act) return act + (member ? ':' + member : '');
+    if (lcdKey !== undefined) return 'row-' + (Number(lcdKey) + 1);
+    return role ?? element.tagName.toLowerCase() + (element.className ? '.' + String(element.className).split(' ')[0] : '');
+  };
+  const glass = screens.map(screen => screen.getBoundingClientRect());
+  /** A point the pointer reaches: the middle if it is free, otherwise the first free point of a grid. */
+  const point = element => {
+    const box = element.getBoundingClientRect();
+    const cells = [5, 4, 6, 3, 7, 2, 8, 1, 9];
+    for (const row of cells) for (const column of cells) {
+      const x = box.left + box.width * column / 10, y = box.top + box.height * row / 10;
+      if (!glass.some(rect => x > rect.left && x < rect.right && y > rect.top && y < rect.bottom)) continue;
+      const hit = document.elementFromPoint(x, y);
+      if (hit && screens.some(screen => screen.contains(hit)) && owner(hit) === element) return { x, y };
+    }
+  };
+  const seen = new Map(), hidden = [];
+  const targets = screens.flatMap(screen => [...screen.querySelectorAll('*')]).flatMap(element => {
+    if (!clickable(element)) return [];
+    const at = point(element);
+    if (!at) { hidden.push(name(element)); return []; }
+    const base = name(element), count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return [{ element: count === 1 ? base : base + '#' + count, ...at }];
+  });
+  // What the glass shows, in the words of the list's `expect`.
+  const [top, lower] = [root.querySelector('.te-top'), root.querySelector('.te-lower')];
+  const text = element => element?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+  // The title is "<page> · <subscription>"; the 3D chart takes the second place for its own name.
+  const [page = '', scope = ''] = text(top.querySelector('.te-screen-title > b')).split(' · ');
+  const [tool, view] = scope === '3D' ? ['', scope] : [scope, ''];
+  const panels = [['alerts', '[data-role=te-reminder-list]'], ['gap', '[data-role=te-quota-gap]'],
+    ['disclosure', '[data-role=consent-title]'], ['more', '[data-act^="extra:"]'],
+    ['model-comparison', '[data-role=te-model-comparison]'], ['tier-comparison', '.te-compare-head'],
+    ['read-failure', '[data-act=retry]'], ['no-permission', '[data-act=permission]'], ['unknown-format', '[data-act=update]'],
+    ['history-consent', '[data-act=history-consent]'],
+    ['usage', '.te-usage-chart'], ['where', '.te-where-projects'], ['tape-preview', '.te-tape-preview'], ['tape', '[data-role=quota-tape]']];
+  const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ?? text(lower.querySelector('h2, p'));
+  const shown = { page, tool, view, panel, bank: text(top.querySelector('[data-role=page-index]')),
+    subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
+    plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };
+  return JSON.stringify({ targets, hidden, shown });
+})()

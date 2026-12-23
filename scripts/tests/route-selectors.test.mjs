@@ -123,6 +123,35 @@ const fakeGet = (files) => async (url) => {
   return body === undefined ? { status: 404, ok: false, text: async () => "" } : { status: 200, ok: true, text: async () => body };
 };
 
+test("upstream JS comparison detects regex spacing and line terminators", async () => {
+  const src = "function f() {\n  return /a[ ]  b/;\n}\n";
+  const hash = (source) => extract(source, "f.js", "f").bodyHash;
+  const pin = { repo: "o/r", path: "f.js", symbol: "f", bodyHash: hash(src) };
+  const compare = async (source) => (await comparePin(pin, "HEAD", fakeGet({ "o/r/HEAD/f.js": source }))).state;
+  assert.equal(await compare(src.replace("  b", " b")), "changed", "spaces in the pattern");
+  assert.equal(await compare(src.replace("  b", "\tb")), "changed", "a tab in the pattern");
+  assert.equal(await compare(src.replace("  return", "\treturn   ")), "unchanged", "horizontal layout outside the pattern");
+
+  const sameLine = "function f() { return /* note */ x; }";
+  assert.equal(hash(sameLine), hash("function f() { return x; }"));
+  for (const newline of ["\n", "\r\n", "\r", "\u2028", "\u2029"]) {
+    const label = JSON.stringify(newline);
+    const broken = `function f() { return${newline}x; }`;
+    assert.notEqual(hash(sameLine), hash(broken), `line terminator ${label} after return`);
+    assert.equal(hash(`function f() { return /* note${newline}still a comment */ x; }`), hash(broken));
+    assert.equal(hash(`function f() { return // note } ignored${newline}x; }`), hash(broken));
+    const moved = extract(`// above${newline}${src.replaceAll("\n", newline)}`, "f.js", "f");
+    assert.equal(moved.bodyHash, pin.bodyHash, `line ending ${label} preserves the hash`);
+    assert.equal(moved.lines, "2-4");
+  }
+});
+
+test("a Unicode line separator does not end a line comment outside JavaScript", () => {
+  const hash = (source) => extract(source, "x.go", "f").bodyHash;
+  const plain = hash("func f() {\n  return\n}\n");
+  assert.equal(hash("func f() {\n  return // a\u{2028}b }\n}\n"), plain);
+});
+
 test("upstream comparison: unchanged, changed, moved and missing, and the report lists deviations", async () => {
   const src = "func f() {\n  return 1\n}\n";
   const pin = { provider: "p", role: "authority", app: "CodexBar", repo: "o/r", commit: "a".repeat(40), path: "x.go", symbol: "f", ...(({ lines, bodyHash }) => ({ lines, bodyHash }))(extract(src, "x.go", "f")) };

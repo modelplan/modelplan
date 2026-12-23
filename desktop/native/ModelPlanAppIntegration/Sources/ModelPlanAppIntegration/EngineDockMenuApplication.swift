@@ -658,9 +658,17 @@ struct StatusNoticePresentation {
         let ids = key == "all" ? composition.accountMembers.members.filter(\.isStable).map(\.id) : [key]
         for id in ids { activateMember(id) }
     }
+    private func isVisibleForRefresh(_ id: String) -> Bool {
+        // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
+        let snapshot = composition.presentedContent.snapshot
+        guard let preferences = settings.editor.snapshot?.preferences else { return false }
+        let visible = try? preferences.withoutUnstableMemberChoices(snapshot.subscriptions)
+            .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
+        return visible?.contains(id) == true
+    }
     private func activateMember(_ id: String) {
         guard !terminating, !lifecyclePaused,
-              composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+              isVisibleForRefresh(id) else { return }
         guard !memberRefreshInFlight.contains(id) else { return }
         _ = composition.dock.sweepRefresh(id)
         var handedOff = false
@@ -688,7 +696,7 @@ struct StatusNoticePresentation {
             }
             guard let adapter, !self.terminating, !self.lifecyclePaused,
                   self.composition.client.isCurrent(delivery),
-                  self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }),
+                  self.isVisibleForRefresh(id),
                   self.composition.accountMembers.members.contains(where: {
                       $0.id == id && $0.isStable && $0.rowID == member.rowID && $0.source == member.source &&
                       $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
@@ -698,7 +706,7 @@ struct StatusNoticePresentation {
             catch {
                 landed = false
                 guard !self.terminating, self.composition.client.isCurrent(delivery),
-                      self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+                      self.isVisibleForRefresh(id) else { return }
                 self.unavailableMemberRefreshes.insert(id); self.renderMenu()
             }
         }
