@@ -1340,6 +1340,8 @@ export const highRiskLabel = (labels = []) =>
 // codex: the official Codex review of this head (codex.mjs codexReview: { state: pass|block|pending, why }), or null while
 // vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
+// readCodex adds "incomplete" (a partial findings read), which holds a head where the Codex result counts, and "unreadable" (no findings
+// read at all), which holds every head (#2519).
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
 // The native checks cover CI on PRs into main. Keep the desktop run for its PR Mac leg,
 // the data-sync dispatch contract, and default-branch judging on changes to workflows
@@ -1522,7 +1524,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // 140-character cut drops other notes before it.
   if (gui?.state === FAILURE) notes.unshift(gui.why);
   if (guiMapError) notes.unshift(guiMapError);
-  if ((codexCounts || rv.connectorFallback) && codex?.state === "incomplete") return res(PENDING, say(codex.why), extra);
+  if (codex?.state === "unreadable" || (codexCounts || rv.connectorFallback) && codex?.state === "incomplete") return res(PENDING, say(codex.why), extra);
   if (missing.length) return res(PENDING, say(claudeHead && !claude && claudeWait || `tier ${tier}: needs ${missing.join(", ")}`), extra);
   // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
   // judges a recorded status. A missing status must still block group admission when other checks are running.

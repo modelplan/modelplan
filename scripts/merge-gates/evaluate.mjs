@@ -464,8 +464,8 @@ function decisionTestsApply(headSha) {
   }
 }
 
-// WP4b: the official Codex review of one head (codex.mjs readCodexForLoop). Any failed read leaves the Codex result pending (never a
-// pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
+// WP4b: the official Codex review of one head (codex.mjs readCodexForLoop). A failed read is never a pass and never
+// stops this evaluation from publishing a status (macrev2-1483-4); findings that cannot be read at all hold that status pending (#2519).
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (vars.CODEX_LOOP_MODE), exactly as in the request workflow.
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
 const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
@@ -559,7 +559,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
   const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
-  if (guiMapError || codex?.state === "incomplete") invalidateEvidence?.();
+  if (guiMapError || ["incomplete", "unreadable"].includes(codex?.state)) invalidateEvidence?.();
   let carryUnreadable = false;
   const trackProof = (prove) => (oldSha, newSha) => {
     const proof = prove(oldSha, newSha);
