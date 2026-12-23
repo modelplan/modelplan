@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 9c3a422c00b7c888657915fd44d08ed21e724d7ddfc76f55be44d4db5625ff0b
+// Schema SHA-256: 3d7469cd3365537a11b668694ecebe866a52fbeac03ac0892e02bf8e181fe41b
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -184,6 +184,7 @@ export type WireCockpitEffortComparison = {
 
 export type WireCockpitEffortComparisons = {
   readonly "fallbackLadders"?: ReadonlyArray<WireCockpitEffortLadder>;
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
   readonly "publicationId": string;
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
@@ -345,6 +346,7 @@ export type WireCockpitPublicationModel = {
 };
 
 export type WireCockpitQueryParams = {
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
 };
 
@@ -1831,6 +1833,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 256,
         "type": "array"
       },
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "ladders": {
         "items": {
           "$ref": "#/$defs/CockpitEffortLadder"
@@ -2642,6 +2654,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitQueryParams": {
     "additionalProperties": false,
     "properties": {
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "redBelow": {
         "enum": [
           10,

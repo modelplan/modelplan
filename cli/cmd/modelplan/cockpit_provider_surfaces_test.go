@@ -250,7 +250,7 @@ func TestProviderSurfaceWire(t *testing.T) {
 				}
 			}
 			perf := speed.PerfView{Ledger: ledger, OK: true, Recording: true, Now: now}
-			comparisons := cockpitComparisons(perf, publication, map[string]bool{tc.source: true}, map[string]bool{surfaceSubscription: true})
+			comparisons := cockpitComparisons(perf, publication, map[string]bool{tc.source: true}, map[string]bool{surfaceSubscription: true}, nil)
 			published := materializeCockpitPublication(publication, []*digest.Model{model}, false)
 			if comparisons == nil || published == nil {
 				t.Fatal("publication or model comparisons did not reach the cockpit wire")
@@ -584,7 +584,7 @@ func providerComparisonWire(t *testing.T, now time.Time) wire.CockpitData {
 	for i := range publication.Models {
 		roster = append(roster, &publication.Models[i])
 	}
-	comparisons := cockpitComparisons(k2View(now, sessions...), publication, map[string]bool{"codex": true}, map[string]bool{surfaceSubscription: true})
+	comparisons := cockpitComparisons(k2View(now, sessions...), publication, map[string]bool{"codex": true}, map[string]bool{surfaceSubscription: true}, nil)
 	if comparisons == nil {
 		t.Fatal("missing comparisons")
 	}
