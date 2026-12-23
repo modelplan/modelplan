@@ -6,7 +6,7 @@ import { inputOwner } from './input.js';
 import { firstQuotaEvent, quotaEvents } from './glance.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { HOUR, tapeSpan, tapeStep, type TapeView } from './tape.js';
+import { HOUR, tapePlateTime, tapeSpan, tapeStep, type TapeView } from './tape.js';
 import { TAPE_PUSH, backToNow, choose, drag, grab, leverPosition, release, rest, shownSpan, step } from './tape-push.js';
 
 const ZOOM = 220, SPRING = 120, GLIDE = 160, FADE = 150, RETURN = 60_000;
@@ -222,20 +222,26 @@ export function paintTapeCursor(c: TE) {
     const width = plate.offsetWidth;
     // Keep the stamp inside the ruler at an endpoint, where centering it would clip the arrow.
     plate.style.left = `clamp(0px, calc(${position * 100}% - ${width / 2}px), calc(100% - ${width}px))`;
-    const { left, right } = plate.getBoundingClientRect();
-    for (const tick of ticks) {
-      const box = tick.getBoundingClientRect();
-      tick.style.visibility = box.right > left && box.left < right ? 'hidden' : '';
-    }
   }
   const tip = tape.querySelector<HTMLOutputElement>('.te-tape-tip')!;
   tip.style.opacity = opacity;
   if (c.tapeHover !== null && !preview) {
     tip.hidden = false;
-    tip.textContent = c.shortTime((c.model?.now ?? Date.now()) + c.tapeHover * tapeView(c).span);
-    tip.style.left = `clamp(0px, calc(${c.tapeHover * 100}% - 2ch), calc(100% - 5ch))`;
+    const now = c.model?.now ?? Date.now(), at = now + c.tapeHover * tapeView(c).span;
+    // #2926: a clock alone names no day on thirty days.
+    tip.textContent = c.range === '30d' ? tapePlateTime(c.appearance.locale, at, now, c.shortTime(at)) : c.shortTime(at);
+    const width = tip.offsetWidth;
+    tip.style.left = `clamp(0px, calc(${c.tapeHover * 100}% - ${width / 2}px), calc(100% - ${width}px))`;
   } else {
     tip.hidden = true;
+  }
+  // #2926: the ruler's words give way to the stamp over them, the preview's plate or the pointer's label. The label has
+  // no ground of its own around it, so it also keeps a space: "12:00 13:59" must not read as one.
+  const stamp = position === null ? null : tip.hidden ? plate : tip;
+  const cover = stamp?.getBoundingClientRect(), space = stamp === tip ? 4 : 0;
+  for (const tick of ticks) {
+    const box = tick.getBoundingClientRect();
+    tick.style.visibility = cover && box.right > cover.left - space && box.left < cover.right + space ? 'hidden' : '';
   }
   const help = tape.querySelector<HTMLOutputElement>('.te-tape-help')!;
   help.hidden = !c.tapeHoverHelp || preview;

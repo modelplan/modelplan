@@ -493,6 +493,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane > span { top:0; margin-inline-end:4px }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-track { top:0 }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay { inset:20px 0 auto 98px; height:64px }
+/* #2926: the pointer's label and the help text sit on the ruler's own line. */
+.te-deck:not([data-tour-step]) .te-time[data-strip] :is(.te-tape-tip,.te-tape-help) { bottom:calc(100% + 3.5px); line-height:13px }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay .te-tape-now {
   top:0; left:0; width:1px; height:64px;
 }

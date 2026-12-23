@@ -145,7 +145,8 @@ export const INVARIANTS = [
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
 const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', ...USABLE];
 // #2837: what a failed lane may keep beside the grey band of its last value. Without that band these are violations too.
-const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
+// #2926: published peak hours do not come from the failed read, so their hatching stays on that band.
+const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
 const has = (classes, wanted) => classes.filter(c => wanted.includes(c));
 
 /**
