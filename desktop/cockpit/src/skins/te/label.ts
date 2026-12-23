@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { shortModelName } from '../../../shared/runtime/model-display.js';
 export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 
@@ -6,6 +7,20 @@ export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"
 export function nameHTML(name: string, tag: 'b' | 'small' | 'span' = 'span', className = '') {
   const text = escapeHTML(name);
   return `<${tag} class="te-name${className ? ' ' + className : ''}" title="${text}">${text}</${tag}>`;
+}
+
+export function modelNameHTML(name: string, peers: readonly string[], tag: 'b' | 'small' | 'span' = 'span', className = '') {
+  const full = escapeHTML(name);
+  return `<${tag} class="te-name${className ? ' ' + className : ''}" title="${full}" aria-label="${full}">${escapeHTML(shortModelName(name, peers))}</${tag}>`;
+}
+
+/** #2118: the Unlisted marker is its own 11/500 muted element, so only the name beside or above it may truncate. */
+export const unlistedHTML = (marker: string, effort = '') =>
+  `<small class="te-unlisted">${effort ? escapeHTML(effort) + ' ' : ''}${escapeHTML(marker.trim())}</small>`;
+
+/** An unpublished name prints alone; its title still reads in full with the marker. */
+export function unlistedNameHTML(name: string, marker: string, tag: 'b' | 'span' = 'span') {
+  return `<${tag} class="te-name" title="${escapeHTML(name + marker)}">${escapeHTML(name)}</${tag}>`;
 }
 
 /** SVG labels use the prototype's measured ellipsis, retaining a trailing version and tier. */

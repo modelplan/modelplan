@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // HistoryProviders is the supported count-adapter inventory. The projection
@@ -98,19 +99,14 @@ func HistoryRootLive(multi bool, root string) bool {
 }
 
 // HistoryToolRootLive is HistoryRootLive after consent: for Antigravity it also checks that a
-// conversation directory exists, which lists nothing; Copilot is live with either its
-// session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
+// conversation folder or a profile parent folder exists, which lists nothing; Copilot is live with
+// either its session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
 func HistoryToolRootLive(tool, root string) bool {
 	if tool == "copilot" {
 		return HistoryDetected(tool, root)
 	}
 	if tool == antigravityTool {
-		for _, r := range antigravityRoots {
-			if safePath(filepath.Join(root, filepath.FromSlash(r), "conversations"), true) == nil {
-				return true
-			}
-		}
-		return false
+		return agRootLive(root)
 	}
 	return HistoryRootLive(tool == "kimi", root)
 }
@@ -371,9 +367,9 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 	cutoff := now.AddDate(0, 0, -30)
 	sessions, models := map[string]bool{}, map[string]bool{}
 	status := ""
-	if tool == "gemini" || tool == "qwen" {
+	if tool == geminiTool.source || tool == qwenTool.source {
 		historyTool := geminiTool
-		if tool == "qwen" {
+		if tool == qwenTool.source {
 			historyTool = qwenTool
 		}
 		result := readHistoryWindow(home, now, historyTool, cutoff, access.StillValid)
@@ -410,7 +406,7 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 			if entry.At.IsZero() || entry.At.Before(cutoff) || entry.At.After(now) {
 				return
 			}
-			if tool == "grok" && !historyGrokScopeEligible(state, entry) {
+			if tool == toolid.Grok && !historyGrokScopeEligible(state, entry) {
 				return
 			}
 			if entry.diagnosticSession != "" {
@@ -420,13 +416,13 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 				models[entry.Model] = true
 			}
 		}
-		if tool == "copilot" {
+		if tool == toolid.Copilot {
 			for _, entry := range reconcileCopilot(state.Entries) {
 				emit(entry)
 			}
 		} else {
 			entries := state.Entries
-			if tool == "kimi" {
+			if tool == toolid.Kimi {
 				entries = kimiUnpairedEntries(entries, cutoff, now)
 			}
 			for _, entry := range entries {

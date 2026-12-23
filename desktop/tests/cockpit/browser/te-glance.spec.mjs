@@ -683,6 +683,32 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
   await expect(tape).toHaveAttribute('data-read-only', '');
 });
 
+test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its own 5 pt height', async ({ page }) => {
+  const data = readings();
+  data.details.peaks = [{ rowId: data.projection.rows[0].id, status: 'tentative', startsAt: '2026-11-05T12:00:00Z', endsAt: '2026-11-05T18:00:00Z' }];
+  const drawn = async form => {
+    const { receive } = await open(page, 'day', 'en', form);
+    expect(await receive('display', { data })).toBe(true);
+    return page.locator('[data-role=quota-tape] .te-tape-peak').first().evaluate(node => {
+      const style = getComputedStyle(node);
+      return { pattern: style.backgroundImage, opacity: style.opacity, height: style.height, strip: !!node.closest('[data-strip]') };
+    });
+  };
+  const strip = await drawn('deck'), glance = await drawn('glance');
+  expect(strip.strip).toBe(true);
+  expect(glance).toEqual({ pattern: strip.pattern, opacity: '1', height: '5px', strip: false });
+});
+
+test('D831: the Glance keeps an acknowledged update as a read row with the lamp off', async ({ page }) => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const { receive } = await open(page);
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+  const key = page.locator('[data-role=te-alert]');
+  await key.press('Enter');
+  await expect(page.locator('[data-role=te-reminder-list] li', { hasText: 'App update available' })).toHaveAttribute('data-unread', 'false');
+  await expect(key).toHaveAttribute('data-unread', '1'); // the fixture's one unread quota record, not the update
+});
+
 for (const locale of ['en', 'zh-CN']) {
   test(`Glance prioritizes a later forecast over a healthy reset (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', locale);
@@ -698,7 +724,7 @@ for (const locale of ['en', 'zh-CN']) {
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('[data-role=glance-conclusion]');
     await expect(conclusion.locator('b')).toHaveText('Codex');
-    await expect(conclusion.locator('[data-estimate=true]')).toHaveAttribute('title', locale === 'en' ? /5-hour runs out/ : /5时额约/);
+    await expect(conclusion.locator('[data-estimate=true]')).toHaveAttribute('title', locale === 'en' ? /5-hour runs out/ : /5 小时额约/);
     await expect(page.locator('.te-glance-row').first().locator('.te-window-name')).toHaveText(locale === 'en' ? '5h' : '5时');
   });
 

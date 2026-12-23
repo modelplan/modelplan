@@ -3,7 +3,7 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teGapSpan, teGlanceConclusion, teGlanceReadingAge, teGlanceReserveText, teTapeWeekdayWidth, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
+import { teEdgeWords, teGapSpan, teGlanceConclusion, teGlanceReadingAge, teGlanceReserveText, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -14,7 +14,7 @@ import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, quotaCells } fr
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
-import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML } from '../tape.js';
+import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapePlateTime } from '../tape.js';
 import { eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
@@ -217,35 +217,45 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today');
   const eventName = event && c.local(event.row.row.name);
+  const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
+  const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
+  // Spec section 5: in the preview the time is on the plate, so the event text carries none.
+  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week).text;
   const eventText = event && (() => {
-    const time = tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
+    const time = when(event.kind === 'forecast');
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
     const detail = event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) : events[event.kind](time);
-    const bank = Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE);
-    return detail + (!selected && bank !== c.page ? events.page(bank + 1) : '');
+    return detail + pageNote;
   })();
   const basisAt = event?.kind === 'forecast' ? eventText?.search(/ ?[（(]/) ?? -1 : -1;
   const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
-  const compact = event?.kind === 'forecast' ? events.forecast('', tapeEventTime(locale, event.at, now, true).text).split(/ ?[（(]/)[0] : '';
+  // Spec section 5: the shorter form leaves out the window name; fitQuotaConclusion takes it when the line overflows.
+  const compact = event?.kind === 'forecast' ? events.forecast('', when(true)).split(/ ?[（(]/)[0] :
+    event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote : '';
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
-  }<span${compact ? ` data-role="deck-run-out" data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
+  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
     basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
-  const stamp = previewAt ? previewAt.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) + ' ' +
-    c.shortTime(previewAt.getTime()) : '';
+  const stamp = previewAt ? tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime())) : '';
   const preview = teCommonWords[locale].previewBadge.trimEnd();
   const fullEvent = eventText ? [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
   const heading = previewAt ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
-  const headingHTML = previewAt ? `<span class="te-tape-preview">${preview} <span class="te-tape-plate">${html(stamp)}</span></span>${eventHTML ? ' · ' + eventHTML : ''}` :
-    eventHTML || html(heading);
+  // The conclusion is one line (spec section 5, D756): an announced reset's reason or a notice's detail runs on at its end,
+  // and beside an event the notice stays in the line's full text. Nothing is drawn below it, across the divider.
+  const noticeDetail = notice?.detail ? c.local(notice.detail) : '';
+  const noticeLine = previewAt || !notice ? '' : [event ? c.local(notice.heading) : '', noticeDetail].filter(Boolean).join(' · ');
+  const title = [heading, c.note || noticeLine].filter(Boolean).join(' · ');
+  const stampHTML = previewAt ? `<span class="te-tape-preview">${preview} <span class="te-tape-plate">${html(stamp)}</span></span>` : '';
+  const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || html(heading);
+  const more = c.note ? `<span class="te-tape-note">${html(c.note)}</span>` : !previewAt && !event && noticeDetail ? `<span>${html(noticeDetail)}</span>` : '';
+  const lineHTML = factHTML + (more ? `<small class="te-conclusion-more"> · ${more}</small>` : '');
+  const shape = c.note || previewAt ? '' : event?.kind === 'forecast' ? ' te-run-out-conclusion' : more ? ' te-notice-conclusion' : '';
   const navigation = `<span class="te-tape-event-controls">
       ${previewAt ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
-  const noticeDetail = notice?.detail ? c.local(notice.detail) : '';
-  const detail = c.note || (!previewAt && notice ? (event ? [c.local(notice.heading), noticeDetail].filter(Boolean).join(' · ') : noticeDetail) : '');
-  return `<h2 class="te-quota-conclusion${!previewAt && event?.kind === 'forecast' ? ' te-run-out-conclusion' : ''}" title="${html(heading)}">${headingHTML}</h2>${navigation}${detail ? `<p class="te-tape-note">${html(detail)}</p>` : ''}` +
+  return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}">${lineHTML}</h2>${navigation}` +
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 

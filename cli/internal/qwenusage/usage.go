@@ -5,6 +5,7 @@ package qwenusage
 import (
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -99,7 +100,7 @@ func Read(path string, now time.Time) Report {
 		r.Status = "too-large"
 		return r
 	}
-	published := publication.CachedModelIDs("", "qwen")
+	published := publication.CachedModelIDs("", toolid.Qwen)
 	by := map[string]Period{}
 	failed := false
 	for _, p := range paths {

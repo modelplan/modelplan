@@ -8,6 +8,68 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 @MainActor final class NativeDeckInputTests: XCTestCase {
+    private func withFocusDeck(_ run: (NativeDeckMount, NSWindow) throws -> Void) throws {
+        _ = NSApplication.shared
+        for dark in [false, true] {
+            let deck = try NativeDeckMount(appearance: .init(theme: dark ? .night : .day,
+                locale: .en, profile: .full, skin: dark ? .teBlack : .teSilver))
+            let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+            deck.place(in: deck.surfaceBounds, scale: 1)
+            try run(deck, window)
+        }
+    }
+
+    private func focusFrame(_ focus: String? = nil, lock: HardwareInputLock? = nil) -> HardwareFrame {
+        .init(context: "synthetic", viewRevision: 1, lamps: [], disabled: [],
+              legends: [.init(partId: "key-all", text: "All"), .init(partId: "key-alert", text: "Alerts")],
+              currentTier: .h, sliderPosition: 1, a11ySummary: "Summary",
+              focus: focus.map { .focusRequest(.init(partId: $0)) }, inputLock: lock)
+    }
+
+    func testCloseAndReopenRestoresLastDeckPart() throws {
+        try withFocusDeck { deck, window in
+            deck.apply(focusFrame())
+            let all = try XCTUnwrap(deck.input.parts["key-all"])
+            XCTAssertTrue(window.makeFirstResponder(all))
+            deck.setInputSuspended(true)
+            XCTAssertTrue(window.makeFirstResponder(nil))
+            deck.setInputSuspended(false)
+            XCTAssertTrue(window.firstResponder === all)
+            XCTAssertEqual(all.accessibilityLabel(), "All")
+            XCTAssertTrue(all.isAccessibilityEnabled())
+        }
+    }
+
+    func testOverlayDismissalWithoutDirectiveRestoresPreviousPart() throws {
+        try withFocusDeck { deck, window in
+            deck.apply(focusFrame())
+            let all = try XCTUnwrap(deck.input.parts["key-all"])
+            XCTAssertTrue(window.makeFirstResponder(all))
+            deck.apply(focusFrame("lcd-main", lock: .init(reason: "Help")))
+            XCTAssertFalse(all.isAccessibilityEnabled())
+            deck.apply(focusFrame())
+            XCTAssertTrue(window.firstResponder === all)
+            XCTAssertTrue(all.isAccessibilityEnabled())
+            deck.input.advance(from: all.id, backwards: true)
+            XCTAssertTrue(window.firstResponder === deck.input.parts["key-close"])
+        }
+    }
+
+    func testFocusReturnSurvivesLaterRepaintDuringClose() throws {
+        try withFocusDeck { deck, window in
+            deck.apply(focusFrame("key-all"))
+            deck.setInputSuspended(true)
+            // The page's focus request arrives during suspension. A later repaint has no directive.
+            deck.apply(focusFrame("key-alert"))
+            deck.apply(focusFrame())
+            deck.setInputSuspended(false)
+            XCTAssertTrue(window.firstResponder === deck.input.parts["key-alert"])
+        }
+    }
+
     func testCommitRequiresReleaseAndStaysCancelledAfterSlidingBack() throws {
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
         var events = [HardwareInputEvent]()
@@ -105,6 +167,34 @@ extension NativeDeckInputTests {
                          disabled: [.init(partId: "knob", reason: "No efforts")], a11ySummary: "Models"))
         XCTAssertFalse(knob.isAccessibilityEnabled())
         XCTAssertFalse(knob.accessibilityPerformIncrement())
+    }
+
+    func testUnknownCurrentTierRestsAndTurnsFromPublishedFallback() throws {
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full,
+                                                       reduceMotion: true, skin: .teSilver))
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        func frame(preview: String? = nil) throws -> HardwareFrame {
+            var fields: [String: Any] = ["context": "deck", "viewRevision": 1, "lamps": [], "disabled": [],
+                                         "fallbackTier": "XH", "a11ySummary": "Models"]
+            fields["previewTier"] = preview
+            return try JSONDecoder().decode(HardwareFrame.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+
+        deck.apply(try frame())
+        let angles = TEControlParameters.d26.knob
+        XCTAssertEqual(deck.metal.displayedKnobAngle, angles.angle(of: .xhigh))
+        XCTAssertNil(deck.controls.currentTier)
+        XCTAssertNil(deck.controls.recommendedTier)
+        XCTAssertEqual(knob.accessibilityValue() as? String, "Current tier unknown")
+        XCTAssertTrue(knob.accessibilityPerformIncrement())
+        XCTAssertTrue(events.contains(.knobStep(.init(partId: "knob", tier: .max))))
+
+        deck.apply(try frame(preview: "MAX"))
+        XCTAssertEqual(deck.metal.displayedKnobAngle, angles.angle(of: .max))
+        deck.apply(try frame())
+        XCTAssertEqual(deck.metal.displayedKnobAngle, angles.angle(of: .xhigh))
     }
 
     func testKeyboardHelpOwnsNativeRespondersAndHardwareActions() throws {
