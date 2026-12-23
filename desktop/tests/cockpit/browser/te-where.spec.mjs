@@ -852,14 +852,21 @@ test('#2044: the wheel scrolls the Where list from the text of a row, not only f
     const style = getComputedStyle(node);
     return style.overflowY === 'hidden' && style.overscrollBehaviorY !== 'auto';
   }).map(node => node.tagName + '.' + node.className))).toEqual([]);
-  // The second row runs and the third does not: their state cells are drawn differently.
-  for (const [index, cell] of [[1, 'b'], [1, '.te-where-tool .te-name'], [1, '.te-where-status'],
-    [2, '.te-where-status'], [1, '.te-where-model .te-name'], [1, 'strong']]) {
+  // Running and ended state cells are drawn differently. Running sessions sort first, so find that row by its title.
+  const rows = sessions.getByRole('row');
+  const running = rows.filter({ hasText: 'Work 2' });
+  await expect(running.locator('.te-where-status')).toContainText('Running');
+  for (const ended of [rows.nth(1), rows.nth(2)]) {
+    await expect(ended.locator('.te-where-status')).toContainText('ago');
+  }
+  for (const [row, cell] of [[running, '.te-where-status'], [rows.nth(1), 'b'], [rows.nth(1), '.te-where-tool .te-name'],
+    [rows.nth(1), '.te-where-status'], [rows.nth(2), '.te-where-status'], [rows.nth(1), '.te-where-model .te-name'],
+    [rows.nth(1), 'strong']]) {
     await page.keyboard.press('Home');
     await expect.poll(() => scrolled(sessions)).toBe(0);
-    await sessions.getByRole('row').nth(index).locator(cell).hover();
+    await row.locator(cell).hover();
     await page.mouse.wheel(0, 2000);
-    await expect(position, `row ${index + 1} ${cell}`).toHaveText('5–8 / 8');
+    await expect(position, `${row} ${cell}`).toHaveText('5–8 / 8');
   }
 });
 
