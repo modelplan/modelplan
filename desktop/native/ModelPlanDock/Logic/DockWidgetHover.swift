@@ -32,6 +32,26 @@ public enum DockHoverTriangle {
     }
 }
 
+/// The last pointer positions towards an open card (`DockHoverTriangle`, apex = the oldest of three). Repeated
+/// reads of one position count once, so a host may sample as often as it likes; the protection itself is bounded
+/// by the caller's 220 ms delay.
+public struct DockHoverSafeArea: Sendable {
+    private var trail: [CGPoint] = []
+    public init() {}
+    public mutating func sample(_ pointer: CGPoint?) {
+        guard let pointer, pointer.x.isFinite, pointer.y.isFinite else { trail.removeAll(); return }
+        guard trail.last != pointer else { return }
+        trail.append(pointer)
+        if trail.count > 3 { trail.removeFirst() }
+    }
+    /// The pointer is heading for the card and is still inside the triangle towards it.
+    public func protects(card: CGRect) -> Bool {
+        guard trail.count >= 2, let apex = trail.first, let pointer = trail.last,
+              DockHoverTriangle.approaches(from: apex, to: pointer, card: card) else { return false }
+        return DockHoverTriangle.contains(pointer, apex: apex, card: card, tolerance: DockWidgetSpec.triangleTolerancePt)
+    }
+}
+
 public enum DockWidgetCardPlacement {
     /// The side the card opens on: towards the inside of the screen (right edge -> left of the widget, left edge ->
     /// right of it); floating -> the side with more room. Returned as the DockEdge DockCardPlacement expects.

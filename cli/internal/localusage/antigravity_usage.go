@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -45,46 +46,6 @@ const (
 	agDeadline     = 10 * time.Second
 	agDefaultModel = "Antigravity"
 )
-
-// The independent places the Antigravity IDE, CLI and variants keep conversations
-// (ccusage paths.rs). No environment override is read.
-var antigravityRoots = []string{
-	".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide",
-	".gemini/antigravity-backup", ".gemini/antigravity-acp", ".config/antigravity",
-}
-
-// Orca and T3 Code run Antigravity with one folder per profile, so a conversation folder is
-// <home>/<parent>/<profile>/<below> (ccusage 9dc125a5 rust/adapters/antigravity/src/paths.rs).
-// Orca's antigravity-chat parent follows Token Monitor 6c2626c1
-// src/shared/providers/antigravity/acpPaths.js (ORCA_ANTIGRAVITY_SESSION_CONTAINERS).
-// These are fixed folders below home: ccusage's ORCA_USER_DATA_PATH, T3CODE_HOME and
-// ANTIGRAVITY_DATA_DIR overrides are not read.
-var antigravityProfileRoots = []struct{ parent, below string }{
-	{".gemini/sessions", "conversations"},
-	{".config/orca/agy-sessions", "conversations"},
-	{"Library/Application Support/orca/agy-sessions", "conversations"},
-	{"AppData/Roaming/orca/agy-sessions", "conversations"},
-	{".config/orca/antigravity-chat", "conversations"},
-	{"Library/Application Support/orca/antigravity-chat", "conversations"},
-	{"AppData/Roaming/orca/antigravity-chat", "conversations"},
-	{".t3/userdata/providers/antigravity", "antigravity-acp/conversations"},
-	{".t3/dev/providers/antigravity", "antigravity-acp/conversations"},
-}
-
-// agRootLive checks metadata only; profile folders are listed during admitted discovery.
-func agRootLive(home string) bool {
-	for _, root := range antigravityRoots {
-		if safePath(filepath.Join(home, filepath.FromSlash(root), "conversations"), true) == nil {
-			return true
-		}
-	}
-	for _, r := range antigravityProfileRoots {
-		if safePath(filepath.Join(home, filepath.FromSlash(r.parent)), true) == nil {
-			return true
-		}
-	}
-	return false
-}
 
 // agProfiles names the folders among the first agMaxScan entries of parent. A missing,
 // unreadable or symlinked parent has none, and a symlinked or hidden entry is not a profile.
@@ -162,20 +123,20 @@ func antigravityDatabases(home string, stillValid func() bool) []string {
 		})
 		return errors.Is(walkErr, errHistoryDiscoveryRevoked)
 	}
-	for _, root := range antigravityRoots {
+	for _, root := range detect.AntigravityRoots {
 		scanned := 0
 		if !historyDiscoveryAllowed(stillValid) || walk(filepath.Join(home, filepath.FromSlash(root), "conversations"), &scanned) {
 			return nil
 		}
 	}
-	for _, r := range antigravityProfileRoots {
+	for _, r := range detect.AntigravityProfileRoots {
 		if !historyDiscoveryAllowed(stillValid) {
 			return nil
 		}
-		parent := filepath.Join(home, filepath.FromSlash(r.parent))
+		parent := filepath.Join(home, filepath.FromSlash(r.Parent))
 		scanned := 0
 		for _, profile := range agProfiles(parent) {
-			if !historyDiscoveryAllowed(stillValid) || walk(filepath.Join(parent, profile, filepath.FromSlash(r.below)), &scanned) {
+			if !historyDiscoveryAllowed(stillValid) || walk(filepath.Join(parent, profile, filepath.FromSlash(r.Below)), &scanned) {
 				return nil
 			}
 		}

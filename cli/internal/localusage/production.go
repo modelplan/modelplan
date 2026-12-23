@@ -106,7 +106,7 @@ func HistoryToolRootLive(tool, root string) bool {
 		return HistoryDetected(tool, root)
 	}
 	if tool == antigravityTool {
-		return agRootLive(root)
+		return detect.AntigravityHistoryFolder(root)
 	}
 	return HistoryRootLive(tool == "kimi", root)
 }
@@ -121,9 +121,9 @@ func HistoryDetected(tool, root string) bool {
 	case "copilot":
 		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
 	case antigravityTool:
-		// Presence of the tool's own directory, the same signal detection already uses; the
-		// conversation store below it is not listed.
-		return detect.LocalRoot(filepath.Join(root, ".gemini", "antigravity"))
+		// Presence of the tool's own directory or of a conversation folder, the same signals
+		// detection uses; nothing is listed.
+		return detect.LocalRoot(filepath.Join(root, ".gemini", "antigravity")) || detect.AntigravityHistoryFolder(root)
 	case "gemini":
 		// The reader's own path check (no symlink anywhere on the path) applies to the root first.
 		if safePath(root, true) != nil {
