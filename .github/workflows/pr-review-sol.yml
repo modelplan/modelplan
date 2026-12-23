@@ -54,6 +54,17 @@
 #   spending tokens it skips a head that already has this lane's verdict (and, counting, any counting verdict or another
 #   sticky reviewer); right before posting it re-reads the PR and posts nothing if the head moved or the verdict
 #   appeared meanwhile.
+#
+# Claude shadow (#2802 PR A): while vars.PR_REVIEW_CLAUDE_MODE is "shadow" (any other value: off), three more jobs ask Claude
+# Opus for a second, blind review of an ordinary PR. It counts for nothing: the result is a comment by the Actions bot
+# without a VERDICT line, and no job here waits for it or fails with it (continue-on-error).
+# - claude-prepare builds the packet (sol-prepare.mjs with REVIEWER=claude) after checking the ci run, the PR and the head
+#   through the API. Forks, other branches and stale heads are refused. No secret.
+# - claude-review runs the pinned, digest-checked Claude Code CLI without tools. It has no checkout, no token permission and
+#   an empty home and working directory; CLAUDE_CODE_OAUTH_TOKEN (environment pr-review) is named only by its call step.
+# - claude-post re-reads the PR and posts with the job token. No model credential.
+# The packet (public PR data) and the checked answer pass between the jobs as artifacts kept for one day. Errors are fixed
+# codes in the log and the run summary. scripts/workflow-policy.mjs (claudeShadowProblems) enforces this shape.
 name: pr review sol
 on:
   workflow_run:
@@ -163,7 +174,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
@@ -229,3 +240,133 @@ jobs:
       - name: Clean up the review directory
         if: always()
         run: rm -rf "$RUNNER_TEMP/pr-review-sol"
+
+  claude-prepare:
+    if: >-
+      vars.PR_REVIEW_CLAUDE_MODE == 'shadow' &&
+      github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'ci' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.pull_requests[0].number) ||
+       (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005' && github.triggering_actor == 'guanbear' && inputs.fallback_head == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+      checks: read
+      statuses: read
+    outputs:
+      review: ${{ steps.prep.outputs.review }}
+      pr: ${{ steps.prep.outputs.pr }}
+      head: ${{ steps.prep.outputs.head }}
+      tier: ${{ steps.prep.outputs.tier }}
+      base: ${{ steps.prep.outputs.base }}
+      bundle: ${{ steps.prep.outputs.bundle }}
+    steps:
+      - name: Check out main (trusted scripts only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Check the event and build the packet (no secret)
+        id: prep
+        env:
+          REVIEWER: claude
+          LANE: ghclaudeshadow
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          PR: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || github.event.workflow_run.pull_requests[0].number }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/pr-review/sol-prepare.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.prep.outputs.review == 'true'
+        with:
+          name: claude-packet
+          path: ${{ runner.temp }}/pr-review-sol/claude
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  claude-review:
+    needs: claude-prepare
+    if: needs.claude-prepare.outputs.review == 'true'
+    runs-on: ubuntu-24.04
+    environment: pr-review
+    timeout-minutes: 30
+    continue-on-error: true
+    concurrency:
+      group: pr-review-claude-${{ needs.claude-prepare.outputs.pr }}
+      cancel-in-progress: true
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: claude-packet
+          path: ${{ runner.temp }}/claude/bundle
+      - name: Check the bundle and install the pinned CLI (no secret)
+        env:
+          BUNDLE: ${{ needs.claude-prepare.outputs.bundle }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/claude/bundle"
+          cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"
+          node claude-call.mjs install
+      - name: Ask the model (model credential only here)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          HEAD_SHA: ${{ needs.claude-prepare.outputs.head }}
+        run: node "$RUNNER_TEMP/claude/bundle/claude-call.mjs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: claude-answer
+          path: ${{ runner.temp }}/claude/answer/result.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  claude-post:
+    needs: [claude-prepare, claude-review]
+    if: ${{ !cancelled() && needs.claude-prepare.outputs.review == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - name: Check out main (trusted scripts only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: claude-answer
+          path: ${{ runner.temp }}/claude-answer
+      - name: Post the advisory comment (no model credential)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ needs.claude-prepare.outputs.pr }}
+          HEAD_SHA: ${{ needs.claude-prepare.outputs.head }}
+          TIER: ${{ needs.claude-prepare.outputs.tier }}
+          BASE: ${{ needs.claude-prepare.outputs.base }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/pr-review/claude-post.mjs

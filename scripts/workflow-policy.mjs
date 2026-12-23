@@ -545,8 +545,68 @@ function stepBlocks(jobLines) {
   return steps;
 }
 
-export function prReviewSolProblems(text) {
+// The Claude shadow (#2802 PR A): three jobs of pr-review-sol.yml with their own rules, below. Every other rule of the file
+// is applied to the text without them, unchanged, so the deciding lane may still name no other secret, write or upload.
+export const CLAUDE_SHADOW_JOBS = Object.freeze(["claude-prepare", "claude-review", "claude-post"]);
+const CLAUDE_USES = Object.freeze({
+  "claude-prepare": ["actions/checkout", "actions/setup-node", "actions/upload-artifact"],
+  "claude-review": ["actions/download-artifact", "actions/upload-artifact"],
+  "claude-post": ["actions/checkout", "actions/setup-node", "actions/download-artifact"],
+});
+const CLAUDE_CALL_RUN = 'run: node "$RUNNER_TEMP/claude/bundle/claude-call.mjs"';
+const CLAUDE_RUNS = Object.freeze({
+  "claude-prepare": ["run: node scripts/pr-review/sol-prepare.mjs"],
+  "claude-review": ["run: |", CLAUDE_CALL_RUN],
+  "claude-post": ["run: node scripts/pr-review/claude-post.mjs"],
+});
+const CLAUDE_PERMISSIONS = Object.freeze({
+  "claude-prepare": "contents: read|pull-requests: read|issues: read|actions: read|checks: read|statuses: read",
+  "claude-review": "",
+  "claude-post": "contents: read|pull-requests: read|issues: write",
+});
+const CLAUDE_INSTALL = ["set -euo pipefail", 'cd "$RUNNER_TEMP/claude/bundle"', 'cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"', "node claude-call.mjs install"].join("\n");
+export function claudeShadowProblems(text) {
   const problems = [];
+  const all = jobBlocks(text);
+  for (const m of text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)) if (!/@[0-9a-f]{40}$/.test(m[1])) problems.push("pr-review-sol.yml pins every action by commit SHA");
+  for (const name of CLAUDE_SHADOW_JOBS) {
+    const found = all.filter((j) => j.name === name);
+    if (found.length !== 1) { problems.push(`pr-review-sol.yml has exactly one ${name} job`); continue; }
+    const lines = found[0].lines, body = lines.join("\n"), trimmed = lines.map((l) => l.trim().replace(/^-\s+/, ""));
+    const bad = (why) => problems.push(`the ${name} job ${why}`);
+    const at = lines.findIndex((l) => /^ {4}permissions:/.test(l));
+    const perms = [];
+    for (let i = at + 1; at >= 0 && /^ {6}\S/.test(lines[i] ?? ""); i++) perms.push(lines[i].trim());
+    if (at < 0 || perms.join("|") !== CLAUDE_PERMISSIONS[name] || lines[at] !== (perms.length ? "    permissions:" : "    permissions: {}")) bad("has other token permissions than its fixed ones");
+    if (!lines.includes("    runs-on: ubuntu-24.04")) bad("runs only on ubuntu-24.04");
+    if (!lines.includes("    continue-on-error: true")) bad("must not decide the run's result");
+    if (trimmed.filter((l) => /^uses:/.test(l)).some((l) => !CLAUDE_USES[name].includes(/^uses: ([^@]+)@/.exec(l)?.[1]))) bad("uses another action");
+    if (trimmed.filter((l) => /^run:/.test(l)).join("\n") !== CLAUDE_RUNS[name].join("\n")) bad("runs another command");
+    if (/ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG|set -x|\bsecrets\s*\[|\bsteps\s*\[|tojson\(|secrets:\s*inherit/i.test(body)) bad("traces, or reads secrets indirectly");
+    const uploads = stepBlocks(lines).filter((s) => s.some((l) => l.includes("actions/upload-artifact@"))).map((s) => s.map((l) => l.trim()).filter((l) => /^(name|path|retention-days):/.test(l)).join("|"));
+    const want = { "claude-prepare": "name: claude-packet|path: ${{ runner.temp }}/pr-review-sol/claude|retention-days: 1", "claude-review": "name: claude-answer|path: ${{ runner.temp }}/claude/answer/result.json|retention-days: 1" }[name];
+    if (uploads.join("\n") !== (want ?? "")) bad("uploads anything but its one artifact");
+    const conjuncts = topConjuncts(jobIfText(lines)) ?? [];
+    if (name === "claude-prepare" && !(requiresMainGate(jobIfText(lines)) && conjuncts.includes("vars.PR_REVIEW_CLAUDE_MODE == 'shadow'"))) bad("runs only in shadow mode on main");
+    if (name !== "claude-prepare" && !conjuncts.includes("needs.claude-prepare.outputs.review == 'true'")) bad("runs only for a prepared packet");
+    if (name !== "claude-review") {
+      if (/\bsecrets\b/i.test(body) || /^ {4}environment:/m.test(body)) bad("names a secret or an environment");
+      continue;
+    }
+    if (!lines.includes("    needs: claude-prepare") || !lines.includes("    environment: pr-review")) bad("follows claude-prepare in the pr-review environment");
+    if (/github\s*\.\s*token|GITHUB_TOKEN|GH_TOKEN|github-token|\$\{\{\s*github\b/i.test(body)) bad("gets no GitHub credential");
+    const steps = stepBlocks(lines);
+    const holders = steps.filter((s) => s.some((l) => /\bsecrets\b/i.test(l)));
+    if ((body.match(/\bsecrets\b/gi) ?? []).length !== 1 || holders.length !== 1 || !holders[0].some((l) => l.trim() === "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}") || !holders[0].some((l) => l.trim() === CLAUDE_CALL_RUN)) bad("names CLAUDE_CODE_OAUTH_TOKEN once, in the call step");
+    const install = steps.find((s) => s.some((l) => l.trim() === "run: |"));
+    if ((install ?? []).slice(install?.findIndex((l) => l.trim() === "run: |") + 1).map((l) => l.trim()).filter(Boolean).join("\n") !== CLAUDE_INSTALL) bad("checks the bundle digest before it runs the bundle");
+  }
+  return [...new Set(problems)];
+}
+
+export function prReviewSolProblems(whole) {
+  const problems = claudeShadowProblems(whole);
+  const text = CLAUDE_SHADOW_JOBS.reduce(withoutJob, whole);
   const keys = onKeys(text);
   if (!/^ {4}workflows: \[ci, mac-compile, review-label\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("pr-review-sol.yml's workflow_run follows only ci, mac-compile and review-label");
   if (keys.join(",") !== PR_REVIEW_SOL_TRIGGERS.join(",")) problems.push("pr-review-sol.yml may start only from workflow_run and workflow_dispatch");
