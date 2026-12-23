@@ -1049,6 +1049,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     requestTrace = nil
     refreshAgain = false
   }
+  /// #2157 L4: the app's presentation is ready again. Ask once more although no row changed: the read made when the
+  /// context arrived can have been refused before consent and rows were accepted, and nothing else would ask.
+  public func recover() {
+    cancelReadRetry(); readRetryAttempt = 0
+    refresh()
+  }
   public func refresh() {
     // D695 (F01): a shown Glance asks with its own ticket while the Deck has no loaded page; the reply feeds both.
     guard let client, let ticket = page?.queryTicket ?? (glancePresented ? glancePage?.queryTicket : nil), let delivery else { return }

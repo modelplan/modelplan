@@ -79,9 +79,9 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
   return { sha, pr, queueRuns: runs, queueCheckRuns, desktopJobs: desktop.jobs, desktopRunId: desktop.id };
 }
 const okPr = { state: R.SUCCESS, why: "ok", hostedExempt: true };
-function group(c, { mode = "train", prResult = okPr, members = [], now = T0 } = {}) {
+function group(c, { mode = "train", prResult = okPr, members = [], now = T0, mac = null } = {}) {
   const steps = [...members.map((m) => ({ pr: m.pr, sha: m.sha, prResult: okPr, mergeProof: { ok: true } })), { pr: c.pr, sha: c.sha, prResult, mergeProof: { ok: true } }];
-  return R.evaluateGroup({ steps, ...c, groupSha: c.sha, repo: REPO, now, queueMac: mode, members });
+  return R.evaluateGroup({ steps, ...c, groupSha: c.sha, repo: REPO, now, queueMac: mode, members, mac });
 }
 const both = (c, opts = {}) => [group(c, { ...opts, mode: "legacy" }), group(c, { ...opts, mode: "train" })];
 const red = (j) => ({ status: "completed", conclusion: "failure" });
@@ -756,8 +756,8 @@ test("#2296 one merge-group CI run can supply all reusable family jobs without s
 
 const U11_WEB = ".github/workflows/u11-cockpit.yml";
 
-function localCompatibilityGroup() {
-  const c = commit();
+function localCompatibilityGroup(opts) {
+  const c = commit(opts);
   mutateFamily(c, U11_WEB, (run) => {
     run.jobs = run.jobs.flatMap((j) => j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => job(`webkit-shard / ${n}`)) : [j]);
   });
@@ -781,6 +781,27 @@ function bindJobs(c) {
 const smokeVerdict = (c, queueStatuses = []) => R.queueNativeSmoke({ queueRuns: c.queueRuns, queueStatuses, groupSha: G, now: T0 });
 const producerVerdict = (c) => Q.producerJobsState(R.latestRuns(c.queueRuns, R.queueRunScope(REPO), { keepCancelled: true }), G);
 const scopeLayouts = [localCompatibilityGroup, sharedCommit, reusableGroup];
+
+test("#2265 a candidate with neither a native-smoke job nor a smoke_mac decision stays pending", () => {
+  const trigger = {
+    drop: ["native-smoke"],
+    over: { "desktop.yml:queue-scope": (j) => ({ steps: j.steps.filter((s) => !s.name.includes("smoke_mac=")) }) },
+  };
+  for (const mode of ["train", "legacy"]) {
+    for (const hostedExempt of [false, true]) {
+      // As evaluate.mjs does: an exempt train group gets its Mac leg from the native smoke fast path.
+      const verdict = (opts) => {
+        const c = bindJobs(localCompatibilityGroup(opts));
+        return group(c, { mode, prResult: { ...okPr, hostedExempt }, ...(mode === "train" && hostedExempt && { mac: smokeVerdict(c) }) });
+      };
+      const label = `${mode}, exempt=${hostedExempt}`;
+      assert.equal(verdict().state, R.SUCCESS, `${label}: the complete candidate passes`);
+      const absent = verdict(trigger);
+      assert.equal(absent.state, R.PENDING, `${label}: ${absent.why}`);
+      assert.match(absent.why, /native-smoke not listed/, label);
+    }
+  }
+});
 
 function familyJob(c, path, name) {
   const run = c.queueRuns.find((r) => r.path === path);

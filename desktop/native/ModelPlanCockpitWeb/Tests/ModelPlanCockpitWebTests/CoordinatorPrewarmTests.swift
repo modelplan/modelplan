@@ -195,6 +195,26 @@ final class CoordinatorPrewarmTests: XCTestCase {
       await coordinator.shutdown(); await client.complete()
     }
   }
+  /// #2157 L4: a read that ended with no reply is not repeated by unchanged rows. The app's recovery asks again, and a
+  /// recovery that lands while a read is running asks once more after it.
+  @MainActor func testRecoveryAsksTheOpenPageAgainWithoutARowChange() async {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    await coordinator.consume(.context(delivery()))
+    coordinator.open()
+    for _ in 0..<1_000 { if await client.requests >= 1 { break }; await Task.yield() }
+    coordinator.recover()
+    await client.complete()
+    for _ in 0..<1_000 { if await client.requests >= 2 { break }; await Task.yield() }
+    var requests = await client.requests; XCTAssertEqual(requests, 2, "a running read is followed by one more")
+    await client.complete()
+    for _ in 0..<1_000 { await Task.yield() }
+    coordinator.recover()
+    for _ in 0..<1_000 { if await client.requests >= 3 { break }; await Task.yield() }
+    requests = await client.requests; XCTAssertEqual(requests, 3, "an idle page is asked for again")
+    await coordinator.shutdown(); await client.complete()
+  }
   /// b8-owner-63: a read that has not answered after `busyAfter` marks the presented page busy (its waiting line says the
   /// Mac is busy); slowness alone reports no failure, and a close ends the busy state.
   @MainActor func testASlowReadMarksThePageBusyWithoutReportingAFailure() async {
