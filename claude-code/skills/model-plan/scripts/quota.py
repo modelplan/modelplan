@@ -233,6 +233,8 @@ def read_claude_code(cache, session="", now=None):
         mine = [f for f in rows if session and f[0] == session_key(session) and f[4] == session_key(endpoint)]
         ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
         kept_ref = s.get("windowsRef") if src is s else src.get("subscriptionRef")
+        if src is s and not kept_ref and s.get("windowsUnbound") is not True and endpoint == "":
+            kept_ref = ident.get("subscriptionRef")  # saved before windows carried their own
         other_account = bool(endpoint == "" and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"])
         if mine and not mine[0][6]:
             src = {}
@@ -265,10 +267,11 @@ def read_claude_code(cache, session="", now=None):
     if not windows:
         st["reason"] = "Claude Code reported no usage windows (API key or not yet a response this session)"
     acct = {"source": "claude-code", "observedAt": observed, "harness": harness, "windows": windows}
-    # The subscription the CLI's status line recorded (a random local reference, never an identity).
-    ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
+    # The subscription the CLI's status line recorded (a random local reference, never an identity):
+    # the account these windows were recorded under, while it is the signed-in one. A custom endpoint's
+    # windows, and ones recorded before any account was known, do not inherit the signed-in account.
     ref = ident.get("subscriptionRef")
-    if isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
+    if endpoint == "" and kept_ref == ref and isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
             and os.environ.get("MODELPLAN_IDENTITY", "").lower() not in ("off", "0", "false"):
         acct["subscription"] = {"subscriptionRef": ref, "status": "verified", "basis": "claude-config", "observedAt": parse_time(ident["observedAt"])}
     return [acct], st

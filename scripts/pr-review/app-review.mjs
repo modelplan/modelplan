@@ -39,9 +39,12 @@ if (!env.GH_TOKEN) fail("no App token (the mint step did not run or failed)");
 
 const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
 const req = appReviewRequest(job, env.RUN_URL ?? "");
-const pr = await gh.get(`/pulls/${job.pr}`);
-if (pr?.head?.sha !== job.head) { say(`#${job.pr}: head moved from ${job.head} to ${pr?.head?.sha}; no native review`); process.exit(0); }
-if (pr?.state !== "open") { say(`#${job.pr}: not open; no native review`); process.exit(0); }
+async function checkHead() {
+  const pr = await gh.get(`/pulls/${job.pr}`);
+  if (pr?.head?.sha !== job.head) { say(`#${job.pr}: head moved from ${job.head} to ${pr?.head?.sha}; no native review`); process.exit(0); }
+  if (pr?.state !== "open") { say(`#${job.pr}: not open; no native review`); process.exit(0); }
+}
+await checkHead();
 // A second delivery of the same run step (or a re-run) never stacks a duplicate review for the same commit and verdict.
 const first = req.body.split("\n")[0];
 const reviews = await gh.all(`/pulls/${job.pr}/reviews`);
@@ -49,6 +52,7 @@ if (reviews.some((r) => isReviewerApp(r.user) && r.commit_id === job.head && r.s
   say(`#${job.pr}: modelplan-reviewer already reviewed ${job.head} as "${first}"`);
   process.exit(0);
 }
+await checkHead();   // again, directly before the write
 const r = await gh.post(`/pulls/${job.pr}/reviews`, req);
 // The acceptance facts, checked on the API's answer: the author is the App's bot user and the review is bound to the head.
 if (!isReviewerApp(r?.user)) fail(`the review was submitted as ${r?.user?.login ?? "?"} (id ${r?.user?.id ?? "?"}), not ${REVIEWER_APP.login}`);

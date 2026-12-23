@@ -924,12 +924,10 @@ const catalogueJSON = `{
           "support": "unsupported"
         },
         "endToEndTiming": {
-          "support": "partial",
-          "limitation": "recorded_fields_only"
+          "support": "unsupported"
         },
         "generationSpeed": {
-          "support": "partial",
-          "limitation": "recorded_fields_only"
+          "support": "unsupported"
         },
         "localHistory": {
           "support": "partial",
@@ -1304,7 +1302,8 @@ const catalogueJSON = `{
           "support": "unsupported"
         },
         "sessions": {
-          "support": "unsupported"
+          "support": "partial",
+          "limitation": "recorded_fields_only"
         },
         "statusLine": {
           "support": "unsupported"

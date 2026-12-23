@@ -2,7 +2,7 @@
 import AppKit
 import XCTest
 import ModelPlanSettings
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
@@ -194,6 +194,50 @@ private actor RestartingEngine: EngineClient {
         try await r.engine.publish()
         try await until("the woken session is shown") { !app.lifecyclePaused }
         XCTAssertEqual(members(app), ["aaaaaaaaaaaaaaaa"], "the revoked account never returns")
+    }
+
+    /// #2777: fails before, the held widget kept the ended number until the drag ended.
+    func testHeldWindowExpiringDuringADragLeavesTheFaceWithoutEndingTheDrag() async throws {
+        for allExpire in [false, true] {
+            let r = try await start(try HostPairedProjectionTests.rows(weekly: 40, fiveHour: 90,
+                weeklyDeadline: "2026-12-02T00:05:00Z", accountFreshUntil: "2027-01-01T00:00:00Z")), app = r.app
+            let dock = app.composition.dock, view = dock.dockView, id = "aaaaaaaaaaaaaaaa"
+            let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+            let anchor = try XCTUnwrap(view.interactionAnchor(id))
+            let local = CGPoint(x: anchor.midX, y: anchor.midY)
+            let down = CGPoint(x: frame.minX + local.x - view.bounds.minX, y: frame.maxY - local.y + view.bounds.minY)
+            try await until("a press on the ring is taken") { view.performPointerDown(atLocal: local, global: down) }
+            view.performPointerDrag(atLocal: CGPoint(x: local.x, y: local.y + 120), global: CGPoint(x: down.x, y: down.y - 120))
+            XCTAssertEqual(dock.edgePresentation?.moving, true)
+            let carried = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+
+            await r.engine.lose()
+            XCTAssertTrue(app.composition.holdsReading)
+            XCTAssertEqual(view.readoutForChecks(id)?.contains("40"), true, "the shown window before its deadline")
+            let passes = dock.fullRebuildPassesForChecks
+            r.clock.now = r.clock.now.addingTimeInterval(allExpire ? 40 * 86_400 : 300)
+            app.composition.refreshHeldReading()
+            XCTAssertEqual(app.composition.holdsReading, !allExpire)
+            func assertEnded(_ message: String) {
+                let readout = view.readoutForChecks(id)
+                XCTAssertNotEqual(readout?.contains("40"), true, message)
+                if allExpire { XCTAssertNotEqual(readout?.contains("90"), true, message) }
+            }
+            assertEnded("during the drag")
+            if !allExpire { XCTAssertEqual(view.readoutForChecks(id)?.contains("90"), true, "the live window remains") }
+            XCTAssertEqual(dock.fullRebuildPassesForChecks, passes, "nothing is rebuilt while the widget is held")
+            if allExpire {
+                // Nothing is left to show: the whole widget is withdrawn, as without a drag.
+                XCTAssertFalse(dock.presentationPermittedForChecks)
+            } else {
+                XCTAssertEqual(dock.edgePresentation?.paintedFrame, carried)
+                XCTAssertEqual(dock.edgePresentation?.moving, true, "the drag goes on")
+                view.performPointerDrag(atLocal: CGPoint(x: local.x, y: local.y + 160), global: CGPoint(x: down.x, y: down.y - 160))
+                XCTAssertNotEqual(dock.edgePresentation?.paintedFrame, carried)
+            }
+            view.performPointerUp(atLocal: CGPoint(x: local.x, y: local.y + 160), global: CGPoint(x: down.x, y: down.y - 160))
+            assertEnded("after release")
+        }
     }
 
     func testExpiredHeldWindowIsWithdrawn() async throws {

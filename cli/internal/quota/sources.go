@@ -82,7 +82,7 @@ type ccSnapshot struct {
 	Readings []ccSessionReading    `json:"readings,omitempty"`
 	Evidence map[string]ccEvidence `json:"evidence,omitempty"`
 	Conflict bool                  `json:"conflict,omitempty"`
-	// WindowsRef is the subscription the windows belong to. Pools holds the shared readings of the
+	// WindowsRef is the subscription the windows belong to, "" on a custom endpoint. Pools holds the shared readings of the
 	// other endpoints in use; Windows, Recent, Evidence and Conflict are the latest writer's.
 	WindowsRef string   `json:"windowsRef,omitempty"`
 	Pools      []ccPool `json:"pools,omitempty"`
@@ -90,6 +90,9 @@ type ccSnapshot struct {
 	// endpoint whose reading is no longer in Readings. ElsewhereFull: some no longer fit here either.
 	Elsewhere     string `json:"elsewhere,omitempty"`
 	ElsewhereFull bool   `json:"elsewhereFull,omitempty"`
+	// Unbound: the windows are Claude's own, but were recorded before the account in Identity was
+	// known. Without it, Claude's windows that name no subscription belong to Identity.
+	Unbound bool `json:"windowsUnbound,omitempty"`
 }
 
 type ccSession struct {
@@ -354,13 +357,10 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 	}
 	if resolved {
 		pool, shared := s.windowsFor(SessionKey(session), endpoint)
-		a.ObservedAt, a.Windows = answeredAt(shared, pool.ObservedAt), shared
+		a.ObservedAt, a.Windows, a.Subscription = answeredAt(shared, pool.ObservedAt), shared, s.binding(pool)
 	}
 	if a.Windows == nil {
 		a.Windows = []Window{}
-	}
-	if id := s.Identity; id != nil && id.Ref != "" && !IdentityOff() {
-		a.Subscription = &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
 	}
 	st.Status = "ok"
 	if len(a.Windows) == 0 {
@@ -1064,9 +1064,10 @@ func oneOf(v string, allowed ...string) string {
 
 var endpointRe = regexp.MustCompile(`^https?://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$`)
 
-// clipEndpoint keeps an already reduced base URL (scheme, host, path) and nothing else.
+// clipEndpoint keeps an already reduced base URL (scheme, host, path) and nothing else. Claude's own
+// address set explicitly is no custom endpoint: the signed-in account meters it as it does by default.
 func clipEndpoint(s string) string {
-	if len(s) > 200 || !endpointRe.MatchString(s) {
+	if s == claudeOAuthHost || len(s) > 200 || !endpointRe.MatchString(s) {
 		return ""
 	}
 	return s
