@@ -97,7 +97,7 @@ import ModelPlanSettings
         let app = try await makeApp()
         // Closed: Bring Cockpit Back opens it; Center and Move to wait for an open cockpit.
         var items = app.cockpitPlacementMenuItems(english: true, available: true)
-        XCTAssertEqual(titleList(items), ["Bring Full Panel Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
+        XCTAssertEqual(titleList(items), ["Bring Deck Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
         XCTAssertNotNil(items[0].action); XCTAssertNil(items[1].action); XCTAssertNil(items[2].action)
         items[0].action?()
         let console = try XCTUnwrap(console)

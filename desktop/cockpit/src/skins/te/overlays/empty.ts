@@ -2,11 +2,12 @@
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teEdgeWords } from '../../../strings/te/quota.js';
+import { readAt } from '../page.js';
 import type { QuotaRow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
-export function unread(c: TE, selected: QuotaRow) {
+export function unread(c: TE, selected: QuotaRow, now: number) {
   const code = selected.account?.lastFailure?.code ?? selected.row.reason.code;
   const keychain = code.startsWith('keychain_');
   const privacy = code === 'privacy_blocked';
@@ -20,7 +21,7 @@ export function unread(c: TE, selected: QuotaRow) {
     permission ? teQuotaWords[c.appearance.locale].permissionHint : format ?
       (c.appearance.teCanUpdate ? teQuotaWords[c.appearance.locale].updateHint : teEdgeWords[c.appearance.locale].formatSettings) :
     signedOut ? teQuotaWords[c.appearance.locale].signInHint : teQuotaWords[c.appearance.locale].networkHint;
-  const last = Number.isFinite(selected.observed) ? teQuotaWords[c.appearance.locale].lastSuccessful + c.shortTime(selected.observed) : '';
+  const last = Number.isFinite(selected.observed) ? teQuotaWords[c.appearance.locale].lastSuccessful + readAt(c, selected.observed, now) : '';
   return `<h2><span class="te-badge">?</span> ${label}<small>${html(last)}</small></h2>
       ${last ? '' : `<p class="te-muted">${teQuotaWords[c.appearance.locale].noPrevious}</p>`}
       <p>${hint}</p><button type="button" data-primary data-act="${action}">${action === 'subscriptions' ?

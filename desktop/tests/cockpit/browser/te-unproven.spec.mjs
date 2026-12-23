@@ -565,7 +565,7 @@ for (const theme of ['day', 'night']) {
           // Up and down, a list that scrolls (auto) does not cut what is below its fold.
           if (overflowY === 'hidden' || overflowY === 'clip') clipped ||= top < edge.top - 1 || bottom > edge.bottom + 1;
         }
-        if (clipped) cut.push(node.matches('.te-usage-name > b') ? 'usage row name: ' + own : own);
+        if (clipped) cut.push(own);
       }
       return { words: words.join(' | '), cut };
     });
@@ -573,8 +573,7 @@ for (const theme of ['day', 'night']) {
     const names = /ModelPlan|Claude Code|Claude|Codex|Cursor|Gemini CLI|Alpha|Bravo|Workshop|API|token|XH|MAX|Esc|Enter|\bwork\b|codex|claude|cursor|gemini/g;
     for (const { words, cut } of found) {
       expect(words.replace(names, '').match(/(?<![A-Za-z])[A-Za-z]{2,}(?![A-Za-z])/g) ?? [], words).toEqual([]);
-      // The Usage row name "Claude Code" is cut today (#2032); every other word must be whole.
-      expect(cut.filter(text => text !== 'usage row name: Claude Code')).toEqual([]);
+      expect(cut).toEqual([]);
     }
   });
 }

@@ -2075,7 +2075,7 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
         await expect(header.getByTitle(full, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
         await expect(header.locator('.te-unlisted')).toHaveText(marker);
         expect(await header.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-        expect(await header.evaluate(node => node.offsetWidth)).toBe(locale === 'en' ? 88 : 96);
+        expect(await header.evaluate(node => node.offsetWidth)).toBe(100);
         await expect(header.locator('..').locator('.star')).toHaveCount(0);
       }
       expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
@@ -2314,6 +2314,30 @@ async function advanceComparisonDelay(page, duration, elapsed = duration) {
     }
   }, { duration, elapsed });
 }
+
+test('model comparison: a point under Alerts starts no comparison on hover and is selected by a click', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  await page.locator('[data-act=page3]').press('Enter');
+  await pauseComparisonDelays(page);
+  const alerts = page.locator('[data-role=te-reminder-list]');
+  const point = page.getByRole('button', { name: /^Model 2 · Used/ }).locator('circle');
+  const name = page.locator('.te-compare-head .te-compare-name');
+  await page.keyboard.press('l');
+  await expect(alerts).toHaveCount(1);
+  await point.hover({ force: true });
+  await advanceComparisonDelay(page, 350);
+  await page.keyboard.press('Escape');
+  await expect(alerts).toHaveCount(0);
+  await expect(page.locator('[data-role=te-model-comparison]')).toHaveCount(0);
+  await expect(name).toHaveText('Model 1');
+
+  await page.keyboard.press('l');
+  await expect(alerts).toHaveCount(1);
+  await point.click({ force: true });
+  await expect(alerts).toHaveCount(0);
+  await expect(page.locator('[data-role=te-model-comparison]')).toHaveCount(0);
+  await expect(name).toHaveText('Model 2');
+});
 
 test('model comparison: hover dwell and focus retain all bars and fade after leaving', async ({ page }) => {
   const receive = await openOwnerModels(page, comparisonFixture(5));

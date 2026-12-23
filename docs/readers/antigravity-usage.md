@@ -12,6 +12,18 @@ snapshot's `localHistory` carries its per-day, per-model rows. Sessions (keyed r
 last time, model, counts) are kept in the same cache and returned by `ReadAntigravityCache`; the
 snapshot wire format is unchanged. Local only: no network, process or credential.
 
+## Detection from the folders alone
+
+Orca and T3 Code keep chats on a machine that has no Antigravity folder or program. A
+conversation folder below (the `conversations` folder itself for the first row, the folder above
+`<profile>` for the others) then detects Antigravity for its history alone: the check reads
+metadata only, lists nothing and refuses a symlink. The `antigravity.local_history` permission is
+offered; `antigravity.runtime_usage` is reported as not detected, tool-level (quota) lists and
+grants leave the tool out, and it does not count as a tool installed later (D240). Allowing the
+history there also records the undecided quota scope as off, because the tool record the grant
+writes would otherwise admit the quota reader (#924); Settings can turn it on once Antigravity is
+installed.
+
 ## Input
 
 `AntigravityDatabases(home)` lists `*.db` files below these conversation folders, never following
@@ -21,10 +33,12 @@ a symlink and opening nothing:
 |---|---|
 | `.gemini/antigravity{,-cli,-ide,-backup,-acp}/conversations`, `.config/antigravity/conversations` | Antigravity |
 | `.gemini/sessions/<profile>/conversations` | Orca |
-| `.config/orca/agy-sessions/<profile>/conversations`, and the same below `Library/Application Support/orca` and `AppData/Roaming/orca` | Orca |
+| `.config/orca/{agy-sessions,antigravity-chat}/<profile>/conversations`, and the same two below `Library/Application Support/orca` and `AppData/Roaming/orca` | Orca |
 | `.t3/{userdata,dev}/providers/antigravity/<profile>/antigravity-acp/conversations` | T3 Code |
 
-The folders follow ccusage `9dc125a5`, `rust/adapters/antigravity/src/paths.rs`. They are the same
+The folders follow ccusage `9dc125a5`, `rust/adapters/antigravity/src/paths.rs`, except Orca's
+`antigravity-chat`, which follows Token Monitor `6c2626c1`,
+`src/shared/providers/antigravity/acpPaths.js`. They are the same
 conversation databases under the same `antigravity.local_history` decision. No environment variable
 moves or adds a folder: ccusage's `ORCA_USER_DATA_PATH`, `T3CODE_HOME` and `ANTIGRAVITY_DATA_DIR`,
 and an `XDG_CONFIG_HOME` other than `~/.config`, are not read, and there is no custom-folder setting.
@@ -64,7 +78,9 @@ upstream source or data is vendored.
 - Model names (D541): the reader matches literal model IDs, display names and Antigravity harness
   aliases from the same verified, local publication cache used by the cockpit. The compiled table
   retains reviewed historical spellings and the offline fallback, including the Hydrogen base and
-  two tiered IDs. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
+  two tiered IDs, and the logged Claude effort IDs `claude-sonnet-5-5-medium`, `claude-sonnet-5-5-high`
+  and `claude-opus-5-5-high`, which count as their base model unless the publication names the exact
+  ID. Unreviewed text, paths and the word `unknown` fall back to a known numeric ID's
   name or `Antigravity`. Cached labels undergo the same allow-list validation on read.
 
 ## Privacy

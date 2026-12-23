@@ -73,6 +73,10 @@ public enum ReaderCauseTable {
         case "http_5xx":
             return .init(reason: .init("The provider service is unavailable; it will retry on its own", "服务商暂时不可用，稍后自动重试"),
                          action: .init("No action needed; it retries on its own", "无需操作，会自动重试"), target: .guidance)
+        case "keychain_temporarily_unavailable":
+            // Issue #2157: macOS named a passing state, so there is nothing to allow.
+            return .init(reason: .init("The Keychain is temporarily unavailable; it will retry on its own", "钥匙串暂时不可用，稍后自动重试"),
+                         action: .init("No action needed; it retries on its own", "无需操作，会自动重试"), target: .guidance)
         case "http_429":
             return .init(reason: .init("The provider is receiving too many requests; it will retry on its own", "服务商请求过于频繁，稍后自动重试"),
                          action: .init("No action needed; it retries on its own", "无需操作，会自动重试"), target: .guidance)
@@ -123,6 +127,9 @@ public enum ReaderCauseTable {
                          action: .init(name.map { "Open \($0) and sign in again" } ?? "Open the tool and sign in again", name.map { "打开 \($0) 并重新登录" } ?? "打开工具并重新登录"), target: .guidance)
         case "unknown_store_format":
             return zcodeUnreadable
+        case "keychain_not_found" where rowIsKeyProvider(tool):
+            return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
+                         action: .init("Paste the key again in Settings", "在设置中重新粘贴密钥"), target: .openSettings)
         case "keychain_unset", "keychain_unavailable", "keychain_not_found":
             return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
                          action: .init("Allow Keychain reading in Settings", "在设置允许读取钥匙串"), target: .openSettings)

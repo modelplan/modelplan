@@ -1,0 +1,1 @@
+In the TE Deck, Where now says when a subscription's local history needs permission or cannot be read, and offers the permission, instead of showing no sessions and no projects. Seven-day and thirty-day figures kept past midnight show the day they were counted on.

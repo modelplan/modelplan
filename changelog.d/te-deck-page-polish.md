@@ -1,1 +1,1 @@
-Polish the TE Deck’s retained-quota wording, unavailable model slots, Chinese Usage labels, and ordering of listed projects.
+Polish the TE Deck’s retained-quota wording, unavailable model slots, the Usage name column, and ordering of listed projects.

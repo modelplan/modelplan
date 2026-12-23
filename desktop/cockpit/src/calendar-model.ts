@@ -16,6 +16,7 @@ import {addDays,startOfDay} from './calendar-time.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {stateOf} from './reset-evidence.js';
 import {undated,type ResetStage,type AccountNote} from './reset-lifecycle.js';
+import {planWidePeakRowID} from './provider-facts.js';
 
 export const DAY=86_400_000;
 export interface CalSub {readonly key:string;readonly name:{readonly en:string;readonly zh:string};readonly colour:string;readonly rules:boolean}
@@ -54,7 +55,7 @@ const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:n
 export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalModel {
  // No transport cap here: the fixed page reads every admitted subscription (macrev2-1291-7).
  const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false,startOfDay(now)),end=addDays(startOfDay(now),horizon);
- const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id==='zai'||m.row.id.startsWith('declared:')}));
+ const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id===planWidePeakRowID||m.row.id.startsWith('declared:')}));
  const items:CalItem[]=[];
  for(const p of shaped.peaks)if(p.from<end)items.push(item({sub:p.sub,kind:'peak',at:p.from,end:p.to,tentative:p.tentative}));
  for(const r of shaped.resets){

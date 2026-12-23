@@ -49,16 +49,26 @@ test('#2029: unavailable model keys are blank opaque grey slots in both finishes
   }
 });
 
-test('#2032: Chinese Usage shows the entire Claude Code name in both finishes', async ({ page }) => {
-  for (const theme of ['day', 'night']) {
-    await test.step(theme, async () => {
-      await openDeck(page, acceptanceFixture(), theme, 'zh-CN');
-      await page.locator('[data-act=page1]').click();
-      const name = page.locator('.te-usage-name > b').filter({ hasText: /^Claude Code$/ });
-      await expect(name).toBeVisible();
-      const width = await name.evaluate(node => ({ content: node.scrollWidth, available: node.clientWidth }));
-      expect.soft(width.content).toBeLessThanOrEqual(width.available);
-    });
+test('#2032: Usage shows Claude Code in full and truncates GitHub Copilot in both languages and finishes', async ({ page }) => {
+  for (const locale of ['en', 'zh-CN']) {
+    for (const theme of ['day', 'night']) {
+      await test.step(locale + ' ' + theme, async () => {
+        const fixture = acceptanceFixture();
+        fixture.data.projection.rows[2].name = { en: 'GitHub Copilot', zh: 'GitHub Copilot' };
+        await openDeck(page, fixture, theme, locale);
+        await page.locator('[data-act=page1]').click();
+        const name = full => page.locator('[data-role=te-usage-rows] .te-usage-name > b').filter({ hasText: full });
+        const measure = node => ({ column: node.parentElement.offsetWidth, content: node.scrollWidth, available: node.clientWidth });
+        await expect(name('Claude Code')).toBeVisible();
+        const claude = await name('Claude Code').evaluate(measure);
+        expect.soft(claude.column).toBeGreaterThanOrEqual(100);
+        expect.soft(claude.content).toBeLessThanOrEqual(claude.available);
+        await expect(name('GitHub Copilot')).toHaveAttribute('title', 'GitHub Copilot');
+        await expect(name('GitHub Copilot')).toHaveCSS('text-overflow', 'ellipsis');
+        const copilot = await name('GitHub Copilot').evaluate(measure);
+        expect.soft(copilot.content).toBeGreaterThan(copilot.available);
+      });
+    }
   }
 });
 

@@ -287,6 +287,8 @@ func zcodeKeychainFailure(status string) string {
 		return "keychain_confirmation_needed"
 	case "consent-required", "consent_required", "unset":
 		return "keychain_unset"
+	case "temporarily_unavailable":
+		return "keychain_temporarily_unavailable"
 	}
 	return "keychain_unavailable"
 }

@@ -240,6 +240,8 @@ struct DockHelpInteraction: Equatable {
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
+    /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
+    var teCardAllowed: ((String) -> Bool)?
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -1599,6 +1601,11 @@ struct DockHelpInteraction: Equatable {
     func resumeFromLifecycle() { lifecycleSuspended = false }
     /// Whether the widget may be on screen now (checks only).
     var presentationPermittedForChecks: Bool { permitted && !lifecycleSuspended }
+    /// The widget is on screen while the lifecycle holds it (checks only).
+    var presentationSuspendedForChecks: Bool { permitted && lifecycleSuspended }
+    /// #2587: why the lifecycle holds the widget; without one the menu says only that readings are paused.
+    var suspensionReason: (() -> SettingsText?)?
+    private var statedSuspension: SettingsText { suspensionReason?() ?? EngineRowsText.paused }
     public func setPresentationAllowed(_ allowed: Bool) {
         guard !retired else { return }
         inputGeneration &+= 1
@@ -2594,10 +2601,10 @@ struct DockHelpInteraction: Equatable {
         let closePlugin = ringID.flatMap(pluginCloseItem)
         if let closePlugin { items.append(closePlugin); items.append(.init(title: nil)) }
         if lifecycleSuspended {
-            items.append(.init(title: EngineRowsText.paused.value(preferences.language)))
+            items.append(.init(title: statedSuspension.value(preferences.language)))
             items.append(.init(title: nil))
         } else if cockpitEntryEnabled {
-            items.append(.init(title: english ? "Open Full Panel" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
+            items.append(.init(title: english ? "Open Deck" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
             items.append(.init(title: nil))
         }
         let autoCollapse = preferences.autoHide
@@ -2966,9 +2973,12 @@ struct DockHelpInteraction: Equatable {
     public var emptyStationReason: (() -> String?)?
     /// G3-136: the empty ring's card, one line saying why there is no data. Only while no subscription has a ring.
     public func emptyCardContent() throws -> DockCardContent? {
-        guard !retired, model?.inputs.isEmpty ?? true, let reason = emptyStationReason?(), !reason.isEmpty else { return nil }
-        // Master spec §3.4 (D474): with no good reading at all the card says what to do, and its button opens Subscriptions.
+        guard !retired, model?.inputs.isEmpty ?? true else { return nil }
         let language = preferences.language
+        // #2587: while the lifecycle holds the widget, that is why the ring is empty, not any one reader.
+        let stated = lifecycleSuspended ? statedSuspension.value(language) : emptyStationReason?()
+        guard let reason = stated, !reason.isEmpty else { return nil }
+        // Master spec §3.4 (D474): with no good reading at all the card says what to do, and its button opens Subscriptions.
         let noReading = reason == WidgetCardText.noReadingYet.value(language)
         var rows = [DockCardRow(id: "empty-reason", kind: .event, label: "", value: reason)]
         if noReading { rows.append(DockCardRow(id: "empty-hint", kind: .footnote, label: "", value: WidgetCardText.noReadingYetHint.value(language))) }
@@ -3010,6 +3020,29 @@ struct DockHelpInteraction: Equatable {
         if !usesTEWidget { ringOnlyRefreshesForChecks += 1 }
         #endif
         return true
+    }
+    /// #2777: nothing is rebuilt while the widget is held, but a held window that ended must not stay painted. Each
+    /// reading that lost a number is repainted in place; the press's end still applies the pending rebuild.
+    func retireExpiredReadings(at now: Date) {
+        guard !retired, edge.isBackgroundPressed, let model else { return }
+        let passPreferences = preferences.withoutUnstableMemberChoices(model.subscriptions)
+        var inputs = model.inputs, expired: Set<String> = []
+        for (index, input) in model.inputs.enumerated() {
+            let next = HostHeldContent.bounded(input, now: now)
+            guard input.windows.contains(where: { $0.remainingPercent != nil && !next.live.contains($0.id) }) else { continue }
+            inputs[index] = next.input; expired.insert(input.id)
+            var value = passPreferences.applying(to: next.input).forWidgetDial()
+            value.unavailableReason = model.presentationRows[input.id]?.reason
+            guard let reading = try? DockInstrumentProjection.evaluate(value, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { continue }
+            for view in [dockView] + alternateViews + Array(edgeViews.values) { view.replaceExpiredReading(reading) }
+        }
+        guard !expired.isEmpty else { return }
+        self.model = CommunityDockSnapshot(inputs: inputs, subscriptions: model.subscriptions, presentationRows: model.presentationRows,
+                                           unavailableReason: model.unavailableReason, readerDiagnostics: model.readerDiagnostics,
+                                           emptyDiagnostic: model.emptyDiagnostic)
+        lastPassKey = nil
+        try? overflowTray.apply([]); overflowPanel?.orderOut(nil)
+        if let cardID, expired.contains(cardID) { dismissCard() }
     }
     /// macrevb-1096-4: an open plugin card takes the latest sample without waiting for a ring redraw.
     public func refreshPluginCard() {
@@ -3069,7 +3102,7 @@ struct DockHelpInteraction: Equatable {
             guard let self, self.cardGeneration == token else { return }
             self.dismissCard()
         }
-        card.onAction = nil
+        card.onAction = nil; card.onPress = nil
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
@@ -3085,6 +3118,7 @@ struct DockHelpInteraction: Equatable {
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
               content.revision == (application?.snapshot.revision ?? 0) else { dismissCard(); return }
+        if usesTEWidget, cardID != id, teCardAllowed?(id) == false { dismissCard(); return }
         let opensDrawer = usesTEWidget && (cardID != id || cardPanel?.isVisible != true || cardDrawerClose != nil)
         cardDrawerClose?.cancel()
         cardDrawerClose = nil
@@ -3132,6 +3166,11 @@ struct DockHelpInteraction: Equatable {
             } else if let open = self.subscriptionCockpitRequested { open(id) } else { self.openConsole() }
         }
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
+        // #2624: the TE card is a part of its cell: a press on it is a press on the cell.
+        card.onPress = !usesTEWidget || isPluginCard(id) ? nil : { [weak self] pressed in
+            guard let self, self.cardIsCurrent(pressed, revision: content.revision, token: token, feed: feed) else { return }
+            _ = self.activateTETile(pressed)
+        }
         let unavailable = !cardUsesSettings(id) && !cockpitEntryEnabled
         var style = Self.prototypeCardStyle
         // D37 (11-06): Settings is in the widget's right-click menu.

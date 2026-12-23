@@ -92,6 +92,9 @@ type SharedBackend struct {
 	cleanupStop   atomic.Bool
 	cleanupNext   atomic.Int64
 	cleanupDelay  atomic.Int64
+	reportMu      sync.Mutex // guards reportStopped, reportedAt and the start of a write
+	reportStopped bool
+	reports       sync.WaitGroup
 	reportedAt    time.Time
 	config        SharedConfig
 	resetMemo     *resetevents.Memo
@@ -150,7 +153,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityCredentialRecoveryV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -227,11 +230,15 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
-	// The held display object is settled first: the refill reads the window it names.
-	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
-	b.widgetRefills.apply(&result.Projection, result.Stamp, result.quotaProjectedAt)
-	result.quotaProjectedAt = time.Time{}
+	b.settleDisplay(&result)
 	return result, nil
+}
+
+// settleDisplay applies the window hold first: the refill reads the window the held display object names.
+func (b *SharedBackend) settleDisplay(view *View) {
+	b.quotaHolds.Apply(&view.Projection, view.Stamp.Epoch, view.Stamp.Generation, view.quotaProjectedAt)
+	b.widgetRefills.apply(&view.Projection, view.Stamp, view.quotaProjectedAt)
+	view.quotaProjectedAt = time.Time{}
 }
 
 // allowLaterLocalLogs applies D240 (owner 2026-11-13): a tool installed after the first run
@@ -618,7 +625,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			}
 		}
 		return record, nil
-	}, Cleanup: cleanup})
+	}, Cleanup: cleanup, HistoryOnly: func(id string) bool { return tools[id].HistoryOnly() }})
 	if err != nil && !receipt.Committed {
 		return GrantResult{}, grantError(err)
 	}
@@ -1219,7 +1226,9 @@ func (b *SharedBackend) observeActivity(ctx context.Context, now time.Time) {
 	}
 }
 func (b *SharedBackend) reported(report quota.Report, now time.Time) {
-	if b.config.Reported == nil || !b.reportBusy.CompareAndSwap(false, true) {
+	b.reportMu.Lock()
+	defer b.reportMu.Unlock()
+	if b.config.Reported == nil || b.reportStopped || !b.reportBusy.CompareAndSwap(false, true) {
 		return
 	}
 	if !now.After(b.reportedAt.Add(time.Minute)) {
@@ -1227,7 +1236,19 @@ func (b *SharedBackend) reported(report quota.Report, now time.Time) {
 		return
 	}
 	b.reportedAt = now
-	go func() { defer b.reportBusy.Store(false); b.config.Reported(report, now) }()
+	b.reports.Add(1)
+	go func() { defer b.reports.Done(); defer b.reportBusy.Store(false); b.config.Reported(report, now) }()
+}
+
+// StopWriters joins the background writers the backend started (the quota-history write and the
+// cleanup retry) and starts no more, so neither touches the cache once the engine has returned.
+// A view still being built by then can ask for a write; it starts none.
+func (b *SharedBackend) StopWriters() {
+	b.reportMu.Lock()
+	b.reportStopped = true
+	b.reportMu.Unlock()
+	b.reports.Wait()
+	b.stopCleanup()
 }
 
 func (b *SharedBackend) activityFor(stamp Stamp) []rows.ActivityInput {

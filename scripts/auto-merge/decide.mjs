@@ -13,6 +13,7 @@
 // actor only), and it is not held. When the head moves (a push) or the PR is held, an earlier auto-merge request is
 // withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 
 // #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
 export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
@@ -24,10 +25,14 @@ export const OVERLAP_LABEL = "overlap";
 // Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
 // can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
 export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
-// Failed checks and manual removals hold a head until a new head or a dispatch with force.
+// Failed checks and manual removals hold a head until a new head or a dispatch with force. The one exception (#2724) is a
+// failed-checks removal whose every failed job was a confirmed missing hosted Mac (onlyMacMissing, set by mac-retry.mjs): that
+// head is submitted again after RETRY_AFTER_MS, within MAC_SUBMISSIONS submissions of the PR per MAC_WINDOW_MS.
 // Other removal reasons retain the existing retry limit and delay.
 export const RETRY_AFTER_MS = 20 * 60 * 1000;
 export const MAX_QUEUE_FAILURES = 1;
+export const MAC_SUBMISSIONS = 4;
+export const MAC_WINDOW_MS = 24 * 60 * 60 * 1000;
 const SHA = /^[0-9a-f]{40}$/;
 
 // "off" (also unset or malformed), "on", or "canary:<pr>[,<pr>...]". Malformed fails closed to off.
@@ -94,22 +99,75 @@ export function requiredNotGreen(contexts, required) {
   return null;
 }
 
+// The app that GitHub Actions reports its check runs as.
+const ACTIONS_APP = 15368;
+// #2705: the required checks that a workflow run reports. The gate App publishes modelplan-gates as a commit status.
+export const actionsChecks = (required) => required.map((r) => (typeof r === "string" ? { context: r, integrationId: null } : r))
+  .filter(({ context, integrationId }) => context !== "modelplan-gates" && (integrationId ?? ACTIONS_APP) === ACTIONS_APP)
+  .map(({ context }) => context);
+// #2705: a queued run has no check run of its result job yet, so an older success of the same check still looks green
+// (requiredNotGreen), while GitHub already expects the new one and refuses the submission. runs: every pull_request workflow
+// run at the head. Returns null when every run that reports a required check has completed, else the reason to wait. A list
+// that is not readable in full is a reason to wait, and so is one without any run of the workflow behind a check. The
+// workflow of a required check that results.json does not name is unknown: any unfinished run may report it.
+export const RUNS_UNREADABLE = "workflow runs at the head are unreadable";
+export function unfinishedRun(runs, required, head) {
+  const checks = actionsChecks(required);
+  if (!checks.length) return null;
+  if (!SHA.test(head) || !Array.isArray(runs) || runs.some((r) => r?.head_sha !== head || r.event !== "pull_request"
+    || typeof r.path !== "string" || !r.path || typeof r.status !== "string" || !r.status)) return RUNS_UNREADABLE;
+  for (const name of checks) {
+    const path = Object.keys(resultNames).find((p) => resultNames[p] === name);
+    const mine = path ? runs.filter((r) => r.path === path) : runs;
+    if (!mine.length) return `no workflow run of ${name} is listed at the head`;
+    const open = mine.find((r) => r.status !== "completed");
+    if (open) return `a workflow run of ${name} is ${open.status} at the head`;
+  }
+  return null;
+}
+
 // Merge-queue removals since the head commit was made (a removal before it belonged to an older head). committedDate
 // can only be earlier than the push, so a removal of the previous head may be counted: that holds, never arms.
 // A removal that names the head it removed (beforeCommit) counts only for that exact head; one that does not name it
 // falls back to the date rule.
+// #2598: merge-gates-probe.yml (job invalidate) dequeues a PR that gets a landing blocker, becomes a draft or is closed. GitHub
+// records every dequeue request as "manual"; only the actor tells that job, which uses the workflow token, from a person. Such
+// a removal says nothing about the head: the blocker itself holds the PR while it is there. Any other or unreadable actor
+// counts as a person.
+export const WORKFLOW_BOT_ID = 41898282;
+export const withdrawnByGate = (r) => r?.reason === "manual" && r.actor?.__typename === "Bot" && r.actor.databaseId === WORKFLOW_BOT_ID;
+const byTime = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
+export function removalsAt(removals, headCommittedAt, head) {
+  const since = Date.parse(headCommittedAt ?? "");
+  const belongs = (r) => (r.beforeCommit?.oid ? !!head && r.beforeCommit.oid === head : !(Date.parse(r.createdAt) < since));
+  return (removals ?? []).filter((r) => r && r.reason !== "merged" && !withdrawnByGate(r) && belongs(r)).sort(byTime);
+}
+
+// When a PR used up its automatic submissions of a day: the time of the next one, else null. Every submission that did not
+// merge ended in a removal, whatever its head, so the removals count the submissions.
+export function macLimitUntil(removals, now) {
+  const recent = (removals ?? []).filter((r) => r && r.reason !== "merged" && Date.parse(r.createdAt) + MAC_WINDOW_MS > now).sort(byTime);
+  return recent.length < MAC_SUBMISSIONS ? null
+    : Math.max(Date.parse(recent.at(-MAC_SUBMISSIONS).createdAt) + MAC_WINDOW_MS, Date.parse(recent.at(-1).createdAt) + RETRY_AFTER_MS);
+}
+
 export function queueHold(removals, headCommittedAt, now, force = false, head = null) {
   if (force) return null;
-  const since = Date.parse(headCommittedAt ?? "");
   const safe = (v) => (/^[a-z_]+$/.test(String(v)) ? String(v) : "unknown");
-  const belongs = (r) => (r.beforeCommit?.oid ? !!head && r.beforeCommit.oid === head : !(Date.parse(r.createdAt) < since));
-  const mine = (removals ?? []).filter((r) => r && r.reason !== "merged" && belongs(r))
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const mine = removalsAt(removals, headCommittedAt, head);
   if (!mine.length) return null;
   if (mine.some((r) => r.reason === "manual")) return "removed from the merge queue by hand at this head (new head or dispatch with force)";
-  if (mine.some(r => r.reason === "failed_checks")) return "merge queue checks failed at this head (new head or dispatch with force)";
-  if (mine.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${mine.length} times at this head (new head or dispatch with force)`;
+  const missed = (r) => r.reason === "failed_checks" && r.onlyMacMissing === true;
+  const others = mine.filter((r) => !missed(r));
+  if (others.some(r => r.reason === "failed_checks")) return "merge queue checks failed at this head (new head or dispatch with force)";
+  if (others.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${others.length} times at this head (new head or dispatch with force)`;
   const wait = Date.parse(mine.at(-1).createdAt) + RETRY_AFTER_MS - now;
+  if (others.length < mine.length) {
+    const until = macLimitUntil(removals, now);
+    if (until !== null) return `no hosted Mac, ${MAC_SUBMISSIONS} submissions in 24 hours, next try after ${new Date(until).toISOString()}`;
+    if (!(wait <= 0)) return `no hosted Mac in the merge queue, next try in ${Math.ceil(wait / 60000)} min`;
+    return null;
+  }
   if (wait > 0) return `removed from the merge queue (${safe(mine.at(-1).reason)}); one retry in ${Math.ceil(wait / 60000)} min`;
   return null;
 }
@@ -161,7 +219,11 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
   if (pr.queueRemovalIncomplete && !force) return none("incomplete queue removal evidence");
   const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
-  if (held) return armed ? { action: "disarm", why: held } : none(held);
+  // macRetry (mac-retry.mjs): this head waits for a hosted Mac. Its hold ends with time or with the queue, which no readiness
+  // mark shows, so it is marked like a missing gate evaluation: async.mjs keeps no evidence of such a refusal.
+  const retry = force ? null : pr.macRetry;
+  const why = held ?? retry?.waits;
+  if (why) return { action: armed ? "disarm" : "none", why, ...(retry ? { awaitsGate: true } : {}) };
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
   return { action: "arm", why: `approved and green at ${head.slice(0, 12)}` };

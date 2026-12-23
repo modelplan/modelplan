@@ -612,6 +612,41 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
+    func testPressOnAPrintedTierTheModelLacksAsksForItsLine() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = KeyWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        deck.apply(dialFrame(missing: ["xh", "max"]))
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        let lamp = try XCTUnwrap(deck.surface.parts.first { $0.id == "tier-lamp-max" }).rect
+        let printed = CGPoint(x: lamp.x + lamp.w / 2, y: lamp.y + lamp.h / 2)
+        XCTAssertEqual(deck.input.missingTier(at: printed), .max)
+        XCTAssertNil(deck.input.tier(at: printed))
+        XCTAssertTrue(deck.controls.hitTest(printed) === knob)
+        let rect = knob.part.rect
+        let press = CGPoint(x: knob.bounds.midX + printed.x - (rect.x + rect.w / 2),
+                            y: knob.bounds.midY + printed.y - (rect.y + rect.h / 2))
+        events.removeAll()
+        deck.input.begin(knob, at: press)
+        deck.input.end(knob, at: press)
+        XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
+        events.removeAll()
+        deck.input.hoverTier(at: printed)
+        XCTAssertTrue(events.isEmpty)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
+    }
+
     private func dialFrame(_ preview: HardwareTier? = nil, missing: [String] = []) -> HardwareFrame {
         .init(context: "dial", viewRevision: 1, lamps: [],
               disabled: missing.map { .init(partId: "knob-tier-" + $0, reason: "Unavailable") },

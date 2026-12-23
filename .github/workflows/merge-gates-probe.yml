@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# A PR event, submitted review or merge-queue group wakes merge-gates (workflow_run),
+# A PR event or submitted review wakes merge-gates (workflow_run),
 # which evaluates gates with the default branch's rules. Signal jobs have no permissions.
 # The event-only invalidator never checks out PR code.
 # Wake on PR lifecycle and metadata changes independently of CI completion. The privileged evaluator
@@ -14,8 +14,8 @@ on:
     types: [created, edited, deleted]
   pull_request_review_comment:
     types: [created, edited, deleted]
-  merge_group:
-    types: [checks_requested]
+  # #2425: no merge_group. The start of a group brings no evidence: its CI has not run, and a PR enters the queue only with a green
+  # gate. The group's own CI always runs, and the end of its last required workflow, or of a failed one, starts the evaluation.
 permissions: {}
 jobs:
   probe:
@@ -26,6 +26,8 @@ jobs:
     # evaluator still checks the reviewer's identity (login, numeric id, type) itself.
     # #2499: a native approval of the current head signals too, whoever wrote it: it can be a PR's last blocker while the
     # gate stays unchanged, and auto-merge-on-approval.yml follows this run. That lander reads GitHub's own verdict.
+    # #2791: the trusted account's change request blocks the gate until that account approves or the request is dismissed
+    # (rules.mjs changesRequestedBy), so all three signal from it, on an older commit too. The reviewer App signals below.
     # WP4b: any review by the official Codex app (its inline findings arrive as a review) signals too; codex.mjs checks login, id and type.
     if: >-
       ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
@@ -40,6 +42,9 @@ jobs:
       || (github.event_name == 'pull_request_review' && github.event.action == 'submitted' && github.event.review.state == 'approved'
       && github.event.review.commit_id == github.event.pull_request.head.sha
       && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'pull_request_review' && github.event.review.user.login == 'guanbear'
+      && (github.event.review.state == 'changes_requested' || github.event.review.state == 'approved'
+      || github.event.action == 'dismissed'))
       || github.event.review.user.login == 'modelplan-reviewer[bot]'
       || github.event.review.user.login == 'chatgpt-codex-connector[bot]' }}
     # #2545: on the job, not the workflow, so an event that starts no job cannot cancel a run that carries a landing wake.
