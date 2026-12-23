@@ -290,12 +290,19 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 	if len(scopes) > 0 && scopes["all"] == nil {
 		scopes["all"] = map[string]*comparisonEntry{} // only hidden subscriptions have records: "all" is empty, not missing
 	}
-	for _, lists := range []map[string]map[string]*comparisonEntry{scopes, liveOnly} {
-		for scope, entries := range lists {
-			for _, entry := range entries {
-				if entry.model != nil {
-					entry.latest = evidence.current(scope, entry.key, entry.lastAt)
-				}
+	for scope, entries := range scopes {
+		for _, entry := range entries {
+			if entry.model != nil {
+				entry.latest = evidence.current(scope, entry.key, entry.lastAt)
+			}
+		}
+	}
+	// No day is recorded here, and a live record's lastAt can be a completion after midnight, so nothing outdates the
+	// newest request.
+	for scope, entries := range liveOnly {
+		for _, entry := range entries {
+			if entry.model != nil {
+				entry.latest = evidence.current(scope, entry.key, time.Time{})
 			}
 		}
 	}

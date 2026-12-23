@@ -214,7 +214,8 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	expiredFileKey := ""
 	if fromFile && oauth.wellFormed() && oauth.expired(r.Now) && claudeKeychainReadable(r) {
 		// #2706: the file's login has expired and the user already allowed the Keychain, so the
-		// current login may be there. Any result but a usable login leaves the file's own hint.
+		// current login may be there. Any result but a usable login or a temporary failure of the
+		// Keychain itself leaves the file's own hint.
 		login, state := claudeKeychainLogin(ctx, r)
 		if login != nil {
 			key := readerHash(r.Paths.Cache, "claude:credential", login.AccessToken)
@@ -231,6 +232,12 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			// another account's: it stays, retained. A removed item leaves only the file's login.
 			if meta.FromKeychain && state != "not-found" {
 				changed = false
+			}
+			if state == keychainTemporary {
+				// #2760: whether the login has expired is not known yet; retry as for a missing file.
+				out := claudeCredentialFailure(state)
+				out.Invalidate = changed
+				return out
 			}
 			return fail("expired", "Open Claude Code to refresh")
 		}

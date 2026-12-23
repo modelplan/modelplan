@@ -4,7 +4,10 @@ package appserver
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,7 +51,12 @@ func (r *keychainRig) engine() {
 			r.during()
 			r.during = nil
 		}
-		return wire.CredentialResult{OperationID: "op", Outcome: r.outcome}, nil
+		result := wire.CredentialResult{OperationID: "op", Outcome: r.outcome}
+		if r.outcome == wire.OutcomeOK {
+			token, expires := "synthetic-keychain-token", r.clock.read().Add(time.Hour)
+			result.AccessToken, result.ExpiresAt = &token, &expires
+		}
+		return result, nil
 	}}
 	r.s = NewRefreshScheduler(context.Background(), RefreshConfig{Backend: r.backend, Paths: broker.Paths, Now: r.clock.read, Run: quota.ExecuteScopeRefresh,
 		parked: func(idle bool) {
@@ -106,6 +114,49 @@ func TestUnlockRetriesATemporaryKeychainFailureOnce(t *testing.T) {
 	r.wantAsked(0, 10*time.Second)
 	r.at(30 * time.Second)
 	r.wantAsked(0, 10*time.Second, 30*time.Second)
+}
+
+// #2760: the same retries when the Keychain was asked because the saved-login file has expired.
+func TestExpiredClaudeFileRetriesATemporaryKeychainFailure(t *testing.T) {
+	for _, unlock := range []bool{false, true} {
+		t.Run(map[bool]string{false: "short retry", true: "unlock"}[unlock], func(t *testing.T) {
+			r := newKeychainRig(t)
+			writeClaudeFileLogin(t, r.start.Add(-time.Hour))
+			r.engine()
+			r.wantAsked(0)
+			if !r.withheld() {
+				t.Fatal("a failure inside the retry window was shown")
+			}
+			var requests atomic.Int32
+			http.DefaultTransport = credentialTestTransport{func(req *http.Request) (*http.Response, error) {
+				requests.Add(1)
+				body := `{"five_hour":{"utilization":25}}`
+				if req.URL.Path == "/api/oauth/profile" {
+					body = `{"account":{"uuid":"keychain-account"}}`
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}}
+			r.mu.Lock()
+			r.outcome = wire.OutcomeOK
+			r.mu.Unlock()
+			at := 10 * time.Second
+			r.at(at)
+			r.wantAsked(0)
+			if unlock {
+				r.signal(wire.SignalUnlock)
+			} else {
+				at = 45 * time.Second // past the scheduler's spread
+				r.at(at)
+			}
+			r.wantAsked(0, at)
+			if requests.Load() != 2 {
+				t.Fatalf("the recovered read sent %d requests", requests.Load())
+			}
+			if got := quota.ScopeRefreshOutcome(r.paths(consent.Capture()), consent.ScopeClaudeAccountUsageSavedLogin, r.start.Add(at)); got != "succeeded" {
+				t.Fatalf("the read did not recover: %q", got)
+			}
+		})
+	}
 }
 
 // The app reports the unlock to a new engine after the handshake: the retry kept on disk moves up.

@@ -496,11 +496,15 @@ export async function publish({ gh, app = null, git, dryRun = false, say = () =>
 
 // #2552: a scheduled walkthrough ends green without walking the app while a main train waits. The run's own job records must
 // show that both required Mac jobs ran and passed. The other walkthrough legs are reports and may fail.
+// A rerun of the failed jobs lists only those in its attempt, so each job is judged by its newest record across attempts;
+// two records at that attempt, or records that cannot be ordered, are ambiguous.
 export const WALKTHROUGH_JOBS = Object.freeze(["walkthrough (synthetic)", "notch-geometry"]);
 export function walkthroughProblems(walk, jobs) {
   return WALKTHROUGH_JOBS.flatMap((name) => {
     const mine = (jobs ?? []).filter((j) => j.name === name);
-    const j = mine.length === 1 ? mine[0] : null;
+    const last = Math.max(...mine.map((j) => j.run_attempt));
+    const newest = mine.length > 1 && mine.every((j) => Number.isSafeInteger(j.run_attempt)) ? mine.filter((j) => j.run_attempt === last) : mine;
+    const j = newest.length === 1 ? newest[0] : null;
     if (j && j.run_id === walk.id && j.head_sha === walk.head_sha && j.status === "completed" && j.conclusion === "success" && j.runner_name) return [];
     return [name + " " + (!mine.length ? "has no job" : !j ? "has more than one job" : j.conclusion === "success" ? "has no matching run record" : (j.conclusion ?? j.status))];
   });
@@ -532,7 +536,7 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
       problems.push("walkthrough run " + walkthroughRun + " is not a green main dispatch or scheduled run titled 'Test build walkthrough " + sha + "'");
     else {
       let jobs = null;
-      try { jobs = await gh.all("/actions/runs/" + walkthroughRun + "/jobs?filter=latest", "jobs", 1000); } catch { /* unreadable: refused below */ }
+      try { jobs = await gh.all("/actions/runs/" + walkthroughRun + "/jobs?filter=all", "jobs", 1000); } catch { /* unreadable: refused below */ }
       const missing = jobs ? walkthroughProblems(walk, jobs) : ["its jobs are unreadable"];
       if (missing.length) problems.push("walkthrough run " + walkthroughRun + " did not walk the app: " + missing.join(", "));
     }

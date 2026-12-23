@@ -83,6 +83,13 @@ the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Whe
 Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
 selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
 
+The synthetic leg ends with `cockpit-widget-raise` (#2097). It drags the Deck off the menu bar, starts a second
+application (`walkthrough_input cover`) and clicks its window, which lies over part of the Deck. The step first requires that
+application to be frontmost with its window ahead of the Deck; if the runner cannot reach that state the step fails and
+says so. It then clicks the widget's top key and requires ModelPlan to be the frontmost application, the same Deck
+window to be ahead of the other one, and the Deck to be the app's focused window. `raise-from-widget-before.png` and
+`raise-from-widget-after.png` show both states. Other Spaces and full-screen applications are not covered.
+
 ## Output
 
 `manifest.json` records `sourceSHA`, `artifact`, `finish`, `language`, and `host` (display, permissions and GPU).
