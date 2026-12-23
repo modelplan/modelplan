@@ -216,7 +216,7 @@ queued that long, with complete recent job evidence), `gui-pool` sets `deferred=
 not started and the `gui-owner-deferral` job records `pr= head= classes=` (notice annotation and job summary) in its
 place. modelplan-gates accepts the group only with that recorded job (and `native-hosted` green), and only once main's
 `rules.mjs` carries `GUI_OWNER_DEFER_MARKER`. The nightly main GUI run (`full`) runs the ownerGui classes; if it fails,
-`gui-deferral-alert` names the PRs deferred since the last nightly with a successful owner GUI job (error annotation, summary, an issue). A running or
+`gui-deferral-alert` names the deferred PRs whose queue commit is not in the commit of the last nightly with a successful owner GUI job, whatever the rest of that run concluded (error annotation, summary, an issue). A running or
 recently started GUI job, or no evidence of an outage, means no deferral: the leg waits. A deferred run never covers
 another group (`coverGuiState`), and a leg already queued on a dead Mac cannot be deferred in its own run.
 
