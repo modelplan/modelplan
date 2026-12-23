@@ -31,3 +31,15 @@ export const scenes = {
   alerts: () => acceptanceFixture('alerts'),
   where: () => acceptanceFixture('where'),
 };
+
+// Gives a caller's own readings the subscriptions and local history of the shared scenario.
+export const mutators = {
+  rich(data) {
+    const shared = acceptanceFixture().data;
+    const refs = shared.projection.rows.map(row => row.accounts[0].subscriptionRef);
+    data.subscriptions = refs.map(subscriptionRef => ({ ...data.subscriptions[0], subscriptionRef }));
+    data.projection.rows.forEach((row, i) => { row.accounts[0].subscriptionRef = refs[i]; });
+    data.history = shared.history;
+    return data;
+  },
+};

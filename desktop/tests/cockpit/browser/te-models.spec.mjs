@@ -9,7 +9,7 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 import { deckTools, teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 import { acceptanceFixture } from '../acceptance-fixture.mjs';
-import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { mutators, scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
