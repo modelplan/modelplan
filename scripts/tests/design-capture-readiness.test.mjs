@@ -50,7 +50,7 @@ function world({ prs = [], runs = [], issues = [] } = {}) {
   const all = async (path, key) => {
     let m;
     if (path.startsWith("/pulls?")) return w.prs.map(shape);
-    if ((m = /^\/actions\/workflows\/design-captures\.yml\/runs\?status=(\w+)$/.exec(path))) return captureRuns().filter((r) => r.status === m[1]);
+    if ((m = /^\/actions\/workflows\/design-captures\.yml\/runs\?status=(\w+)$/.exec(path))) return captureRuns().filter((r) => r.status === m[1] || r.conclusion === m[1]);
     if ((m = /^\/pulls\/(\d+)\/files$/.exec(path))) return pr(m[1]).files.map((filename) => ({ filename }));
     if ((m = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path))) {
       return w.prs.filter((p) => p.sha === m[1] && p.compiled).map((p) => ({
@@ -121,11 +121,12 @@ test("nothing is dispatched before mac-compile succeeds at this head, for an und
   assert.deepEqual(w.dispatched, []);
 });
 
-test("an undeclared ready native PR with a visual change gets the default scenario; a draft needs a declaration", async () => {
+test("an undeclared ready native PR with a visual change gets the default scenario; a draft is never captured, declared or not", async () => {
   const body = "Visual-change: te-deck";
   const w = world({ prs: [visual({ body }), visual({ number: 8, sha: B, body, draft: true }), visual({ number: 9, sha: C, draft: true })] });
   await w.tick();
-  assert.deepEqual(w.dispatched.map((d) => d.pr), ["7", "9"]);
+  await w.tick({ only: { pr: 9 } });
+  assert.deepEqual(w.dispatched.map((d) => d.pr), ["7"]);
 });
 
 test("a Visual-change line that says none, in any spelling, asks for nothing", async () => {
@@ -319,6 +320,25 @@ test("harness-fault evidence is ordered by when the latest attempt finished, not
   assert.equal((await reopened.tick()).suspended, false);
 });
 
+test("a head's failures before the set was recorded still count after more than 100 newer runs", async () => {
+  // Newer runs of another PR: a draft's skipped pull_request runs and successful captures.
+  const later = () => Array.from({ length: 101 }, (_, i) => run({ id: 10 + i, pr: 6, sha: B, ...(i % 2 ? { ids: ["settings-general"] } : { conclusion: "skipped" }) }));
+  // No runner, a hang or a broken workflow: the run stops before any step records the set.
+  const early = (id, conclusion) => ({ ...run({ id, pr: 7, sha: A, conclusion }), jobs: [] });
+  for (const conclusion of ["failure", "timed_out", "startup_failure"]) {
+    const spent = world({ prs: [visual()], runs: [early(1, conclusion), early(2, conclusion), ...later()] });
+    await spent.tick();
+    assert.deepEqual(spent.dispatched, [], conclusion);
+  }
+  const once = world({ prs: [visual()], runs: [early(1, "failure"), ...later()] });
+  await once.tick();
+  assert.equal(once.dispatched.length, 1);
+  Object.assign(once.runs.at(-1), { status: "completed", conclusion: "failure", jobs: [] });
+  once.runs.push(...later().map((r) => ({ ...r, id: r.id + 2000 })));
+  await once.tick();
+  assert.equal(once.dispatched.length, 1, "the allowance is not renewed by newer runs");
+});
+
 test("Mac runners are scarce: captures in flight are capped", async () => {
   const prs = [1, 2, 3, 4].map((n) => visual({ number: n, sha: sha(String(n)) }));
   const w = world({ prs });
@@ -340,8 +360,8 @@ test("an older active capture is found however many runs came after it", async (
   assert.deepEqual(capped.dispatched, [], "older captures of other PRs still count against the cap");
 });
 
-test("a head that moved or closed while the PR was checked is not dispatched", async () => {
-  for (const change of [{ sha: B }, { state: "closed" }]) {
+test("a head that moved, closed or became a draft while the PR was checked is not dispatched", async () => {
+  for (const change of [{ sha: B }, { state: "closed" }, { draft: true }]) {
     const w = world({ prs: [visual()] });
     const all = w.gh.all;
     w.gh.all = async (path, key) => {
@@ -422,6 +442,8 @@ test("the workflows: hosted Linux readiness with main's code, and design-capture
   assert.equal(job.steps.find((s) => s.uses?.startsWith("actions/checkout@")).with.ref, "main");
   assert.ok(!JSON.stringify(ready.doc).includes("secrets."));
   assert.deepEqual(Object.keys(ready.doc.on), ["workflow_run", "schedule", "workflow_dispatch"]);
+  // Ready native PRs start their own capture, so a finished mac-compile wakes nothing here.
+  assert.deepEqual(ready.doc.on.workflow_run.workflows, ["U11 cockpit web", "design-captures"]);
   const captures = load("design-captures.yml").doc;
   assert.equal(captures.permissions.actions, "read");
   const steps = captures.jobs["design-captures"].steps;
