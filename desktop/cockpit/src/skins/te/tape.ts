@@ -199,8 +199,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start, now));
       const apiBalance = row.account?.kind === 'api' ? row.account.credits?.balance : undefined;
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return '';
-      if (row.stale) return compactMark && at === 0 ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) : '';
-      if (!compactCurrent) return '';
+      if (row.stale || !compactCurrent) return '';
       const overage = windows.some(window => window.full && window.remaining === 0 && !(start >= window.reset));
       const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start, now));
       const kind = available ? (metered || overage ? 'metered' : 'available') :
@@ -222,7 +221,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     if (from < end) usablePeaks.push({ from, to: end });
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
-    const peaks = range === '30d' || !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
+    // A peak is published, not read: a kept reading keeps it wherever the lane still draws availability.
+    const peaks = range === '30d' || !row.account || !compactCurrent || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
         const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;
@@ -242,7 +242,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       });
     const monthlyWindow = month && row.display.readingUsable ?
       (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
-    const retained = !compactMark && !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    // The Glance takes the kept state for an old reading too: its kept windows are filtered out above, so nothing else draws.
+    const retained = !row.failed && !row.consent && (row.stale || (!compactMark && !windows.length && laneWindows.some(window => window.stale)));
     const retainedResets = retained ? [...new Set(laneWindows.map(window => window.reset))]
       .filter(at => at > now && at < end).map(at =>
         item('retained-reset', label + ' · ' + review('tapeRecovery') + ' ' + eventStamp(at), at)).join('') : '';
