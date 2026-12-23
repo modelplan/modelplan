@@ -83,7 +83,10 @@ for (const [locale, word] of Object.entries(words)) {
     buckets(1_000_000);
     for (const range of ['today', '7d', '30d']) for (const selected of [undefined, row]) {
       const view = render(input, { range, locale, selected });
-      if (!selected) assert.match(view.top, reading(range, 5_000_000));
+      if (!selected) {
+        assert.match(view.top, reading(range, 5_000_000));
+        assert.ok(!view.top.includes('te-usage-trend'), 'the row draws no chart of 1M beside its 5M: ' + range);
+      }
       assert.match(view.lower, /<small>5M tokens?/);
       assert.ok(!view.lower.includes('te-usage-bar'), view.lower);
       assert.doesNotMatch(view.lower, / 0 tokens?"/);
@@ -94,6 +97,7 @@ for (const [locale, word] of Object.entries(words)) {
       const view = render(input, { range, locale, selected });
       assert.ok(view.lower.includes('te-usage-bars'), view.lower);
       assert.ok(!view.lower.includes(word.noTime) && !view.lower.includes(word.noAccount), view.lower);
+      if (!selected) assert.ok(view.top.includes('te-usage-trend'), 'a complete breakdown keeps the row chart: ' + range);
     }
   });
 
@@ -154,9 +158,9 @@ const context = locale => ({
 });
 const days = [[new Date(2026, 11, 17, 9), 'today'], [new Date(2026, 11, 16, 9), 'yesterday'], [new Date(2026, 11, 14, 9), 'earlier']];
 
-test('CKP-08: only a narrow row shortens a failed reading from an earlier day', () => {
+test('CKP-08: only a narrow row shortens a failed reading, whatever its age', () => {
   for (const [locale, narrow, wide] of [
-    ['en', ["Can't read · 09:00", 'failed yday', 'failed 12/14'], ["Can't read · 09:00", "Can't read · yesterday", "Can't read · 12/14"]],
+    ['en', ['failed 09:00', 'failed yday', 'failed 12/14'], ["Can't read · 09:00", "Can't read · yesterday", "Can't read · 12/14"]],
     ['zh-CN', ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14'], ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14']],
   ]) for (const [index, [at]] of days.entries()) {
     const failed = { observed: at.getTime(), stale: true, failed: true };

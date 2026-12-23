@@ -262,9 +262,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const rangeLabel = teRangeNames[locale][range];
   const rangeText = `<small data-role="te-usage-range">${rangeLabel}</small>`;
   const current = range === 'today' ? now.getHours() : trendSize - 1;
-  const trendHTML = (key: string) => {
+  const trendHTML = (key: string, of?: number) => {
     const trend = trends.get(key);
-    if (!trend) return '';
+    if (!trend || of !== undefined && trend.reduce((sum, tokens) => sum + tokens, 0) !== of) return '';
     const max = Math.max(1, ...trend);
     return `<svg data-role="te-usage-trend" viewBox="0 0 ${trendSize * 5} 20" preserveAspectRatio="none" aria-hidden="true">${trend.map((tokens, index) => {
       const height = Math.max(1, Math.round(tokens / max * 20));
@@ -272,6 +272,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         data-current="${!retained && index === current}" data-last="${index === trendSize - 1}"/>`;
     }).join('')}</svg>`;
   };
+  // An account's chart stands beside its total, so it is drawn only when it adds up to it, as the large one below.
   const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string) => {
     const price = value && usagePrice(value);
     const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
@@ -290,7 +291,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
       <div class="te-usage-name" role="rowheader">${brand(row)}${title}${detail}</div>
-      <div role="cell">${trendHTML(modelID ?? key)}</div>
+      <div role="cell">${modelID ? trendHTML(modelID) : trendHTML(key, value?.tokens ?? 0)}</div>
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);

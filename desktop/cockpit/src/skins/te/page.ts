@@ -92,13 +92,12 @@ export function readAt(c: TE, observed: number, now: number): string {
   return (date.getMonth() + 1) + '/' + date.getDate();
 }
 
-/** A row in an All list is narrow: a failed reading from an earlier day takes the short words there, so its day is not cut off. */
+/** A row in an All list is narrow: a failed reading takes the short words there, so its time or day is not cut off. */
 export function observe(c: TE, row: QuotaRow, now: number, narrow = false): string {
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
   if (row.failed) {
-    const days = narrow ? daysBefore(row.observed, now) : 0;
-    if (days <= 0) return c.text('failed') + readAt(c, row.observed, now);
-    return c.text('failedShort') + (days === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
+    if (!narrow) return c.text('failed') + readAt(c, row.observed, now);
+    return c.text('failedShort') + (daysBefore(row.observed, now) === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
   }
   if (!row.stale) return '';
   const minutes = (now - row.observed) / 60_000;
