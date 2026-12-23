@@ -5,7 +5,7 @@ import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEdgeWords, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../../strings/te/quota.js';
-import { glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
+import { glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
@@ -324,7 +324,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     if (amount === null) return '<span class="te-missing"></span>';
     return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
   };
-  const long = longColumn(visible);
+  const long = longColumn(visible, c.glance ? glanceCells(c) : undefined);
   // The column title names a window that belongs there; any other one names itself. A month beside weeks is "月 · …".
   const cellLabel = (window: QuotaWindow | undefined, index: number): boolean | string => !!window && (
     planWide(window) && index === 1 && monthlyQuota(window.wire) ? long === 'both' && teLongColumn[c.appearance.locale].prefix :

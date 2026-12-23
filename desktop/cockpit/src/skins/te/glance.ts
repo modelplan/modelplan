@@ -9,7 +9,7 @@ import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, observe, percent, readAt, rowBrand } from './page.js';
 import { quotaPace, value } from './pages/quota.js';
-import { columnRead, hasRetainedQuota, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota } from './quota.js';
+import { columnRead, hasRetainedQuota, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -42,31 +42,73 @@ const mainCell = (row: QuotaRow) => {
   return tightest ?? fields.find(window => window && window.remaining !== null);
 };
 
+/** What the two column titles name: the plan's 5 hours, and its week or month. */
+const titled = [
+  (window: QuotaWindow) => planWide(window) && (window.wire.durationSeconds ?? (window.wire.role === 'session' ? 18_000 : 0)) === 18_000,
+  (window: QuotaWindow) => planWide(window) && (window.wire.role === 'weekly' || monthlyQuota(window.wire)),
+];
+
+/** #2733: from five rows a cell has no line for a window's name, so it holds the window its column title names. Only a
+ *  subscription without one keeps another there (`named` false), and `tighter` is a model's or pool's window left out. */
+function denseCells(row: QuotaRow) {
+  const { fields, tightest } = quotaCells(row);
+  const cells = titled.map((titles, index) => {
+    const own = fields[index];
+    const window = own && own.remaining !== null && titles(own) ? own :
+      row.windows.filter(other => other.remaining !== null && titles(other)).sort(stopsFirst)[0] ?? own;
+    const tighter = own && window && own !== window && own.remaining !== null && !planWide(own) && stopsFirst(own, window) < 0 ? own : undefined;
+    return { window, named: !!window && titles(window), tighter };
+  });
+  const shown = cells.flatMap(({ window }) => window && window.remaining !== null ? [window] : []);
+  const main = !tightest || shown.includes(tightest) ? tightest ?? shown[0] : [...shown].sort(stopsFirst)[0];
+  return { cells, main };
+}
+
+/** The windows the rows of this Glance show, which its column titles are read from. */
+export const glanceCells = (c: TE) => (row: QuotaRow) =>
+  c.rows.length > PAGE_SIZE ? denseCells(row).cells.map(cell => cell.window) : quotaCells(row).fields;
+
+/** The word in the slot of "mo" for a window its column title does not name. */
+function periodWord(c: TE, { wire }: QuotaWindow) {
+  const locale = c.appearance.locale, words = teGlanceWords[locale];
+  if (wire.role === 'monthly') return teLongColumn[locale].prefix;
+  if (wire.role === 'weekly') return words.week;
+  if (wire.role === 'daily' || wire.durationSeconds === 86_400) return words.day;
+  return teShortWindow(locale, wire.durationSeconds ?? (wire.role === 'session' ? 18_000 : null)) ?? words.other;
+}
+
 /** Five and more: number, bar, and the time the white quota is back at the bar's end. */
-function denseCell(c: TE, row: QuotaRow, window: QuotaWindow | undefined, column: 'short' | 'long', now: number, prefix: string) {
+function denseCell(c: TE, row: QuotaRow, cell: ReturnType<typeof denseCells>['cells'][number], main: boolean,
+  column: 'short' | 'long', now: number, columnPrefix: string) {
+  const { window, named, tighter } = cell;
   if (!window || window.remaining === null) return '';
   const locale = c.appearance.locale, words = teGlanceWords[locale];
-  const main = window === mainCell(row), stale = row.stale || window.stale, kept = window.stale && !row.stale;
+  const prefix = named ? columnPrefix : periodWord(c, window);
+  // The full name of a window the title does not name, and of a tighter one the cell leaves out.
+  const note = [named ? '' : c.local(window.wire.label), tighter ? words.tighterHidden(c.local(tighter.wire.label)) : ''].filter(Boolean).join(' · ');
+  const stale = row.stale || window.stale, kept = window.stale && !row.stale;
   const until = window.reset - now, depleted = window.remaining === 0 && !window.full && !c.showUsed;
   const amount = c.showUsed ? 100 - window.remaining : window.remaining;
   const seconds = window.wire.durationSeconds;
   const needle = until > 0 && seconds && !kept ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
-  const lead = window.full && window.remaining === 0 ? words.payg : prefix;
+  const lead = window.full && window.remaining === 0 ? [words.payg, named ? '' : prefix].filter(Boolean).join(' ') : prefix;
   // A passed reset is not a time to wait for; an unknown one is said.
   const known = Number.isFinite(window.reset) && until <= 0 ? undefined : teBackIn(locale, until, column === 'long');
   const [whole, brief] = known ?? ['', ''];
   // A quota now billed says so with its return time, main number or not.
   const billed = window.full && window.remaining === 0;
-  const forms = !(main || billed) || kept || !known ? [] : [[lead, whole].filter(Boolean).join(' · '), [lead, brief].filter(Boolean).join(' '), lead];
+  // The word for a window the title does not name stays, white number or not.
+  const forms = !(main || billed) || kept || !known ? (named ? [] : [prefix]) :
+    [[lead, whole].filter(Boolean).join(' · '), [lead, brief].filter(Boolean).join(' '), lead, ...(named || lead === prefix ? [] : [prefix])];
   const back = depleted ? '' : forms[0] ? `<small data-role="glance-back" data-forms="${html(JSON.stringify(forms))}">${html(forms[0])}</small>` : '';
   const used = Number.isFinite(window.reset) && until > 0 ? teGlanceUsed(c, prefix, until) : [prefix, known?.[0] ?? c.text('used')].filter(Boolean).join(' · ');
   // Too long for the column, a month used up keeps its days and drops the hours.
   const usedForms = JSON.stringify([used, teWithoutHours(used)]);
-  const number = depleted ? `<b class="te-glance-used" data-role="glance-back" data-forms="${html(usedForms)}" title="${html(c.text('used'))}">${html(used)}</b>` :
+  const number = depleted ? `<b class="te-glance-used" data-role="glance-back" data-forms="${html(usedForms)}" title="${html([c.text('used'), note].filter(Boolean).join(' · '))}">${html(used)}</b>` :
     `<b><span data-role="reading-number">${Math.round(amount)}<sup>%</sup></span></b>`;
-  return `<span class="te-value te-glance-dense${main && !stale ? '' : ' te-secondary'}" data-role="quota-value" data-column="${column}" data-reading="${html(row.id + ':' + window.wire.id)}"
+  return `<span class="te-value te-glance-dense${main && !stale ? '' : ' te-secondary'}" data-role="quota-value" data-column="${column}" data-reading="${html(row.id + ':' + window.wire.id)}"${note ? ` title="${html(note)}"` : ''}
     ${!stale && !row.failed && !depleted ? `data-reading-value="${Math.round(amount)}" data-reading-unit="%"` : ''} data-remaining="${window.remaining}" data-reset="${window.reset}" data-reading-owner="${html(row.id)}">
-    <span class="te-reading-clip">${number}${window.runOut ? '<i class="te-badge te-warning">!</i>' : ''}${back}</span>${bar(amount, 12, needle)}</span>`;
+    <span class="te-reading-clip">${number}${window.runOut ? '<i class="te-badge te-warning">!</i>' : ''}${back}</span>${bar(amount, 12, needle)}${note ? `<span class="te-glance-spoken">${html(note)}</span>` : ''}</span>`;
 }
 const teGlanceUsed = (c: TE, prefix: string, until: number) =>
   [prefix, teResetText(c.appearance.locale, c.since(until / 60_000), false).replace(/^In /, 'in ')].filter(Boolean).join(' · ');
@@ -76,7 +118,7 @@ const teGlanceUsed = (c: TE, prefix: string, until: number) =>
 function denseTagHTML(c: TE, row: QuotaRow, now: number) {
   if (row.consent) return '';
   const twin = twinPlan(c, row), plan = twin ? nameHTML(twin, 'small') : '';
-  const kept = row.stale ? [] : quotaCells(row).fields.flatMap(window => window?.stale && window.remaining !== null ? [window] : []);
+  const kept = row.stale ? [] : denseCells(row).cells.flatMap(({ window }) => window?.stale && window.remaining !== null ? [window] : []);
   const at = row.stale ? row.observed : Math.min(...kept.map(window => Date.parse(window.wire.observedAt ?? '') || row.observed));
   // Never read: the cells say "? Can't read". A wallet row has no such cell, so the words stay here.
   if (!Number.isFinite(at)) return plan || (row.failed && row.account?.kind === 'api' ? nameHTML(observe(c, row, now), 'small') : '');
@@ -109,12 +151,13 @@ export function glanceRowHTML(c: TE, row: QuotaRow, status: string, now: number,
     return shell(open, wallet === null ? '' : `${dense ? `<span class="te-glance-wallet-label" data-column="short">${label}</span>` : ''}<span class="te-value te-glance-wallet" data-column="long"><span class="te-reading-clip"><b${forms}>${
       html(wallet)}</b></span>${dense ? '' : `<small>${label}</small>`}</span>`);
   }
-  const { fields } = quotaCells(row), main = mainCell(row);
+  const picked = dense ? denseCells(row) : undefined;
+  const fields = picked?.cells.map(cell => cell.window) ?? quotaCells(row).fields, main = picked ? picked.main : mainCell(row);
   if (!fields.some(window => window && window.remaining !== null)) return shell(open, row.failed ?
     `<span class="te-glance-state"><i class="te-badge" aria-hidden="true">?</i> ${html(c.text('cannotRead'))}</span>` : '');
   return shell(open, fields.map((window, index) => {
     const column = index === 0 ? 'short' : 'long', label = cellLabel(window, index);
-    if (dense) return denseCell(c, row, window, column, now, typeof label === 'string' ? label : '');
+    if (picked) return denseCell(c, row, picked.cells[index]!, !!window && window === main, column, now, typeof label === 'string' ? label : '');
     return window && window.remaining !== null ? `<span class="te-glance-cell" data-column="${column}">${value(c, window, row, now, label, window === main, '', true)}</span>` : '';
   }).join(''));
 }
@@ -134,7 +177,7 @@ function singleWindows(row: QuotaRow) {
 export function glanceSingleHTML(c: TE, row: QuotaRow, now: number) {
   const main = mainCell(row);
   return singleWindows(row).map(window =>
-    `<div class="te-glance-row${row.stale ? ' stale' : ''}" role="row"><div role="cell"><button type="button" class="te-glance-row-target" data-role="glance-row-open" data-act="glance-open" data-member="${html(row.id)}">
+    `<div class="te-glance-row${row.stale ? ' stale' : ''}" role="row"><div role="cell"><button type="button" class="te-glance-row-target" data-role="glance-row-open" data-act="glance-open" data-member="${html(row.id)}" data-window="${html(window.wire.id)}">
       <span class="te-glance-owner">${html(c.local(row.row.name))}</span><strong>${nameHTML(windowName(c, window), 'span', 'te-reading-name')}${chevron}</strong>
       <small class="te-glance-plan">${html(teWindowPeriod(c.appearance.locale, window.wire.durationSeconds))}</small>
       <span class="te-glance-cell" data-column="short">${value(c, window, row, now, false, window === main, '', true)}</span>
@@ -154,9 +197,9 @@ export function glanceRestHTML(c: TE) {
 }
 
 export function glanceLabels(c: TE, rows: readonly QuotaRow[]) {
-  const words = teGlanceWords[c.appearance.locale];
-  return `<div class="te-column-labels te-glance-labels">${columnRead(rows, 0) ? `<small data-column="short">${teShortWindow(c.appearance.locale, 18_000)!}</small>` : ''}${
-    columnRead(rows, 1) ? `<small data-column="long">${teLongColumn[c.appearance.locale][longColumn(rows)]}</small>` : ''}</div>`;
+  const cells = glanceCells(c);
+  return `<div class="te-column-labels te-glance-labels">${columnRead(rows, 0, cells) ? `<small data-column="short">${teShortWindow(c.appearance.locale, 18_000)!}</small>` : ''}${
+    columnRead(rows, 1, cells) ? `<small data-column="long">${teLongColumn[c.appearance.locale][longColumn(rows, cells)]}</small>` : ''}</div>`;
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
@@ -265,7 +308,12 @@ function conclusion(c: TE, scope: readonly QuotaRow[], events: readonly QuotaEve
   // F1: the reference's words, which fit the line.
   if (scope.length && scope.every(row => row.failed)) return { text: html(hasRetainedQuota(scope) ? own.nothingNow : c.text('cannotRead')) };
   if (allBlocked) {
-    const restore = events.find(event => event.kind === 'restore');
+    // The events stop at 30 days; a month can come back later than that, and its time is still known.
+    const restore = events.find(event => event.kind === 'restore') ?? scope.flatMap(row => {
+      const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
+      const at = windows.every(window => window.full || window.remaining !== 0 || window.reset > now) ? nextUnblockedReset(windows, now) : undefined;
+      return at === undefined ? [] : [{ row, at }];
+    }).sort((a, b) => a.at - b.at)[0];
     return { text: restore ? nameHTML(words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text)) : html(words.unavailable) };
   }
   // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and

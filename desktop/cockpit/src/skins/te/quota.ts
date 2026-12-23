@@ -83,7 +83,7 @@ const isShort = ({ role, durationSeconds }: WireWindow) => role === 'session' ||
 
 /** Go's order of windows (quota_display.go): a limit before an overage, then the one that stops the user first, then the
  *  least left; of two used-up ones the last to come back, an unknown reset being later than any known one. */
-function stopsFirst(a: QuotaWindow, b: QuotaWindow): number {
+export function stopsFirst(a: QuotaWindow, b: QuotaWindow): number {
   const horizon = (window: QuotaWindow) => window.remaining === 0 ? 0 : window.runOut ?? Infinity;
   const back = (window: QuotaWindow) => Number.isFinite(window.reset) ? window.reset : Infinity;
   const compare = (x: number, y: number) => x === y ? 0 : x < y ? -1 : 1;
@@ -187,9 +187,12 @@ export function monthlyOnly(row: QuotaRow): boolean {
   return !row.consent && !row.failed && plan.length > 0 && plan.every(window => monthlyQuota(window.wire));
 }
 
+type CellsOf = (row: QuotaRow) => ReadonlyArray<QuotaWindow | undefined>;
+const displayCells: CellsOf = row => quotaCells(row).fields;
+
 /** What the second column holds on this page: the week, the month, or both. */
-export function longColumn(rows: readonly QuotaRow[]): 'week' | 'month' | 'both' {
-  const long = rows.flatMap(row => { const window = quotaCells(row).fields[1]; return window && planWide(window) && window.remaining !== null ? [window] : []; });
+export function longColumn(rows: readonly QuotaRow[], cells = displayCells): 'week' | 'month' | 'both' {
+  const long = rows.flatMap(row => { const window = cells(row)[1]; return window && planWide(window) && window.remaining !== null ? [window] : []; });
   const months = long.filter(window => monthlyQuota(window.wire)).length;
   return !months ? 'week' : months === long.length ? 'month' : 'both';
 }
@@ -214,8 +217,8 @@ export const quotaCells = (row: QuotaRow) => ({
 });
 
 /** A column of plan readings (0: the short one, 1: the long one) is titled only when one of these rows has a reading in it. */
-export const columnRead = (rows: readonly QuotaRow[], index: number) => rows.some(row =>
-  !row.consent && row.account?.kind !== 'api' && (quotaCells(row).fields[index]?.remaining ?? null) !== null);
+export const columnRead = (rows: readonly QuotaRow[], index: number, cells = displayCells) => rows.some(row =>
+  !row.consent && row.account?.kind !== 'api' && (cells(row)[index]?.remaining ?? null) !== null);
 
 /** An all-failed conclusion can refer to grey readings only if one is still displayed. */
 export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {

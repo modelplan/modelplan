@@ -51,7 +51,7 @@ export const teGlanceWords = {
   en: {
     all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
     unread: 'not read yet · see what first', waiting: 'waiting for consent',
-    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', read: (time: string) => `read ${time}`,
+    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', day: 'day', other: 'other', tighterHidden: (name: string) => `${name} is tighter, not shown here`, read: (time: string) => `read ${time}`,
     nothingNow: 'Nothing can be read now', noCurrent: 'No current reading', noRunOut: 'No early run-out known',
     noneCurrent: (count: number) => `None of the ${count} has a current reading`,
     lastsNamed: (names: string[]) => {
@@ -66,7 +66,7 @@ export const teGlanceWords = {
   'zh-CN': {
     all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
     unread: '还没读 · 进去看要读什么', waiting: '等你同意',
-    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）', week: '周', month: '月', read: (time: string) => `${time} 读到`,
+    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）', week: '周', month: '月', day: '日', other: '其他', tighterHidden: (name: string) => `${name}更紧，这里没显示`, read: (time: string) => `${time} 读到`,
     nothingNow: '现在都读不到', noCurrent: '没有当前读数', noRunOut: '没有已知的提前用完',
     noneCurrent: (count: number) => `${count} 个都没有当前读数`,
     lastsNamed: (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join('、')}和${names.at(-1)}都够用到恢复` : `${names[0]}够用到恢复`,

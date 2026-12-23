@@ -641,6 +641,7 @@ test('D831: the Glance keeps an acknowledged update as a read row with the lamp 
 // #2607, #2644: the subscriptions of the approved scene, with made-up numbers. `windows`: [kind, percent left, hours to the reset, hours to a run-out].
 const HOUR = 3_600_000;
 const kinds = { h: ['session', 18_000, 'main', '5 hours', '5 小时'], w: ['weekly', 604_800, 'main', 'Weekly', '每周'],
+  d: ['daily', 86_400, 'main', 'Daily', '每日'], t: ['other', 259_200, 'main', 'Three days', '三天'],
   m: ['monthly', 2_592_000, 'main', 'Monthly', '每月'], mcp: ['monthly', 2_592_000, 'mcp', 'MCP', 'MCP'] };
 function scene(members, { judged = true } = {}) {
   const data = readings(), seed = data.projection.rows[0], account = seed.accounts[0], at = hours => new Date(now.getTime() + hours * HOUR).toISOString();
@@ -1129,5 +1130,85 @@ for (const locale of ['en', 'zh-CN']) {
         });
       }
     }
+  });
+}
+
+// #2733, review of 239057e0: from five rows no cell shows another window under a column title without naming it.
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const row = (page, member) => page.locator('[data-role=glance-row-open]').filter({ hasText: member });
+  const cell = (page, member, column) => row(page, member).locator(`.te-glance-dense[data-column=${column}]`);
+  // Claude Max has a model's week tighter than its plan week.
+  const scoped = data => {
+    const own = data.projection.rows.find(entry => entry.id === 'claude').accounts[0];
+    own.windows.push({ ...own.windows[1], id: 'extra', poolKey: 'models', remainingPercent: 5, label: { en: 'Extra model', zh: '专项型号' } });
+    return data;
+  };
+  const members = [['codex', 'Codex', 'Pro 200', ['d', 20, 9], ['w', 38, 111]], max, ['claude', 'Claude', 'Pro', ['h', 90, 4], ['d', 5, 9], ['w', 18, 21]],
+    zcode, ['antigravity', 'Antigravity', 'Pro', ['h', 70, 2], ['t', 55, 50]]];
+  const more = [kimi, ['gemini', 'Gemini', 'Ultra', ['d', 90, 9], ['w', 10, 120]], ['grok', 'Grok', 'Pro', ['d', 0, 9], ['w', 80, 100]]];
+
+  test(`#2733: from five rows a cell holds the window its title names, or says which it holds (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const all of [members, [...members, ...more]]) {
+      expect(await receive('display', { data: scoped(scene(all)) })).toBe(true);
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`glance-titles-rows-${all.length}-${name}.png`) });
+      await expect(page.locator('.te-glance-labels small')).toHaveText(zh ? ['5时', '周'] : ['5h', 'Week']);
+      // The plan's own window takes the cell from a tighter daily one, and needs no name.
+      const pro = cell(page, /Pro(?! 200)/, 'short').and(page.locator('[data-reading$=":h"]'));
+      await expect(pro).toContainText('90%');
+      await expect(pro).not.toHaveAttribute('title');
+      // The model's tighter week is left out, and the cell says so to the pointer and to a screen reader.
+      const week = cell(page, 'Max', 'long'), hidden = zh ? '专项型号更紧，这里没显示' : 'Extra model is tighter, not shown here';
+      await expect(week).toHaveAttribute('data-reading', /:w$/);
+      await expect(week).toContainText('71%');
+      await expect(week).toHaveAttribute('title', hidden);
+      await expect(row(page, 'Max')).toHaveAccessibleName(new RegExp(hidden));
+      // Without a 5-hour or week of its own, the window is named in short on the row and in full off it.
+      for (const [member, column, word, full] of [['Codex', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily'],
+        ['Antigravity', 'long', zh ? '3天' : '3d', zh ? '三天' : 'Three days'],
+        ...(all.length > 5 ? [['Gemini', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily'], ['Grok', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily']] : [])]) {
+        const own = cell(page, member, column);
+        await expect(own.locator('[data-role=glance-back]')).toHaveText(new RegExp(`^${word}($| )`));
+        await expect(own).toHaveAttribute('title', full);
+        await expect(row(page, member)).toHaveAccessibleName(new RegExp(full));
+        expect(await uncut(own.locator('.te-reading-clip'))).toBe(true);
+      }
+      await expect(page.locator('.te-glance-row')).toHaveCount(all.length);
+    }
+  });
+
+  test(`#2733: a month used up for more than 30 days still says when it is back (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const line = page.locator('[data-role=glance-conclusion]');
+    expect(await receive('display', { data: scene([['kimi', 'Kimi', 'Plus', ['m', 0, 732]]]) })).toBe(true);
+    await settle(page);
+    await expect(line).toContainText('Kimi');
+    await expect(line).toContainText(zh ? /12月5日|12\/5/ : /Dec 5|12\/5/);
+  });
+
+  test(`#2733: focus stays on its row through a repaint (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const others = [['cursor', 'Cursor', 'Pro', ['w', 44, 50]], ['grok', 'Grok', 'Pro', ['m', 5, 400, 40]], ['minimax', 'MiniMax', 'Pro', ['w', 0, 60]]];
+    const many = left => scene([['codex', 'Codex', 'Pro 200', ['w', left, 111]], max, pro, zcode, antigravity, kimi, gemini, ...others]);
+    expect(await receive('display', { data: many(38) })).toBe(true);
+    const rest = page.locator('[data-role=glance-rest]');
+    await rest.focus();
+    expect(await receive('display', { data: many(37) })).toBe(true);
+    await expect(page.locator('.te-glance-row').first()).toContainText('37%');
+    await expect(rest).toBeFocused();
+    // One subscription: every row opens the same one, and each row is its own target.
+    const one = left => scene([['zai', 'ZCode', 'GLM Pro', ['h', left, 3.1], ['w', 61, 96], ['mcp', 2, 300]]]);
+    expect(await receive('display', { data: one(68) })).toBe(true);
+    const second = page.locator('[data-role=glance-row-open]').nth(1);
+    await second.focus();
+    const window = await second.getAttribute('data-window');
+    expect(await receive('display', { data: one(67) })).toBe(true);
+    await expect(page.locator('.te-glance-row').filter({ hasText: '67%' })).toHaveCount(1);
+    await expect(page.locator(`[data-role=glance-row-open][data-window="${window}"]`)).toBeFocused();
   });
 }

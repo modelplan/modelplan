@@ -110,8 +110,12 @@ export function refresh(c: TE, deliveredAt: number) {
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory ? `<p>${c.text('noReadings')}</p>` : '')}`;
+  // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
+  const buttonKey = ({ dataset }: HTMLButtonElement) =>
+    JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
+  const alike = (key: string) => [...c.top.querySelectorAll('button')].filter(button => buttonKey(button) === key);
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
-    ? document.activeElement.dataset : undefined;
+    ? { key: buttonKey(document.activeElement), index: alike(buttonKey(document.activeElement)).indexOf(document.activeElement) } : undefined;
   // The same row may stay visible while the scope, range, surface activity or playback changes.
   const readingContext = JSON.stringify([c.screenPage, pageId, c.page, c.scope, c.hostScopeRevision, c.range, c.showUsed,
     c.active, !!c.tapeOffset, locale, pageId === 'usage' || pageId === 'where' ? new Date(now).toDateString() : null]);
@@ -142,14 +146,7 @@ export function refresh(c: TE, deliveredAt: number) {
       if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
     }
     c.top.dataset.html = topHTML;
-    if (focusedTop?.role === 'page-index') {
-      c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
-    } else if (focusedTop?.member) {
-      c.top.querySelector<HTMLButtonElement>(`[data-role=glance-row-open][data-member="${CSS.escape(focusedTop.member)}"]`)?.focus({ preventScroll: true });
-    } else if (focusedTop?.gapRow && focusedTop.gapWindow) {
-      const selector = `[data-gap-row="${CSS.escape(focusedTop.gapRow)}"][data-gap-window="${CSS.escape(focusedTop.gapWindow)}"]`;
-      c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
-    }
+    if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
   if (repaintTop && c.glance) fitGlance(c);
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
