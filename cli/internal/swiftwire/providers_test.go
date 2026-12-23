@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,5 +92,43 @@ func TestRejectInvalidProviderCatalogue(t *testing.T) {
 				t.Fatalf("got %v, want error containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// #2272: the catalogue claims for a provider only what its reader records.
+func TestProviderCapabilitiesFollowReaderFacts(t *testing.T) {
+	outputs, err := ProviderOutputs(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalogue providerdesc.Catalogue
+	if err := json.Unmarshal(outputs["schema/app-cli/provider-descriptors.json"], &catalogue); err != nil {
+		t.Fatal(err)
+	}
+	providers := map[string]providerdesc.ProviderDescriptor{}
+	for _, p := range catalogue.Providers {
+		providers[p.ID] = p
+	}
+	partial := providerdesc.Capability{Support: providerdesc.Partial, Limitation: "recorded_fields_only"}
+	unsupported := providerdesc.Capability{Support: providerdesc.Unsupported}
+	keys := []string{"sessions", "projects", "titles", "generationSpeed", "endToEndTiming", "modelUsage"}
+	for id, recorded := range map[string][]string{
+		"claude": keys,
+		"codex":  keys,
+		"zai":    keys,
+		// OpenCode's database records no request timing (speed/sqlite.go, dbRequest).
+		"opencodego": {"sessions", "projects", "titles", "modelUsage"},
+		// Antigravity gives per-conversation token sums (localusage.AntigravitySession).
+		"antigravity": {"sessions", "modelUsage"},
+	} {
+		for _, key := range keys {
+			want := unsupported
+			if slices.Contains(recorded, key) {
+				want = partial
+			}
+			if got := providers[id].Capabilities[key]; got != want {
+				t.Errorf("%s %s = %+v, want %+v", id, key, got, want)
+			}
+		}
 	}
 }

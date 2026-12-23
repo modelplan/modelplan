@@ -3011,6 +3011,29 @@ struct DockHelpInteraction: Equatable {
         #endif
         return true
     }
+    /// #2777: nothing is rebuilt while the widget is held, but a held window that ended must not stay painted. Each
+    /// reading that lost a number is repainted in place; the press's end still applies the pending rebuild.
+    func retireExpiredReadings(at now: Date) {
+        guard !retired, edge.isBackgroundPressed, let model else { return }
+        let passPreferences = preferences.withoutUnstableMemberChoices(model.subscriptions)
+        var inputs = model.inputs, expired: Set<String> = []
+        for (index, input) in model.inputs.enumerated() {
+            let next = HostHeldContent.bounded(input, now: now)
+            guard input.windows.contains(where: { $0.remainingPercent != nil && !next.live.contains($0.id) }) else { continue }
+            inputs[index] = next.input; expired.insert(input.id)
+            var value = passPreferences.applying(to: next.input).forWidgetDial()
+            value.unavailableReason = model.presentationRows[input.id]?.reason
+            guard let reading = try? DockInstrumentProjection.evaluate(value, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { continue }
+            for view in [dockView] + alternateViews + Array(edgeViews.values) { view.replaceExpiredReading(reading) }
+        }
+        guard !expired.isEmpty else { return }
+        self.model = CommunityDockSnapshot(inputs: inputs, subscriptions: model.subscriptions, presentationRows: model.presentationRows,
+                                           unavailableReason: model.unavailableReason, readerDiagnostics: model.readerDiagnostics,
+                                           emptyDiagnostic: model.emptyDiagnostic)
+        lastPassKey = nil
+        try? overflowTray.apply([]); overflowPanel?.orderOut(nil)
+        if let cardID, expired.contains(cardID) { dismissCard() }
+    }
     /// macrevb-1096-4: an open plugin card takes the latest sample without waiting for a ring redraw.
     public func refreshPluginCard() {
         guard !retired, !card.isHidden, let id = cardID, model?.inputs.first(where: { $0.id == id })?.pluginRing != nil else { return }
