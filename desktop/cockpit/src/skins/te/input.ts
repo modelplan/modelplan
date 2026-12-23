@@ -102,7 +102,8 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!allowsAction(c, action, button)) return;
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
-    /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
+    /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
+    /^model[0-3]$/.test(action) ? c.modelButtons[Number(action.slice(5))] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
   c.clearModelComparison?.();
   if (action.startsWith('effort:')) {
@@ -416,7 +417,8 @@ export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
   if (!button.disabled) return '';
   const words = teHardwareWords[c.appearance.locale];
   return button.dataset.role === 'te-next' ? words.onePage : button.dataset.role === 'te-subscription' ? words.emptySlot :
-    button.dataset.role === 'te-detent-key' ? words.noTier : '';
+    button.dataset.role === 'te-detent-key' ? words.noTier :
+    button.dataset.role === 'te-model-key' ? (button.dataset.act === 'model3' ? words.noMoreModels : words.emptyModelSlot) : '';
 }
 
 export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
@@ -446,7 +448,7 @@ export function wireInput(c: TE) {
   // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
   const keyAt = (event: PointerEvent) => {
     if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
-    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys, ...c.buttons('te-detent-key')].find(key => {
+    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys, ...c.modelButtons, ...c.buttons('te-detent-key')].find(key => {
       if (!key.disabled) return false;
       const { left, right, top, bottom } = key.getBoundingClientRect();
       return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;

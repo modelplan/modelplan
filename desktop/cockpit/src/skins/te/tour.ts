@@ -96,7 +96,9 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
         .filter(node => (guide.contains(node) || allows(node)) && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
-      event.preventDefault(); buttons[next].focus();
+      event.preventDefault();
+      root.dataset.kbdNav = '';
+      buttons[next]?.focus();
       return true;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) { event.preventDefault(); return true; }
