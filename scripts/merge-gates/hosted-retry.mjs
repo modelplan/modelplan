@@ -45,6 +45,27 @@ export async function readCapacityOnly(gh, jobs) {
   return failed.every((job) => isCapacityMiss(job, notes));
 }
 
+// #2790: the latest result of every job of a completed run, across all its attempts. A partial rerun may leave a job in an
+// earlier attempt only. Attempts are joined by the full job name, because a rerun gives a job a new id. History that cannot be
+// joined with certainty throws.
+export async function readLatestJobs(gh, run) {
+  if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) throw new Error("invalid run attempt: " + run.id);
+  const latest = new Map();
+  for (let n = 1; n <= run.run_attempt; n++) {
+    const attempt = new Map();
+    for (const job of await gh.runJobs({ ...run, run_attempt: n }, 1000, { historical: true })) {
+      if (!job.name || !Number.isSafeInteger(job.id)) throw new Error("invalid job history: " + run.id);
+      attempt.set(job.name, [...attempt.get(job.name) ?? [], job]);
+    }
+    for (const [name, jobs] of attempt) {
+      // Of several jobs with one name, it is unknown which one was not rerun.
+      if (jobs.length < (latest.get(name)?.length ?? 0)) throw new Error("ambiguous job history: " + run.id);
+      latest.set(name, jobs);
+    }
+  }
+  return [...latest.values()].flat();
+}
+
 // ci.yml calls every other queue workflow in one merge-group run (#2312). Its jobs then read "<family> / <job>", and the
 // required "<family> result" jobs judge a family from outside the call.
 export const SHARED_SCOPE_JOB = "shared-queue-scope";

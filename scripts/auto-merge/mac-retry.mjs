@@ -5,7 +5,7 @@
 import { all } from "./queue-removals.mjs";
 import { GATE_APP, queueHold, removalsAt } from "./decide.mjs";
 import { readQueue } from "../merge-gates/gui-defer.mjs";
-import { classifyHostedCapacity } from "../merge-gates/hosted-retry.mjs";
+import { classifyHostedCapacity, readLatestJobs } from "../merge-gates/hosted-retry.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 export { MAC_PATHS } from "../merge-gates/queue-mac.mjs";
 import { FILE_LIST_LIMIT, prPaths } from "../merge-gates/rules.mjs";
@@ -18,6 +18,7 @@ const MAC_VERDICT = /^group (?:native-smoke |failed: )hosted Mac infrastructure:
 export const needsMac = (files) => files.length >= FILE_LIST_LIMIT || touchesSmokeScope(prPaths(files));
 
 // Whether every failed job of a removed group is a confirmed missing hosted Mac. runs: every merge-group run of that commit.
+// Each job counts with its latest result across all attempts of its run (#2790).
 // Commit statuses are the other way a group fails, so none but the gate's own may have failed, and the gate must have
 // named the missing Mac.
 async function onlyMacMissing(gh, { group, runs }) {
@@ -27,7 +28,7 @@ async function onlyMacMissing(gh, { group, runs }) {
     if (!failed.length) return false;
     for (const run of failed) {
       const judged = { ...run };
-      await classifyHostedCapacity(gh, judged, await gh.runJobs(run));
+      await classifyHostedCapacity(gh, judged, await readLatestJobs(gh, run));
       if (!judged.hostedCapacityOnly) return false;
     }
     const newest = new Map();
