@@ -367,6 +367,47 @@ test('Home tape keeps a long accessible name in its own column in both finishes 
   }
 });
 
+// #2710: the line under the lanes has one place, whatever the number of lanes, and its longest wording fits.
+test('#2710 the peak line keeps its place under two and three lanes and is not cut off', async ({ browser }) => {
+  const peaks = [['2026-11-04T14:00:00Z', '2026-11-04T18:00:00Z'], ['2026-11-09T12:00:00Z', '2026-11-09T16:00:00Z']];
+  const zcode = (count, rules) => data => {
+    const rows = data.projection.rows = data.projection.rows.slice(0, count), row = rows.at(-1), [account] = row.accounts;
+    Object.assign(row, { id: 'zai', vendorKey: 'glm', name: { en: 'ZCode / GLM', zh: 'ZCode / GLM' } });
+    account.windows = account.windows.slice(0, 2);
+    for (const group of data.subscriptions) for (const entry of group.accounts) if (group.subscriptionRef === account.subscriptionRef) entry.tool = 'zai';
+    data.details.peaks = rules.map(([startsAt, endsAt]) => ({ rowId: 'zai', startsAt, endsAt, status: 'tentative' }));
+  };
+  for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for (const [name, count, rules, one, lanes, text] of [
+    ['all, no rules', 3, [], false, 3, { en: 'ZCode / GLM · Peak rules unavailable', 'zh-CN': 'ZCode / GLM · 读不到高峰规则' }],
+    ['one, no rules', 3, [], true, 2, { en: 'ZCode / GLM · Peak rules unavailable', 'zh-CN': 'ZCode / GLM · 读不到高峰规则' }],
+    ['one, different hours', 3, peaks, true, 2, { en: 'Hatching = peak, Wed 14:00–18:00, Mon 12:00–16:00 (tentative)', 'zh-CN': '斜线 = 高峰 周三 14:00–18:00、周一 12:00–16:00（暂定）' }],
+  ]) {
+    const page = await browser.newPage({ timezoneId: 'UTC' }), label = [name, theme, locale].join(' ');
+    try {
+      await open(page, { theme, locale }, zcode(count, rules));
+      await page.locator('[data-role=te-range-key]').nth(1).click();
+      if (one) await page.keyboard.press(String(count));
+      const line = page.locator('[data-role=te-peak-note]');
+      await expect(line, label).toHaveText(text[locale]);
+      await expect(page.locator('[data-role=tape-lane]'), label).toHaveCount(lanes);
+      const at = await line.evaluate(node => {
+        const deck = document.querySelector('[data-role=te-deck]').getBoundingClientRect(), mark = document.createElement('i');
+        const cut = node.scrollWidth - node.clientWidth;
+        mark.style.cssText = 'display:inline-block;width:0;height:0';
+        node.prepend(mark);
+        const { left, bottom } = mark.getBoundingClientRect();
+        mark.remove();
+        return { left: left - deck.left, baseline: bottom - deck.top, cut };
+      });
+      expect(Math.abs(at.left - 220), label + ' left ' + at.left).toBeLessThanOrEqual(1);
+      expect(Math.abs(at.baseline - 400), label + ' baseline ' + at.baseline).toBeLessThanOrEqual(1);
+      expect(at.cut, label).toBeLessThanOrEqual(0);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 test('TS-02 the ruler uses local midnights and Mondays', async ({ browser }) => {
   const page = await browser.newPage({ timezoneId: 'UTC' });
   await open(page);

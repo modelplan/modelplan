@@ -201,6 +201,20 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const unknownPeaks = new Set<string>(), hatchedHours = new Set<string>();
   let hatchedTentative = false;
   const clockTime = (at: string) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const sameDay = (from: string, to: string) => new Date(from).toDateString() === new Date(to).toDateString();
+  const clockHours = (peak: { startsAt: string; endsAt?: string | null }) => clockTime(peak.startsAt) + '–' + (peak.endsAt ? clockTime(peak.endsAt) : '');
+  // Hours alone are said only when they hold for every peak in view; otherwise each peak names its day.
+  const inView = (data.details?.peaks ?? []).filter(peak => peak.rowId === selected?.row.id && Date.parse(peak.startsAt) < end &&
+    (!peak.endsAt || Date.parse(peak.endsAt) > now));
+  const sameHours = inView.every(peak => peak.endsAt && Date.parse(peak.endsAt) - Date.parse(peak.startsAt) < DAY &&
+    clockHours(peak) === clockHours(inView[0]) && (inView.length > 1 || sameDay(peak.startsAt, peak.endsAt)));
+  const onItsDay = (at: string) => {
+    const { text, dated } = tapeEventTime(locale, Date.parse(at), now);
+    return dated ? text : new Date(at).toLocaleDateString(locale, { weekday: 'short' }) + ' ' + text;
+  };
+  const peakHours = (peak: { startsAt: string; endsAt?: string | null }) => sameHours ? clockHours(peak) :
+    !peak.endsAt ? teTapeLegend[locale].peakFrom(inView.length > 1 ? onItsDay(peak.startsAt) : tapeEventTime(locale, Date.parse(peak.startsAt), now).text) :
+    onItsDay(peak.startsAt) + '–' + (sameDay(peak.startsAt, peak.endsAt) ? clockTime(peak.endsAt) : onItsDay(peak.endsAt));
   const html = lanes.map(({ row, name, windows: laneWindows }, index) => {
     const label = local(name);
     const windows = laneWindows.filter(window => !window.stale);
@@ -247,8 +261,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;
         const drawn = usablePeaks.map(({ from, to }) => [Math.max(start, from), Math.min(finish, to)])
           .filter(([from, to]) => from < to);
-        const hours = peak.endsAt ? clockTime(peak.startsAt) + '–' + clockTime(peak.endsAt) :
-          teTapeLegend[locale].peakFrom(clockTime(peak.startsAt));
+        const hours = selected ? peakHours(peak) : '';
         if (drawn.length) {
           hatchedHours.add(hours);
           hatchedTentative ||= peak.status === 'tentative';

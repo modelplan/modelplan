@@ -719,16 +719,16 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
   const note = (locale, { one = true, range = 'today', strip = true, compact } = {}) => {
     const rows = quotaRows(data, now);
     const html = tapeHTML(data, rows, one ? rows[0] : undefined, Date.parse(at(8)), range, locale, value => value[locale === 'en' ? 'en' : 'zh'],
-      undefined, compact, { span: range === '30d' ? 30 * 86_400_000 : 86_400_000, strip });
+      undefined, compact, { span: { today: 1, '7d': 7, '30d': 30 }[range] * 86_400_000, strip });
     return /data-role="te-peak-note"[^>]*>([^<]*)</.exec(html)?.[1] ?? null;
   };
   for (const one of [true, false]) {
     assert.equal(note('en', { one }), row.name.en + ' · Peak rules unavailable');
-    assert.equal(note('zh-CN', { one }), row.name.zh + ' · 还没有高峰规则');
+    assert.equal(note('zh-CN', { one }), row.name.zh + ' · 读不到高峰规则');
   }
   assert.equal(note('en', { strip: false }), null);
   // The line above the strip shows a mark's data-tip on pointing: every band of the lane says it, in every range.
-  for (const [locale, missing] of [['en', 'Peak rules unavailable'], ['zh-CN', '还没有高峰规则']]) {
+  for (const [locale, missing] of [['en', 'Peak rules unavailable'], ['zh-CN', '读不到高峰规则']]) {
     for (const range of ['today', '30d']) {
       const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, locale, value => value[locale === 'en' ? 'en' : 'zh']);
       const tips = [...html.matchAll(/(?:class="te-tape-(?:available|metered|unavailable)"|<rect class="te-tape-[a-z-]+")[^>]*? data-tip="([^"]*)"/g)];
@@ -738,11 +738,33 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
   }
   assert.equal(note('en', { compact: () => 'GLM' }), null);
   data.details.peaks = [{ rowId: row.id, startsAt: at(14), endsAt: at(18), status: 'confirmed' }];
-  assert.equal(note('en'), 'Hatch = peak 14:00–18:00');
+  assert.equal(note('en'), 'Hatching = peak, 14:00–18:00');
   assert.equal(note('zh-CN'), '斜线 = 高峰 14:00–18:00');
   assert.equal(note('en', { one: false }), null);
   assert.equal(note('en', { range: '30d' }), null, 'thirty days draws no hatching to explain');
   data.details.peaks = [{ rowId: row.id, startsAt: at(14), endsAt: at(18), status: 'tentative' }];
-  assert.equal(note('en'), 'Hatch = peak 14:00–18:00 (tentative)');
+  assert.equal(note('en'), 'Hatching = peak, 14:00–18:00 (tentative)');
   assert.equal(note('zh-CN'), '斜线 = 高峰 14:00–18:00（暂定）');
+
+  // Hours without a day are said only when they hold for every hatched peak; otherwise each entry names its day. 4 November is a Wednesday.
+  const day = (date, hour) => new Date(2026, 10, date, hour).toISOString();
+  const said = (peaks, range = '7d') => {
+    data.details.peaks = peaks.map(([startsAt, endsAt]) => ({ rowId: row.id, startsAt, ...(endsAt ? { endsAt } : {}), status: 'confirmed' }));
+    return ['en', 'zh-CN'].map(locale => note(locale, { range }));
+  };
+  assert.deepEqual(said([[day(5, 14), day(5, 18)], [day(6, 14), day(6, 18)]]), ['Hatching = peak, 14:00–18:00', '斜线 = 高峰 14:00–18:00'], 'the same hours every day');
+  assert.deepEqual(said([[day(4, 12), day(4, 14)], [day(9, 12), day(9, 16)]]),
+    ['Hatching = peak, Wed 12:00–14:00, Mon 12:00–16:00', '斜线 = 高峰 周三 12:00–14:00、周一 12:00–16:00'], 'different hours on two days');
+  assert.deepEqual(said([[day(2, 14)]]), ['Hatching = peak, from Mon 14:00', '斜线 = 高峰 周一 14:00 起'], 'an open peak that began two days ago');
+  assert.deepEqual(said([[day(6, 14)]]), ['Hatching = peak, from Fri 14:00', '斜线 = 高峰 周五 14:00 起'], 'an open peak that starts in two days');
+  assert.deepEqual(said([[day(4, 14)]], 'today'), ['Hatching = peak, from 14:00', '斜线 = 高峰 14:00 起'], 'an open peak that starts today');
+  assert.deepEqual(said([[day(5, 22), day(6, 2)]]), ['Hatching = peak, Thu 22:00–Fri 02:00', '斜线 = 高峰 周四 22:00–周五 02:00'], 'an end on another day');
+  assert.deepEqual(said([[day(5, 22), day(6, 2)], [day(6, 22), day(7, 2)]]), ['Hatching = peak, 22:00–02:00', '斜线 = 高峰 22:00–02:00'], 'the same hours every night');
+  // With four lanes the line above the strip says the same about the peak pointed at.
+  const lanes = quotaRows(data, now)[0];
+  const four = { ...lanes, windows: Array.from({ length: 4 }, () => lanes.windows[0]) };
+  data.details.peaks = [[day(4, 12), day(4, 14)], [day(9, 12), day(9, 16)]].map(([startsAt, endsAt]) => ({ rowId: row.id, startsAt, endsAt, status: 'confirmed' }));
+  const pointed = tapeHTML(data, [four], four, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, undefined, { span: 7 * 86_400_000, strip: true });
+  assert.match(pointed, /data-tip="[^"]*Official peak, counts faster · Mon 12:00–16:00"/);
+  assert.doesNotMatch(pointed, /te-peak-note/);
 });
