@@ -38,6 +38,11 @@ runner has no such line; GitHub's own annotation says so, and a re-run is enough
 A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
 merge `main` into the PR.
 
+`lamps not settled after 10.0 s` comes from a `2487-*` or `2525-*` Deck scenario. Before each image the harness compares the
+lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
+names each lamp that differs, the hull's draw count, and whether one more redraw request brought the hull up to date. If
+it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to re-run.
+
 ## Trust boundary
 
 - The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new

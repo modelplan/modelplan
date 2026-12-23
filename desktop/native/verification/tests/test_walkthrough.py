@@ -809,6 +809,50 @@ class DogfoodSeed(unittest.TestCase):
             self.assertFalse(d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)["patched"])
             self.assertEqual((cache / "state.json").read_text(), before)
 
+    def test_reset_events_stay_inside_a_record_packed_client(self):
+        # #2753: a schemaVersion 2 client is a record table. A key added beside the table makes the CLI reject the whole
+        # publication (record_table.go), and every model then reads Unlisted. The fixtures are one publication, packed
+        # by the producer (client-v2.json) and plain (client.json).
+        import hashlib
+        fixtures = ROOT.parents[3] / "cli/internal/publication/testdata/b8-owner-62"
+        packed = (fixtures / "client-v2.json").read_bytes()
+        plain = json.loads((fixtures / "client.json").read_bytes())["data"]
+        with tempfile.TemporaryDirectory() as cache:
+            cache = Path(cache)
+            h = hashlib.sha256(packed).hexdigest()
+            manifest = json.loads((fixtures / "manifest.json").read_bytes())
+            manifest["components"]["client"] = {"schemaVersion": 2, "hash": h, "bytes": len(packed)}
+            pid = d.identity(manifest)
+            manifest["publicationId"] = pid
+            (cache / "objects").mkdir()
+            (cache / "objects" / (h + ".json")).write_bytes(packed)
+            (cache / "releases" / pid).mkdir(parents=True)
+            (cache / "releases" / pid / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            (cache / "state.json").write_text(json.dumps({"publicationId": pid, "componentHash": h}))
+            result = d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)
+            self.assertTrue(result["patched"], result)
+            state = json.loads((cache / "state.json").read_text())
+            body = json.loads((cache / "objects" / (state["componentHash"] + ".json")).read_bytes())
+        self.assertEqual(body["schemaVersion"], 2)
+        table = body["data"]
+        self.assertEqual(sorted(table), ["data", "format", "records", "shapes", "texts"])
+
+        def expand(node):
+            if isinstance(node, list):
+                return [expand(v) for v in node]
+            if not isinstance(node, dict):
+                return node
+            if "s" in node:
+                return table["texts"][node["s"]]
+            if "r" in node:
+                return expand(table["records"][node["r"]])
+            shape, *values = node["o"]
+            self.assertEqual(len(table["shapes"][shape]), len(values))
+            return dict(zip(table["shapes"][shape], map(expand, values)))
+
+        self.assertEqual(expand(table["data"]),
+                         dict(plain, resets=plain["resets"] + d.resolve_times(self.SEED["resetEvents"], self.NOW)))
+
 
 class Script(unittest.TestCase):
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]

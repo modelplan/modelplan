@@ -170,7 +170,8 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   imported Codex turns.
 - Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the synced public data after
   `modelplan sync` (`add_reset_events`: the client object, manifest and state are re-addressed exactly as the CLI
-  verifies them; when the manifest's identity cannot be reproduced nothing is changed and the check
+  verifies them; in a schemaVersion 2 client the news goes inside the record table, since any other key there makes the
+  CLI reject the whole publication and every model reads Unlisted, #2753; when the manifest's identity cannot be reproduced nothing is changed and the check
   `dogfood-reset-events` says why).
 - `walk.brightDesktop` sets the light desktop picture before the first step, so every shot shows seams and halos as
   the owner sees them. `walk.skipFreshProfile` skips the 120-second fresh-profile probe (the synthetic leg keeps it).

@@ -221,10 +221,37 @@ def decode_object(raw):
     return raw
 
 
+def pack_value(value, shapes):
+    """A plain JSON value as a record-table node: each object is {"o": [shape index, values...]} with a new shape."""
+    if isinstance(value, dict):
+        shapes.append(list(value))
+        shape = len(shapes) - 1
+        return {"o": [shape] + [pack_value(v, shapes) for v in value.values()]}
+    if isinstance(value, list):
+        return [pack_value(v, shapes) for v in value]
+    return value
+
+
+def append_packed_resets(table, events):
+    """Appends events to data.resets of a schemaVersion 2 client, whose data is a record table (record_table.go). The
+    table holds exactly its own five keys, so the events go into the packed tree."""
+    if table["format"] != "record-table-v1":
+        raise ValueError("unknown record table: %s" % table["format"])
+
+    def resolve(node):
+        while isinstance(node, dict) and "r" in node:
+            node = table["records"][node["r"]]
+        return node
+
+    root = resolve(table["data"])["o"]
+    slot = table["shapes"][root[0]].index("resets") + 1
+    root[slot] = resolve(root[slot]) + [pack_value(e, table["shapes"]) for e in events]
+
+
 def add_reset_events(cache, events, now):
-    """Adds announced/confirmed reset news to the synced public data (the client object's data.resets), re-addressing the
-    object, manifest and state the way the CLI verifies them. Checks the unmodified manifest's identity first and changes
-    nothing when this code does not reproduce it. Returns a detail dict for the manifest."""
+    """Adds announced/confirmed reset news to the synced public data (the client object's data.resets, plain or packed),
+    re-addressing the object, manifest and state the way the CLI verifies them. Checks the unmodified manifest's identity
+    first and changes nothing when this code does not reproduce it. Returns a detail dict for the manifest."""
     cache = Path(cache)
     try:
         state = json.loads((cache / "state.json").read_text(encoding="utf-8"))
@@ -237,7 +264,11 @@ def add_reset_events(cache, events, now):
         if hashlib.sha256(body).hexdigest() != client_ref["hash"]:
             return {"patched": False, "why": "client object hash mismatch"}
         client = json.loads(body)
-        client["data"]["resets"] = list(client["data"].get("resets") or []) + resolve_times(events, now)
+        added = resolve_times(events, now)
+        if client.get("schemaVersion") == 2:
+            append_packed_resets(client["data"], added)
+        else:
+            client["data"]["resets"] = list(client["data"].get("resets") or []) + added
         new_body = json.dumps(client, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         new_hash = hashlib.sha256(new_body).hexdigest()
         (cache / "objects" / (new_hash + ".json")).write_bytes(new_body)
@@ -253,7 +284,7 @@ def add_reset_events(cache, events, now):
         tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
         tmp.replace(cache / "state.json")
         return {"patched": True, "events": len(events), "publicationId": new_id}
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
         return {"patched": False, "why": "%s: %s" % (type(error).__name__, error)}
 
 
