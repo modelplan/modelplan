@@ -19,7 +19,7 @@ const LIST_LIMIT = 1000; // GitHub returns no more runs than this for a filtered
 export const PROGRESS_TITLE = "merge-gates drain";
 const PROGRESS = /^served through (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z), tries:((?: \d+\.\d+=[1-3])*)$/;
 const NOTICE_RUNS = 200; // The runner cuts a notice at 4096 characters.
-const EARLIER_DRAINS = 3; // A lost runner leaves no notice.
+const EARLIER_DRAINS = 3, EARLIER_RUNS = 10; // A lost runner leaves no notice.
 const PULL_PAGES = 5;
 
 const runKey = (run) => `${run.id}.${run.run_attempt ?? 1}`;
@@ -42,8 +42,14 @@ export function progressNotice(progress, runs, left, listedAt) {
 
 // The notice of the last drain that left one; an older one only says less. One that cannot be read throws.
 async function readProgress(gh, runs) {
-  for (const run of runs.sort((a, b) => endedAt(b) - endedAt(a)).slice(0, EARLIER_DRAINS)) {
-    for (const job of (await gh.runJobs(run, 100, { historical: true })).filter(({ name }) => /^gates\b/.test(name))) {
+  let drains = 0;
+  for (const run of runs.sort((a, b) => endedAt(b) - endedAt(a)).slice(0, EARLIER_RUNS)) {
+    if (drains === EARLIER_DRAINS) break;
+    const jobs = (await gh.runJobs(run, 100, { historical: true })).filter(({ name }) => /^gates\b/.test(name));
+    // A run for a group that left the queue ended before its gate job (group-gone.mjs): it was no drain.
+    if (jobs.length && jobs.every(({ conclusion }) => conclusion === "skipped")) continue;
+    drains++;
+    for (const job of jobs) {
       const notices = (await gh.all(`/check-runs/${job.id}/annotations`, null, 100)).filter(({ title }) => title === PROGRESS_TITLE);
       if (!notices.length) continue;
       const [, through, list] = PROGRESS.exec(notices[0].message) ?? [];

@@ -81,7 +81,7 @@ test("2323: a targeted PR wake cannot replace a pending scheduled catch-up", () 
   const runGroup = /^concurrency:\n  group: >-\n    \$\{\{ ([^]+?) \}\}\n  cancel-in-progress: false$/m.exec(y)?.[1];
   assert.ok(jobGroup && runGroup, "GitHub keeps one waiting run per run key; the job slot keeps every admitted job");
   const contains = (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").includes(b);
-  const runKey = new Function("github", "format", "contains", "startsWith", "fromJSON", `return (${runGroup});`);
+  const runKey = new Function("github", "format", "contains", "startsWith", "fromJSON", "inputs = {}", `return (${runGroup});`);
   const schedule = { event_name: "schedule", ref: "refs/heads/main", event: { workflow_run: {} } };
   const targeted = { ...schedule, event_name: "workflow_run", event: { action: "completed", workflow_run: { event: "pull_request", conclusion: "success" } } };
   const waiting = new Map();

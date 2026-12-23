@@ -14,7 +14,7 @@ import { client } from "../merge-gates/github.mjs";
 import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
-import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE } from "../merge-gates/budget.mjs";
+import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE, RATE_WAKE_NOTICE, wakeNote } from "../merge-gates/budget.mjs";
 import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -6157,14 +6157,14 @@ test("#2564 round 2: a held head deduplicates using the individual status publis
 function gatesYaml() {
   return gatesYaml.doc ??= parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
 }
-function gatesExpr(expr, { event, ...github }, inputs = {}) {
+function gatesExpr(expr, { event, ...github }, inputs = {}, gone = "", cancelled = false) {
   const context = { repository: R.REPO, run_id: 1, token: "test-token", ...github, event: { action: "completed", repository: { default_branch: "main" },
     issue: {}, comment: { user: {} }, changes: { body: {} }, workflow_run: {}, ...event } };
-  return new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON",
+  return new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON", "needs", "cancelled",
     `return (${expr.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`)(context, inputs,
     (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id] ?? ""),
     (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(b.toLowerCase()),
-    (a, b) => String(a ?? "").toLowerCase().startsWith(b.toLowerCase()), JSON.parse);
+    (a, b) => String(a ?? "").toLowerCase().startsWith(b.toLowerCase()), JSON.parse, { decide: { outputs: { gone } } }, () => cancelled);
 }
 const PROBE = ".github/workflows/merge-gates-probe.yml", DRAIN_KEY = "merge-gates-drain";
 const drainKey = (github, inputs) => gatesExpr(gatesYaml().concurrency.group, github, inputs);
@@ -6232,6 +6232,72 @@ test("#2638, #2737: ordinary wakes share one key and never replace independent w
       if (expected) shared(github, `${login} ${marker} ${action}`);
       else unique(github, {}, false);
     }
+});
+
+test("#2425: ten wakes at one budget reset leave at most one running and one waiting recovery", async () => {
+  const { main: wake } = await import("../merge-gates-wake.mjs");
+  const reset = Date.parse("2026-12-23T15:30:41Z");
+  // Every wake reads the run list before one of the others has dispatched. Each gate run noted the reset by its own clock.
+  const dispatches = async (targets, n = 10) => {
+    const out = [];
+    await Promise.all(Array.from({ length: n }, (_, i) => wake({ RUN_ID: String(i + 1), GITHUB_REPOSITORY: R.REPO }, {
+      event: { id: i + 1, path: ".github/workflows/merge-gates.yml", head_branch: "main", conclusion: "failure", run_attempt: 1, head_repository: { full_name: R.REPO } },
+      now: () => reset, wait: async () => {}, gh: {
+        get: async (path) => path.includes("/jobs?") ? { jobs: [{ id: 1, name: "gates (event)", conclusion: "failure" }] }
+          : path.includes("/annotations") ? [{ message: `${RATE_WAKE_NOTICE} [${wakeNote(new Date(reset + (i % 4) - 1).toISOString(), targets)}]` }] : { workflow_runs: [] },
+        post: async (_, { inputs }) => { out.push(inputs); } } })));
+    return out;
+  };
+  // GitHub runs one of a key, keeps the newest waiting one and cancels the others.
+  const slots = new Map();
+  let run_id = 0;
+  const arrive = (inputs) => {
+    const key = drainKey({ event_name: "workflow_dispatch", run_id: ++run_id }, inputs);
+    slots.set(key, Math.min(2, (slots.get(key) ?? 0) + 1));
+    return key;
+  };
+  const sweeps = await dispatches([{ group_sha: H }]);
+  assert.equal(sweeps.length, 10, "the check for an existing recovery cannot see the others");
+  const [key, ...others] = new Set(sweeps.map(arrive));
+  assert.deepEqual([key, others], ["merge-gates-recovery-2026-12-23T15:30:41.000Z", []]);
+  assert.deepEqual([...slots.values()], [2], "one runs and one waits");
+  // Recoveries that hand on the PR batch cannot be replaced by one that does not.
+  const batches = new Set((await dispatches([{ batch: true }])).map(arrive));
+  assert.deepEqual([...batches], [`${key}-with-pr-batch`]);
+  assert.deepEqual([...slots.values()], [2, 2]);
+  // Another reset, a recovery by hand, and a continuation, which alone names the groups that its sweep still owes.
+  const start = { queue_recovery: "start", queue_reset: "2026-12-23T16:30:41.000Z" };
+  assert.notEqual(arrive(start), key);
+  for (const inputs of [{ queue_recovery: "start" }, { ...start, queue_recovery: H }, { ...start, queue_recovery: H, recover_pr: true }])
+    assert.equal(arrive(inputs), `merge-gates-run-${run_id}`, JSON.stringify(inputs));
+});
+
+test("#2425: a run for a merge group whose queue branch is gone never asks for the publisher slot", () => {
+  const { jobs } = gatesYaml();
+  const called = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates-decide.yml"), "utf8")).doc;
+  assert.equal(jobs.gates.needs, "decide");
+  assert.equal(jobs.gates.concurrency.group, "merge-gates-publish");
+  assert.equal(jobs.decide.concurrency, undefined);
+  assert.equal(jobs.decide.uses, "./.github/workflows/merge-gates-decide.yml");
+  assert.deepEqual(jobs.decide.permissions, called.permissions);
+  assert.ok(Object.values(called.permissions).every((access) => access === "read"));
+  assert.ok(Object.values(called.jobs).every((job) => !job.concurrency));
+  const decides = (github, inputs) => Boolean(gatesExpr(jobs.decide.if, github, inputs));
+  const starts = (github, inputs, gone, cancelled) => Boolean(gatesExpr(jobs.gates.if, github, inputs, gone, cancelled));
+  const group = wakeRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-7-fixture" }), dispatch = { event_name: "workflow_dispatch" };
+  for (const [github, inputs] of [[group, {}], [dispatch, { group_sha: H }]]) {
+    assert.equal(decides(github, inputs), true);
+    assert.equal(starts(github, inputs, "true"), false);
+    // A check that failed or knows nothing has no output; the evaluator runs.
+    for (const gone of ["", undefined, "false"]) assert.equal(starts(github, inputs, gone), true, String(gone));
+    assert.equal(starts(github, inputs, "", true), false, "a cancelled run starts nothing");
+  }
+  // No other run takes a runner for the check. A recovery can name a group, but it sweeps the queue.
+  for (const [github, inputs] of [[wakeRun()], [wakeRun({ path: PROBE, event: "merge_group" })], [dispatch, {}], [dispatch, { group_sha: H, queue_recovery: "start" }],
+    [{ event_name: "schedule" }], [wakeComment("guanbear", "VERDICT")]]) {
+    assert.equal(decides(github, inputs), false);
+    assert.equal(starts(github, inputs), true);
+  }
 });
 
 test("#2737: the concurrency key and the gates job admit an ordinary wake by the same text", () => {

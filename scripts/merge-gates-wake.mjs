@@ -96,7 +96,9 @@ export async function main(env, io = {}) {
     if (!notes.length) return [];
     const after = Math.max(...notes.map((note) => note.after ?? -Infinity));
     if (!Number.isFinite(after)) return defer(null);
-    const resetAt = new Date(after).toISOString();
+    // GitHub's reset is a whole second, but each run computed it from its own clock and some are a millisecond off. The recoveries
+    // of one reset need the same text: it names their concurrency key (merge-gates.yml) and their run.
+    const resetAt = new Date(Math.round(after / 1000) * 1000).toISOString();
     const delay = after + WAKE_SLACK_MS - (io.now ?? Date.now)();
     if (delay > MAX_WAKE_WAIT_MS) return defer(resetAt);
     const pause = io.wait ?? wait;

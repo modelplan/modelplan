@@ -16,6 +16,7 @@ import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE,
 import { RELEASES, NEVER_RELEASED, gateCovers, groupRelease, lastRelease, releaseUrl } from "./release.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import { readQueue } from "./gui-defer.mjs";
+import { notQueued } from "./group-gone.mjs";
 import * as G from "./git.mjs";
 import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
 import { isTestFile } from "./decision-tests.mjs";
@@ -1147,13 +1148,10 @@ async function admit() {
 }
 
 // Whether GitHub's merge queue itself no longer holds this group commit: the second sign beside a missing queue ref, which
-// can be absent for a moment. An unreadable or possibly cut list proves nothing, and neither does an entry that names no
-// commit although it should have one, or that belongs to the group's own PR (null when the wake does not name it).
+// can be absent for a moment. An unreadable list proves nothing. pr: null when the wake does not name it.
 async function leftQueue(groupSha, pr) {
   try {
-    const entries = await readQueue(gh, repo);
-    return entries.length < 100 && !entries.some((e) => e?.headCommit?.oid ? e.headCommit.oid === groupSha
-      : e?.state !== "QUEUED" || (pr != null && e.pullRequest?.number === pr));
+    return notQueued(await readQueue(gh, repo), groupSha, pr);
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
     log({ group: groupSha, warning: "merge queue not read", why: String(e).slice(0, 160) });
