@@ -33,8 +33,9 @@ test('automatic hints persist off/on while explicit quota and panel advice still
     const state = await setupStatus({ home: h, find: () => own });
     assert.equal(state.automaticHints, false);
     const { readQuota, readAdvice } = await import('../quota.mjs');
-    const expected = await readFile(new URL('../../cli/internal/quota/testdata/expected.json', import.meta.url), 'utf8');
-    const quota = await readQuota({ cli: own, exec: async () => expected });
+    const expected = { schemaVersion: 1, status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [] }] };
+    const quota = await readQuota({ cli: own, exec: async () => JSON.stringify(expected) });
+    assert.deepEqual(quota.summary, expected);
     assert.equal(quota.status, 'ok', 'explicit panel quota reads remain available');
     const advice = await readAdvice({ cli: own, exec: async () => JSON.stringify({ schemaVersion: 1, events: [] }) });
     assert.equal(advice.status, 'ok', 'explicit panel advice remains available');
