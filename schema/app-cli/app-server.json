@@ -1038,6 +1038,16 @@
           "maxItems": 256,
           "type": "array"
         },
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "ladders": {
           "items": {
             "$ref": "#/$defs/CockpitEffortLadder"
@@ -1750,6 +1760,16 @@
     "CockpitQueryParams": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "redBelow": {
           "enum": [
             10,
@@ -5294,6 +5314,73 @@
       ],
       "type": "object"
     },
+    "ReaderKeyHandoff": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "zai",
+            "opencodego"
+          ],
+          "type": "string"
+        },
+        "region": {
+          "enum": [
+            "none",
+            "global",
+            "china"
+          ],
+          "type": "string"
+        },
+        "schemaVersion": {
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "provider",
+        "region",
+        "key"
+      ],
+      "type": "object"
+    },
+    "ReaderKeyHandoffEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "consentGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/ReaderKeyHandoff"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "storeEpoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "storeEpoch",
+        "consentGeneration",
+        "data"
+      ],
+      "type": "object"
+    },
     "ReaderKeyParams": {
       "additionalProperties": false,
       "properties": {
@@ -5327,6 +5414,9 @@
     "ReaderKeyResult": {
       "additionalProperties": false,
       "properties": {
+        "inKeychain": {
+          "type": "boolean"
+        },
         "otherKeyFound": {
           "type": "boolean"
         },
@@ -5341,7 +5431,9 @@
             "unreachable",
             "failed",
             "not_accepted",
-            "file_unsafe"
+            "file_unsafe",
+            "not_allowed",
+            "keychain_unavailable"
           ],
           "type": "string"
         },
@@ -5374,6 +5466,7 @@
         "provider",
         "region",
         "present",
+        "inKeychain",
         "otherKeyFound",
         "outcome"
       ],
@@ -6061,6 +6154,78 @@
               "const": "2.0"
             },
             "method": {
+              "const": "readerkey/handoff"
+            },
+            "params": {
+              "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "readerkey/kept"
+            },
+            "params": {
+              "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "readerkey/moved"
+            },
+            "params": {
+              "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "readerkey/remove"
             },
             "params": {
@@ -6598,6 +6763,9 @@
                 },
                 {
                   "$ref": "#/$defs/ReaderKeyResultEnvelope"
+                },
+                {
+                  "$ref": "#/$defs/ReaderKeyHandoffEnvelope"
                 },
                 {
                   "$ref": "#/$defs/HistoryImportStatusEnvelope"

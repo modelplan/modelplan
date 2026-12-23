@@ -6,6 +6,8 @@ public enum SettingsB21Edit: Sendable {
     case showDock(Bool), autoHide(Bool), reveal(Int), magnification(HoverMagnification)
     case dockDisplay(String?), dockPosition(Double)
     case dockPlacement(displayID: String?, edge: SettingsDockEdge, alongFraction: Double)
+    /// P2-40 Position: Left and Right dock on that edge at the saved height; free float keeps the saved edge and height.
+    case dockMode(edge: SettingsDockEdge?, floating: Bool)
     case fullscreen(Bool), activeDisplay(Bool), dockEdge(SettingsDockEdge)
     case login(Bool), automaticUpdates(Bool), updateChannel(UpdateChannel), menuDisplay(MenuDisplay), language(SettingsLanguage)
     /// "Follow System": carries the language the macOS list resolves to now; the app re-resolves it at each launch.
@@ -68,7 +70,10 @@ public enum SettingsB21Edit: Sendable {
         case .dockDisplay(let v): p.dockDisplayID = v; p.followActiveDisplay = false
         case .dockPosition(let v): p.dockAlongFraction = v
         case .dockPlacement(let displayID, let edge, let fraction):
-            p.dockDisplayID = displayID; p.dockEdge = edge; p.dockAlongFraction = fraction
+            p.dockDisplayID = displayID; p.dockEdge = edge; p.dockAlongFraction = fraction; p.dockFloating = nil
+        case .dockMode(let edge, let floating):
+            if let edge { p.dockEdge = edge }
+            p.dockFloating = floating ? true : nil
         case .login(let v): p.openAtLogin = v
         case .automaticUpdates(let v): p.automaticUpdates = v
         case .updateChannel(let v): p.updateChannel = v

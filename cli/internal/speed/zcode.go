@@ -85,9 +85,14 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 	// Only completed requests count (ccusage zcode loader.rs:136 reads status = 'completed'). A
 	// request in any other state reads as still running (end 0): it is looked at again while it
 	// can finish, and a failed one is never counted.
+	// A database that records the status but no completion time still says which requests finished:
+	// they end where they started, so their usage counts on its day and gives no duration.
 	end := "COALESCE(mu.completed_at, 0)"
+	if !hasColumns(db, "model_usage", "completed_at") && hasColumns(db, "model_usage", "status") {
+		end = "COALESCE(mu.started_at, 0)"
+	}
 	if hasColumns(db, "model_usage", "status") {
-		end = "CASE WHEN mu.status = 'completed' THEN COALESCE(mu.completed_at, 0) ELSE 0 END"
+		end = "CASE WHEN mu.status = 'completed' THEN " + end + " ELSE 0 END"
 	}
 	// The request's own timing (first token, duration), read when the database has it.
 	timing := []string{}

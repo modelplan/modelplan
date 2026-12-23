@@ -142,10 +142,14 @@ final class EngineProcess: @unchecked Sendable {
         lock.lock(); aborted = true; lock.unlock()
     }
 
-    func send(_ bytes: Data, timeout: Double? = nil) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+    /// `admit` is asked on the writer queue, immediately before the frame's first byte. When it refuses, nothing of
+    /// the frame is written and the result is false.
+    @discardableResult
+    func send(_ bytes: Data, timeout: Double? = nil, admit: @escaping @Sendable () -> Bool = { true }) async throws -> Bool {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
             writer.async { [self] in
-                do { try writeFrame(bytes, timeout: timeout); continuation.resume() }
+                guard admit() else { continuation.resume(returning: false); return }
+                do { try writeFrame(bytes, timeout: timeout); continuation.resume(returning: true) }
                 catch { continuation.resume(throwing: EngineClientError.interrupted(.connectionLost)) }
             }
         }

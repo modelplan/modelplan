@@ -22,6 +22,7 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
   set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
   A stored capture counts for a set only when the run's latest attempt uploaded
   `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
+  A rerun replaces the images artifact, whose name carries no attempt number, so the images are the latest upload's.
 - **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
   the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
 - **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
@@ -30,7 +31,8 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
   dispatches.
 - **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
   readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository
-  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed.
+  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed. The request
+  that opens it is never retried: when it fails, the readiness run fails, and the next sweep opens one only if none is open.
 
 Each dispatched run is a cold `swift test` build on `macos-15`; nothing from `mac-compile` is reused. Jobs measured on
 2026-12-21 ran 4.5 to 6.6 minutes.

@@ -1359,6 +1359,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1758,6 +1766,14 @@
       "optional": [
         {
           "field": "redBelow",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -3206,6 +3222,17 @@
       ]
     },
     {
+      "file": "WireReaderKeyHandoff.json",
+      "type": "WireReaderKeyHandoff",
+      "optional": [],
+      "required": [
+        "schemaVersion",
+        "provider",
+        "region",
+        "key"
+      ]
+    },
+    {
       "file": "WireReaderKeyParams.json",
       "type": "WireReaderKeyParams",
       "optional": [],
@@ -3224,6 +3251,7 @@
         "provider",
         "region",
         "present",
+        "inKeychain",
         "otherKeyFound",
         "outcome"
       ]

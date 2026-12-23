@@ -15,7 +15,7 @@ const SEED_TITLE = "mac-compile seed";
 const SHA = /^[0-9a-f]{40}$/;
 // Each eligible compile runner carries exactly one of these labels; mac-compile.yml's seed matrix lists the same ones.
 export const SEED_SLOTS = ["modelplan-compile-slot-1", "modelplan-compile-slot-2"];
-// A leg for a current slot succeeds without building, so only this step proves a renewal.
+// Older runs have legs that succeeded without building (their slot was current), so only this step proves a renewal.
 export const SEED_STEP = "Renew this runner's seed";
 
 export function renewalDue({ now, last, changed }) {
@@ -108,17 +108,29 @@ export async function busyReason(read, ownRun, signal) {
   return null;
 }
 
-// The newest renewal per slot. Without slots the pool has one record, under null: the single seed job named compile.
+// The runner IDs that hold each slot label now, from runner-inventory.yml ({ slot: [id] }), or null when this run has no
+// usable list. Then the slot labels alone decide, and the next nightly run with a list catches a replaced runner.
+export function slotRunners(text) {
+  let held;
+  try { held = JSON.parse(text || "null")?.seed_slots; } catch { return null; }
+  if (!held || typeof held !== "object") return null;
+  const runners = Object.fromEntries(SEED_SLOTS.map((slot) => [slot, held[slot] ?? []]));
+  return Object.values(runners).every((ids) => Array.isArray(ids) && ids.every(Number.isSafeInteger)) ? runners : null;
+}
+
+// The newest renewal per slot. A seed lives on one Mac, so with runners (slotRunners) only renewals by the runners that hold
+// the slot now count; of several holders the stalest decides, and one without a renewal leaves the slot without.
+// Without slots the pool has one record, under null: the single seed job named compile.
 // Per slot, unsuccessful and unfinished runs are read too: one slot's success stands while the other slot's job is pending
 // or failed. One listing per status keeps each under the reader's 1,000-run limit (PR dispatches share these events).
-export async function lastSuccesses(read, now, ownRun, slots = [null]) {
+export async function lastSuccesses(read, now, ownRun, slots = [null], runners = null) {
   // A successful seed job may have started before the weekly window (the job itself can take three hours).
   const created = encodeURIComponent(`>=${new Date(now - 8 * DAY).toISOString()}`);
   const signal = AbortSignal.timeout(60_000);
   const statuses = slots[0] === null ? ["success"] : ["success", "failure", "cancelled", "timed_out", ...ACTIVE];
   const lists = await Promise.all(["schedule", "workflow_dispatch"].flatMap((event) => statuses.map((status) =>
     read(`${COMPILE}?branch=main&status=${status}&event=${event}&created=${created}`, "workflow_runs", signal))));
-  const last = new Map();
+  const newest = new Map(slots.map((slot) => [slot, new Map()])); // slot -> runner ID -> its newest renewal
   // A run that changes status between two listings can appear in both.
   for (const run of new Map(lists.flat().map((run) => [run.id, run])).values()) {
     if (run.display_title !== SEED_TITLE || String(run.id) === String(ownRun) || !SHA.test(run.head_sha)) continue;
@@ -131,9 +143,15 @@ export async function lastSuccesses(read, now, ownRun, slots = [null]) {
           : job.labels?.includes(slot) && job.steps?.some((step) => step.name === SEED_STEP && step.conclusion === "success");
         const finished = Date.parse(job.completed_at);
         if (!renewed || job.conclusion !== "success" || !Number.isFinite(finished)) continue;
-        if (!last.has(slot) || finished > last.get(slot).finished) last.set(slot, { sha: run.head_sha, finished });
+        const renewals = newest.get(slot), holder = runners ? job.runner_id : null;
+        if (!renewals.has(holder) || finished > renewals.get(holder).finished) renewals.set(holder, { sha: run.head_sha, finished });
       }
     }
+  }
+  const last = new Map();
+  for (const slot of slots) {
+    const renewals = (runners ? runners[slot] : [null]).map((holder) => newest.get(slot).get(holder));
+    if (renewals.length && renewals.every(Boolean)) last.set(slot, renewals.reduce((a, b) => a.finished <= b.finished ? a : b));
   }
   return last;
 }
@@ -143,7 +161,14 @@ export async function admission({ read, env, now = Date.now(), changed = (base) 
   let due = env.SEED_SLOTS === "true" ? SEED_SLOTS : [null];
   if (env.GITHUB_EVENT_NAME === "schedule") {
     if (!nightlyWindow(now)) return { reason: "outside the 08:00–13:00 UTC window", due: [] };
-    const last = await lastSuccesses(read, now, env.GITHUB_RUN_ID, due);
+    const runners = env.SEED_SLOTS === "true" ? slotRunners(env.RUNNER_INVENTORY) : null;
+    if (runners) {
+      due = due.filter((slot) => runners[slot].length); // a leg no registered runner can take would only wait
+      if (!due.length) return { reason: "no registered runner holds a seed slot", due };
+    } else if (env.SEED_SLOTS === "true") {
+      console.log("::warning::No live runner list: a replaced compile runner cannot be told from the one that last renewed its slot.");
+    }
+    const last = await lastSuccesses(read, now, env.GITHUB_RUN_ID, due, runners);
     due = due.filter((slot) => renewalDue({ now, last: last.get(slot), changed }));
     if (!due.length) return { reason: "the seed is current", due };
   }

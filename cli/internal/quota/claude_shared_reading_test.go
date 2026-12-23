@@ -1249,6 +1249,12 @@ func TestAccountSwitchSeenFromAnotherEndpointVoidsTheOldWindows(t *testing.T) {
 // reading was dropped, by newer sessions or by age; a session never seen still gets the shared ones.
 func TestVendorSessionIsNotGivenClaudeWindowsAfterItsReadingIsDropped(t *testing.T) {
 	claude := "five_hour=75/0 weekly=92/0"
+	// A day later the old windows are withdrawn; Claude's endpoint reports the next cycle's.
+	dayLater := func(s *sharedReading) {
+		s.at = s.at.Add(ccSessionAge)
+		s.weekly, s.five = s.at.Add(33*time.Hour), s.at.Add(2*time.Hour)
+		s.render("claude", 92, 75)
+	}
 	for _, tc := range []struct {
 		name string
 		drop func(s *sharedReading)
@@ -1258,14 +1264,10 @@ func TestVendorSessionIsNotGivenClaudeWindowsAfterItsReadingIsDropped(t *testing
 				s.render(fmt.Sprint("claude", i), 92, 75)
 			}
 		}},
-		{"idle for more than a day", func(s *sharedReading) {
-			s.at = s.at.Add(ccSessionAge)
-			s.render("claude", 92, 75)
-		}},
+		{"idle for more than a day", dayLater},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSharedReading(t)
-			s.five = now.Add(30 * time.Hour)
 			s.render("moved to Claude", 92, 75)
 			s.endpoint = "https://gateway.example/v1"
 			s.render("gateway", 7, -1)
@@ -1288,9 +1290,9 @@ func TestVendorSessionIsNotGivenClaudeWindowsAfterItsReadingIsDropped(t *testing
 			for _, session := range []string{"", "never seen", "moved to Claude"} {
 				s.wantEverywhere("dropped", session, claude)
 			}
-			s.at = s.at.Add(ccSessionAge)
-			s.render("claude", 92, 75)
+			dayLater(s)
 			s.wantEverywhere("a day later", "vendor", "")
+			s.wantEverywhere("a day later", "never seen", claude)
 
 			// The next render says where the session is now.
 			s.render("vendor", 92, 75)
