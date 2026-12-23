@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // #2430: the live state of the owner Mac pools, from GitHub's own runner inventory. The only code that ever holds
 // RUNNER_INVENTORY_TOKEN (fine-grained, "Self-hosted runners: read"): runner-inventory.yml runs main's copy of this file in
-// the main-only environment runner-inventory. The output carries counts per pool, never a runner name, label or token.
+// the main-only environment runner-inventory. The output carries counts per pool, never a runner name or token. For the
+// compile seed slots it also carries the numeric runner IDs, which GitHub already shows on every job (#2259).
 //   node scripts/ci-pool/inventory.mjs
 //   env: RUNNER_INVENTORY_TOKEN, CREDENTIAL (invalid: prove the credential-failure fallback), GITHUB_OUTPUT,
 //   WAIT_LABEL (#2507: while this pool is online but busy, read again for up to five minutes, then return the last read)
@@ -17,6 +18,20 @@ export const POOLS = Object.freeze({
   "modelplan-mac-nongui": { group: 3, labels: [...MAC, "modelplan-mac-nongui"] },
   "modelplan-compile": { group: 5, labels: [...MAC, "modelplan-compile"] },
 });
+
+const SEED_SLOT = /^modelplan-compile-slot-\d+$/;
+
+// -> { slot label: [runner ID] }: who would take that slot's seed job. A replaced runner can stay registered offline, so
+// offline runners count only while no runner of the slot is online.
+function seedSlots(runners) {
+  const slots = {};
+  for (const slot of new Set(runners.flatMap((r) => (r.labels ?? []).map((l) => l.name)).filter((name) => SEED_SLOT.test(name)))) {
+    const holders = runners.filter((r) => r.labels?.some((l) => l.name === slot));
+    const online = holders.filter((r) => r.status === "online");
+    slots[slot] = (online.length ? online : holders).map((r) => r.id);
+  }
+  return slots;
+}
 
 async function groupRunners(group, { token, fetch }) {
   const runners = [];
@@ -40,11 +55,12 @@ export async function readInventory({ token, fetch = globalThis.fetch, now = Dat
     const groups = new Map();
     for (const { group } of Object.values(POOLS)) if (!groups.has(group)) groups.set(group, await groupRunners(group, { token, fetch }));
     const pools = {};
-    for (const [label, { group, labels }] of Object.entries(POOLS)) {
-      const online = groups.get(group).filter((r) => r.status === "online" && labels.every((want) => (r.labels ?? []).some((l) => l.name === want)));
+    const members = ({ group, labels }) => groups.get(group).filter((r) => labels.every((want) => (r.labels ?? []).some((l) => l.name === want)));
+    for (const [label, pool] of Object.entries(POOLS)) {
+      const online = members(pool).filter((r) => r.status === "online");
       pools[label] = { online: online.length, idle: online.filter((r) => r.busy === false).length };
     }
-    return { at, pools };
+    return { at, pools, seed_slots: seedSlots(members(POOLS["modelplan-compile"])) };
   } catch (e) {
     // Only this file's own messages are shown; a transport error could quote the request.
     return { at, error: /^runner group \d+: [\w ]+$/.test(e?.message) ? e.message : "runner inventory request failed" };

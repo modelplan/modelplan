@@ -116,6 +116,12 @@ func CacheDir() (string, error) {
 	if dir := os.Getenv("MODELPLAN_CACHE"); dir != "" {
 		return dir, nil
 	}
+	return DefaultCacheDir()
+}
+
+// DefaultCacheDir is the store folder when neither a root nor $MODELPLAN_CACHE selects another one.
+// Stores use CacheDir; this only tells whether the folder in force was chosen by the user.
+func DefaultCacheDir() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
 		return "", err

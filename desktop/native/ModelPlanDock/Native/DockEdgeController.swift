@@ -72,6 +72,8 @@ public struct DockEdgePresentation:Equatable,Sendable {
     private var geometry:[DockDisplayArea]=[],layouts:[DockEdgeLayout]=[]
     private var primaryID:String?
     private var drag: PulsePanelDrag?
+    /// The carried panel is the TE widget: it takes the widget's snap distances.
+    public var carriesWidget = false
     private var dragStart: DockEdgePresentation?
     /// Called once per press, when it is taken (Pulse rebuilds nothing during a carry): the host prepares every
     /// edge's view for the press display here, never per move.
@@ -202,7 +204,7 @@ public struct DockEdgePresentation:Equatable,Sendable {
         guard drag == nil, acceptsPress(), backgroundCanDrag(local: local), global.x.isFinite, global.y.isFinite,
               let current = presentation, current.state == .expanded, let placement = current.placement else { return false }
         dragStart = current
-        drag = PulsePanelDrag(press: global, placement: placement)
+        drag = PulsePanelDrag(press: global, placement: placement, widget: carriesWidget)
         preparePress(at: global)
         if drag != nil { onDiagnostic?("drag start kind=body edge=\(placement.edge)") }
         return drag != nil
@@ -213,7 +215,7 @@ public struct DockEdgePresentation:Equatable,Sendable {
         guard drag == nil, acceptsPress(), global.x.isFinite, global.y.isFinite,
               let current = presentation, current.state == .expanded, let placement = current.placement else { return false }
         dragStart = current
-        drag = PulsePanelDrag(press: global, placement: placement)
+        drag = PulsePanelDrag(press: global, placement: placement, widget: carriesWidget)
         preparePress(at: global)
         if drag != nil { onDiagnostic?("drag start kind=carry edge=\(placement.edge)") }
         return drag != nil

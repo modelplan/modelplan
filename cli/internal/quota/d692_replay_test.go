@@ -22,6 +22,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func replayCard(t *testing.T, cache, tool string, now time.Time) (rows.Row, connections.Level, quota.Report) {
@@ -580,4 +581,51 @@ func TestProviderSurfaceZCodeLogin(t *testing.T) {
 	if err != nil || !bytes.Equal(got, body) {
 		t.Fatal("provider-zcode-login.json is stale; regenerate with MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./internal/quota -run '^TestProviderSurfaceZCodeLogin$'")
 	}
+}
+
+// Issue 2582: two open Claude Code sessions, from the status line to the card.
+func TestD692ClaudeStatusLineToCardReplay(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "off")
+	cache := t.TempDir()
+	start := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "claude", true, "native:claude", "native", start)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	render := func(session string, used int, at time.Time) {
+		t.Helper()
+		var in quota.StatuslineInput
+		raw := fmt.Sprintf(`{"session_id":%q,"model":{"id":"synthetic"},"rate_limits":{"seven_day":{"used_percentage":%d,"resets_at":%d}}}`,
+			session, used, start.Add(6*24*time.Hour).Unix())
+		if err := json.Unmarshal([]byte(raw), &in); err != nil {
+			t.Fatal(err)
+		}
+		if err := quota.RecordClaudeCode(cache, in, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card := func(at time.Time, want float64) {
+		t.Helper()
+		row, _, _ := replayCard(t, cache, "claude", at)
+		var got []float64
+		for _, a := range row.Accounts {
+			for _, w := range a.Windows {
+				if w.RemainingPercent != nil {
+					got = append(got, *w.RemainingPercent)
+				}
+			}
+		}
+		if want < 0 && len(got) != 0 || want >= 0 && !slices.Equal(got, []float64{want}) {
+			t.Fatalf("at %s: card has %v left, want %v", at, got, want)
+		}
+	}
+	render("current", 92, start)
+	render("idle", 55, start.Add(time.Minute))
+	card(start.Add(2*time.Minute), 8)
+	render("current", 92, start.Add(23*time.Hour))
+	card(start.Add(23*time.Hour), 8)
+	render("current", 92, start.Add(24*time.Hour))
+	card(start.Add(24*time.Hour), -1)
 }

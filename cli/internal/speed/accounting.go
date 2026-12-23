@@ -839,6 +839,9 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 				e.SessionID = nested.SessionID
 			}
 		}
+		if e.Type == "" && e.Message.ID != "" && e.Message.Model != "" {
+			e.Type = "assistant" // ccusage counts a response's usage without a record type
+		}
 		if e.Type != "assistant" || len(e.Message.Usage) == 0 || e.Message.Model == "<synthetic>" {
 			return
 		}
