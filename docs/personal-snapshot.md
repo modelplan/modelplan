@@ -152,7 +152,7 @@ The sessions are kept in the performance ledger with the same `since`, 35 days a
 CLI 0.5.30+. A subscription is known by a random reference made on this machine the first time a reader sees its account; the account itself is never stored, and the keyed hash that maps it to the reference stays in `observed/subscriptions.json`. `accounts[].subscription` is `{subscriptionRef, status: "verified", basis, observedAt}`, with `basis`:
 
 - `codex-account`: Codex's own `account/read`, asked with the account reading (the signed-in ChatGPT account; none for an API-key login);
-- `claude-config`: the account and organization ids in Claude Code's `.claude.json` (`$CLAUDE_CONFIG_DIR` when set), read by the status line when that file changes; the e-mail and names in it are not read, and it holds no tokens;
+- `claude-config`: the account and organization ids in Claude Code's `.claude.json` (`$CLAUDE_CONFIG_DIR` when set), read by the status line when that file changes; the e-mail and names in it are not read, and it holds no tokens. Only windows recorded under that account on Claude's own endpoint carry it: a session on a custom `ANTHROPIC_BASE_URL`, and a reading taken before any account was known, have no `subscription`;
 - `codexbar`: the account id CodexBar reports for a provider;
 - `api-key`: a native reader's API key (each key is one subscription).
 

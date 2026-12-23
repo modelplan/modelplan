@@ -177,12 +177,14 @@ async function suspension(gh, repo, recent, dryRun) {
   if (!evidence) return { suspended: false, newFault: false };
   const list = evidence.map((r) => `- https://github.com/${repo}/actions/runs/${r.id} (${r.display_title})`).join("\n");
   if (!dryRun) {
+    // No retry: a gateway failure can answer a request GitHub already accepted, and a second send would open a second
+    // issue. A failure ends this sweep before anything is dispatched; the next one opens the issue only if none is open.
     await gh.post("/issues", {
       title: "Design captures: automatic dispatch suspended after a shared harness failure",
       body: `${SUSPENDED}\nCaptures of two pull requests failed with no success between them:\n\n${list}\n\n` +
         "Automatic dispatch is suspended. Fix the shared cause (harness, registry, verifier or runner image) on `main`, " +
         "then close this issue to resume. Manual `design-captures` dispatches still work.",
-    });
+    }, { retry: false });
   }
   return { suspended: true, newFault: true };
 }

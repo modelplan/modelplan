@@ -14,16 +14,219 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Keep the scope job ID and decision for the current default-branch gate during cutover.
+  # Merge groups (#2312): the one scope decision of the whole group. It is bound to the exact group commit, and every workflow
+  # family below runs in this same run with its own recorded decision. The merge gate reads the step names
+  # (scripts/merge-gates/queue-mac.mjs sharedQueueScope): keep them. A missing, repeated, conflicting or failed record never
+  # admits. Rollback: revert the change that added this job; the families then decide their own scope again.
+  shared-queue-scope:
+    if: ${{ github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ci-run: ${{ steps.scope.outputs.ci-run }}
+      repo-checks-run: ${{ steps.scope.outputs.repo-checks-run }}
+      desktop-run: ${{ steps.scope.outputs.desktop-run }}
+      desktop-smoke_mac: ${{ steps.scope.outputs.desktop-smoke_mac }}
+      desktop-gui: ${{ steps.scope.outputs.desktop-gui }}
+      desktop-hosted: ${{ steps.scope.outputs.desktop-hosted }}
+      desktop-headless: ${{ steps.scope.outputs.desktop-headless }}
+      dock-host-port-run: ${{ steps.scope.outputs.dock-host-port-run }}
+      macos-distribution-run: ${{ steps.scope.outputs.macos-distribution-run }}
+      official-dock-run: ${{ steps.scope.outputs.official-dock-run }}
+      official-visuals-run: ${{ steps.scope.outputs.official-visuals-run }}
+      transport-fuzz-run: ${{ steps.scope.outputs.transport-fuzz-run }}
+      u10-candidate-run: ${{ steps.scope.outputs.u10-candidate-run }}
+      u11-cockpit-run: ${{ steps.scope.outputs.u11-cockpit-run }}
+      u11-cockpit-visual: ${{ steps.scope.outputs.u11-cockpit-visual }}
+      u11-cockpit-rocket_frozen_base: ${{ steps.scope.outputs.u11-cockpit-rocket_frozen_base }}
+      u11-native-run: ${{ steps.scope.outputs.u11-native-run }}
+      u11a-aggregate-run: ${{ steps.scope.outputs.u11a-aggregate-run }}
+      u14-engine-drive-run: ${{ steps.scope.outputs.u14-engine-drive-run }}
+      u14-harness-run: ${{ steps.scope.outputs.u14-harness-run }}
+      u14-macos-run: ${{ steps.scope.outputs.u14-macos-run }}
+      u4-swift-wire-run: ${{ steps.scope.outputs.u4-swift-wire-run }}
+      u4b-engine-client-run: ${{ steps.scope.outputs.u4b-engine-client-run }}
+      u6-engine-store-core-run: ${{ steps.scope.outputs.u6-engine-store-core-run }}
+      u7-credential-agent-run: ${{ steps.scope.outputs.u7-credential-agent-run }}
+      u7-helper-producer-run: ${{ steps.scope.outputs.u7-helper-producer-run }}
+      verification-pointer-helper-run: ${{ steps.scope.outputs.verification-pointer-helper-run }}
+      desktop-train: ${{ steps.scope.outputs.desktop-train }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
+          persist-credentials: false
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
+        run: node scripts/ci-ok/queue-scope.mjs
+      # The step above has verified that this is the checked-out group commit.
+      - name: "Shared queue scope: sha=${{ github.sha }}"
+        run: echo "scope decided on this group commit"
+      - name: "Shared queue scope: ci.run=true"
+        if: ${{ steps.scope.outputs.ci-run == 'true' }}
+        run: echo "ci run=true"
+      - name: "Shared queue scope: repo-checks.run=true"
+        if: ${{ steps.scope.outputs.repo-checks-run == 'true' }}
+        run: echo "repo-checks run=true"
+      - name: "Shared queue scope: desktop.run=true"
+        if: ${{ steps.scope.outputs.desktop-run == 'true' }}
+        run: echo "desktop run=true"
+      - name: "Shared queue scope: desktop.run=false"
+        if: ${{ steps.scope.outputs.desktop-run == 'false' }}
+        run: echo "desktop run=false"
+      - name: "Shared queue scope: desktop.smoke_mac=true"
+        if: ${{ steps.scope.outputs.desktop-smoke_mac == 'true' }}
+        run: echo "desktop smoke_mac=true"
+      - name: "Shared queue scope: desktop.smoke_mac=false"
+        if: ${{ steps.scope.outputs.desktop-smoke_mac == 'false' }}
+        run: echo "desktop smoke_mac=false"
+      - name: "Shared queue scope: desktop.gui=true"
+        if: ${{ steps.scope.outputs.desktop-gui == 'true' }}
+        run: echo "desktop gui=true"
+      - name: "Shared queue scope: desktop.gui=false"
+        if: ${{ steps.scope.outputs.desktop-gui == 'false' }}
+        run: echo "desktop gui=false"
+      - name: "Shared queue scope: dock-host-port.run=true"
+        if: ${{ steps.scope.outputs.dock-host-port-run == 'true' }}
+        run: echo "dock-host-port run=true"
+      - name: "Shared queue scope: dock-host-port.run=false"
+        if: ${{ steps.scope.outputs.dock-host-port-run == 'false' }}
+        run: echo "dock-host-port run=false"
+      - name: "Shared queue scope: macos-distribution.run=true"
+        if: ${{ steps.scope.outputs.macos-distribution-run == 'true' }}
+        run: echo "macos-distribution run=true"
+      - name: "Shared queue scope: macos-distribution.run=false"
+        if: ${{ steps.scope.outputs.macos-distribution-run == 'false' }}
+        run: echo "macos-distribution run=false"
+      - name: "Shared queue scope: official-dock.run=true"
+        if: ${{ steps.scope.outputs.official-dock-run == 'true' }}
+        run: echo "official-dock run=true"
+      - name: "Shared queue scope: official-dock.run=false"
+        if: ${{ steps.scope.outputs.official-dock-run == 'false' }}
+        run: echo "official-dock run=false"
+      - name: "Shared queue scope: official-visuals.run=true"
+        if: ${{ steps.scope.outputs.official-visuals-run == 'true' }}
+        run: echo "official-visuals run=true"
+      - name: "Shared queue scope: official-visuals.run=false"
+        if: ${{ steps.scope.outputs.official-visuals-run == 'false' }}
+        run: echo "official-visuals run=false"
+      - name: "Shared queue scope: transport-fuzz.run=true"
+        if: ${{ steps.scope.outputs.transport-fuzz-run == 'true' }}
+        run: echo "transport-fuzz run=true"
+      - name: "Shared queue scope: transport-fuzz.run=false"
+        if: ${{ steps.scope.outputs.transport-fuzz-run == 'false' }}
+        run: echo "transport-fuzz run=false"
+      - name: "Shared queue scope: u10-candidate.run=true"
+        if: ${{ steps.scope.outputs.u10-candidate-run == 'true' }}
+        run: echo "u10-candidate run=true"
+      - name: "Shared queue scope: u10-candidate.run=false"
+        if: ${{ steps.scope.outputs.u10-candidate-run == 'false' }}
+        run: echo "u10-candidate run=false"
+      - name: "Shared queue scope: u11-cockpit.run=true"
+        if: ${{ steps.scope.outputs.u11-cockpit-run == 'true' }}
+        run: echo "u11-cockpit run=true"
+      - name: "Shared queue scope: u11-cockpit.run=false"
+        if: ${{ steps.scope.outputs.u11-cockpit-run == 'false' }}
+        run: echo "u11-cockpit run=false"
+      - name: "Shared queue scope: u11-cockpit.visual=true"
+        if: ${{ steps.scope.outputs.u11-cockpit-visual == 'true' }}
+        run: echo "u11-cockpit visual=true"
+      - name: "Shared queue scope: u11-cockpit.visual=false"
+        if: ${{ steps.scope.outputs.u11-cockpit-visual == 'false' }}
+        run: echo "u11-cockpit visual=false"
+      - name: "Shared queue scope: u11-native.run=true"
+        if: ${{ steps.scope.outputs.u11-native-run == 'true' }}
+        run: echo "u11-native run=true"
+      - name: "Shared queue scope: u11-native.run=false"
+        if: ${{ steps.scope.outputs.u11-native-run == 'false' }}
+        run: echo "u11-native run=false"
+      - name: "Shared queue scope: u11a-aggregate.run=true"
+        if: ${{ steps.scope.outputs.u11a-aggregate-run == 'true' }}
+        run: echo "u11a-aggregate run=true"
+      - name: "Shared queue scope: u11a-aggregate.run=false"
+        if: ${{ steps.scope.outputs.u11a-aggregate-run == 'false' }}
+        run: echo "u11a-aggregate run=false"
+      - name: "Shared queue scope: u14-engine-drive.run=true"
+        if: ${{ steps.scope.outputs.u14-engine-drive-run == 'true' }}
+        run: echo "u14-engine-drive run=true"
+      - name: "Shared queue scope: u14-engine-drive.run=false"
+        if: ${{ steps.scope.outputs.u14-engine-drive-run == 'false' }}
+        run: echo "u14-engine-drive run=false"
+      - name: "Shared queue scope: u14-harness.run=true"
+        if: ${{ steps.scope.outputs.u14-harness-run == 'true' }}
+        run: echo "u14-harness run=true"
+      - name: "Shared queue scope: u14-harness.run=false"
+        if: ${{ steps.scope.outputs.u14-harness-run == 'false' }}
+        run: echo "u14-harness run=false"
+      - name: "Shared queue scope: u14-macos.run=true"
+        if: ${{ steps.scope.outputs.u14-macos-run == 'true' }}
+        run: echo "u14-macos run=true"
+      - name: "Shared queue scope: u14-macos.run=false"
+        if: ${{ steps.scope.outputs.u14-macos-run == 'false' }}
+        run: echo "u14-macos run=false"
+      - name: "Shared queue scope: u4-swift-wire.run=true"
+        if: ${{ steps.scope.outputs.u4-swift-wire-run == 'true' }}
+        run: echo "u4-swift-wire run=true"
+      - name: "Shared queue scope: u4-swift-wire.run=false"
+        if: ${{ steps.scope.outputs.u4-swift-wire-run == 'false' }}
+        run: echo "u4-swift-wire run=false"
+      - name: "Shared queue scope: u4b-engine-client.run=true"
+        if: ${{ steps.scope.outputs.u4b-engine-client-run == 'true' }}
+        run: echo "u4b-engine-client run=true"
+      - name: "Shared queue scope: u4b-engine-client.run=false"
+        if: ${{ steps.scope.outputs.u4b-engine-client-run == 'false' }}
+        run: echo "u4b-engine-client run=false"
+      - name: "Shared queue scope: u6-engine-store-core.run=true"
+        if: ${{ steps.scope.outputs.u6-engine-store-core-run == 'true' }}
+        run: echo "u6-engine-store-core run=true"
+      - name: "Shared queue scope: u6-engine-store-core.run=false"
+        if: ${{ steps.scope.outputs.u6-engine-store-core-run == 'false' }}
+        run: echo "u6-engine-store-core run=false"
+      - name: "Shared queue scope: u7-credential-agent.run=true"
+        if: ${{ steps.scope.outputs.u7-credential-agent-run == 'true' }}
+        run: echo "u7-credential-agent run=true"
+      - name: "Shared queue scope: u7-credential-agent.run=false"
+        if: ${{ steps.scope.outputs.u7-credential-agent-run == 'false' }}
+        run: echo "u7-credential-agent run=false"
+      - name: "Shared queue scope: u7-helper-producer.run=true"
+        if: ${{ steps.scope.outputs.u7-helper-producer-run == 'true' }}
+        run: echo "u7-helper-producer run=true"
+      - name: "Shared queue scope: u7-helper-producer.run=false"
+        if: ${{ steps.scope.outputs.u7-helper-producer-run == 'false' }}
+        run: echo "u7-helper-producer run=false"
+      - name: "Shared queue scope: verification-pointer-helper.run=true"
+        if: ${{ steps.scope.outputs.verification-pointer-helper-run == 'true' }}
+        run: echo "verification-pointer-helper run=true"
+      - name: "Shared queue scope: verification-pointer-helper.run=false"
+        if: ${{ steps.scope.outputs.verification-pointer-helper-run == 'false' }}
+        run: echo "verification-pointer-helper run=false"
+      - name: "Shared queue scope: desktop.train=true"
+        if: ${{ steps.scope.outputs.desktop-train == 'true' }}
+        run: echo "desktop train=true"
+      - name: "Shared queue scope: desktop.train=false"
+        if: ${{ steps.scope.outputs.desktop-train == 'false' }}
+        run: echo "desktop train=false"
+  # Pull requests only: a ready transition can reuse directly tested draft jobs. The gate reads a job named queue-reuse as an
+  # old local scope record, so this one has another name.
   queue-reuse:
-    if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository) }}
+    name: draft-proof
+    if: ${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
       contents: read
       actions: read
     outputs:
-      run: ${{ steps.scope.outputs.run }}
       mac: ${{ steps.macscope.outputs.mac }}
       draft-reuse: ${{ steps.draft-proof.outputs.reuse }}
     steps:
@@ -35,24 +238,19 @@ jobs:
             .github
             scripts/ci-ok
           persist-credentials: false
-      - id: scope
-        if: ${{ github.event_name == 'merge_group' }}
-        run: echo "run=true" >> "$GITHUB_OUTPUT"
-      # Only a ready transition can reuse directly tested draft jobs.
       - id: draft-proof
         if: ${{ github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: node scripts/ci-ok/draft-proof.mjs
-      # D523 (narrows D508): in a group the hosted claude-code-macos job runs only when the group touches the mac-scope paths
-      # (the same list that gates it on pull requests); hosted macOS runners often never start inside the queue window.
-      # Push to main keeps running it always. Fail closed: an unreadable comparison fails this job, never "no paths".
+      # The mac-scope paths of the ready-only scope step in the checks job. Fail closed: an unreadable comparison fails this
+      # job, never "no paths".
       - id: macscope
         # On a reuse hit the ready-only scope cannot run in the skipped checks job.
-        if: ${{ github.event_name == 'merge_group' || steps.draft-proof.outputs.reuse == 'true' }}
+        if: ${{ steps.draft-proof.outputs.reuse == 'true' }}
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          BASE: HEAD^1
           MAC_SCOPE: ^(claude-code/|codex/hooks/|codex/cli-pin\.json$|\.github/workflows/ci\.yml$)
         run: |
           set -eu
@@ -63,15 +261,9 @@ jobs:
             1) echo "mac=false" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::path match failed (grep $rc)"; exit 2 ;;
           esac
-      # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
-      # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
-      # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
-      - name: "Queue scope decision: run=true"
-        if: ${{ steps.scope.outputs.run == 'true' }}
-        run: echo "scope decision run=true - the jobs behind it run on this group commit"
   cli:
-    needs: queue-reuse
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
+    needs: [shared-queue-scope, queue-reuse]
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -114,8 +306,8 @@ jobs:
         run: make app-cli-contract-check
   # Both supported Node versions in one job: two setups cost seconds, a second runner costs a queue slot.
   codex:
-    needs: queue-reuse
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
+    needs: [shared-queue-scope, queue-reuse]
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,8 +333,8 @@ jobs:
   # The small Linux checks in one job (they were mac-scope, claude-code on Linux, data and skill). Each check
   # step runs even when an earlier one failed, so one run reports every failure.
   checks:
-    needs: queue-reuse
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
+    needs: [shared-queue-scope, queue-reuse]
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') }}
     runs-on: ubuntu-latest
     outputs:
       mac: ${{ steps.scope.outputs.run }}
@@ -193,7 +385,7 @@ jobs:
   # D547 (owner 2026-12-03): in a queue window only the last entry that needs the hosted macOS leg runs it; an earlier one waits
   # for that run (scripts/merge-gates/mac-tail.mjs, rules.mjs macCoverState re-verifies it). Keep the job id "mac-tail".
   mac-tail:
-    needs: queue-reuse
+    needs: shared-queue-scope
     if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && vars.QUEUE_MAC_MODE != 'train' }}
     permissions:
       contents: read
@@ -205,7 +397,7 @@ jobs:
       paths: ^(claude-code/|codex/hooks/|codex/cli-pin\.json$|\.github/workflows/ci\.yml$)
 
   # macOS leg of the claude-code tests. PRs never run it (macOS runners are scarce); pushes to main always run it. D523 (narrows D508): a merge-queue
-  # group runs it only when it touches the mac-scope paths (queue-reuse's macscope step), because hosted macOS runners often
+  # group runs it only when it touches the mac-scope paths (the mac-tail job's list), because hosted macOS runners often
   # never start inside the queue window and a cancelled job turns the group red.
   claude-code-macos:
     needs: [checks, queue-reuse, mac-tail]
@@ -223,7 +415,7 @@ jobs:
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ci result' || 'ci result (non-admission)' }}
-    needs: [queue-reuse, cli, codex, checks]
+    needs: [shared-queue-scope, queue-reuse, cli, codex, checks]
     if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -238,11 +430,537 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-reuse": "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)) && 'success' || 'skipped' }}",
-            "cli": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
-            "codex": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
-            "checks": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.queue-reuse.outputs.run == 'true') && 'success' || needs.queue-reuse.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+            {"shared-queue-scope": "${{ github.event_name == 'merge_group' && 'success' || 'skipped' }}",
+            "queue-reuse": "${{ ((github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)) && 'success' || 'skipped' }}",
+            "cli": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && 'success' || needs.shared-queue-scope.outputs.ci-run == 'false' && 'skipped' || 'unreadable' }}",
+            "codex": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && 'success' || needs.shared-queue-scope.outputs.ci-run == 'false' && 'skipped' || 'unreadable' }}",
+            "checks": "${{ (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && 'skipped' || (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && 'success' || needs.shared-queue-scope.outputs.ci-run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs
       - name: Draft CI evidence
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: echo "The draft result passed"
+
+  # ---- Merge groups only: every workflow family on the group commit ----
+  # The job IDs are the workflow file names: the gate reads "<family> / <job>" as that family's evidence. The permissions are the
+  # ones each workflow already asks for by itself; its own jobs narrow them. Pull requests and main pushes skip these jobs and
+  # use the workflows' own triggers.
+  desktop:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      # GitHub checks this before any job starts. Only gui-deferral-alert asks for it, which runs on the nightly schedule.
+      issues: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.desktop-run }}
+      queue_smoke_mac: ${{ needs.shared-queue-scope.outputs.desktop-smoke_mac }}
+      queue_gui: ${{ needs.shared-queue-scope.outputs.desktop-gui }}
+      queue_hosted: ${{ needs.shared-queue-scope.outputs.desktop-hosted }}
+      queue_headless: ${{ needs.shared-queue-scope.outputs.desktop-headless }}
+
+  dock-host-port:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/dock-host-port.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.dock-host-port-run }}
+
+  macos-distribution:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/macos-distribution.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.macos-distribution-run }}
+
+  official-dock:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/official-dock.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.official-dock-run }}
+
+  official-visuals:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/official-visuals.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.official-visuals-run }}
+
+  repo-checks:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/repo-checks.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.repo-checks-run }}
+
+  transport-fuzz:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/transport-fuzz.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.transport-fuzz-run }}
+
+  u10-candidate:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u10-candidate.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u10-candidate-run }}
+
+  u11-cockpit:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/u11-cockpit.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u11-cockpit-run }}
+      queue_visual: ${{ needs.shared-queue-scope.outputs.u11-cockpit-visual }}
+      queue_rocket_frozen_base: ${{ needs.shared-queue-scope.outputs.u11-cockpit-rocket_frozen_base }}
+
+  u11-native:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u11-native.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u11-native-run }}
+
+  u11a-aggregate:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/u11a-aggregate.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u11a-aggregate-run }}
+
+  u14-engine-drive:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u14-engine-drive.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u14-engine-drive-run }}
+
+  u14-harness:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/u14-harness.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u14-harness-run }}
+
+  u14-macos:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u14-macos.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u14-macos-run }}
+
+  u4-swift-wire:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u4-swift-wire.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u4-swift-wire-run }}
+
+  u4b-engine-client:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    uses: ./.github/workflows/u4b-engine-client.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u4b-engine-client-run }}
+
+  u6-engine-store-core:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    uses: ./.github/workflows/u6-engine-store-core.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u6-engine-store-core-run }}
+
+  u7-credential-agent:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u7-credential-agent.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u7-credential-agent-run }}
+
+  u7-helper-producer:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u7-helper-producer.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.u7-helper-producer-run }}
+
+  verification-pointer-helper:
+    needs: shared-queue-scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/verification-pointer-helper.yml
+    with:
+      queue_run: ${{ needs.shared-queue-scope.outputs.verification-pointer-helper-run }}
+
+  # ---- Merge groups only: the native required checks of the families, under their unchanged names ----
+  # A check inside a called workflow would be named "<family> / <name>", so the required ones are jobs of this workflow. Each judges
+  # the same jobs as the family's own result job does on a pull request. The dynamic names matter: GitHub leaves the name of a
+  # skipped job unevaluated, so a pull request run never reports a skipped check under a required name.
+  desktop-result:
+    name: ${{ github.event_name == 'merge_group' && 'desktop result' || 'desktop result (non-admission)' }}
+    needs: [shared-queue-scope, desktop]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "native-partition": {"result": "${{ needs.desktop.outputs.native-partition }}"},
+            "cockpit-pins": {"result": "${{ needs.desktop.outputs.cockpit-pins }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "native-partition": "${{ needs.shared-queue-scope.outputs.desktop-run == 'true' && 'success' || needs.shared-queue-scope.outputs.desktop-run == 'false' && 'skipped' || 'unreadable' }}",
+            "cockpit-pins": "${{ needs.shared-queue-scope.outputs.desktop-run == 'true' && 'success' || needs.shared-queue-scope.outputs.desktop-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  official-visuals-result:
+    name: ${{ github.event_name == 'merge_group' && 'official-visuals result' || 'official-visuals result (non-admission)' }}
+    needs: [shared-queue-scope, official-visuals]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "integrity": {"result": "${{ needs.official-visuals.outputs.integrity }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "integrity": "${{ needs.shared-queue-scope.outputs.official-visuals-run == 'true' && 'success' || needs.shared-queue-scope.outputs.official-visuals-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  repo-checks-result:
+    name: ${{ github.event_name == 'merge_group' && 'repo-checks result' || 'repo-checks result (non-admission)' }}
+    needs: [shared-queue-scope, repo-checks]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "checks": {"result": "${{ needs.repo-checks.outputs.checks }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "checks": "success"}
+        run: node scripts/ci-ok/final.mjs
+  transport-fuzz-result:
+    name: ${{ github.event_name == 'merge_group' && 'transport-fuzz result' || 'transport-fuzz result (non-admission)' }}
+    needs: [shared-queue-scope, transport-fuzz]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "linux": {"result": "${{ needs.transport-fuzz.outputs.linux }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "linux": "${{ needs.shared-queue-scope.outputs.transport-fuzz-run == 'true' && 'success' || needs.shared-queue-scope.outputs.transport-fuzz-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u10-candidate-result:
+    name: ${{ github.event_name == 'merge_group' && 'u10-candidate result' || 'u10-candidate result (non-admission)' }}
+    needs: [shared-queue-scope, u10-candidate]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "contracts": {"result": "${{ needs.u10-candidate.outputs.contracts }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "contracts": "${{ needs.shared-queue-scope.outputs.u10-candidate-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u10-candidate-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u11-cockpit-result:
+    name: ${{ github.event_name == 'merge_group' && 'u11-cockpit result' || 'u11-cockpit result (non-admission)' }}
+    needs: [shared-queue-scope, u11-cockpit]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "webkit-shard": {"result": "${{ needs.u11-cockpit.outputs.webkit-shard }}"},
+            "webkit": {"result": "${{ needs.u11-cockpit.outputs.webkit }}"},
+            "visual": {"result": "${{ needs.u11-cockpit.outputs.visual }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "webkit-shard": "${{ needs.shared-queue-scope.outputs.u11-cockpit-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u11-cockpit-run == 'false' && 'skipped' || 'unreadable' }}",
+            "webkit": "${{ needs.shared-queue-scope.outputs.u11-cockpit-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u11-cockpit-run == 'false' && 'skipped' || 'unreadable' }}",
+            "visual": "${{ needs.shared-queue-scope.outputs.u11-cockpit-visual == 'true' && 'success' || needs.shared-queue-scope.outputs.u11-cockpit-visual == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u11a-aggregate-result:
+    name: ${{ github.event_name == 'merge_group' && 'u11a-aggregate result' || 'u11a-aggregate result (non-admission)' }}
+    needs: [shared-queue-scope, u11a-aggregate]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "synthetic-samples": {"result": "${{ needs.u11a-aggregate.outputs.synthetic-samples }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "synthetic-samples": "${{ needs.shared-queue-scope.outputs.u11a-aggregate-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u11a-aggregate-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u14-engine-drive-result:
+    name: ${{ github.event_name == 'merge_group' && 'u14-engine-drive result' || 'u14-engine-drive result (non-admission)' }}
+    needs: [shared-queue-scope, u14-engine-drive]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "engine-drive-linux": {"result": "${{ needs.u14-engine-drive.outputs.engine-drive-linux }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "engine-drive-linux": "${{ needs.shared-queue-scope.outputs.u14-engine-drive-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u14-engine-drive-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u14-harness-result:
+    name: ${{ github.event_name == 'merge_group' && 'u14-harness result' || 'u14-harness result (non-admission)' }}
+    needs: [shared-queue-scope, u14-harness]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "engine": {"result": "${{ needs.u14-harness.outputs.engine }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "engine": "${{ needs.shared-queue-scope.outputs.u14-harness-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u14-harness-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u4-swift-wire-result:
+    name: ${{ github.event_name == 'merge_group' && 'u4-swift-wire result' || 'u4-swift-wire result (non-admission)' }}
+    needs: [shared-queue-scope, u4-swift-wire]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "generated-contract": {"result": "${{ needs.u4-swift-wire.outputs.generated-contract }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "generated-contract": "${{ needs.shared-queue-scope.outputs.u4-swift-wire-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u4-swift-wire-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u4b-engine-client-result:
+    name: ${{ github.event_name == 'merge_group' && 'u4b-engine-client result' || 'u4b-engine-client result (non-admission)' }}
+    needs: [shared-queue-scope, u4b-engine-client]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "transport-linux": {"result": "${{ needs.u4b-engine-client.outputs.transport-linux }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "transport-linux": "${{ needs.shared-queue-scope.outputs.u4b-engine-client-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u4b-engine-client-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
+  u6-engine-store-core-result:
+    name: ${{ github.event_name == 'merge_group' && 'u6-engine-store-core result' || 'u6-engine-store-core result (non-admission)' }}
+    needs: [shared-queue-scope, u6-engine-store-core]
+    if: ${{ always() && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every expected job ended as expected
+        env:
+          NEEDS: >-
+            {"shared-queue-scope": {"result": "${{ needs.shared-queue-scope.result }}"},
+            "sequences-linux": {"result": "${{ needs.u6-engine-store-core.outputs.sequences-linux }}"}}
+          EXPECT: >-
+            {"shared-queue-scope": "success",
+            "sequences-linux": "${{ needs.shared-queue-scope.outputs.u6-engine-store-core-run == 'true' && 'success' || needs.shared-queue-scope.outputs.u6-engine-store-core-run == 'false' && 'skipped' || 'unreadable' }}"}
+        run: node scripts/ci-ok/final.mjs
