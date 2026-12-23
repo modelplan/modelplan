@@ -1,0 +1,16 @@
+[
+  {"id":"claude","source":"claude-code","vendorKey":"anthropic","name":"Claude Code","model":"claude-sonnet-4.6","modelName":"Claude Sonnet 4.6"},
+  {"id":"codex","source":"codex","vendorKey":"openai","name":"Codex","model":"gpt-6.1-terra","modelName":"GPT-6.1 Terra","shortModelName":"Terra 6.1"},
+  {"id":"zai","source":"zcode","vendorKey":"zai","name":"ZCode","model":"glm-5.4","modelName":"GLM-5.4"},
+  {"id":"kimi","source":"kimi","vendorKey":"kimi","name":"Kimi","model":"kimi-k2.6","modelName":"Kimi K2.6"},
+  {"id":"gemini","source":"gemini","vendorKey":"google","name":"Gemini CLI","model":"gemini-3.1-pro","modelName":"Gemini 3.1 Pro"},
+  {"id":"cursor","source":"cursor","vendorKey":"cursor","name":"Cursor","model":"composer-2","modelName":"Composer 2"},
+  {"id":"antigravity","source":"antigravity","vendorKey":"google","name":"Antigravity","model":"gemini-3.5-flash","modelName":"Gemini 3.5 Flash"},
+  {"id":"copilot","source":"copilot","vendorKey":"github","name":"GitHub Copilot","model":"gpt-6.3-astra","modelName":"GPT-6.3 Astra"},
+  {"id":"opencodego","source":"opencode","vendorKey":"opencode","name":"OpenCode Go","model":"glm-5.3-flash","modelName":"GLM-5.3-Flash"},
+  {"id":"grok","source":"grok","vendorKey":"xai","name":"Grok","model":"grok-4.3","modelName":"Grok 4.3"},
+  {"id":"minimax","source":"minimax","vendorKey":"minimax","name":"MiniMax","model":"minimax-m2.7","modelName":"MiniMax M2.7"},
+  {"id":"qwen","source":"qwen","vendorKey":"qwen","name":"Qwen","model":"qwen3.6-plus","modelName":"Qwen 3.6 Plus"},
+  {"id":"kiro","source":"kiro","vendorKey":"kiro","name":"Kiro","model":"claude-opus-4.7","modelName":"Claude Opus 4.7"},
+  {"id":"deepseek","source":"deepseek","vendorKey":"deepseek","name":"DeepSeek","model":"deepseek-v4-pro","modelName":"DeepSeek V4 Pro"}
+]

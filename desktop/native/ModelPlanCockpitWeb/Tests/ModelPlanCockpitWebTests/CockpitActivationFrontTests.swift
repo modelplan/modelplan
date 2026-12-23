@@ -53,6 +53,28 @@ import XCTest
     XCTAssertEqual(activations, 1, "already active: nothing more")
   }
 
+  func testReopenDuringRackEntranceActivatesInactiveApp() throws {
+    guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
+    let session = CockpitShellSession()
+    let page = try page(session: session, click: nil)
+    defer { page.discard() }
+    var active = true, activations = 0
+    page.verificationApplicationActive = { active }
+    page.verificationActivateApplication = { active = true; activations += 1 }
+    page.prewarm(); detachSyntheticLoad(page)
+    session.nextEntrance = .fromIcon
+    page.open()
+    XCTAssertTrue(page.entersWithRack, "fixture: the opening animation is still in progress")
+    let window = try XCTUnwrap(page.window)
+    active = false
+
+    page.open()
+
+    XCTAssertEqual(activations, 1)
+    XCTAssertTrue(page.window === window)
+    XCTAssertTrue(page.entersWithRack, "raising the window lets the entrance finish")
+  }
+
   /// ghglm-1636-1 (D635): Bring Cockpit Back from the icon menu, with another app frontmost over a shown cockpit
   /// (attached or detached), activates the app once; already active, nothing more.
   func testBringCockpitBackActivatesInactiveApp() throws {

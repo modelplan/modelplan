@@ -1,0 +1,1 @@
+Selecting a model nobody has used on the Models page (a hollow ring) now shows the same comparison as a used model, with a ★ plate, the ±0% / ×1.0 / ×1.0 baseline and a knob that rests on its ★ tier and turns. The engine now publishes the effort comparison for every listed model, and for a model with no recommendation it compares against the tier its page shows.

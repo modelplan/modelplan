@@ -69,6 +69,19 @@
         "tier": {"$ref": "#/$defs/HardwareTier"}
       }
     },
+    "HardwareTapeScrollPhase": {"type": "string", "enum": ["began", "changed", "ended", "momentum", "wheel"]},
+    "HardwareTapeScroll": {
+      "type": "object",
+      "required": ["kind", "phase", "x", "y", "delta"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "tapeScroll"},
+        "phase": {"$ref": "#/$defs/HardwareTapeScrollPhase"},
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "delta": {"type": "integer", "description": "Horizontal scroll in thousandths of an LCD point; positive moves towards the future."}
+      }
+    },
     "HardwareKnobHold": {
       "type": "object",
       "required": ["kind", "partId", "phase"],
@@ -139,7 +152,7 @@
         "partId": {"type": "string", "minLength": 1}
       }
     },
-    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}, {"$ref": "#/$defs/HardwareLockedKeyHint"}]},
+    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareTapeScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}, {"$ref": "#/$defs/HardwareLockedKeyHint"}]},
     "HardwareFocusExit": {
       "type": "object",
       "required": ["kind", "partId", "direction"],
@@ -248,7 +261,9 @@
         "currentTier": {"$ref": "#/$defs/HardwareTier"},
         "previewTier": {"$ref": "#/$defs/HardwareTier"},
         "recommendedTier": {"$ref": "#/$defs/HardwareTier", "description": "Where the star stands on the knob's scale."},
+        "fallbackTier": {"$ref": "#/$defs/HardwareTier", "description": "Published resting detent when there is no current or recommended tier."},
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
+        "sliderPreview": {"type": "integer", "minimum": 0, "maximum": 3000, "description": "Preview mark along the lever, in thousandths of one detent width from the start of the track. Omitted at Now."},
         "a11ySummary": {"type": "string"},
         "focus": {"$ref": "#/$defs/HardwareFocus"},
         "inputLock": {"$ref": "#/$defs/HardwareInputLock", "description": "The page overlay owns input; only allowedParts can still handle hull actions."},

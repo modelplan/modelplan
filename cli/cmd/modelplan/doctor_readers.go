@@ -50,6 +50,9 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 		if line := codexCLILine(r.CodexCLI, c.lang); line != "" {
 			fmt.Fprintf(stdout, "  %s cli  %s\n", r.Provider, line)
 		}
+		for _, route := range r.Routes {
+			fmt.Fprintf(stdout, "  %s route=%s scope=%s consent=%s presence=%s admitted=%t reason=%s\n", r.Provider, route.Route, route.Scope, route.Consent, route.Presence, route.Admitted, route.Reason)
+		}
 		for _, f := range r.Failures {
 			fmt.Fprintf(stdout, "  %s failure  code=%s  at=%s  streak=%ds\n", r.Provider, f.Code, f.At, f.StreakSeconds)
 		}

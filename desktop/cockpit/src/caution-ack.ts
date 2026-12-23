@@ -18,6 +18,11 @@
 // moment to the minute), so a new cycle seen only after a restart still blinks.
 import type {CautionItem,ReadWindow} from './caution.js';
 
+/** Deck and Glance use the same report, with a single identity for each unread item. */
+export function reminderUnreadIDs(ids: readonly string[], updateID?: string): string[] {
+  return [...new Set(updateID ? [...ids, updateID] : ids)];
+}
+
 // ALR-51: only red and amber are lit; blue and grey are list-only, so they never blink and are never acknowledged.
 // (The same rule as caution.ts `lights`, kept here so this module loads without the page's string tables.)
 // D474 §4.1: only quota conditions light (a reserve item expiring soon is amber but list-only).

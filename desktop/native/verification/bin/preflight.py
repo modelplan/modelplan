@@ -37,8 +37,11 @@ ARTIFACT = re.compile(r'native-app-(unverified|test|verify)-([0-9a-f]{40})\Z')
 ARTIFACT_FLAVOUR = {'unverified': 'release', 'test': 'test', 'verify': 'verify'}
 FLAVOURS = ('release', 'test', 'verify')
 LEGACY_TAURI = 'Model-Plan-Community-macOS-arm64-unsigned'
+TRAIN_WORKFLOW = '.github/workflows/train.yml'
+# The shared job that runs app-smoke: the current name, then the one train commits before #2568 ran.
+TRAIN_JOBS = ('hosted-mac-evidence-v3', 'hosted-mac-evidence-v2')
 WORKFLOWS = {'.github/workflows/desktop.yml': 'app-smoke', '.github/workflows/v1-test-build.yml': None,
-             '.github/workflows/verify-batch.yml': None}
+             '.github/workflows/verify-batch.yml': None, TRAIN_WORKFLOW: TRAIN_JOBS[0]}
 INNER = 'ModelPlan-native.zip'
 EXECUTABLE = 'ModelPlan'
 # D57: the app before the rename still shares the product state, so PF-12 treats both as a running ModelPlan.
@@ -341,12 +344,25 @@ def candidate_checks(results, host, flavour, entry, expected_sha, artifacts_dir,
             problems.append('run head_sha differs from the expected SHA')
         attempt = fields.get('runAttempt', str(run.get('run_attempt', '')))
         job = entry.get('job') or WORKFLOWS.get(path)
+        if path == TRAIN_WORKFLOW:
+            if flavour != 'release' or job not in TRAIN_JOBS:
+                problems.append('train artifact must come from the shared app-smoke producer')
+            if fields.get('runAttempt') != str(run.get('run_attempt', '')):
+                problems.append('train artifact runAttempt differs from the current run attempt')
         if not job:
             problems.append('producing job unknown for ' + path)
         else:
             jobs = host.gh_api(f'repos/{REPO}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100').get('jobs', [])
-            named = [j for j in jobs if j.get('name') == job]
-            if len(named) != 1 or named[0].get('conclusion') != 'success':
+            names = TRAIN_JOBS if path == TRAIN_WORKFLOW and not entry.get('job') else (job,)
+            named = [j for j in jobs if j.get('name') in names]
+            job = named[0]['name'] if len(named) == 1 else job
+            if path == TRAIN_WORKFLOW:
+                # The composite app-smoke step produces the artifact; sibling steps may fail independently.
+                steps = (named[0].get('steps') or []) if len(named) == 1 else []
+                smoke = [s for s in steps if s.get('name') == 'app-smoke']
+                if len(smoke) != 1 or smoke[0].get('conclusion') != 'success':
+                    problems.append(f'producing job {job} lacks one successful app-smoke step')
+            elif len(named) != 1 or named[0].get('conclusion') != 'success':
                 problems.append(f'producing job {job} did not succeed')
         listed = host.gh_api(f'repos/{REPO}/actions/runs/{run_id}/artifacts?name={name}').get('artifacts', [])
         if len(listed) != 1:

@@ -1,10 +1,13 @@
 {
   "schema": "modelplan-route-registry/1",
   "decision": "D507",
-  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly.",
+  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage.",
   "routes": [
     {
       "id": "zcode.provider_file_key",
+      "journey": {
+        "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
+      },
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "zcode",
@@ -225,6 +228,9 @@
     },
     {
       "id": "zcode.signin",
+      "journey": {
+        "reason": "Needs a synthetic sealed store and ZCode-specific Keychain reply for the native sign-in opt-in."
+      },
       "reader": "zai",
       "scope": "zai.account_usage.saved_login",
       "configSource": "zcode-login",
@@ -445,6 +451,11 @@
     },
     {
       "id": "antigravity.hub",
+      "journey": {
+        "cases": [
+          { "fixture": "antigravity-hub", "remainingPercent": 65 }
+        ]
+      },
       "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
@@ -610,6 +621,11 @@
     },
     {
       "id": "antigravity.agy_cli",
+      "journey": {
+        "cases": [
+          { "fixture": "antigravity-agy", "remainingPercent": 65 }
+        ]
+      },
       "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
@@ -652,6 +668,11 @@
     },
     {
       "id": "antigravity.language_server",
+      "journey": {
+        "cases": [
+          { "fixture": "antigravity-language-server", "remainingPercent": 65 }
+        ]
+      },
       "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
@@ -800,8 +821,12 @@
     },
     {
       "id": "codex.oauth",
+      "journey": {
+        "reason": "Needs a synthetic auth profile and OAuth quota response with an assertion that the app-server route was bypassed."
+      },
       "reader": "codex",
       "scope": "codex.runtime_usage",
+      "additionalPermissions": ["codex.account_usage.saved_login"],
       "status": "pilot",
       "summary": "Codex's saved ChatGPT sign-in (~/.codex/auth.json, read-only, never refreshed) sent to chatgpt.com wham/usage; the first route (b9-owner-105, #1493)",
       "ours": [
@@ -912,6 +937,9 @@
     },
     {
       "id": "codex.app_server",
+      "journey": {
+        "reason": "Needs a scripted Codex account and rate-limit exchange that starts at native runtime consent."
+      },
       "reader": "codex",
       "scope": "codex.runtime_usage",
       "status": "unmigrated",
@@ -952,6 +980,9 @@
     },
     {
       "id": "codex.session_logs",
+      "journey": {
+        "reason": "Needs a dated Codex session-log fixture whose quota projection is selected without a live runtime reading."
+      },
       "reader": "codex",
       "scope": "codex.local_history",
       "status": "unmigrated",
@@ -991,6 +1022,9 @@
     },
     {
       "id": "zai.env_key",
+      "journey": {
+        "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
+      },
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1033,6 +1067,9 @@
     },
     {
       "id": "zai.claude_code_settings_key",
+      "journey": {
+        "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
+      },
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1071,6 +1108,9 @@
     },
     {
       "id": "zai.manual_key",
+      "journey": {
+        "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
+      },
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1111,6 +1151,12 @@
     },
     {
       "id": "claude.saved_login",
+      "journey": {
+        "cases": [
+          { "fixture": "claude-file", "remainingPercent": 60 },
+          { "fixture": "claude-keychain", "remainingPercent": 60 }
+        ]
+      },
       "adapter": "claude",
       "reader": "claude",
       "scope": "claude.account_usage.saved_login",
@@ -1152,6 +1198,9 @@
     },
     {
       "id": "gemini.saved_login",
+      "journey": {
+        "reason": "Needs synthetic Google credentials and budget metadata through the separate native refresh opt-in."
+      },
       "reader": "gemini",
       "scope": "gemini.account_usage.saved_login",
       "status": "unmigrated",
@@ -1192,6 +1241,9 @@
     },
     {
       "id": "grok.saved_login",
+      "journey": {
+        "reason": "Needs a synthetic saved session with included-wallet response through native consent."
+      },
       "reader": "grok",
       "scope": "grok.account_usage.saved_login",
       "status": "unmigrated",
@@ -1231,6 +1283,9 @@
     },
     {
       "id": "kimi.saved_login",
+      "journey": {
+        "reason": "Needs a synthetic saved login and regional budget response through native consent."
+      },
       "reader": "kimi",
       "scope": "kimi.account_usage.saved_login",
       "status": "unmigrated",
@@ -1271,6 +1326,9 @@
     },
     {
       "id": "kimi.api_key",
+      "journey": {
+        "reason": "Needs a native API-key opt-in and a synthetic regional quota response independent of the saved login."
+      },
       "reader": "kimi",
       "scope": "kimi.account_usage.api_key",
       "status": "unmigrated",
@@ -1310,6 +1368,9 @@
     },
     {
       "id": "cursor.saved_login",
+      "journey": {
+        "reason": "Needs an isolated synthetic Cursor session and account usage response through native consent."
+      },
       "reader": "cursor",
       "scope": "cursor.account_usage.saved_login",
       "status": "unmigrated",
@@ -1350,6 +1411,9 @@
     },
     {
       "id": "minimax.api_key",
+      "journey": {
+        "reason": "Needs a native key grant and a synthetic response that proves the selected region and account."
+      },
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
       "status": "unmigrated",
@@ -1390,6 +1454,9 @@
     },
     {
       "id": "deepseek.api_key",
+      "journey": {
+        "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
+      },
       "reader": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "status": "unmigrated",
@@ -1432,6 +1499,9 @@
     },
     {
       "id": "opencodego.api_key",
+      "journey": {
+        "reason": "Needs a synthetic environment key and usage-limit response through the native API-key scope."
+      },
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
       "status": "unmigrated",
@@ -1472,6 +1542,9 @@
     },
     {
       "id": "opencodego.opencode_store",
+      "journey": {
+        "reason": "Needs a synthetic OpenCode auth store and the separate native stored-key opt-in."
+      },
       "reader": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
       "status": "unmigrated",
@@ -1513,6 +1586,11 @@
     },
     {
       "id": "kiro.runtime",
+      "journey": {
+        "cases": [
+          { "fixture": "kiro-acp", "remainingPercent": 70 }
+        ]
+      },
       "adapter": "kiro",
       "reader": "kiro",
       "scope": "kiro.runtime_usage",
@@ -1558,6 +1636,11 @@
     },
     {
       "id": "copilot.runtime",
+      "journey": {
+        "cases": [
+          { "fixture": "copilot-sdk", "remainingPercent": 75 }
+        ]
+      },
       "adapter": "copilot",
       "reader": "copilot",
       "scope": "copilot.runtime_usage",
@@ -1599,10 +1682,13 @@
     },
     {
       "id": "antigravity.local_history",
+      "journey": {
+        "reason": "Needs dated conversation bucket fixtures and a history assertion. The route supplies no remote quota windows."
+      },
       "reader": "antigravity",
       "scope": "antigravity.local_history",
       "status": "local",
-      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations and ~/.config/antigravity/conversations, protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
+      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations, ~/.config/antigravity/conversations and the Orca and T3 Code per-profile folders below the home directory (~/.gemini/sessions, orca/agy-sessions, ~/.t3), protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
       "ours": [
         {
           "path": "cli/internal/localusage/antigravity_usage.go",
@@ -1745,6 +1831,9 @@
         }
       }
     }
+  ],
+  "supplementaryJourneys": [
+    { "fixture": "claude-statusline", "reader": "claude", "scope": "claude.local_history", "remainingPercent": 55 }
   ],
   "selections": [
     {

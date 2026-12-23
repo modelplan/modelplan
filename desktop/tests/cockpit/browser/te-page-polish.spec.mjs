@@ -66,12 +66,13 @@ test('#2033: selected Where breaks listed project token ties by newest session',
   const fixture = acceptanceFixture();
   const today = fixture.data.history.usage.today;
   const source = today.sessions.find(session => session.source === 'codex');
+  // Running sessions are listed first, so a running session puts Split ahead of the newer Recent in the session list.
   today.sessions = [
-    ['Split', 700, 10], ['Split', 300, 9], ['Recent', 550, 8], ['Recent', 450, 11], ['Largest', 1100, 8],
-  ].map(([name, total, hour], index) => {
+    ['Split', 700, 11, 55, true], ['Split', 300, 9, 0], ['Recent', 550, 8, 0], ['Recent', 450, 11, 57], ['Largest', 1100, 8, 0],
+  ].map(([name, total, hour, minute, running = false], index) => {
     const at = new Date(NOW);
-    at.setUTCHours(hour, 0, 0, 0);
-    return { ...source, projectRef: 'project-' + name, projectLabel: name, title: name,
+    at.setUTCHours(hour, minute, 0, 0);
+    return { ...source, running, projectRef: 'project-' + name, projectLabel: name, title: name,
       sessionRef: (index + 16).toString(16).padStart(16, '0'), firstObservedAt: at.toISOString(), lastObservedAt: at.toISOString(),
       tokens: { ...source.tokens, total, input: total } };
   });
@@ -81,6 +82,7 @@ test('#2033: selected Where breaks listed project token ties by newest session',
   await page.locator('[data-role=te-subscription][data-act="0"]').click();
   const projects = page.locator('[data-role=te-where-projects]');
   await expect(projects.locator('h2')).toHaveAttribute('aria-description', 'From the listed sessions');
+  await expect(page.locator('.te-where-session b').first()).toHaveText('Split');
   await expect(projects.locator('li b')).toHaveText(['Largest', 'Recent', 'Split']);
   await expect(projects.locator('li strong')).toHaveText(['1.1K', '1K', '1K']);
 });

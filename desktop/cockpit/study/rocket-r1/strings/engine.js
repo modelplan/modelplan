@@ -1,7 +1,7 @@
 // Engine table strings (P2 owns this file). [class, zh-CN, en]
 // Times inside the values use the fixed d/h/m forms (45m, 2h14, 3d5h) in both languages (spec 2.2).
-import {register} from '../i18n.js';
-import {RUN_OUT} from './run-out-words.js';
+import {register} from '../../../shared/runtime/i18n.js';
+import {RUN_OUT} from '../../../shared/runtime/strings/run-out-words.js';
 
 register('eng', {
   // D474 §3.1: columns per page by language (zh 6, en 5); the pseudo-long test locale overrides it to 4.

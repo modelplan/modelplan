@@ -6,6 +6,23 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 const now = new Date('2026-11-04T12:00:00Z');
 const unreadID = 'a'.repeat(32);
 
+// The top key as the prototype draws it: mark first, then the word, nothing after it, margin on both sides.
+function keyParts(key) {
+  return key.evaluate(node => {
+    const svgs = [...node.querySelectorAll('svg')], last = node.lastChild, box = node.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(node);
+    const rects = [...range.getClientRects()].filter(rect => rect.width > 0);
+    const left = svgs[0].getBoundingClientRect().left - box.left, right = box.right - Math.max(...rects.map(rect => rect.right));
+    const style = getComputedStyle(node);
+    return {
+      type: `${style.fontSize} ${style.fontWeight} ${style.columnGap}`, lamp: getComputedStyle(node, '::after').content,
+      first: node.firstChild.nodeName.toLowerCase(), last: last.nodeType === 3 ? 'text' : last.nodeName.toLowerCase(), marks: svgs.length,
+      filled: [...svgs[0].querySelectorAll('rect[fill=currentColor]')].map(rect => ['x', 'y', 'width', 'height'].map(name => +rect.getAttribute(name))),
+      fits: style.paddingLeft === '9px' && style.paddingRight === '9px' && left >= 9 && right >= 9 && Math.abs(left - right) <= 2 && new Set(rects.map(rect => Math.round(rect.top))).size <= 2 && node.scrollWidth <= node.clientWidth,
+    };
+  });
+}
+
 function readings() {
   const data = sampleWithDetails();
   const ref = data.subscriptions[0].subscriptionRef;
@@ -21,7 +38,7 @@ function readings() {
       account.valueState = 'current';
       const seed = account.windows[0];
       account.windows = [
-        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5时' } },
+        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5 小时' } },
         { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' } },
       ];
       for (const window of account.windows) {
@@ -193,6 +210,25 @@ for (const theme of ['day', 'night']) {
     expect(header.mask).toBe('none');
   });
 
+  test(`the Glance page takes the finish of a later appearance message, not only of its load (${theme})`, async ({ page }) => {
+    const other = theme === 'day' ? 'night' : 'day';
+    const { receive } = await open(page, other);
+    const glance = page.locator('[data-role=te-deck][data-form=glance]');
+    const paint = () => glance.evaluate(root => ({
+      finish: root.dataset.finish,
+      logo: getComputedStyle(root.querySelector('.te-brand')).backgroundImage,
+      wordmark: getComputedStyle(root.querySelector('[data-role=wordmark]')).fill,
+    }));
+    const before = await paint();
+    expect(before.finish).toBe(other === 'day' ? 'silver' : 'black');
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    await expect(glance).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+    const after = await paint();
+    expect(after.logo).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-24.svg`);
+    expect(after.logo).not.toBe(before.logo);
+    expect(after.wordmark).not.toBe(before.wordmark);
+  });
+
   test(`D695 spec 1.3: the Glance form sits on the 4 pt grid at 352 × 396 (${theme})`, async ({ page }, testInfo) => {
     await open(page, theme);
     const glance = page.locator('[data-role=te-deck]');
@@ -251,12 +287,18 @@ for (const theme of ['day', 'night']) {
   });
 }
 
-test('D695: 展开 becomes 到完整面板 when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
+// D695's test title is retained for the decision-test gate; #2232 changes its wording expectation.
+test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   const expand = page.locator('[data-role=te-expand]');
   await expect(expand).toHaveText('Expand');
+  // Prototype key: the mark first (a window with a small filled window inside), then the word, no trailing arrow.
+  expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
-  await expect(expand).toHaveText('To Full Panel');
+  await expect(expand).toHaveText('To Deck');
+  await expect(expand).toHaveAccessibleName('To Deck — bring the Full Panel forward (⌘↩)');
+  expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
   await expand.click();
@@ -278,7 +320,7 @@ test('D695: Esc closes a layer first and only then asks to close Glance; ⌘W cl
   expect(await actions(page)).toEqual(['glanceEscape', 'glanceDismiss']);
 });
 
-test('D695: Chinese Glance fits 到完整面板 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
+test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
   for (const theme of ['day', 'night']) {
     await page.setViewportSize({ width: 352, height: 396 });
     await page.clock.setFixedTime(now);
@@ -294,10 +336,17 @@ test('D695: Chinese Glance fits 到完整面板 and 5时 without cutting (silver
     expect(await receive('display', { data: readings() })).toBe(true);
     expect(await receive('glance', { offersDeck: true })).toBe(true);
     const expand = page.locator('[data-role=te-expand]');
-    await expect(expand).toHaveText('到完整面板');
+    await expect(expand).toHaveText('到面板');
+    await expect(expand).toHaveAccessibleName('到面板，切换到完整面板（⌘↩）');
+    expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
+    await receive('glance', { offersDeck: false });
+    await expect(expand).toHaveText('展开');
+    expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+    await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-expand-1x.png`), scale: 'css' });
+    await receive('glance', { offersDeck: true });
     // One line, not cut: the key's text sits on a single line box.
     expect(await expand.evaluate(node => {
-      const range = document.createRange(); range.selectNodeContents(node);
+      const range = document.createRange(); range.selectNode(node.lastChild);
       return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
@@ -429,18 +478,18 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
   await expectRecovery(first);
   week.resetsAt = null;
   await expectRecovery(first);
+  // D26 §7.4 (P2-28): a run-out with no known reset is not trusted, so it cannot keep the subscription blocked.
   forecast.runsOutAt = '2026-11-04T12:30:00Z';
-  expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
+  await expectRecovery(first);
 });
 
-test('Glance announces an admitted run-out forecast with an unknown reset', async ({ page }) => {
+test('P2-28: Glance announces a run-out only before a known reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
   const account = row.accounts[0];
   const week = account.windows[1];
-  week.resetsAt = null;
+  week.resetsAt = '2026-11-04T15:00:00Z';
   data.projection.rows = [row];
   const runsOutAt = '2026-11-04T12:30:00Z';
   data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
@@ -451,6 +500,10 @@ test('Glance announces an admitted run-out forecast with an unknown reset', asyn
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  week.resetsAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).not.toContainText('runs out');
+  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
@@ -612,4 +665,30 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
     await expect(scale).toHaveText(days);
   }
   await expect(tape).toHaveAttribute('data-read-only', '');
+});
+
+test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its own 5 pt height', async ({ page }) => {
+  const data = readings();
+  data.details.peaks = [{ rowId: data.projection.rows[0].id, status: 'tentative', startsAt: '2026-11-05T12:00:00Z', endsAt: '2026-11-05T18:00:00Z' }];
+  const drawn = async form => {
+    const { receive } = await open(page, 'day', 'en', form);
+    expect(await receive('display', { data })).toBe(true);
+    return page.locator('[data-role=quota-tape] .te-tape-peak').first().evaluate(node => {
+      const style = getComputedStyle(node);
+      return { pattern: style.backgroundImage, opacity: style.opacity, height: style.height, strip: !!node.closest('[data-strip]') };
+    });
+  };
+  const strip = await drawn('deck'), glance = await drawn('glance');
+  expect(strip.strip).toBe(true);
+  expect(glance).toEqual({ pattern: strip.pattern, opacity: '1', height: '5px', strip: false });
+});
+
+test('D831: the Glance keeps an acknowledged update as a read row with the lamp off', async ({ page }) => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const { receive } = await open(page);
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+  const key = page.locator('[data-role=te-alert]');
+  await key.press('Enter');
+  await expect(page.locator('[data-role=te-reminder-list] li', { hasText: 'App update available' })).toHaveAttribute('data-unread', 'false');
+  await expect(key).toHaveAttribute('data-unread', '1'); // the fixture's one unread quota record, not the update
 });

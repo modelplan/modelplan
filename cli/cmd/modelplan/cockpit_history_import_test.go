@@ -17,12 +17,12 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
-func writeImportedLedger(t *testing.T, cache string, rows []speed.PerfRow) {
+func writeImportedLedger(t *testing.T, cache string, rows []speed.PerfRow, projects ...speed.ImportProject) {
 	t.Helper()
 	if err := os.MkdirAll(speed.ImportPath(cache)[:len(speed.ImportPath(cache))-len("/imported.json")], 0o700); err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(speed.ImportLedger{SchemaVersion: 1, Rows: rows})
+	b, err := json.Marshal(speed.ImportLedger{SchemaVersion: 1, Rows: rows, Projects: projects})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,15 +60,21 @@ func TestCockpitHistoryMergesImportedRowsWithoutDoubleCounting(t *testing.T) {
 	cache, now, state, view, groups := historyImportFixture(t)
 	live := historyLedger(t, state.StoreEpoch, now) // codex live rows on 11-04 and 10-20
 	live.Since = now.Add(-2 * 24 * time.Hour)       // recording began 11-03; 10-20 row is an old long-form leftover
-	live.Rows = live.Rows[:1]                        // codex, 11-04
+	live.Rows = live.Rows[:1]                       // codex, 11-04
 	writeHistoryLedger(t, cache, live)
 	e := state.StoreEpoch
 	writeImportedLedger(t, cache, []speed.PerfRow{
 		importedRow(e, "2026-10-20", "codex", "gpt-5.3", 700),
 		importedRow(e, "2026-10-21", "codex", "gpt-5.3", 300),
 		importedRow(e, "2026-11-04", "codex", "gpt-5.3", 9999), // a day live covers: never counted
-		importedRow(e, "2026-10-22", "zcode", "glm", 5000),    // not admitted
-	})
+		importedRow(e, "2026-10-22", "zcode", "glm", 5000),     // not admitted
+	},
+		speed.ImportProject{Day: "2026-10-20", Source: "codex", Name: "widgets", ObservedOutputTokens: 700, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-10-21", Source: "codex", Name: "docs", ObservedOutputTokens: 300, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-11-04", Source: "codex", Name: "live-day", ObservedOutputTokens: 9999, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-10-22", Source: "zcode", Name: "unadmitted", ObservedOutputTokens: 5000, GrantEpoch: &speed.GrantEpoch{StoreEpoch: e}},
+		speed.ImportProject{Day: "2026-10-21", Source: "codex", Name: "stale", ObservedOutputTokens: 900, GrantEpoch: &speed.GrantEpoch{StoreEpoch: "old"}},
+	)
 	stamp := appserver.Stamp{Epoch: state.StoreEpoch, Generation: state.Generation}
 	adm := queries.CockpitAdmission{Stamp: stamp, Scopes: []string{consent.ScopeCodexLocalHistory}}
 	data, err := (sharedCockpit{cache: cache}).cockpitHistory(context.Background(), view, adm, groups)
@@ -96,16 +102,30 @@ func TestCockpitHistoryMergesImportedRowsWithoutDoubleCounting(t *testing.T) {
 			t.Fatalf("hourly origin = %q", b.Origin)
 		}
 	}
-	// 30-day windows add the imported tokens once; the 7-day window has only the live day.
+	// Imported rows stay outside the subscription, but enter the explicit unbound slice once.
 	w7, w30 := data.Subscriptions[0].Sources[0].Recent7d, data.Subscriptions[0].Sources[0].Recent30d
-	if w7.OutputTokens != 2000 || w30.OutputTokens != 3000 {
-		t.Fatalf("windows 7d=%d 30d=%d", w7.OutputTokens, w30.OutputTokens)
+	if w7.OutputTokens != 0 || w30.OutputTokens != 0 || w30.ObservedRequests != 0 || w30.EligibleRequests != 0 {
+		t.Fatalf("sessionless usage assigned to account: %+v %+v", w7, w30)
 	}
-	if w30.ObservedRequests != 14 || w30.EligibleRequests != 6 {
-		t.Fatalf("requests %+v: imported rows add counts, not timing", w30)
+	if data.Usage.Recent30d.Bindings == nil {
+		t.Fatal("missing unbound history")
 	}
+	found := false
+	for _, binding := range *data.Usage.Recent30d.Bindings {
+		if binding.Source == "codex" && binding.Reason == "imported_without_session" && binding.SubscriptionRef == nil && binding.Tokens.Output == 3000 && binding.Sessions == 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("imported binding: %+v", *data.Usage.Recent30d.Bindings)
+	}
+
 	if data.Tools.Recent30d.TotalObservedOutputTokens != 3000 || data.Models.Recent30d.TotalObservedOutputTokens != 3000 {
 		t.Fatalf("rankings %+v %+v", data.Tools.Recent30d, data.Models.Recent30d)
+	}
+	projects := data.Projects.Recent30d
+	if len(projects) != 2 || projects[0].Label == nil || *projects[0].Label != "widgets" || projects[0].ObservedOutputTokens != 700 || projects[0].Share != 0.7 || projects[1].Label == nil || *projects[1].Label != "docs" || projects[1].Share != 0.3 {
+		t.Fatalf("imported project ranking: %+v", projects)
 	}
 	// Reading twice gives the same answer: nothing is written back or accumulated.
 	again, _ := (sharedCockpit{cache: cache}).cockpitHistory(context.Background(), view, adm, groups)

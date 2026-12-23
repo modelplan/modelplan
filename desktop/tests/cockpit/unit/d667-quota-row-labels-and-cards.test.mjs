@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
 import {faderModel,cardText,effortLine,fitsCells,lcdView,CARD_LINE} from '../../../cockpit/study/rocket-r1/fader-view.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
 
 globalThis.document??={documentElement:{}};
 const NOW=Date.UTC(2026,11,9,22,34);

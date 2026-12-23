@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+// Operational reporting only. These classes cannot grant train-ok or authorize a revert.
+import { appendFileSync } from "node:fs";
+import { client } from "../merge-gates/github.mjs";
+import { NOT_ACQUIRED, onlyPublisherJobFailed, unstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
+import { judgeTrain, earlierAttemptJobs, legRunner, POLICY, runnerOk } from "./train.mjs";
+import { failingStep, SETUP_STEPS } from "./red.mjs";
+import { onHostedMac, HOSTED_RUNNER_GROUP } from "../merge-gates/hosted.mjs";
+import { SHARED_MAC_LEGS, sharedMacMembers } from "./shared-mac.mjs";
+import { trainRuns } from "./requeue.mjs";
+import { readJobAnnotations, testIds } from "./test-evidence.mjs";
+
+export const OUTCOMES = ["success", "acquisition miss", "runner admission failure", "test failure", "incomplete evidence", "superseded"];
+
+export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
+  const onlyStartFailed = onlyPublisherJobFailed(jobs);
+  jobs = withoutPublisherJob(jobs);
+  const failures = [];
+  for (const f of verdict.failed) {
+    const row = verdict.legs.find((l) => l.key === f.key);
+    const job = jobs.find((j) => j.id === row?.id || j.name === f.key);
+    const stage = f.shared ? f.step ?? SHARED_MAC_LEGS[f.key]?.step : failingStep(job);
+    const tests = testIds(notes.get(job?.id), stage);
+    let outcome = "incomplete evidence";
+    if (f.cls === "not-acquired") outcome = "acquisition miss";
+    else if (f.cls === "infrastructure" && (
+      job?.runner_name && POLICY.legs.some((l) => l.key === f.key && !runnerOk(job, legRunner(l, job))) ||
+      job?.runner_name && sharedMacMembers(job.name).some(([key]) => key === f.key) && (!onHostedMac(job) || job.runner_group_name !== HOSTED_RUNNER_GROUP) ||
+      /^Infrastructure admission\b|owner Macs only/i.test(stage ?? "")
+    )) outcome = "runner admission failure";
+    else if (f.cls === "product" && stage && !SETUP_STEPS.some((re) => re.test(stage)) && (!f.shared || tests.length)) outcome = "test failure";
+    failures.push({ key: f.key, stage: stage ?? null, tests, outcome });
+  }
+  // Include physical failures outside the proof policy (e.g. called workflow Linux jobs).
+  for (const job of jobs.filter((j) => !["success", "skipped", "neutral"].includes(j.conclusion))) {
+    if (verdict.legs.some((l) => l.id === job.id && verdict.failed.some((f) => f.key === l.key)) || failures.some((f) => f.key === job.name)) continue;
+    const stage = failingStep(job);
+    const acquired = unstarted(job) && (notes.get(job.id) ?? []).some((a) => a.message === NOT_ACQUIRED);
+    const tests = testIds(notes.get(job.id), stage);
+    const outcome = acquired ? "acquisition miss" : tests.length ? "test failure" : "incomplete evidence";
+    failures.push({ key: job.name, stage, tests, outcome });
+  }
+  const outcomes = new Set(failures.map((f) => f.outcome));
+  const superseded = run.conclusion === "cancelled" && verdict.state === "void" && newer && !outcomes.has("acquisition miss") && jobs.every((j) => !j.runner_name && !j.runner_id && Array.isArray(j.steps) && !j.steps.length);
+  const passed = verdict.state === "pass" || verdict.state === "deferred";
+  const outcome = superseded ? "superseded" : outcomes.has("test failure") ? "test failure"
+    : outcomes.has("runner admission failure") ? "runner admission failure"
+    : outcomes.has("incomplete evidence") || (!passed && !failures.length) ? "incomplete evidence"
+    : outcomes.has("acquisition miss") ? "acquisition miss" : run.conclusion === "success" || (onlyStartFailed && passed) ? "success" : "incomplete evidence";
+  return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, deferred: verdict.state === "deferred", failures };
+}
+
+export function dailyRates(records) {
+  const days = new Map();
+  for (const record of records) {
+    if (!days.has(record.day)) days.set(record.day, { day: record.day, total: 0, deferredSuccesses: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) });
+    const day = days.get(record.day);
+    day.total++;
+    day.counts[record.outcome]++;
+    if (record.outcome === "success" && record.deferred) day.deferredSuccesses++;
+    if (record.failures.some((f) => f.outcome === "acquisition miss")) day.withAcquisitionMiss++;
+  }
+  return [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+export async function readOutcomes(gh, day) {
+  const end = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+  const path = `/actions/workflows/train.yml/runs?branch=main&created=${day}..${end}`;
+  const listing = await gh.pages(path, "workflow_runs", 1000);
+  if (!listing.complete) throw new Error("incomplete daily train listing");
+  const runs = trainRuns(listing.items);
+  const records = [];
+  for (const run of runs.filter((r) => r.status === "completed" && r.created_at.startsWith(day))) {
+    const page = await gh.pages(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs", 1000);
+    if (!page.complete) throw new Error("incomplete train job listing");
+    const jobs = page.items;
+    const notes = new Map();
+    for (const job of jobs.filter((j) => j.conclusion === "failure" || unstarted(j))) {
+      notes.set(job.id, await readJobAnnotations(gh, job.id));
+    }
+    const verdict = await judgeTrain(gh, { run, jobs, sha: run.head_sha, policy: POLICY, carried: await earlierAttemptJobs(gh, run) });
+    records.push(classifyOutcome({ run, verdict, jobs, notes, newer: runs.some((r) => r.id > run.id && r.head_sha !== run.head_sha) }));
+  }
+  return records;
+}
+
+if (import.meta.url === "file://" + process.argv[1]) {
+  const gh = client({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY });
+  const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const records = await readOutcomes(gh, day);
+  const report = dailyRates(records)[0] ?? { day, total: 0, deferredSuccesses: 0, withAcquisitionMiss: 0, counts: Object.fromEntries(OUTCOMES.map((o) => [o, 0])) };
+  const summary = [
+    `## Main train outcomes — ${day} UTC`, "",
+    `Completed runs created that day, latest attempt as of this report: ${report.total}.`, "",
+    `The success total includes ${report.deferredSuccesses} runs with deferred owner evidence.`, "",
+    `Runs with any confirmed acquisition miss (including mixed failures): ${report.withAcquisitionMiss}.`, "",
+    "| Outcome | Runs | Rate |", "|---|---:|---:|",
+    ...OUTCOMES.map((o) => `| ${o} | ${report.counts[o]} | ${report.total ? (100 * report.counts[o] / report.total).toFixed(1) + "%" : "—"} |`),
+    "",
+    ...records.map((r) => {
+      const owed = r.deferred ? " (owner evidence deferred)" : "";
+      const failures = r.failures.map((f) => `; ${f.key}: ${f.stage ?? "unknown stage"} (${f.tests.join(", ") || "unknown test"})`).join("");
+      return `- ${r.sha.slice(0, 12)} run ${r.run}, attempt ${r.attempt}: ${r.outcome}${owed}${failures}`;
+    }),
+  ].join("\n");
+  console.log(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+}

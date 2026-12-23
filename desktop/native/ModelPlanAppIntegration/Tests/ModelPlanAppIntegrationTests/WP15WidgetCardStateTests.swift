@@ -59,7 +59,8 @@ enum WP15Rows {
     static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
                          sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
                          weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil,
-                         sessionRemaining: Double = 9) throws -> WireRowsSnapshot {
+                         sessionRemaining: Double = 9,
+                         provider: (id: String, name: String, vendorKey: String)? = nil) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -73,7 +74,7 @@ enum WP15Rows {
             var w = windowTemplate
             let weekly = id == Self.weekly
             w["id"] = id; w["role"] = weekly ? "weekly" : "session"; w["durationSeconds"] = weekly ? 604_800 : 18_000
-            w["label"] = weekly ? ["en": "Weekly", "zh": "每周"] : ["en": "Session", "zh": "会话"]
+            w["label"] = weekly ? ["en": "Weekly", "zh": "每周"] : ["en": "5 hours", "zh": "5 小时"]
             w["limitKey"] = "main"; w["poolKey"] = "main"; w["current"] = current
             // The WP-15 legacy cases derive their deadlines from the resets set here.
             for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt"] { w.removeValue(forKey: key) }
@@ -86,6 +87,9 @@ enum WP15Rows {
         var forecasts: [[String: Any]] = []
         func makeRow(_ order: Int, _ member: Member) -> [String: Any] {
             var row = template, account = accountTemplate
+            // These synthetic windows and forecasts exercise the legacy wire path, without a captured display verdict.
+            row.removeValue(forKey: "quotaDisplay")
+            account.removeValue(forKey: "quotaDisplay")
             row["id"] = member.rawValue.lowercased(); row["order"] = order + 1; row["vendorKey"] = "openai"
             row["name"] = ["en": member.name, "zh": member.name]; row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
             account["subscriptionRef"] = member.ref; account["accountLocator"] = member.ref; account["route"] = "runtime_rpc"
@@ -157,6 +161,12 @@ enum WP15Rows {
                 account["valueState"] = "none"; account.removeValue(forKey: "observedAt"); account["freshUntil"] = NSNull()
                 account["windows"] = [window(Self.session, remaining: nil, resets: nil, observed: nil, current: false)]
             }
+            if let provider {
+                row["id"] = provider.id
+                row["name"] = ["en": provider.name, "zh": provider.name]
+                row["vendorKey"] = provider.vendorKey
+                account.removeValue(forKey: "resetCards")
+            }
             row["accounts"] = [account]
             return row
         }
@@ -179,6 +189,7 @@ actor WP15Engine: EngineClient {
     init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        try await publishLifecycleConsent(store, for: context)
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 1, data: rows), delivery: context)
         await store.consume(.rowsChanged(reply, invalidRowCount: rows.projection.invalidRowCount))
@@ -234,6 +245,29 @@ actor WP15Engine: EngineClient {
     }
     private func card(_ app: EngineDockMenuApplication, _ member: WP15Rows.Member) throws -> DockCardContent {
         try XCTUnwrap(app.composition.dock.cardContent(for: member.ref, at: base), "\(member) has a card")
+    }
+
+    func testEveryProviderWithAReadingReachesTheWidgetCard() async throws {
+        struct Provider: Decodable {
+            let id: String
+            let name: String
+            let vendorKey: String
+        }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/cockpit/fidelity/provider-surfaces.json").standardizedFileURL
+        let providers = try JSONDecoder().decode([Provider].self, from: Data(contentsOf: fixture))
+        XCTAssertFalse(providers.isEmpty)
+        let member = WP15Rows.Member.tight
+        for provider in providers {
+            let snapshot = try WP15Rows.snapshot([member], base: base, sessionForecastKnown: false,
+                                                 provider: (provider.id, provider.name, provider.vendorKey))
+            let (app, _) = try await launch([member], snapshot: snapshot)
+            let content = try XCTUnwrap(app.composition.dock.cardContent(for: member.ref, at: base),
+                                        "\(provider.id) has a widget card")
+            let quota = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session },
+                                      "\(provider.id) has a session quota row")
+            XCTAssertEqual(quota.value, "9%", provider.id)
+        }
     }
 
     func testTECardHonoursAnExhaustedWeeklyLimitWithThePaidSessionPinned() async throws {

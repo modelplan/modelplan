@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Presentation-only adapters. Selection is supplied by the public projection;
 // never infer model succession or import private curation rules.
-import {tables} from '../i18n.js';
-import '../strings/host.js';
+import {tables} from '../../../shared/runtime/i18n.js';
+import '../../../shared/runtime/strings/host.js';
 export const scopeSelection=({models=[]})=>({field:models});
 export const withOlderLabel=(model,label)=>model.older?{...model,name:`${model.name} · ${label}`,short:`${model.short} · ${label}`}:model;
 export const statusItems=alerts=>alerts;
