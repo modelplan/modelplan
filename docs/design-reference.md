@@ -40,6 +40,8 @@ changes them.
   one after it.
 - The nightly comparison keeps three things apart: planned differences (each with the issue that brings it, listed in
   `desktop/tests/cockpit/fidelity/planned-differences.json`), new differences, and missing or failed comparisons.
-- Measured values and the comparison read the CSS layer of the reference page (its material `d24`). The page opens with the material `d26`,
-  which is drawn on a canvas and has no computed styles: no automatic comparison reads that material.
+- **The approved look is the page as it opens: its material `d26`.** The file also holds an older look, `d24`. Where the two differ, `d26`
+  counts and a `d24` value proves nothing. The tools measure `d26`: boxes, printed text (colour, type, opacity) and behaviour from the page,
+  the press and release times of the keys from its timing table. It draws the surfaces of the keys, the knob and the screen on a canvas, so
+  their fill, border, corner and shadow have no computed style. Those are not recorded; compare them in pictures.
 - When the reference changes, open work is checked again.

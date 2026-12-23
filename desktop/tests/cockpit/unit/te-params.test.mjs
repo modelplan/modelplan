@@ -9,7 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, check, TABLE_FILE, OUTPUTS } from '../../../shared/te/params/generate.mjs';
 import { readProtoParams, refreshDeclared } from '../fidelity/proto-params.mjs';
-import { readConstants } from '../fidelity/tokens-lib.mjs';
+import { CONSTANTS, readConstant, readConstants, strokeTimes } from '../fidelity/tokens-lib.mjs';
 import { DIR_ENV, assertApproved, readReference, recordedHashProblems, resolvePrototype } from '../fidelity/reference.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -161,9 +161,22 @@ test('#2640: every design constant is read from the skin code that runs today', 
   // the nightly reads these for its token comparison; a pattern left behind by a skin change makes every run incomplete
   assert.deepEqual(Object.fromEntries(Object.entries(readConstants({ proto: false })).map(([id, c]) => [id, c.skin])), {
     'key.press-hold-min-ms': 80, 'knob.px-per-detent': 26, 'knob.drag-start-px': 4, 'knob.hold-compare-ms': 260,
-    'knob.centre-press-radius-px': 36, 'knob.detent-hysteresis': 0.56, 'time-slider.return-ms': 60000,
+    'knob.detent-hysteresis': 0.56, 'time-slider.return-ms': 60000,
     'time-slider.unit-hours': '1,3,24', 'time-slider.drag-snaps-to-unit': false,
   });
+});
+
+test('#2640: a function the reference declares twice counts as declared last', () => {
+  const hold = ms => 'S.tapeT=setTimeout(function(){if(S.tape)tapeRelease()},' + ms + ')', { proto } = CONSTANTS.find(c => c.id === 'time-slider.return-ms');
+  assert.equal(readConstant('prototype', proto, hold(4000) + ';' + hold(60000)), 60000);
+  assert.throws(() => readConstant('prototype', proto, 'nothing here'), /not found/);
+});
+
+test('#2640: key press and release times are those the reference draws, and must equal its timing table', () => {
+  const src = 'var spec=m===1?[58,126,1.35]:m===2?[52,108,1.10]:m===4?[64,134,1.16]:m===-1?[72,146,1.18]:[60,120,1.28];', { press } = table().tok26;
+  assert.deepEqual(strokeTimes(src, press), { dark: [58, 126], grey: [52, 108], model: [64, 134], light: [60, 120] });
+  assert.throws(() => strokeTimes(src.replace('58,126', '70,90'), press), /draws dark keys with 70,90 ms but declares 58,126/);
+  assert.throws(() => strokeTimes('', press), /pattern not found/);
 });
 
 test('#2640: the reference declares no CAST89; one that declares it again is not read in silence', () => {

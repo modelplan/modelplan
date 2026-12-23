@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { TABLE_FILE } from '../../../shared/te/params/generate.mjs';
 import { REFERENCE_FILE, assertApproved, readReference, recordTable, recordedHashProblems, resolvePrototype, valuesDigest } from '../fidelity/reference.mjs';
 import { classify, differences, fidelityVerdict, loadPlanned, validatePlanned } from '../fidelity/classify.mjs';
-import { locate } from '../fidelity/harness.mjs';
+import { assertFullSize, locate } from '../fidelity/harness.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const table = () => JSON.parse(readFileSync(TABLE_FILE, 'utf8'));
@@ -61,8 +61,8 @@ test('#2640: only the approved bytes resolve; no directory and no file are told 
 
 test('#2640: the recorded hashes of the parameter table hold against the reference', () => {
   assert.deepEqual(recordedHashProblems(table(), readReference()), []);
-  // the values read from version 2 stay listed as void
-  assert.ok(readReference().voidValuesSha256.includes('d85864635affd51daab8228adb631785c9256040df3ea699b23484d7b6739afb'));
+  // the values read from version 2, and those read from the older look inside the version 5 file, stay listed as void
+  assert.deepEqual(readReference().voidValuesSha256, ['d85864635affd51daab8228adb631785c9256040df3ea699b23484d7b6739afb', 'bdb5cabfe959677134d82c8b5c63b2bcf1fc52120fa5e554ccd43ee65d56ae5a']);
 });
 
 test('#2640: old values carrying the new hash fail', () => {
@@ -70,24 +70,33 @@ test('#2640: old values carrying the new hash fail', () => {
   old.source.sha256 = old.declared.sha256 = ref.sha256;
   assert.ok(recordedHashProblems(old, ref).length, 'the hash alone was changed');
   const forced = { ...ref, parameterTable: { sha256: ref.sha256, valuesSha256: valuesDigest(old) } };
-  assert.match(recordedHashProblems(old, forced).join('\n'), /values are those of a void version/, 'the record was changed with it');
+  assert.match(recordedHashProblems(old, forced).join('\n'), /values are void/, 'the record was changed with it');
   const fresh = structuredClone(old);
   fresh.tok26.lamp.on += 1;
   assert.match(recordedHashProblems(fresh, forced).join('\n'), /differ from the recorded extraction/, 'a value edited by hand');
   assert.deepEqual(recordedHashProblems(fresh, { ...ref, parameterTable: { sha256: ref.sha256, valuesSha256: valuesDigest(fresh) } }), []);
 });
 
-test('#2640: the parameter table is read from v5, and the version 2 values fail under its hash', () => {
+test('#2640: the parameter table is read from v5 in the look the page opens with, and void values fail under its hash', () => {
   const ref = readReference(), t = table();
   assert.equal(t.source.sha256, ref.sha256);
   assert.equal(t.declared.sha256, ref.sha256);
   assert.equal(ref.parameterTable.sha256, ref.sha256);
   assert.ok(!ref.voidValuesSha256.includes(valuesDigest(t)));
-  // The real version 2 table differs from the v5 one in a single measured value, the wordmark width.
-  for (const theme of ['silver', 'black']) t.themes[theme].wordmark.box.w = 65.16;
-  assert.ok(ref.voidValuesSha256.includes(valuesDigest(t)));
+  // d26 prints the wordmark in these colours; the older look in the same file has 43 44 45 and 185 187 190
+  assert.deepEqual(['silver', 'black'].map(theme => t.themes[theme].wordmark.style.color), ['rgb(65, 66, 68)', 'rgb(201, 203, 206)']);
+  assert.equal(t.constants['time-slider.return-ms'].proto, 60000);
+  assert.ok(!('knob.centre-press-radius-px' in t.constants), 'the whole knob returns to the current effort: there is no radius');
+  const KIND = { 'key-sub': 'dark', 'key-page': 'light', 'key-model': 'model' };
+  for (const [theme, parts] of Object.entries(t.themes)) for (const [id, part] of Object.entries(parts).filter(([id]) => id.startsWith('key-'))) {
+    const [down, up] = t.tok26.press[KIND[id.split('-').slice(0, 2).join('-')] ?? 'grey'];
+    assert.deepEqual([part.pressed.transitionMs, part.style.transitionMs], [String(down), String(up)], theme + ' ' + id);
+  }
+  for (const id of ['knob', 'screen', 'key-all']) assert.ok(!('boxShadow' in t.themes.silver[id].style), id + ': its surface is drawn on a canvas, a computed style of it is not a design value');
+  // one void value brought back is caught by the recorded digest
+  t.themes.silver.wordmark.style.color = 'rgb(43, 44, 45)';
   assert.match(recordedHashProblems(t, ref).join('\n'), /differ from the recorded extraction/);
-  assert.match(recordedHashProblems(t, { ...ref, parameterTable: { sha256: ref.sha256, valuesSha256: valuesDigest(t) } }).join('\n'), /void version/);
+  assert.match(recordedHashProblems(t, { ...ref, parameterTable: { sha256: ref.sha256, valuesSha256: valuesDigest(t) }, voidValuesSha256: [...ref.voidValuesSha256, valuesDigest(t)] }).join('\n'), /values are void/);
 });
 
 test('#2640: a change to the parameter table alone runs the hash checks in CI, on a PR and in the queue', () => {
@@ -127,6 +136,18 @@ test('#2640: a part outside the viewport fails the comparison instead of passing
   await assert.rejects(locate(side({ x: 980, y: 100, w: 76, h: 40 }), 'key-sub-2'), /key-sub-2 is outside the viewport/);
   await assert.rejects(locate(side({ x: 100, y: 920, w: 76, h: 40 }), 'key-sub-2'), /outside the viewport/);
   assert.equal((await locate(side({ x: 900, y: 100, w: 76, h: 40 }), 'key-sub-2')).found, true);
+});
+
+test('#2640: the reference is measured at full size only', async () => {
+  const page = zoom => ({ evaluate: async () => zoom });
+  await assertFullSize(page('1'));
+  await assert.rejects(assertFullSize(page('0.978125')), /runs at zoom 0.978125/);
+});
+
+test('#2640: the known differences hold no value the reference does not have', () => {
+  const { known, snapshot } = JSON.parse(readFileSync(resolve(root, 'desktop/tests/cockpit/fidelity/known-mismatches.json'), 'utf8'));
+  assert.equal(snapshot, readReference().sha256);
+  assert.deepEqual(known.filter(e => ['transitionMs', 'transitionEasing', 'boxShadow', 'backgroundColor'].includes(e.prop) || ['time-slider.return-ms', 'knob.centre-press-radius-px'].includes(e.part)), []);
 });
 
 const reportOf = extra => ({ meta: { snapshot: 'abcabcabcabc', tokensMatchSnapshot: true }, errors: [], missing: [], gaps: [],

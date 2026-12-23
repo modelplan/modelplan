@@ -11,6 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { REFERENCE_MATERIAL } from '../../../cockpit/tools/te-proto-diff-lib.mjs';
 import { assertApproved } from './reference.mjs';
 
 export const here = dirname(fileURLToPath(import.meta.url));
@@ -18,6 +19,12 @@ export const cockpit = resolve(here, '../../../cockpit');
 export const SNAPSHOT = resolve(here, 'snapshot/d26-proto.html');
 export const PARTS = JSON.parse(readFileSync(resolve(cockpit, 'tools/te-proto-diff-parts.json'), 'utf8'));
 export const THEME = { silver: { proto: 's', impl: 'day' }, black: { proto: 'k', impl: 'night' } };
+/** The reference page shrinks itself to fit the window; below full size its boxes and its pointer maths use different units and a drag lands elsewhere. */
+export const PROTO_VIEWPORT = { width: 1680, height: 1000 };
+export const assertFullSize = async page => {
+  const zoom = await page.evaluate(() => document.querySelector('#fit').style.getPropertyValue('--z26'));
+  if (Number(zoom) !== 1) throw new Error('the reference page runs at zoom ' + zoom + ', not 1: enlarge the viewport');
+};
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
@@ -78,26 +85,27 @@ const clockPause = async page => {
 
 /** The prototype page, reset to one fixture. One page per run: its load is heavy but state resets are cheap, so callers may reuse it via reset(). */
 export async function protoSide(env, { theme = 'silver', lang = 'en' } = {}) {
-  // the reference page floats the Deck with its right edge past x = 1500: a narrower viewport cuts it off and the pointer never reaches it
-  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: { width: 1600, height: 900 } });
+  // a viewport that is too small also cuts the floating Deck off, and the pointer never reaches it
+  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: PROTO_VIEWPORT });
   await clockUp(page);
   await page.goto(pathToFileURL(SNAPSHOT).href);
   await page.waitForFunction(() => document.body.hasAttribute('data-marks'), null, { timeout: 20000 });
   await page.waitForTimeout(400);
   await page.evaluate(() => { document.querySelector('#fit').style.transform = 'none'; document.querySelector('#strip').style.position = 'static'; });
+  await assertFullSize(page);
   const side = {
     kind: 'proto', page, root: '#deck .d6', theme, lang,
     async reset(fixture) {
       await page.mouse.up().catch(() => {});
       await page.clock.resume();
-      await page.evaluate(([lang, t, scen]) => {
+      await page.evaluate(([lang, t, scen, mat]) => {
         try { D14.menu(false); } catch {}
         document.querySelector('#win24')?.remove();
         D14.fxReset(); D14.tapeRelease(1); D14.gap(null);
         D14.S.rm = false; D14.S.occluded = false; D14.S.hinted22 = false; document.documentElement.classList.remove('rm');
-        D14.set({ scen, lang, theme: t, wsize: 'M', hc: false, mat: 'd24', toprow: 'F', range: 'w' });
-        D14.material('d24'); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
-      }, [lang, THEME[theme].proto, fixture.proto?.scen ?? 'normal']);
+        D14.set({ scen, lang, theme: t, wsize: 'M', hc: false, mat, toprow: 'F', range: 'w' });
+        D14.material(mat); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
+      }, [lang, THEME[theme].proto, fixture.proto?.scen ?? 'normal', REFERENCE_MATERIAL]);
       await page.mouse.move(2, 2);
       await page.waitForTimeout(500);
       await clockPause(page);

@@ -6,7 +6,7 @@ fidelity harness all read it; nothing else may hold a copy.
 
 | Section | Holds | Comes from |
 |---|---|---|
-| `source`, `props`, `themes`, `constants` | boxes, colours, radii, shadows, press curves and code thresholds measured per finish | `npm run fidelity:tokens --prefix desktop/cockpit` (browser, run through `heavy --exclusive`) |
+| `source`, `props`, `themes`, `constants` | boxes, text styles and colours, key press and release times and code thresholds, measured per finish in the look the reference opens with (`d26`); surfaces it draws on a canvas are not recorded | `npm run fidelity:tokens --prefix desktop/cockpit` (browser, run through `heavy --exclusive`) |
 | `tok26` | every duration, curve and threshold of the interaction layer, including `wgHide` (widget auto-hide) | read from the prototype by `npm run fidelity:params` |
 | `light89` | the shader light block (sun smoothstep, cast, slot, depth, lip) | read from the prototype; `cast` is declared: the approved reference no longer declares it, the Metal shader retired it (shadows follow the height of the part) and no renderer reads it |
 | `lampInk` | near/far D26 shadow geometry and coverage, per-finish lens profiles, D873 tier ink, and DPR 2 raster sampling corrections | P2-15 design review §2.1–2.5 and the frozen WebKit comparison |

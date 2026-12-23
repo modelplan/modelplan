@@ -4,14 +4,6 @@
  "known": [
   {
    "theme": "-",
-   "part": "knob.centre-press-radius-px",
-   "kind": "constant",
-   "prop": "a click inside this radius of the cap centre returns to the current effort",
-   "proto": "11",
-   "skin": "36"
-  },
-  {
-   "theme": "-",
    "part": "time-slider.drag-snaps-to-unit",
    "kind": "constant",
    "prop": "a pointer drag lands on whole detents",
@@ -19,150 +11,6 @@
    "skin": "false"
   },
   {
-   "theme": "-",
-   "part": "time-slider.return-ms",
-   "kind": "constant",
-   "prop": "the dragged time snaps back to now after this long",
-   "proto": "4000",
-   "skin": "60000"
-  },
-  {
-   "theme": "black",
-   "part": "key-alert",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-alert",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "black",
-   "part": "key-alert",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "black",
-   "part": "key-all",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-all",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "black",
-   "part": "key-all",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "black",
-   "part": "key-close",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-close",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "black",
-   "part": "key-close",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-1",
-   "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(67, 69, 74)",
-   "skin": "rgb(226, 226, 222)"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-1",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px",
-   "skin": "rgb(195, 195, 191) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-1",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-1",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-1",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px",
-   "skin": "rgb(195, 195, 191) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.8) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-1",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-2",
-   "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(67, 69, 74)",
-   "skin": "rgb(226, 226, 222)"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-2",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px",
-   "skin": "rgb(195, 195, 191) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
-  },
-  {
    "theme": "black",
    "part": "key-model-2",
    "kind": "pressed",
@@ -173,58 +21,10 @@
   {
    "theme": "black",
    "part": "key-model-2",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-2",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-2",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px",
-   "skin": "rgb(195, 195, 191) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.8) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-2",
    "kind": "style",
    "prop": "opacity",
    "proto": "1",
    "skin": "0.62"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-2",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-3",
-   "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(67, 69, 74)",
-   "skin": "rgb(226, 226, 222)"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-3",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px",
-   "skin": "rgb(195, 195, 191) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
   },
   {
    "theme": "black",
@@ -237,58 +37,10 @@
   {
    "theme": "black",
    "part": "key-model-3",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-3",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-3",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px",
-   "skin": "rgb(195, 195, 191) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.8) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-3",
    "kind": "style",
    "prop": "opacity",
    "proto": "1",
    "skin": "0.62"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-3",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-more",
-   "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(67, 69, 74)",
-   "skin": "rgb(226, 226, 222)"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-more",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px",
-   "skin": "rgb(195, 195, 191) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
   },
   {
    "theme": "black",
@@ -301,162 +53,42 @@
   {
    "theme": "black",
    "part": "key-model-more",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-more",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-more",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px",
-   "skin": "rgb(195, 195, 191) 0px -2px 0px 0px inset, rgba(255, 255, 255, 0.8) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.18) 0px 1px 2px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-more",
    "kind": "style",
    "prop": "opacity",
    "proto": "1",
    "skin": "0.62"
-  },
-  {
-   "theme": "black",
-   "part": "key-model-more",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
   },
   {
    "theme": "black",
    "part": "key-next",
    "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
+   "prop": "color",
+   "proto": "rgb(131, 133, 138)",
+   "skin": "rgb(236, 236, 232)"
   },
   {
    "theme": "black",
    "part": "key-next",
    "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
+   "prop": "opacity",
+   "proto": "1",
+   "skin": "0.3"
   },
   {
    "theme": "black",
    "part": "key-next",
    "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
+   "prop": "color",
+   "proto": "rgb(131, 133, 138)",
+   "skin": "rgb(236, 236, 232)"
   },
   {
    "theme": "black",
-   "part": "key-page-models",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-models",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-models",
+   "part": "key-next",
    "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-quota",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-quota",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-quota",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-usage",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-usage",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-usage",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-where",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-where",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "black",
-   "part": "key-page-where",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
+   "prop": "opacity",
+   "proto": "1",
+   "skin": "0.3"
   },
   {
    "theme": "black",
@@ -478,86 +110,6 @@
    "theme": "black",
    "part": "key-range-30d",
    "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(67, 69, 74)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(236, 236, 232)",
-   "skin": "rgb(185, 187, 190)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(74, 76, 80)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 1.5px 2.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "style",
    "prop": "color",
    "proto": "rgb(236, 236, 232)",
    "skin": "rgb(185, 187, 190)"
@@ -566,17 +118,9 @@
    "theme": "black",
    "part": "key-range-30d",
    "kind": "style",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
+   "prop": "color",
+   "proto": "rgb(236, 236, 232)",
+   "skin": "rgb(185, 187, 190)"
   },
   {
    "theme": "black",
@@ -598,86 +142,6 @@
    "theme": "black",
    "part": "key-range-7d",
    "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(67, 69, 74)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(236, 236, 232)",
-   "skin": "rgb(185, 187, 190)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(74, 76, 80)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 1.5px 2.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "style",
    "prop": "color",
    "proto": "rgb(236, 236, 232)",
    "skin": "rgb(185, 187, 190)"
@@ -686,17 +150,9 @@
    "theme": "black",
    "part": "key-range-7d",
    "kind": "style",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
+   "prop": "color",
+   "proto": "rgb(236, 236, 232)",
+   "skin": "rgb(185, 187, 190)"
   },
   {
    "theme": "black",
@@ -710,86 +166,6 @@
    "theme": "black",
    "part": "key-range-today",
    "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(67, 69, 74)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(236, 236, 232)",
-   "skin": "rgb(185, 187, 190)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(74, 76, 80)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(52, 53, 56) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.5) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 1.5px 2.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "style",
    "prop": "color",
    "proto": "rgb(236, 236, 232)",
    "skin": "rgb(185, 187, 190)"
@@ -798,145 +174,9 @@
    "theme": "black",
    "part": "key-range-today",
    "kind": "style",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-1",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(0, 0, 0) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 1px 2px 0px",
-   "skin": "rgb(0, 0, 0) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-1",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-1",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-1",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-2",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(0, 0, 0) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 1px 2px 0px",
-   "skin": "rgb(0, 0, 0) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-2",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-2",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-2",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-3",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(0, 0, 0) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 1px 2px 0px",
-   "skin": "rgb(0, 0, 0) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-3",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-3",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-3",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-4",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(0, 0, 0) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0.5px 0px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 1px 2px 0px",
-   "skin": "rgb(0, 0, 0) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.6) 0px 0.5px 0.5px 0px"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-4",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-4",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "black",
-   "part": "key-sub-4",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
+   "prop": "color",
+   "proto": "rgb(236, 236, 232)",
+   "skin": "rgb(185, 187, 190)"
   },
   {
    "theme": "black",
@@ -974,22 +214,6 @@
    "theme": "black",
    "part": "knob",
    "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(14, 15, 16)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "knob",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgba(255, 255, 255, 0.18) 0px 0px 0px 0.75px",
-   "skin": "none"
-  },
-  {
-   "theme": "black",
-   "part": "knob",
-   "kind": "pressed",
    "prop": "color",
    "proto": "rgb(20, 20, 20)",
    "skin": "rgb(185, 187, 190)"
@@ -1009,22 +233,6 @@
    "prop": "fontWeight",
    "proto": "400",
    "skin": "500"
-  },
-  {
-   "theme": "black",
-   "part": "knob",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(14, 15, 16)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "black",
-   "part": "knob",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgba(255, 255, 255, 0.18) 0px 0px 0px 0.75px",
-   "skin": "none"
   },
   {
    "theme": "black",
@@ -1111,104 +319,24 @@
    "part": "wordmark",
    "kind": "box",
    "prop": "y",
-   "proto": "28",
+   "proto": "27.24",
    "skin": "31"
   },
   {
-   "theme": "silver",
-   "part": "key-alert",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-alert",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "silver",
-   "part": "key-alert",
+   "theme": "black",
+   "part": "wordmark",
    "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
+   "prop": "color",
+   "proto": "rgb(201, 203, 206)",
+   "skin": "rgb(185, 187, 190)"
   },
   {
-   "theme": "silver",
-   "part": "key-all",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-all",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "silver",
-   "part": "key-all",
+   "theme": "black",
+   "part": "wordmark",
    "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "silver",
-   "part": "key-close",
-   "kind": "pressed",
    "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
+   "proto": "matrix(1, 0, 0, 1, 0, -0.76)",
    "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-close",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "silver",
-   "part": "key-close",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-1",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-1",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-1",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
   },
   {
    "theme": "silver",
@@ -1221,34 +349,10 @@
   {
    "theme": "silver",
    "part": "key-model-2",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-2",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-2",
    "kind": "style",
    "prop": "opacity",
    "proto": "1",
    "skin": "0.62"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-2",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
   },
   {
    "theme": "silver",
@@ -1261,178 +365,42 @@
   {
    "theme": "silver",
    "part": "key-model-3",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-3",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-3",
    "kind": "style",
    "prop": "opacity",
    "proto": "1",
    "skin": "0.62"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-3",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-more",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-more",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "64"
-  },
-  {
-   "theme": "silver",
-   "part": "key-model-more",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "134"
   },
   {
    "theme": "silver",
    "part": "key-next",
    "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
+   "prop": "color",
+   "proto": "rgb(140, 141, 143)",
+   "skin": "rgb(244, 244, 240)"
   },
   {
    "theme": "silver",
    "part": "key-next",
    "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
+   "prop": "opacity",
+   "proto": "1",
+   "skin": "0.3"
   },
   {
    "theme": "silver",
    "part": "key-next",
    "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
+   "prop": "color",
+   "proto": "rgb(140, 141, 143)",
+   "skin": "rgb(244, 244, 240)"
   },
   {
    "theme": "silver",
-   "part": "key-page-models",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-models",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-models",
+   "part": "key-next",
    "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-quota",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-quota",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-quota",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-usage",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-usage",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-usage",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-where",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-where",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "60"
-  },
-  {
-   "theme": "silver",
-   "part": "key-page-where",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "120"
+   "prop": "opacity",
+   "proto": "1",
+   "skin": "0.3"
   },
   {
    "theme": "silver",
@@ -1454,86 +422,6 @@
    "theme": "silver",
    "part": "key-range-30d",
    "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(106, 107, 109)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(82, 83, 85) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px, rgba(40, 42, 44, 0.22) 0px 0.5px 0.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(244, 244, 240)",
-   "skin": "rgb(95, 96, 97)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(106, 107, 109)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(82, 83, 85) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.14) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px, rgba(40, 42, 44, 0.22) 0px 1.5px 2.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "style",
    "prop": "color",
    "proto": "rgb(244, 244, 240)",
    "skin": "rgb(95, 96, 97)"
@@ -1542,17 +430,9 @@
    "theme": "silver",
    "part": "key-range-30d",
    "kind": "style",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
+   "prop": "color",
+   "proto": "rgb(244, 244, 240)",
+   "skin": "rgb(95, 96, 97)"
   },
   {
    "theme": "silver",
@@ -1572,94 +452,6 @@
   },
   {
    "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(106, 107, 109)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(82, 83, 85) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px, rgba(40, 42, 44, 0.22) 0px 0.5px 0.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(106, 107, 109)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(82, 83, 85) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.14) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px, rgba(40, 42, 44, 0.22) 0px 1.5px 2.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-7d",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "silver",
    "part": "key-range-today",
    "kind": "box",
    "prop": "w",
@@ -1670,86 +462,6 @@
    "theme": "silver",
    "part": "key-range-today",
    "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(106, 107, 109)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgb(82, 83, 85) 0px -1px 0px 0px inset, rgba(0, 0, 0, 0.12) 0px 1px 1px 0px inset, rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px, rgba(40, 42, 44, 0.22) 0px 0.5px 0.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(244, 244, 240)",
-   "skin": "rgb(95, 96, 97)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "52"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(106, 107, 109)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "borderTopLeftRadius",
-   "proto": "4px",
-   "skin": "0px"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgb(82, 83, 85) 0px -2.5px 0px 0px inset, rgba(255, 255, 255, 0.14) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px, rgba(40, 42, 44, 0.22) 0px 1.5px 2.5px 0px",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "style",
    "prop": "color",
    "proto": "rgb(244, 244, 240)",
    "skin": "rgb(95, 96, 97)"
@@ -1758,113 +470,9 @@
    "theme": "silver",
    "part": "key-range-today",
    "kind": "style",
-   "prop": "transitionEasing",
-   "proto": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-   "skin": "ease-out"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "108"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-1",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-1",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-1",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-2",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-2",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-2",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-3",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-3",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-3",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-4",
-   "kind": "pressed",
-   "prop": "transform",
-   "proto": "matrix(1, 0, 0, 1, 0, 1.5)",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-4",
-   "kind": "pressed",
-   "prop": "transitionMs",
-   "proto": "70",
-   "skin": "58"
-  },
-  {
-   "theme": "silver",
-   "part": "key-sub-4",
-   "kind": "style",
-   "prop": "transitionMs",
-   "proto": "90",
-   "skin": "126"
+   "prop": "color",
+   "proto": "rgb(244, 244, 240)",
+   "skin": "rgb(95, 96, 97)"
   },
   {
    "theme": "silver",
@@ -1902,22 +510,6 @@
    "theme": "silver",
    "part": "knob",
    "kind": "pressed",
-   "prop": "backgroundColor",
-   "proto": "rgb(58, 59, 61)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "knob",
-   "kind": "pressed",
-   "prop": "boxShadow",
-   "proto": "rgba(0, 0, 0, 0.5) 0px 1px 1.5px 0px inset",
-   "skin": "none"
-  },
-  {
-   "theme": "silver",
-   "part": "knob",
-   "kind": "pressed",
    "prop": "color",
    "proto": "rgb(20, 20, 20)",
    "skin": "rgb(65, 66, 68)"
@@ -1937,22 +529,6 @@
    "prop": "fontWeight",
    "proto": "400",
    "skin": "500"
-  },
-  {
-   "theme": "silver",
-   "part": "knob",
-   "kind": "style",
-   "prop": "backgroundColor",
-   "proto": "rgb(58, 59, 61)",
-   "skin": "rgba(0, 0, 0, 0)"
-  },
-  {
-   "theme": "silver",
-   "part": "knob",
-   "kind": "style",
-   "prop": "boxShadow",
-   "proto": "rgba(0, 0, 0, 0.5) 0px 1px 1.5px 0px inset",
-   "skin": "none"
   },
   {
    "theme": "silver",
@@ -2039,16 +615,16 @@
    "part": "wordmark",
    "kind": "box",
    "prop": "y",
-   "proto": "28",
+   "proto": "27.24",
    "skin": "31"
   },
   {
    "theme": "silver",
    "part": "wordmark",
    "kind": "style",
-   "prop": "color",
-   "proto": "rgb(43, 44, 45)",
-   "skin": "rgb(65, 66, 68)"
+   "prop": "transform",
+   "proto": "matrix(1, 0, 0, 1, 0, -0.76)",
+   "skin": "none"
   }
  ]
 }

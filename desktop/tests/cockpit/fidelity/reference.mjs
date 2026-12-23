@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The one approved design reference (#2640). snapshot/source.json names it: version, file name, sha256, approving issue. It holds no local
 // path: the caller gives the directory (an argument or TE_PROTO_DIR), and the file's hash is checked before anything reads the file.
-// source.json also records what the parameter table was read from (parameterTable) and the values read from void versions, so a table that
-// only carries the new hash over old values fails. Node built-ins only: the nightly and the unit tests import this without a browser.
+// source.json also records what the parameter table was read from (parameterTable) and the values that are void: those of older versions, and
+// those read from the older look inside the approved file (docs/design-reference.md). A table that only carries the new hash over them fails. Node built-ins only: the nightly and the unit tests import this without a browser.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -62,7 +62,7 @@ export function recordedHashProblems(table, ref) {
   if (table.source.sha256 !== recorded.sha256) out.push('params.json says it was read from ' + table.source.sha256.slice(0, 12) + ', the reference records ' + recorded.sha256.slice(0, 12));
   if (table.declared.sha256 !== table.source.sha256) out.push('the declared and measured sections of params.json carry different hashes');
   if (digest !== recorded.valuesSha256) out.push('the prototype values in params.json differ from the recorded extraction (regenerate them from the approved reference, do not edit them)');
-  if (recorded.sha256 === ref.sha256 && isVoid) out.push('params.json carries the approved hash but its values are those of a void version');
+  if (recorded.sha256 === ref.sha256 && isVoid) out.push('params.json carries the approved hash but its values are void (an older version, or the older look inside the approved file)');
   if (recorded.sha256 !== ref.sha256 && !isVoid) out.push('a parameter table behind the approved reference may only hold the recorded values of a void version');
   return out;
 }
