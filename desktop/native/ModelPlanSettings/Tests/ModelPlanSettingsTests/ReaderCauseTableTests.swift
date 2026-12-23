@@ -14,6 +14,7 @@ final class ReaderCauseTableTests: XCTestCase {
             // Owner bad case 2026-11-28: each class of a Codex read failure names itself.
             ("schema_changed", "codex", "Codex", "The Codex CLI is too old; please update it", "Codex 命令行过旧，请更新", "Update the Codex CLI", "更新 Codex 命令行", .guidance),
             ("http_5xx", "codex", "Codex", "The provider service is unavailable; it will retry on its own", "服务商暂时不可用，稍后自动重试", "No action needed; it retries on its own", "无需操作，会自动重试", .guidance),
+            ("keychain_temporarily_unavailable", "claude", "Claude Code", "The Keychain is temporarily unavailable; it will retry on its own", "钥匙串暂时不可用，稍后自动重试", "No action needed; it retries on its own", "无需操作，会自动重试", .guidance),
             ("http_429", nil, nil, "The provider is receiving too many requests; it will retry on its own", "服务商请求过于频繁，稍后自动重试", "No action needed; it retries on its own", "无需操作，会自动重试", .guidance),
             ("login_expired", "codex", "Codex", "The sign-in has expired", "登录已过期", "Open Codex and sign in again", "打开 Codex 并重新登录", .guidance),
             ("not_signed_in", "codex", "Codex", "Not signed in", "未登录", "Open Codex and sign in", "打开 Codex 并登录", .guidance),

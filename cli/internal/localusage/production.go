@@ -99,19 +99,14 @@ func HistoryRootLive(multi bool, root string) bool {
 }
 
 // HistoryToolRootLive is HistoryRootLive after consent: for Antigravity it also checks that a
-// conversation directory exists, which lists nothing; Copilot is live with either its
-// session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
+// conversation folder or a profile parent folder exists, which lists nothing; Copilot is live with
+// either its session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
 func HistoryToolRootLive(tool, root string) bool {
 	if tool == "copilot" {
 		return HistoryDetected(tool, root)
 	}
 	if tool == antigravityTool {
-		for _, r := range antigravityRoots {
-			if safePath(filepath.Join(root, filepath.FromSlash(r), "conversations"), true) == nil {
-				return true
-			}
-		}
-		return false
+		return agRootLive(root)
 	}
 	return HistoryRootLive(tool == "kimi", root)
 }
