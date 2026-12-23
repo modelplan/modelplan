@@ -9,10 +9,10 @@ export const teWhereWords = {
     unboundZCode: "ZCode history can’t be linked to an account", unboundHistory: "History can’t be linked to an account", unboundOne: "1 unassigned session", unboundCount: "{n} unassigned sessions",
     bindingReasons: { signed_out_at_read: "No verified account at read time", two_accounts: "Used under two accounts", before_cutoff: "Before account verification", imported_without_session: "Imported without session identity" },
     unboundAtLeast: "At least {n} unassigned sessions",
-    moreSessions: "More sessions fall outside this list", moreProjects: "More projects fall outside this list",
+    moreSessions: "More not listed", moreProjects: "More projects fall outside this list",
     projectCount: "{n} projects", oneProject: "1 project", otherProjects: "{n} other projects", oneOtherProject: "1 other project", idle: "All idle",
-    oneSessionNotListed: "1 session not listed", sessionsNotListed: "{n} sessions not listed",
-    sessionsMayBeUnlisted: "This page may have unlisted sessions", listedSessionCount: "{count} listed",
+    oneSessionNotListed: "1 not listed", sessionsNotListed: "{n} not listed",
+    sessionsMayBeUnlisted: "Some not listed", listedSessionCount: "{count} listed",
   },
   "zh-CN": {
     unlistedModel: ' · 未收录', unknownModel: '未知型号', noLinkedSessions: '会话无法归到账号',

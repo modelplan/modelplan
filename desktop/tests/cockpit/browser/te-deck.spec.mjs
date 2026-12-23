@@ -526,7 +526,7 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   expect(await receive('display', { data })).toBe(true);
   const header = page.locator('[data-role=quota-home-usage-header]');
   const cells = page.locator('[data-role=quota-home-usage]');
-  await expect(header).toHaveText('用量');
+  await expect(header).toHaveText('用量 · 7天');
   await expect(cells.nth(0)).toContainText('3.9 B token');
   const [labelBox, readBox] = await Promise.all([header.boundingBox(), cells.nth(0).boundingBox()]);
   expect(readBox.x).toBe(labelBox.x);
@@ -536,10 +536,10 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   await expect(cells.nth(3).locator('small')).toHaveText(['没有记录']);
   await expect(cells.locator('.te-bar')).toHaveCount(0);
   await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
-  await expect(header).toHaveText('用量');
+  await expect(header).toHaveText('用量 · 今天');
   await expect(cells.nth(0)).toContainText('300 M token');
   await page.locator('[data-role=te-range-key][data-act="30d"]').press('Enter');
-  await expect(header).toHaveText('用量');
+  await expect(header).toHaveText('用量 · 30天');
   await expect(cells.nth(0)).toContainText('4 B token');
 
   const ambiguous = quotaHomeDesignFixture();
@@ -1006,7 +1006,9 @@ test('D700: a full window that allows overage leaves the subscription available'
   data.projection.rows = [copilot];
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('[data-role=tape-lane]').filter({ hasText: 'Copilot' }).locator('.te-tape-metered').first()).toBeVisible();
-  await expect(page.locator('.te-quota-conclusion')).toContainText('back within quota 13:00 (pay-as-you-go now)');
+  // #2501: where the whole sentence is wider than the line, the short form stands and the hover keeps the rest.
+  await expect(page.locator('.te-quota-conclusion')).toContainText('back within quota 13:00');
+  await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', /back within quota 13:00 \(pay-as-you-go now\)$/);
 });
 
 test('D712: quota shows the complete overage reset beneath 0% on one line when there is room', async ({ page }) => {
@@ -2597,14 +2599,16 @@ test.describe('#2086 Deck Quota layout', () => {
     expect(await receive('display', { data })).toBe(true);
     const glass = page.locator('.te-screen');
     if (process.env.DECK_LAYOUT_CAPTURE_DIR) await glass.screenshot({ path: process.env.DECK_LAYOUT_CAPTURE_DIR + '/quota-all.png' });
-    await expect(glass.locator('[data-role=quota-home-usage-header]')).toHaveText('用量');
+    await expect(glass.locator('[data-role=quota-home-usage-header]')).toHaveText('用量 · 7天');
     const labelColumns = await glass.locator('.te-quota-home-labels small').evaluateAll(columns => {
       const x = columns[0].closest('.te-top').getBoundingClientRect().x;
       return columns.map(column => column.getBoundingClientRect().x - x);
     });
     expect(labelColumns).toEqual([150, 246, 342]);
     const fourth = name => glass.getByRole('row').filter({ hasText: name }).getByRole('cell').nth(2);
-    await expect(fourth('ZCode')).toContainText('100%');
+    await expect(fourth('ZCode').locator('[data-role=reading-number]')).toHaveText('用完');
+    await expect(fourth('ZCode').locator('.te-bar i')).toHaveCount(12);
+    await expect(fourth('ZCode').locator('.te-bar i.lit')).toHaveCount(0);
     await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
@@ -2615,6 +2619,47 @@ test.describe('#2086 Deck Quota layout', () => {
     expect(await receive('display', { data })).toBe(true);
     await expect(fourth('ZCode')).toContainText('MCP');
   });
+});
+
+// #2501 design review, items 1 and 2.
+test.describe('#2501 Quota All: the usage period and a used-up extra window', () => {
+  test.use({ timezoneId: 'UTC' });
+  test('the fourth heading names the period in all three ranges and both languages', async ({ page }) => {
+    const { receive } = await open(page);
+    expect(await receive('display', { data: quotaHomeDesignFixture() })).toBe(true);
+    const header = page.locator('[data-role=quota-home-usage-header]');
+    for (const [locale, names] of [['en', ['Usage · Today', 'Usage · 7d', 'Usage · 30d']], ['zh-CN', ['用量 · 今天', '用量 · 7天', '用量 · 30天']]]) {
+      expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+      for (const [lever, name] of names.entries()) {
+        await page.locator('[data-role=te-range-key]').nth(lever).click();
+        await expect(header).toHaveText(name);
+        expect(await header.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      }
+    }
+  });
+
+  for (const left of [0, 45]) {
+    test(`an extra window with ${left} % left reads the same on All and on the subscription's own page`, async ({ page }) => {
+      const { receive } = await open(page);
+      const data = quotaHomeDesignFixture();
+      const [five, week, extra] = data.projection.rows[0].accounts[0].windows;
+      five.remainingPercent = 79;
+      week.remainingPercent = 64;
+      extra.remainingPercent = left;
+      expect(await receive('display', { data })).toBe(true);
+      for (const [locale, used] of [['en', 'Used'], ['zh-CN', '用完']]) {
+        expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+        await page.locator('[data-role=te-all]').click();
+        const read = async value => [await value.locator('[data-role=reading-number]').textContent(), await value.locator('.te-bar i.lit').count()];
+        const overview = await read(page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('cell').nth(2));
+        await page.locator('[data-role=te-subscription]').first().click();
+        const own = await read(page.locator('.te-home-window-row').filter({ hasText: extra.label[locale === 'en' ? 'en' : 'zh'] }));
+        expect(overview).toEqual(own);
+        expect(overview[0]).toBe(left ? left + '%' : used);
+        expect(overview[1] > 0).toBe(left > 0);
+      }
+    });
+  }
 });
 
 test.describe('#2087 Deck page details', () => {

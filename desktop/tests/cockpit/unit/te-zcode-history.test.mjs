@@ -89,7 +89,7 @@ test('#2095 Destination preserves the session cap notice for older snapshots', (
   delete usage.subscriptionProjects;
   usage.otherSessions.count = 1;
   const { top } = where(data);
-  assert.match(top, /More sessions fall outside this list/);
+  assert.match(top, /More not listed/);
   assert.doesNotMatch(top, /ZCode history can’t be linked to an account/);
 });
 

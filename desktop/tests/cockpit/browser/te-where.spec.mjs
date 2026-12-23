@@ -302,7 +302,7 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
   await expect(projects.locator('li strong')).toHaveText('21K');
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect(sessions.getByRole('row')).toHaveCount(0);
-  await expect(sessions).toContainText('More sessions fall outside this list');
+  await expect(sessions).toContainText('More not listed');
   await expect(sessions).not.toContainText('No sessions recorded');
   await expect(projects.locator('li b')).toHaveText('Shared workshop');
   await expect(projects.locator('li strong')).toHaveText('12K');
@@ -675,7 +675,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
 
   await next.click();
   await expect(banks).toHaveText('2/2');
-  await expect(sessions).toContainText('2 sessions not listed', { timeout: 1500 });
+  await expect(sessions).toContainText('2 not listed', { timeout: 1500 });
   await expect(sessions).not.toContainText('No sessions recorded');
   await expect(names).toHaveCount(0);
   await expect(projects.locator('li strong')).toHaveText(projectTotal);
@@ -695,7 +695,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   setRanking([claude, codex, kimi], [antigravity]);
   expect(await receive('display', { data })).toBe(true);
   await expect(names).toHaveText(['Kimi work']);
-  await expect(sessions).toContainText('1 session not listed');
+  await expect(sessions).toContainText('1 not listed');
   await capture('black-partial');
 
   // An omitted session from page one says nothing about an empty page two.
@@ -853,7 +853,7 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   const today = data.history.usage.today;
   today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
   expect(await receive('display', { data })).toBe(true);
-  await expect(more).toHaveText('More sessions fall outside this list');
+  await expect(more).toHaveText('More not listed');
   await expect(more).toBeInViewport();
   expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
 });
@@ -1010,12 +1010,12 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
 });
 
 for (const [locale, words] of Object.entries({
-  en: { quota: 'Quota', usage: 'Usage', models: 'Models', where: 'Where', asOf: 'As of Nov 4, 2026', offer: 'History not allowed yet',
+  en: { quota: 'Quota', usage: 'Usage', models: 'Models', where: 'Where', asOf: 'As of Nov 4', offer: 'History not allowed yet',
     allow: 'Allow history…', missing: 'Local history not found', unread: 'No readings yet',
-    undated: ['12 sessions', '2 running · From the listed sessions'], dated: ['12 sessions listed', '2 running · As of Nov 4, 2026'] },
-  'zh-CN': { quota: '额度', usage: '用量', models: '模型', where: '去向', asOf: '截至 2026年11月4日', offer: '尚未授权读取历史',
+    undated: ['12 sessions', '2 running · From the listed sessions'], dated: ['12 sessions listed', 'As of Nov 4 · 2 running'] },
+  'zh-CN': { quota: '额度', usage: '用量', models: '模型', where: '去向', asOf: '截至 11月4日', offer: '尚未授权读取历史',
     allow: '允许读取历史…', missing: '没有找到本地历史', unread: '还没有读数',
-    undated: ['12 个会话', '运行中 2 个 · 按列表中的会话统计'], dated: ['已列出 12 个会话', '运行中 2 个 · 截至 2026年11月4日'] },
+    undated: ['12 个会话', '运行中 2 个 · 按列表中的会话统计'], dated: ['已列出 12 个会话', '截至 11月4日 · 运行中 2 个'] },
 })) {
   const openLocalised = async (page, data, range, at = '2026-11-04T23:59:00Z') => {
     await page.addInitScript(() => {
@@ -1111,5 +1111,39 @@ for (const [locale, words] of Object.entries({
       await expect(lower.getByRole('button', { name: words.allow, exact: true })).toBeVisible();
       await expect(page.locator('[data-role=te-screen]')).not.toContainText(words.unread);
     }
+  });
+}
+
+// #2501 design review, item 4: the notice that the list is incomplete fits its 100 pt box in English.
+for (const count of [1, 3, 12]) {
+  test(`#2501: the English notice for ${count} unlisted sessions is not cut`, async ({ page }) => {
+    const data = manySessions(4);
+    data.history.usage.today.otherSessions = { ...other, count, tokens: tokens(count * 4_000) };
+    const { sessions } = await openWhere(page, data);
+    const more = page.locator('[data-role=te-where-more]');
+    await expect(sessions.getByRole('row')).toHaveCount(4);
+    await expect(more).toHaveText('More not listed');
+    // The counted and unknown forms of All stand in the same box.
+    for (const words of [null, `${count} not listed`, 'Some not listed']) {
+      if (words) await more.evaluate((node, text) => { node.textContent = text; }, words);
+      expect(await more.evaluate(node => node.scrollWidth - node.clientWidth), words ?? 'More not listed').toBeLessThanOrEqual(0);
+    }
+  });
+}
+
+// #2501 design review, item 5: with more sessions than the page holds, the date of kept figures is still complete.
+for (const range of ['7d', '30d']) {
+  test(`#2501: a kept ${range} Where with over 100 sessions shows its whole day and month`, async ({ page }) => {
+    const data = manySessions(4);
+    Object.assign(data.history.usage.today, { sessionCount: 148, otherSessions: { ...other, count: 144, tokens: tokens(144_000) },
+      otherProjects: { ...other, count: 14, tokens: tokens(14_000) } });
+    const receive = await openWhere(page, data, '2026-11-14T23:59:00Z').then(opened => opened.receive);
+    expect(await receive('shell', { ...shell, range })).toBe(true);
+    expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-15T12:00:00Z')), reason: 'deadline' })).toBe(true);
+    const date = page.locator('[data-role=te-where-retained]');
+    await expect(date).toHaveText(/^As of Nov \d+$/);
+    await expect(date).toHaveAttribute('title', /^As of Nov \d+, 2026$/);
+    const [own, grey] = await Promise.all([date.boundingBox(), page.locator('[data-role=te-where-projects] h2 small').boundingBox()]);
+    expect(own.x + own.width).toBeLessThanOrEqual(grey.x + grey.width + 0.5);
   });
 }

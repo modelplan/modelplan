@@ -110,6 +110,7 @@ export const teGlanceConclusion = {
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
     restore: (time: string) => ['back', time].filter(Boolean).join(' '),
     overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
+    overageShort: (time: string) => ['back within quota', time].filter(Boolean).join(' '),
     forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`, '(at current pace)'].filter(Boolean).join(' '),
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
@@ -122,6 +123,7 @@ export const teGlanceConclusion = {
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
+    overageShort: (time: string) => [time, '回到额度内'].filter(Boolean).join(' '),
     forecast: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `约 ${time} ` : ''}用完（按当前速度）`,
     reset: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',

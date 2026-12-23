@@ -462,7 +462,7 @@ test.describe('Local time outside UTC', () => {
       await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
       await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 40%');
       await expect(chart.locator('h2')).toContainText('1K tokens');
-      await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+      await expect(chart.getByText(/As of Nov 4/)).toBeVisible();
       const caption = rows.getByRole('row').filter({ hasText: 'Alpha' }).locator('.te-usage-caption');
       await expect(caption).toHaveText('Share 60%');
       expect(await caption.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -480,7 +480,7 @@ test.describe('Local time outside UTC', () => {
     await expect(rows.getByRole('row')).toHaveCount(0);
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
-    await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+    await expect(chart.getByText(/As of Nov 4/)).toBeVisible();
     expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
     await expect(rows.getByRole('row')).toHaveCount(0);
     await expect(chart.getByText(/As of /)).toHaveCount(0);
@@ -495,7 +495,7 @@ test.describe('Local time outside UTC', () => {
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 100%');
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 67%');
-    await expect(chart.getByText(/As of Nov 4, 2026/)).toHaveCount(0);
+    await expect(chart.getByText(/As of Nov 4/)).toHaveCount(0);
   });
 
   test('MP1705-5 / TE-04: retained model shares use the dated total when the oldest day would roll off', async ({ page }) => {
@@ -518,8 +518,8 @@ test.describe('Local time outside UTC', () => {
     expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 30%');
     await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 70%');
-    await expect(chart.locator('h2')).toContainText('7 days 2M tokens ≈$2 est.');
-    await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
+    await expect(chart.locator('h2')).toContainText('7 days 2M tokens As of Nov 4 · ≈$2 est.');
+    await expect(chart.getByText('As of Nov 4', { exact: true })).toBeVisible();
   });
 
 });
@@ -772,5 +772,26 @@ test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned tot
   expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:30:00Z')), reason: 'deadline' })).toBe(true);
   await page.getByRole('button', { name: '7 days', exact: true }).click();
   await expect(rows.getByRole('row').filter({ hasText: 'codex' }).locator('[data-role=reading-number]')).toHaveText('8K');
-  await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
+  await expect(chart.getByText('As of Nov 4', { exact: true })).toBeVisible();
 });
+
+// #2501 design review, item 5: kept figures with stale prices, and on a peak day, keep their whole date.
+for (const peak of [false, true]) {
+  test(`#2501: kept 7 and 30 day Usage with stale prices${peak ? ' and a peak day' : ''} shows its whole day and month`, async ({ page }) => {
+    const data = usageSample();
+    Object.assign(data.history.cost, { publicationStale: true,
+      daily: [bucket('2026-11-03', 'codex', 1_200_000_000), bucket('2026-11-04', 'codex', 55_600_000)] });
+    if (peak) data.details.peaks = [{ rowId: data.projection.rows[0].id, startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T13:00:00Z', status: 'confirmed' }];
+    const receive = await openUsage(page, data);
+    await page.locator('[data-role=te-page-key]').nth(1).click();
+    expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:00:00Z')), reason: 'deadline' })).toBe(true);
+    for (const lever of [1, 2]) {
+      await page.locator('[data-role=te-range-key]').nth(lever).click();
+      const date = page.locator('[data-role=te-usage-retained]');
+      await expect(date).toHaveText('As of Nov 4');
+      await expect(date).toHaveAttribute('title', 'As of Nov 4, 2026');
+      const [own, grey] = await Promise.all([date.boundingBox(), page.locator('[data-role=te-usage-chart] h2 small').boundingBox()]);
+      expect(own.x + own.width).toBeLessThanOrEqual(grey.x + grey.width + 0.5);
+    }
+  });
+}

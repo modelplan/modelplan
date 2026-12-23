@@ -251,8 +251,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     (projectTotal ? ' · ' + (projectTotal === 1 ? words.oneProject : words.projectCount).replace('{n}', String(projectTotal)) : ''));
   const activity = active ? (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : sessionList.length ? words.idle : '';
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
-  const retainedLabel = showsDate ? `${activity ? ' · ' : ''}<span data-role="te-where-retained">${html(teUsageWords[appearance.locale].asOf.replace('{date}',
-    new Date(deliveredAt).toLocaleDateString(appearance.locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
+  // The date leads the grey part, so a long line cuts the activity, never the day of the figures; the hover keeps the year.
+  const asOf = (options: Intl.DateTimeFormatOptions) => html(teUsageWords[appearance.locale].asOf.replace('{date}',
+    new Date(deliveredAt).toLocaleDateString(appearance.locale, options)));
+  const retainedLabel = showsDate ? `<span data-role="te-where-retained" title="${asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${
+    asOf({ month: 'short', day: 'numeric' })}</span>${activity ? ' · ' : ''}` : '';
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
   const listed = listedRows.length;
   const overflow = listed > rowsInView;
@@ -270,7 +273,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(
         (sessions ? listNotice : [historyNotice, listNotice].filter(Boolean).join(' · ')) || noRecords)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${html(activity)}${subtotalLabel}${retainedLabel}</small></h2>
+      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${retainedLabel}${html(activity)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ?? (currentDay ? words.noProjects : words.noToday)}</p>`}
       ${otherProjects && partial ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,

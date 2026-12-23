@@ -2,7 +2,7 @@
 import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
-import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
+import { teCommonWords, tePageNames, teRangeNames, teRangeShort } from '../../../strings/te/common.js';
 import { teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teTapeWeekdayWidth, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
@@ -25,15 +25,15 @@ function labelReset(c: TE, label: string, time: string, reset: string, depleted:
   return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
 }
 
-export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = '', narrow = false, showUsed = c.showUsed): string {
+export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = '', narrow = false): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
   const stale = row.stale || window.stale;
   const keptWindow = window.stale && !row.stale;
   const remaining = projectedRemaining(window, stale ? now : now + readingOffset(c, now), now)!;
-  const amount = showUsed ? 100 - remaining : remaining;
+  const amount = c.showUsed ? 100 - remaining : remaining;
   // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
   // window the engine calls full may run over (AUD-07), so it is never written as used up.
-  const number = !window.full && !showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
+  const number = !window.full && !c.showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
   const until = window.reset - now - readingOffset(c, now);
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
@@ -235,7 +235,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
   // Spec section 5: the shorter form leaves out the window name; fitQuotaConclusion takes it when the line overflows.
   const compact = event?.kind === 'forecast' ? events.forecast('', when(true)).split(/ ?[（(]/)[0] :
-    event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote : '';
+    event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote :
+    event?.kind === 'overage' ? events.overageShort(when()) + pageNote : '';
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
   }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
@@ -350,7 +351,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
         slots.map((window, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && neverRead(row) ? neverReadMark() : value(c, window, row, now, !!window &&
           (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest, '', index === 1 || (!!slots[1] && slots[1].remaining !== null))}</div>`).join('') +
-          (extra ? `<div class="te-home-usage-value" role="cell">${value(c, extra, row, now, true, !tightest || !slots.includes(tightest), '', true, true)}</div>` :
+          (extra ? `<div class="te-home-usage-value" role="cell">${value(c, extra, row, now, true, !tightest || !slots.includes(tightest), '', true)}</div>` :
             usage?.column(row) ?? '')}</div>`;
   }).join('');
 }
@@ -366,7 +367,7 @@ export function createQuotaPage(): TEPage {
       return {
         labels: !c.glance && v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
-            <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]}</small></div>` : '',
+            <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeShort[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
         header: reading || plan ? () => reading || nameHTML(plan, 'small', 'te-home-plan') : undefined,
         get top() { const counted = countedDay(v.model?.data.calculatedOn); return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted); },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },

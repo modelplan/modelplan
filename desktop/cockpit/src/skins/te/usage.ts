@@ -359,10 +359,13 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const estimate = price ? price + ' ' + words.estimate : '';
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
   const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
-  const retainedLabel = retained && (hasTotals || single.length) ? `<span data-role="te-usage-retained">${html(words.asOf.replace('{date}',
-    delivery.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
+  // D895 B2, as on Quota: the date leaves out the year and the hover text keeps it. It leads the grey part, so a long
+  // line loses the peak legend or the price note, never the day of the figures.
+  const asOf = (options: Intl.DateTimeFormatOptions) => html(words.asOf.replace('{date}', delivery.toLocaleDateString(locale, options)));
+  const retainedLabel = retained && (hasTotals || single.length) ? `<span data-role="te-usage-retained" title="${
+    asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
   const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
-  const qualifiers = [allTotal, estimate, staleLabel, retainedLabel, peakLabel];
+  const qualifiers = [retainedLabel, allTotal, estimate, staleLabel, peakLabel];
   return {
     scopeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
